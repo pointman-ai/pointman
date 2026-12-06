@@ -50,7 +50,7 @@ enum ExtCmd {
 
 /// Core's own commands, which need its data: they run on its server (or in a checkout), never here. `token`
 /// makes a lasting way to act as someone, so it's only ever made there.
-const WHERE_CORE_IS: [&str; 5] = ["serve", "backup", "storage", "setup-local", "token"];
+const WHERE_CORE_IS: [&str; 6] = ["serve", "backup", "storage", "setup-local", "token", "move"];
 
 /// The one error for a command of core's own (`core serve`, `launchd`, …).
 pub fn where_core_is(cmd: &str) -> anyhow::Error {

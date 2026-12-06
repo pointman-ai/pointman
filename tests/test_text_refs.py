@@ -2,6 +2,11 @@
 as UTF-16 spans, and sent with the post as TextRefs beside it (PostActivity.refs), their summaries in Linked."""
 
 import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 
@@ -255,3 +260,76 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
         (hello, "STATE_MISSING"), (f"flowrun_{done}", "STATE_MISSING")]
     assert [f["name"] for f in got["linked"]["workflows"]] == ["ci"]
     assert [x["id"] for x in got["linked"]["workflowRuns"]] == [f"flowrun_{waiting}"]
+
+
+@pytest.mark.both_cores
+def test_the_rust_core_stores_the_same_references(env):  # noqa: F811
+    """The Rust core's text_refs.rs (MB-1080) against this module, row for row: a board where every lookup finds its
+    row (a workflow and its run, a call, a machine by name and by its node's token, a sign-in and its go link, a secret,
+    a Needs you record) and names that find none. Python stores each text, then the crate's own test stores it on the
+    same database (cargo, in crates/pointman-core), and the rows must be the same. Rust's run only (MB_TEST_CORE=rust):
+    the crate's test needs cargo."""
+    from messageboard.server import db, text_refs
+    from messageboard.server import workflows as wf
+    from tests import both_cores
+    from tests.test_typed_workflows import save
+    from tests.test_workflows import made_channels
+
+    if both_cores.CORE != "rust":
+        pytest.skip("the crate's test runs with MB_TEST_CORE=rust")
+    c, james, scene = env["client"], env["james"], env["scene"]
+    project(c, james)
+    ref = task(c, james, "Voice picker")["ref"]
+    hello = ok(save(c, james, "say", SAY))["workflow"]["id"]
+    ch = start(c, scene, "Refs", "start")
+    go, other = "b" * 64, "c" * 64
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+            made_channels(conn, me)
+            run = wf.saw(conn, wf.get(conn, 1, "say"), {})
+            token = conn.execute("SELECT id FROM tokens WHERE name = 'mac'").fetchone()[0]
+            machine = conn.execute("INSERT INTO machines (name, created_at) VALUES ('mac-refs', 0) RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, 0)", (token, machine))
+            call = conn.execute("""INSERT INTO calls (workspace_id, channel_id, machine_id, started_by, started_at, updated_at)
+                                   VALUES (1, ?, ?, ?, 0, 0) RETURNING id""",
+                                (int(ch["id"].split("_")[1]), machine, me)).fetchone()[0]
+            sign_in = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine_id, ext, form, created_at, state_hash)
+                                      VALUES (1, ?, ?, 'gdrive', 'oauth', 0, ?) RETURNING id""", (me, machine, go)).fetchone()[0]
+            conn.execute("INSERT INTO vault_items (name, created_by, created_at, workspace_id) VALUES ('REFS_KEY', ?, 0, 1)", (me,))
+            conn.execute("""INSERT INTO needs_records (workspace_id, id, source, state, members, version, updated_at)
+                            VALUES (1, 'mac-refs/ci/main', 'ci', 'blocked', '[]', 1, 0)""")
+        texts = [
+            f"{hello} ran as flowrun_{run}: pointman://workflow/{hello}?run=flowrun_{run}, [the flow](pointman://workflow/"
+            f"{hello}). call_{call} on pointman://call/call_{call}, node_{token} is pointman://machine/mac-refs "
+            f"(pointman://machine/node_{token}), sgn_{sign_in} at https://x.dev/oauth/go/{go}?from=mail, "
+            f"pointman://secret/REFS_KEY and pointman://needs/mac-refs/ci/main. 🎙 @scene {ref}",
+            f"Not flow_999999, flowrun_999999, call_999999, node_999999, sgn_999999, pointman://machine/nope, "
+            f"pointman://secret/NOPE, pointman://needs/no/such, https://x.dev/oauth/go/{other}, "
+            f"pointman://approval/call_{call}, pointman://call/{call}, @nobody, `{hello}` or ```\ncall_{call}\n```",
+        ]
+        with db.transaction(conn):
+            found = [text_refs.store(conn, 1, "post", 10_000_000 + i, t) for i, t in enumerate(texts)]
+        assert {f["kind"] for f in found[0]} >= {"workflow", "workflow_run", "call", "machine", "sign_in", "secret",
+                                                 "need_record", "agent", "item"}, found[0]
+        assert [f["kind"] for f in found[1]] == ["link"]             # another board's go link is only a link
+        board = env["data"] / "text_refs_rust.json"
+        board.write_text(json.dumps({"url": db.postgres_url_for(env["data"] / "board.db"), "ws": 1,
+                                     "owner_id": 20_000_000, "texts": texts}))
+        crate = Path(__file__).parent.parent / "crates" / "pointman-core"
+        r = subprocess.run(["cargo", "test", "--locked", "--lib", "text_refs::tests::stores_on_a_python_board", "--",
+                            "--exact"], cwd=crate, capture_output=True, text=True,
+                           env={**os.environ, "MB_TEXT_REFS_BOARD": str(board)})
+        assert r.returncode == 0 and "1 passed" in r.stdout, r.stdout[-3000:] + r.stderr[-3000:]
+
+        def rows(owner_id: int) -> list[tuple]:
+            return [tuple(x) for x in conn.execute("""SELECT start, stop, kind, target, written FROM text_refs
+                                                      WHERE owner = 'post' AND owner_id = ? ORDER BY start""",
+                                                   (owner_id,)).fetchall()]
+        for i in range(len(texts)):
+            assert rows(20_000_000 + i) == rows(10_000_000 + i), texts[i]
+            assert conn.execute("SELECT 1 FROM text_refs_done WHERE owner = 'post' AND owner_id = ?",
+                                (20_000_000 + i,)).fetchone()
+    finally:
+        conn.close()

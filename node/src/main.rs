@@ -247,6 +247,12 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Connect this node to another core with the same token: once that core takes it, agent.toml names it and the
+    /// node starts again there (as it does by itself when its core says the board moved)
+    Connect {
+        /// The core's address: https, or http on this machine
+        url: String,
+    },
     /// Restart this node (its service starts it again); woken runs carry on
     Restart {
         #[command(flatten)]
@@ -995,6 +1001,7 @@ fn main() -> Result<()> {
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
         Cmd::Traces(TracesArgs { cmd: TracesCmd::Backfill { since, pause_ms } }) => backfill_here(since, pause_ms),
+        Cmd::Connect { url } => cli::setup::connect_here(&url),
         Cmd::Restart { nodes } => cli::setup::restart_here(&nodes.nodes),
         Cmd::Status { nodes } => cli::setup::status_here(&nodes.nodes),
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Export { name, folder, publisher, id } }) => {
@@ -1219,7 +1226,8 @@ async fn run(a: RunArgs) -> Result<()> {
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
     let (token, server) = (cfg.token.clone(), cfg.server.clone());
-    let link = stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine };
+    let link =
+        stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine, config: cfg.file };
     let socket_path = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
     // SIGINT and SIGTERM are ours before the socket is there: one that came between the socket and the rest
     // of the start-up took the default action and killed the node (node_stops_cleanly_and_removes_its_socket

@@ -72,7 +72,7 @@ pub async fn list_unread_mentions(call: Call, given: Value) -> Result<Value, Api
 
 /// UpdateInboxReadState: you've seen your inbox up to this post (board.py `advance_inbox`: it only moves on), and how
 /// many are still past it, in every workspace.
-pub async fn update_inbox_read_state(mut call: Call, given: Value) -> Result<Value, ApiError> {
+pub async fn update_inbox_read_state(call: Call, given: Value) -> Result<Value, ApiError> {
     let set = given.get("through").is_some();
     let req: pointman_types::pb::UpdateInboxReadStateRequest = call.parse(given)?;
     let mut found = vec![];
@@ -86,10 +86,8 @@ pub async fn update_inbox_read_state(mut call: Call, given: Value) -> Result<Val
     call.workspace(&req.workspace).await?;
     let through = decode("post", "post", &req.through.id)?;
     let me = call.p.member_id;
-    let tx = call.write().await?;
-    tx.execute("UPDATE members SET inbox_cursor = GREATEST(inbox_cursor, $1::bigint) WHERE id = $2", &[&through, &me])
+    call.mark("UPDATE members SET inbox_cursor = GREATEST(inbox_cursor, $1::bigint) WHERE id = $2", &[&through, &me])
         .await?;
-    tx.commit().await?;
     let seen = "(SELECT inbox_cursor FROM members WHERE id = $1)";
     let counted = call.db.query_one(&inbox_sql(&format!("COUNT(*), {seen}"), seen, ""), &[&me]).await?;
     let (unread, cursor): (i64, Option<i64>) = (counted.get(0), counted.get(1));
@@ -101,7 +99,7 @@ pub async fn update_inbox_read_state(mut call: Call, given: Value) -> Result<Val
 }
 
 /// UpdateThreadReadState: a post's thread read up to a reply, or all of it (replies.py `read`), when you follow it.
-pub async fn update_thread_read_state(mut call: Call, given: Value) -> Result<Value, ApiError> {
+pub async fn update_thread_read_state(call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pointman_types::pb::UpdateThreadReadStateRequest = call.parse(given)?;
     let mut found = vec![];
     rules(&mut found, "workspace", &req.workspace);
@@ -111,8 +109,7 @@ pub async fn update_thread_read_state(mut call: Call, given: Value) -> Result<Va
     }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let (id, _, in_thread) = post_row(&call, &w, &req.post.id).await?;
-    let first = in_thread.unwrap_or(id);
+    let (_, _, first) = post_row(&call, &w, &req.post.id).await?;
     let through = match req.through.as_option().filter(|t| !t.id.is_empty()) {
         Some(t) => decode("post", "post", &t.id)?,
         None => {
@@ -121,20 +118,18 @@ pub async fn update_thread_read_state(mut call: Call, given: Value) -> Result<Va
         }
     };
     let me = call.p.member_id;
-    let tx = call.write().await?;
-    tx.execute(
+    call.mark(
         "UPDATE thread_follows SET last_read_id = GREATEST(COALESCE(last_read_id, 0), $1::bigint) \
          WHERE member_id = $2 AND post_id = $3",
         &[&through, &me, &first],
     )
     .await?;
-    tx.commit().await?;
     call.answer::<pointman_types::pb::UpdateThreadReadStateResponse>(json!({}))
 }
 
 /// UpdateChannelReadState: a channel's posts read up to a post, or all of them (board.py `read_channel`), when you're
 /// in it.
-pub async fn update_channel_read_state(mut call: Call, given: Value) -> Result<Value, ApiError> {
+pub async fn update_channel_read_state(call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pointman_types::pb::UpdateChannelReadStateRequest = call.parse(given)?;
     let mut found = vec![];
     rules(&mut found, "workspace", &req.workspace);
@@ -153,12 +148,10 @@ pub async fn update_channel_read_state(mut call: Call, given: Value) -> Result<V
         }
     };
     let me = call.p.member_id;
-    let tx = call.write().await?;
-    tx.execute(
+    call.mark(
         "UPDATE channel_members SET last_read = GREATEST(last_read, $1::bigint) WHERE channel_id = $2 AND member_id = $3",
         &[&through, &ch, &me],
     )
     .await?;
-    tx.commit().await?;
     call.answer::<pointman_types::pb::UpdateChannelReadStateResponse>(json!({}))
 }

@@ -13,6 +13,9 @@ pub struct NodeConfig {
     pub token: String,
     pub name: String,
     pub machine: String,
+    /// The agent.toml `server` came from, which the node rewrites when core has moved (setup.rs `follow`); none when
+    /// `--server` named it.
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Default)]
@@ -147,8 +150,8 @@ pub struct Overrides {
 /// flag that would replace it (`--server`, `--token-file`) is missing.
 pub fn load(o: &Overrides) -> Result<NodeConfig> {
     let need_file = o.config.is_some() || o.server.is_none() || o.token_file.is_none();
+    let path = o.config.as_deref().map(expand).unwrap_or_else(default_config_path);
     let file = if need_file {
-        let path = o.config.as_deref().map(expand).unwrap_or_else(default_config_path);
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("no node config at {} (or pass --server and --token-file)", path.display()))?;
         parse_file(&text).with_context(|| format!("reading {}", path.display()))?
@@ -176,7 +179,8 @@ pub fn load(o: &Overrides) -> Result<NodeConfig> {
     let name = o.name.clone().filter(nonempty).or_else(|| file_name.clone()).or_else(|| host.clone());
     let Some(name) = name else { bail!("no name: set `name` in the config or pass --name") };
     let machine = o.machine.clone().filter(nonempty).or(file_name).or(host).unwrap_or_else(|| name.clone());
-    Ok(NodeConfig { server: server.trim().trim_end_matches('/').to_string(), token, name, machine })
+    let file = o.server.is_none().then_some(path);
+    Ok(NodeConfig { server: server.trim().trim_end_matches('/').to_string(), token, name, machine, file })
 }
 
 fn parse_file(text: &str) -> Result<File> {

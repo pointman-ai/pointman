@@ -75,8 +75,10 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 
 - **The leg is the client's own request,** dialled before the client's handshake is answered: its token,
   `X-Forwarded-For` (the address it came from, where no proxy said), `X-MB-Conn` and `User-Agent`, to `MB_PYTHON_URL`.
-  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token) is refused with Python's
-  status; Python out of reach is a 503, and the client tries again.
+  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token, a board that moved) is
+  refused with Python's status and body, and with `X-MB-Moved-To`, so a node hears where its board went (a 410).
+  While Python refuses the connection (a restart) a new stream is held and the dial tried again, for 15 s
+  (`MB_STREAM_HOLD`, in seconds), as Caddy holds one; after that it's a 503, and the client tries again.
 - **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
   under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
@@ -87,6 +89,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **Pings:** the Rust core pings each client every 20 s and drops one that hasn't answered by the next (`MB_STREAM_PING`,
   in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg. A client that doesn't take a
   frame in that time is dropped the same way, and a message over 16 MiB (uvicorn's limit) closes its stream.
+- **Caddy sends every stream here** (deploy/caddy/Caddyfile `@stream`), and to Python when the Rust core is down:
+  those streams are Python's whole until they next reconnect, which may be hours. So Python keeps serving every
+  kind of frame itself: a kind that moves to the Rust core never takes Python's own handling of it away. To switch
+  back, revert that block and deploy; the streams open then stay on their legs until `docker compose restart
+  board-rs` drops them.
 - One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
@@ -128,6 +135,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- ListMoves for an initiative given by its name (a slug, with its own length and pattern rules) goes to Python.
+- DiscussTask and DiscussEpic for an item with no channel yet go to Python: making one posts its first post, and the
+  Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
+  has made it, and only making one refuses a guest.
+- MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
@@ -158,6 +170,13 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - DeletePost of a post whose runs kept logs goes to Python, which drops the logs' bytes from storage at once
   (`collect_logs`); Rust would leave them for the hourly prune, and a signed link would serve them till then. An emoji
   that's only whitespace goes to Python too (board.py refuses it in its own words).
+- CreatePost is Rust's for a post of words and files (top-level text blocks with no heading, id or name, and files
+  blocks); every other block, a `request_id`, needs, expect, waiting_on, tasks, links, a node's or an extension's
+  post, words that may be a command, a post past its limits, and words `text_refs::python_only` refuses (an
+  `extension/` address, a non-ASCII digit, a number past 64 bits, `İ`/`ı`/`ſ`) go to Python before any write. So does
+  a reply that would settle a decision whose settling runs Python (a secret, an MCP server, a permission, a workflow,
+  or one a workflow run waits on), checked again under the writer lock: one that came between is rolled back and
+  handed over (`hand_over`). Its wakes, Needs you, stream events and search rows come from the tables' triggers.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
