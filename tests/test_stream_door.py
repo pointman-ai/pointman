@@ -4,6 +4,7 @@ the leg carries, and what a client sees when it ends, are looked at directly. On
 
 import hashlib
 import hmac
+import json
 import os
 import socket
 import threading
@@ -198,3 +199,50 @@ def test_stopping_the_rust_core_drops_its_streams_and_doesnt_wait_for_them(door)
         with pytest.raises(ConnectionClosed):
             ws.recv(timeout=10)
         assert time.monotonic() - t0 < 5
+
+
+def test_a_call_rust_calls_names_is_answered_here_once_python_has_welcomed(door):
+    seen = []
+
+    def python(ws):                                                         # welcomes after the hello, and keeps the rest
+        for n, frame in enumerate(ws):
+            seen.append(frame)
+            if n == 1:
+                ws.send('{"nodeWelcome":{}}')
+
+    calls, kinds = door["data"] / "rust-calls", door["data"] / "rust-stream"
+    calls.write_text('# the calls\n"~^GET /v1/me$" yes\n')
+    kinds.write_text("# the kinds\nnode calls\nnode jobs\napp events\n")   # (jobs: not this build's yet)
+    me = '{"call":{"id":"%d","method":"GET","path":"/v1/me"}}'
+    python, url = door["open"](python, MB_RUST_CALLS=str(calls), MB_RUST_STREAM=str(kinds))
+    token = door["mac"]["Authorization"]
+    with connect(url, additional_headers=door["mac"]) as ws:
+        ws.send(me % 1)                                                     # before the welcome: Python's, as it came
+        ws.send('{"nodeHello":{}}')
+        assert ws.recv(timeout=10) == '{"nodeWelcome":{}}'
+        ws.send(me % 7)
+        reply = json.loads(ws.recv(timeout=10))["reply"]
+        assert (reply["id"], reply["status"]) == ("7", 200) and json.loads(reply["body"])["me"]["handle"] == "mac"
+        # the rest is Python's: a call rust-calls doesn't name, one with a number out of bounds, any other frame
+        rest = ['{"call":{"id":"8","method":"GET","path":"/v1/health"}}',
+                '{"call":{"id":"9","method":"GET","path":"/v1/me","query":{"n":1e400}}}',
+                '{"call":{"id":"10","method":"GET","path":"/v1/me","body":"{\\"n\\":9007199254740993}"}}',
+                '{"update":{}}']
+        for frame in rest:
+            ws.send(frame)
+        ws.send(me % 11)
+        assert json.loads(ws.recv(timeout=10))["reply"]["id"] == "11"
+        time.sleep(0.3)
+        assert seen == [me % 1, '{"nodeHello":{}}', *rest]
+        # the leg said so, for this node's stream: only what this build serves, and no app's kind
+        said, at, _ = python.legs[0]["X-MB-Stream-Serves"].split(".")
+        assert said == "calls"
+        assert python.legs[0]["X-MB-Stream-Serves"] == serves(door["data"], token.split()[1], "node", "calls", int(at))
+
+        # the kind moved back: the stream is closed as a restart, and comes back with every frame Python's
+        kinds.write_text("")
+        with pytest.raises(ConnectionClosed) as closed:
+            ws.recv(timeout=10)
+        assert closed.value.rcvd.code == 1012
+    with connect(url, additional_headers=door["mac"]) as ws:
+        assert python.legs[1]["X-MB-Stream-Serves"].split(".")[0] == ""

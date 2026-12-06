@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from messageboard.server import stream
 from messageboard.server.app import create_app
+from tests import both_cores
 from tests.stream_wire import Typed
 from tests.test_server import make_token
 
@@ -364,7 +365,8 @@ def test_an_apps_call_the_rust_core_answers_comes_back_as_its_answer(core, monke
     monkeypatch.setattr(rust, "relay", relay)
     with connect(core["c"], core["james"], APP) as (ws, _):
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[1]["body"]["me"]["handle"] == "from-rust"
+        # (on the Rust core's own stream the call never reaches Python: it's the Rust core's own answer, stream.rs)
+        assert replies(ws, 1)[1]["body"]["me"]["handle"] == ("james" if both_cores.CORE == "rust" else "from-rust")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
         assert "nodes" in replies(ws, 1)[2]["body"]
 

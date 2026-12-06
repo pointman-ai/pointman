@@ -71,7 +71,16 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
   under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
-  time, a line each. None has moved yet: the list is empty. A stream with no header is Python's alone, as before.
+  time, a line each. A stream with no header is Python's alone, as before.
+- **A kind moves with a line in `deploy/caddy/rust-stream`,** `<node|app> <kind>`, in its own commit. The Rust core
+  (`MB_RUST_STREAM`) looks at the file every 2 s, with no reload, and closes the streams whose kinds changed (1012):
+  they reconnect with the new ones in their header. A kind this build doesn't serve is never said to Python.
+- **`calls`:** a `call` frame for a call `rust-calls` names (`MB_RUST_CALLS`, the list Caddy routes by) is run on the
+  Rust core's own routes, as Python's `run_call` sends it there today: the same headers kept, the stream's token,
+  `X-MB-Conn: stream:<conn>:<session>`, at most 512 at once for a node and 64 for an app (429), an answer over 8 MiB
+  a 413. Every other call (`/mcp`, one Python answers), a call before Python's welcome, and one Python would refuse
+  (a number out of bounds) goes to the leg as it came. Replies come in any order, as they always could. Calls still
+  running when the Rust core stops get 5 s to finish.
 - **A leg that ends closes its stream:** with Python's own close code and reason (4400, 4403, 1009), or 1012 when
   Python went without one (a restart). The leg is never dialled again behind an open stream, since Python's hello went
   with it: the client reconnects, as it does to Python. Stopping the Rust core drops its streams without a close.
