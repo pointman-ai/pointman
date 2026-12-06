@@ -26,7 +26,7 @@ def rows(env, mid: int) -> dict:
         q = lambda sql: [tuple(r) for r in conn.execute(sql, (mid,))]  # noqa: E731
         return {
             "post": q("SELECT channel_id, author_id, body, kind, meta, machine_id, reply_to, in_thread, also_in_channel, "
-                      "item_id, deleted FROM messages WHERE id = ?"),
+                      "item_id, deleted, traceparent FROM messages WHERE id = ?"),
             "files": q("SELECT position, asset_id, version_id FROM message_attachments WHERE message_id = ? "
                        "ORDER BY position"),
             "blocks": q("SELECT parent_id, slot, position, family, body FROM post_blocks WHERE message_id = ? "
@@ -79,7 +79,9 @@ def test_words_mentions_and_references_on_both_cores(env):  # noqa: F811
     ch, first = made["channel"], made["reply"]
     words = (f"@scene @editor MB-1 and [{first[5:]}], pointman://channel/{ch[3:]}, "
              "https://github.com/pointman-ai/pointman/pull/42 and https://example.com/docs/ — ok?")
-    got = twin(env, james, {"channel": {"id": ch}, "blocks": [{"text": {"markdown": words}}]})
+    # a sampled trace header stores none, as Python's with OTel off (it stores its own span's, never the caller's)
+    traced = {**james, "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+    got = twin(env, traced, {"channel": {"id": ch}, "blocks": [{"text": {"markdown": words}}]})
     assert got["post"]["id"].startswith("post_")
     twin(env, scene, {"channel": {"id": ch}, "blocks": [{"text": {"markdown": "  two\n"}},
                                                        {"text": {"markdown": "words ✓ ünïcode"}}]})

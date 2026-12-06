@@ -149,13 +149,6 @@ async fn task(call: &Call, w: &Workspace, t: &pointman_types::pb::TaskRef) -> Re
     })
 }
 
-/// The request's own trace (W3C traceparent) when it's sampled, so the run the post wakes joins it (otel.py
-/// `traceparent`); None otherwise, as with OTel off.
-fn traceparent(call: &Call) -> Option<String> {
-    let t = call.headers.get("traceparent")?.to_str().ok()?;
-    (t.len() == 55 && t.ends_with("-01")).then(|| t.to_string())
-}
-
 /// CreatePost: a post of words and files in a channel, or a reply in a post's thread.
 pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pointman_types::pb::CreatePostRequest = call.parse(given)?;
@@ -226,7 +219,6 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
     if let Some(why) = decision_python_only(&call, channel, in_thread, me, &text).await? {
         return Err(ApiError::to_python(why));
     }
-    let trace = traceparent(&call);
 
     let wrote = call.wrote.clone();
     let tx = call.write().await?;
@@ -262,10 +254,11 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
     let t = now();
     let mid: i64 = tx
         .query_one(
-            "INSERT INTO messages (channel_id, author_id, body, kind, meta, created_at, machine_id, traceparent, \
-             reply_to, in_thread, also_in_channel, item_id) \
-             VALUES ($1, $2, $3, 'message', NULL, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
-            &[&channel, &me, &text, &t, &machine, &trace, &reply_to, &in_thread, &also, &item],
+            // no traceparent: Python stores its own span's (otel.traceparent), and the Rust core exports none
+            "INSERT INTO messages (channel_id, author_id, body, kind, meta, created_at, machine_id, reply_to, \
+             in_thread, also_in_channel, item_id) \
+             VALUES ($1, $2, $3, 'message', NULL, $4, $5, $6, $7, $8, $9) RETURNING id",
+            &[&channel, &me, &text, &t, &machine, &reply_to, &in_thread, &also, &item],
         )
         .await?
         .get(0);
