@@ -63,6 +63,9 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   `node_streams` (server/node_streams.py) for Rust, each row under its core's id (`MB_CORE_ID`). A cell provisioned
   before that id existed keeps its hostname as its id, so its old rows stay until it's provisioned again: clear them
   (`DELETE FROM node_streams WHERE core <> 'core-<cell>'`) before any of that cell's calls go to Rust.
+- An open pane's state, format and title are what Python's relay holds (panes.py `Relay`, in its memory); Python
+  copies them to `pane_live` (server/pane_live.py) when one changes, and ListPanes reads a pane's newest row. A pane
+  with none reads as Python's with no relay entry: opening, with its own row's format and title.
 - **What only Python answers goes to Python,** decided before Rust writes anything: the request as it came, to
   `MB_PYTHON_URL` (`http://board:8787` in compose), and Python's answer back as Python's (`x-pointman-core: python`).
   Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the

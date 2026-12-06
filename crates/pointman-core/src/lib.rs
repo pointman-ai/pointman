@@ -136,6 +136,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 3: reads
     ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
     ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
+    ("PaneService", "ListPanes", |c, r| Box::pin(panes::list_panes(c, r))),
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
     // batch 3: work
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
@@ -394,6 +395,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("layouts", &["member_id", "workspace_id", "version", "layout", "updated_at", "updated_by", "device_id"]),
     ("layouts", &["unclaimed"]),
     ("devices", &["share_panes"]),
+    // PaneService.ListPanes (panes.rs): pane_live is what Python's relay holds of each open pane (pane_live.py)
+    ("panes", &["id", "workspace_id", "member_id", "machine_id", "extension", "pane", "format", "title"]),
+    ("panes", &["opened_at", "closed_at", "close_reason"]),
+    ("pane_live", &["pane_id", "away", "format", "title", "at"]),
     // ProjectService.ListProjects (projects.rs)
     ("items", &["kind", "body", "outcome", "held", "owner_id", "lead_id", "parent_id", "project_id", "channel_id"]),
     ("items", &["team", "goal", "priority", "start", "target", "deadline", "why", "appetite", "hill", "labels"]),
