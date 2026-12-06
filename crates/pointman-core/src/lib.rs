@@ -37,9 +37,11 @@ pub mod posts;
 pub mod projects;
 pub mod py;
 mod python;
+pub mod readstate;
 pub mod refs;
 pub mod runs;
 mod schema;
+pub mod status;
 pub mod stream;
 pub mod tasks;
 pub mod themes;
@@ -153,6 +155,16 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 4: the apps' polled calls (attention.rs)
     ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
+    // batch C2a: a channel's and a thread's reads (channels.rs, status.rs) and read states (readstate.rs)
+    ("ThreadService", "GetThread", |c, r| Box::pin(channels::get_thread(c, r))),
+    ("ChannelService", "GetChannel", |c, r| Box::pin(channels::get_channel(c, r))),
+    ("ChannelService", "ListChannelMembers", |c, r| Box::pin(channels::list_channel_members(c, r))),
+    ("ChannelPinService", "ListChannelPins", |c, r| Box::pin(channels::list_channel_pins(c, r))),
+    ("ChannelFileService", "ListChannelFiles", |c, r| Box::pin(channels::list_channel_files(c, r))),
+    ("InboxService", "ListUnreadMentions", |c, r| Box::pin(readstate::list_unread_mentions(c, r))),
+    ("ReadStateService", "UpdateInboxReadState", |c, r| Box::pin(readstate::update_inbox_read_state(c, r))),
+    ("ReadStateService", "UpdateThreadReadState", |c, r| Box::pin(readstate::update_thread_read_state(c, r))),
+    ("ReadStateService", "UpdateChannelReadState", |c, r| Box::pin(readstate::update_channel_read_state(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     // batch C1-a: posts' reads (post_reads.rs)
     ("PostService", "GetPost", |c, r| Box::pin(post_reads::get_post(c, r))),
@@ -468,6 +480,17 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
+    // batch C2a (channels.rs, status.rs, readstate.rs)
+    ("channel_members", &["joined_at", "left_at", "last_read"]),
+    ("channels", &["last_post_id", "item_id"]),
+    ("channel_pins", &["id", "channel_id", "url", "title", "pinned_by", "created_at"]),
+    ("channel_presence", &["channel_id", "member_id", "seen_at", "doing"]),
+    ("message_attachments", &["message_id", "asset_id", "version_id", "position"]),
+    ("agent_runs", &["id", "member_id", "channel_id", "status", "started_at", "activity", "activity_at"]),
+    ("members", &["session_id", "session_status", "machine_id"]),
+    ("items", &["channel_id", "owner_id"]),
+    ("item_people", &["item_id", "member_id", "role"]),
+    ("item_runs", &["item_id", "run_id"]),
     // workflow cards (linked.rs)
     ("workflows", &["id", "workspace_id", "name", "text", "enabled", "revision", "live_revision", "rejected_revision"]),
     ("workflow_runs", &["id", "workflow_id", "state", "started_at", "updated_at"]),
