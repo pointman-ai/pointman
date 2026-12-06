@@ -43,6 +43,7 @@ pub mod py;
 mod python;
 pub mod readstate;
 pub mod refs;
+pub mod text_refs;
 pub mod runs;
 mod schema;
 pub mod status;
