@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from messageboard.server import stream
 from messageboard.server.app import create_app
+from tests import both_cores
 from tests.stream_wire import Typed
 from tests.test_server import make_token
 
@@ -364,9 +365,26 @@ def test_an_apps_call_the_rust_core_answers_comes_back_as_its_answer(core, monke
     monkeypatch.setattr(rust, "relay", relay)
     with connect(core["c"], core["james"], APP) as (ws, _):
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[1]["body"]["me"]["handle"] == "from-rust"
+        # (on the Rust core's own stream the call never reaches Python: it's the Rust core's own answer, stream.rs)
+        assert replies(ws, 1)[1]["body"]["me"]["handle"] == ("james" if both_cores.CORE == "rust" else "from-rust")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
         assert "nodes" in replies(ws, 1)[2]["body"]
+
+
+def test_a_call_the_rust_core_hands_to_python_comes_back_on_the_stream_as_pythons_answer(core):
+    # a job naming the github extension: its card is Python's alone, so the Rust core passes the request on
+    # (test_typed_jobs.py). Over the stream too, whichever core ran the call: the same id, Python's answer
+    from messageboard.server import db
+
+    conn = db.connect(core["data"] / "board.db")
+    jid = conn.execute("""INSERT INTO requests (kind, params, created_by, workspace_id, created_at, updated_at)
+                          VALUES ('extension.install', '{"id": "github", "version": "1.0.0", "want": ""}', 'james', 1,
+                                  0, 0) RETURNING id""").fetchone()[0]
+    conn.close()
+    with connect(core["c"], core["james"], APP) as (ws, _):
+        ws.send_json({"t": "call", "id": 41, "method": "GET", "path": f"/v1/workspaces/ws_1/jobs/job_{jid}"})
+        reply = replies(ws, 1)[41]
+        assert reply["status"] == 200 and reply["body"]["job"]["params"]["extensionInstall"]["extension"]["id"] == "github"
 
 
 def test_an_open_app_keeps_its_person_seen_and_a_closed_one_stops(core, monkeypatch):
