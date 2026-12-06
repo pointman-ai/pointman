@@ -3348,6 +3348,16 @@ CREATE TABLE IF NOT EXISTS node_streams (
 -- the request kinds it takes (its pane.open decides Today's extension sections): a row from before it reads as none
 ALTER TABLE node_streams ADD COLUMN IF NOT EXISTS kinds text NOT NULL DEFAULT '[]';
 
+-- a board being moved to another core (`pointman core move`): no row, as usual; 'moving', reads answer and write
+-- transactions are refused; 'moved', every call answers with moved_to, the core that has the board now. A move's
+-- copy of the board leaves this table's rows behind
+CREATE TABLE IF NOT EXISTS core_move (
+    id integer PRIMARY KEY CHECK (id = 1),
+    state text NOT NULL CHECK (state IN ('moving', 'moved')),
+    moved_to text CHECK ((state = 'moved') = (moved_to IS NOT NULL)),
+    at double precision NOT NULL
+);
+
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there
 CREATE OR REPLACE FUNCTION mb_changed() RETURNS trigger LANGUAGE plpgsql AS $$
