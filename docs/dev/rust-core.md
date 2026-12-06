@@ -140,6 +140,10 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
   has made it, and only making one refuses a guest.
 - MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
+- CreateTask, CreateEpic, UpdateTask and UpdateEpic make only what Python would: whatever Python refuses goes to it, so
+  its words are its own, and so do a sprint, a milestone or `x`. Under the writer lock, a slug taken since or a parent
+  that would put an item under itself rolls back and goes to Python (`hand_over`). A body whose words text_refs.rs
+  doesn't read as Python does goes to Python too.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
