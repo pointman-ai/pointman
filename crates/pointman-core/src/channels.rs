@@ -300,13 +300,13 @@ pub(crate) async fn channel_row(call: &Call, w: &Workspace, id: &str) -> Result<
 }
 
 /// conversations.py `post_row`: a post that isn't deleted, in a channel the caller may read: (its number, its
-/// channel's, the thread it's a reply in).
-pub(crate) async fn post_row(call: &Call, w: &Workspace, id: &str) -> Result<(i64, i64, Option<i64>), ApiError> {
+/// channel's, its thread's first post: `row["in_thread"] or row["id"]`), else 404.
+pub(crate) async fn post_row(call: &Call, w: &Workspace, id: &str) -> Result<(i64, i64, i64), ApiError> {
     let n = decode("post", "post", id)?;
-    let sql = "SELECT id, channel_id, in_thread FROM messages WHERE id = $1 AND deleted = 0";
+    let sql = "SELECT channel_id, in_thread FROM messages WHERE id = $1 AND deleted = 0";
     let row = call.db.query_opt(sql, &[&n]).await?.ok_or_else(|| crate::workspace::not_found("post"))?;
-    visible(call, w, row.get(1)).await?;
-    Ok((row.get(0), row.get(1), row.get(2)))
+    visible(call, w, row.get(0)).await?;
+    Ok((n, row.get(0), row.get::<_, Option<i64>>(1).filter(|t| *t != 0).unwrap_or(n)))
 }
 
 /// CHANNELS' row for one channel the member may see, whatever it is (archived, or a DM with no posts), read on `db`
@@ -333,8 +333,7 @@ pub async fn get_thread(call: Call, given: Value) -> Result<Value, ApiError> {
     post_rules(&mut found, "post", &req.post);
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let (id, _, in_thread) = post_row(&call, &w, &req.post.id).await?;
-    let first = in_thread.unwrap_or(id);
+    let (_, _, first) = post_row(&call, &w, &req.post.id).await?;
     let sql = "SELECT id, channel_id, reply_count, last_reply_id, last_reply_at FROM messages WHERE id = $1";
     let r = call.db.query_one(sql, &[&first]).await?;
     let head = crate::posts::Head {
