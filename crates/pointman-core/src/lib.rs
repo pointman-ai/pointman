@@ -32,6 +32,7 @@ pub mod local;
 pub mod machines;
 pub mod me;
 pub mod members;
+pub mod moves;
 pub mod panes;
 pub mod post_reads;
 pub mod post_writes;
@@ -149,6 +150,11 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
     ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
+    // batch C3: tasks, epics and moves (tasks.rs, moves.rs)
+    ("TaskService", "GetTask", |c, r| Box::pin(tasks::get_task(c, r))),
+    ("EpicService", "ListEpics", |c, r| Box::pin(tasks::list_epics(c, r))),
+    ("EpicService", "GetEpic", |c, r| Box::pin(tasks::get_epic(c, r))),
+    ("MoveService", "ListMoves", |c, r| Box::pin(moves::list_moves(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -446,6 +452,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_people", &["item_id", "role", "member_id"]),
     ("item_links", &["id", "item_id", "kind", "target_id", "url"]),
     ("item_moves", &["id", "from_category", "to_category", "undone_at", "undo_of", "to_ref"]),
+    ("item_moves", &["from_state", "to_state", "reason", "evidence", "from_ref"]),
     ("post_tasks", &["post_id", "item_id"]),
     ("text_refs", &["owner", "owner_id", "field", "start", "stop", "kind", "target", "written"]),
     ("kinds", &["workspace_id", "name", "spec"]),
