@@ -27,6 +27,7 @@ pub mod items;
 pub mod jobs;
 pub mod launch;
 pub mod linked;
+pub mod local;
 pub mod machines;
 pub mod me;
 pub mod members;
