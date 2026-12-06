@@ -617,11 +617,15 @@ async fn got(
     answered(call, &w, level, n).await
 }
 
+/// Item `n` as its level's message.
+pub(crate) async fn item_out(call: &Call, w: &Workspace, level: &str, n: i64) -> Result<Value, ApiError> {
+    items_out(call, w, level, &[n]).await?.pop().ok_or_else(|| not_found("item"))
+}
+
 /// typed/projects.py `one`: a task or epic as its level's Get answers it, with what it links (each call that changes
 /// one answers it so).
 pub(crate) async fn answered(call: &Call, w: &Workspace, level: &str, n: i64) -> Result<Value, ApiError> {
-    let mut items = items_out(call, w, level, &[n]).await?;
-    let one = items.pop().ok_or_else(|| not_found("item"))?;
+    let one = item_out(call, w, level, n).await?;
     let message = if level == "task" { "pointman.v1.Task" } else { "pointman.v1.Epic" };
     let cards = linked(call, w, &[(&one, message)]).await?;
     let out = json!({level: one, "linked": cards});

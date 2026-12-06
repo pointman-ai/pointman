@@ -144,6 +144,12 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   its words are its own, and so do a sprint, a milestone or `x`. Under the writer lock, a slug taken since or a parent
   that would put an item under itself rolls back and goes to Python (`hand_over`). A body whose words text_refs.rs
   doesn't read as Python does goes to Python too.
+- TransitionTask, TransitionEpic and UndoMove make no move that closes an item, nor any in an auto-mode project: those
+  go to Python, decided under the writer lock (`hand_over`), since items.py `after_move` may close the parent or tell
+  agents what's ready, which posts. So does a move with an outcome or a duplicate's original, a reason whose words
+  text_refs.rs doesn't read as Python does, a state named past ASCII (Python's lower()), and an UndoMove of a project's
+  or an initiative's move. A transition's evidence is kept on its move in the same transaction (Python's typed layer
+  writes it in a second one); both send the same events.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.

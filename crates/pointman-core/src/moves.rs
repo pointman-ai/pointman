@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
+use tokio_postgres::Row;
 
 use crate::auditlog::struct_safe;
 use crate::error::ApiError;
@@ -59,18 +60,31 @@ pub async fn list_moves(call: Call, given: Value) -> Result<Value, ApiError> {
     let n = found(&call, w.id, level, &key).await?;
     let it = call.db.query_one("SELECT kind, workspace_id FROM items WHERE id = $1", &[&n]).await?;
     let (kind, ws): (String, i64) = (it.get::<_, Option<String>>(0).unwrap_or_default(), it.get(1));
-    let rows = call
-        .db
-        .query(
-            "SELECT m.id, m.from_state, m.to_state, m.from_category, m.to_category, m.reason, m.evidence, m.at, \
-                    m.undone_at, m.undo_of, m.from_ref, m.to_ref, b.id AS by FROM item_moves m \
-             LEFT JOIN members b ON b.id = m.by_id WHERE m.item_id = $1 ORDER BY m.id DESC",
-            &[&n],
-        )
-        .await?;
+    let rows = call.db.query(&format!("{MOVES} WHERE m.item_id = $1 ORDER BY m.id DESC"), &[&n]).await?;
+    let prefix = if level == "initiative" { "init" } else { level };
+    let moves = shaped(&call, ws, prefix, n, &kind, &rows).await?;
+    let held: Vec<(&Value, &str)> = moves.iter().map(|m| (m, "pointman.v1.Move")).collect();
+    let cards = linked(&call, &w, &held).await?;
+    call.answer::<pointman_types::pb::ListMovesResponse>(json!({"moves": moves, "linked": cards}))
+}
+
+/// The moves' columns Moves.move reads, with who made each (`m`: item_moves).
+const MOVES: &str = "SELECT m.id, m.from_state, m.to_state, m.from_category, m.to_category, m.reason, m.evidence, \
+                            m.at, m.undone_at, m.undo_of, m.from_ref, m.to_ref, b.id AS by FROM item_moves m \
+                     LEFT JOIN members b ON b.id = m.by_id";
+
+/// One move, as a Transition or an UndoMove answers it: item `n` (its level's id `prefix`) moved by move `id`.
+pub(crate) async fn made(call: &Call, ws: i64, prefix: &str, n: i64, id: i64) -> Result<Value, ApiError> {
+    let kind: Option<String> = call.db.query_one("SELECT kind FROM items WHERE id = $1", &[&n]).await?.get(0);
+    let rows = call.db.query(&format!("{MOVES} WHERE m.id = $1"), &[&id]).await?;
+    Ok(shaped(call, ws, prefix, n, &kind.unwrap_or_default(), &rows).await?.remove(0))
+}
+
+/// Moves.move: item `n`'s moves (`rows`, MOVES' columns) as typed ones.
+async fn shaped(call: &Call, ws: i64, prefix: &str, n: i64, kind: &str, rows: &[Row]) -> Result<Vec<Value>, ApiError> {
     // a move to another project (MB-625): the projects its refs before and after are under, by their keys
     let mut keys: Vec<String> = vec![];
-    for r in &rows {
+    for r in rows {
         for col in ["from_ref", "to_ref"] {
             if let Some(x) = r.get::<_, Option<String>>(col).filter(|x| !x.is_empty()) {
                 keys.push(ref_key(&x).to_string());
@@ -87,15 +101,14 @@ pub async fn list_moves(call: Call, given: Value) -> Result<Value, ApiError> {
         .iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
-    let prefix = if level == "initiative" { "init" } else { level };
     let mut moves = vec![];
-    for r in &rows {
+    for r in rows {
         let text = |col: &str| r.get::<_, Option<String>>(col).filter(|x| !x.is_empty());
         let mut m = json!({"id": format!("move_{}", r.get::<_, i64>("id")), "item": {"id": format!("{prefix}_{n}")},
                            "at": stamp(r.get("at")),
-                           "toState": state(&kind, r.get("to_state"), text("to_category").as_deref())?});
+                           "toState": state(kind, r.get("to_state"), text("to_category").as_deref())?});
         if let Some(from) = text("from_state") {
-            m["fromState"] = state(&kind, &from, text("from_category").as_deref())?;
+            m["fromState"] = state(kind, &from, text("from_category").as_deref())?;
         }
         if let Some(by) = r.get::<_, Option<i64>>("by") {
             m["by"] = json!({"id": format!("mem_{by}")});
@@ -140,7 +153,5 @@ pub async fn list_moves(call: Call, given: Value) -> Result<Value, ApiError> {
         }
         moves.push(m);
     }
-    let held: Vec<(&Value, &str)> = moves.iter().map(|m| (m, "pointman.v1.Move")).collect();
-    let cards = linked(&call, &w, &held).await?;
-    call.answer::<pointman_types::pb::ListMovesResponse>(json!({"moves": moves, "linked": cards}))
+    Ok(moves)
 }
