@@ -78,6 +78,33 @@ jobs:
             -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }} \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
+  # the local core's bundles for Linux and NixOS (MB-1074): the image's static pointman-core-rs with Postgres 16 (none
+  # for NixOS) and the themes, each unpacked, initdb'd and started on a socket; kept as this run's artifacts. Its own
+  # job, not in result's needs: a download hiccup here doesn't turn pointman/core-image red for a file nothing installs
+  bundles:
+    needs: image
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          docker create --name core ghcr.io/pointman-ai/pointman-core:${{ env.SHA }}
+          docker cp core:/usr/local/bin/pointman-core-rs /tmp/pointman-core-rs && docker rm core
+          for p in linux-x86_64 nixos-x86_64; do scripts/local-bundle.sh $p /tmp/pointman-core-rs bundles "$SHA"; done
+          for t in bundles/*.tar.gz; do scripts/local-bundle.sh check "$t"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-bundles-${{ env.SHA }}
+          path: bundles/
+          compression-level: 0
+
   # the commit's check, for whoever releases it: pointman/core-image as a commit status, pending while this runs
   pending:
     if: github.event.deleted != true
