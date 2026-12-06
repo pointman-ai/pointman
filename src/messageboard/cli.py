@@ -214,6 +214,22 @@ def cmd_serve(args) -> None:
                 **stream.keepalive())    # and a node that stops answering its pings dropped (MB-577)
 
 
+def cmd_move(args) -> None:
+    """`pointman core move`: freeze this board for a move to another core, say where it went, or undo either."""
+    from .server import db, pg
+
+    conn = db.connect(_data_dir(args) / "board.db")
+    if args.action != "status":
+        if (args.action == "moved") != bool(args.url):
+            raise SystemExit("`moved` and only it takes the new core's URL")
+        # nodes and the apps send it their token: https, or http to this machine
+        if args.url and not re.match(r"https://|http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", args.url):
+            raise SystemExit("the new core must be an https:// address (plain http only on this machine)")
+        pg.set_move(conn, {"freeze": "moving", "moved": "moved"}.get(args.action), args.url)
+    state, to = pg.move(conn) or ("as usual", None)
+    print(f"the board: {state}" + (f", to {to}" if to else ""))
+
+
 def cmd_token(args) -> None:
     if args.action in ("keep", "forget"):
         return token_keychain(args.action)
@@ -562,6 +578,13 @@ def main(argv: list[str] | None = None) -> None:
     so.add_argument("--data")
     so.add_argument("--jobs", type=int, default=8, help="parallel uploads for push-s3")
     so.set_defaults(func=cmd_storage)
+
+    mv = cosub.add_parser("move", help="freeze the board for a move (reads answer, writes are refused), say where it "
+                                       "moved (every call answers with it, and nodes follow), or unfreeze")
+    mv.add_argument("action", choices=["freeze", "moved", "unfreeze", "status"])
+    mv.add_argument("url", nargs="?", help="moved: the core that has the board now")
+    mv.add_argument("--data")
+    mv.set_defaults(func=cmd_move)
 
     sl = cosub.add_parser("setup-local", help="one-time setup with the server on this Mac")
     sl.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")

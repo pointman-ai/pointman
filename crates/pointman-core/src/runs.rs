@@ -15,7 +15,8 @@ use crate::linked::{enum_word, linked};
 use crate::workspace::{decode, invalid, not_found, pattern, rules};
 use crate::{now, stamp, Call};
 
-const SELECT: &str = "SELECT r.id, r.member_id, r.channel_id, r.status, r.trigger_message_id, r.started_at, \
+pub(crate) const SELECT: &str =
+    "SELECT r.id, r.member_id, r.channel_id, r.status, r.trigger_message_id, r.started_at, \
     r.finished_at, r.activity, r.steps, r.summary, r.error, r.cost_usd, c.workspace_id \
     FROM agent_runs r JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id";
 const VISIBLE: &str = "c.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = $2) \
@@ -96,6 +97,23 @@ pub async fn list_runs(call: Call, given: Value) -> Result<Value, ApiError> {
     // v1 `hidden_channels`: the runs' channels the caller can't see
     let channels: HashSet<i64> = rows.iter().map(|r| r.get::<_, i64>(2)).collect();
     let shown = seen(&call, w.id, channels.iter().copied()).await?;
+    let runs = drawn(&call, &rows, &shown).await?;
+    let held: Vec<(&Value, &str)> = runs.iter().map(|r| (r, "pointman.v1.Run")).collect();
+    let cards = linked(&call, &w, &held).await?;
+    let mut out = json!({"runs": runs, "linked": cards});
+    if more {
+        out["page"] = json!({"next": format!("run_{}", rows.last().map_or(0, |r| r.get::<_, i64>(0)))});
+    }
+    call.answer::<pointman_types::pb::ListRunsResponse>(out)
+}
+
+/// Runs read with SELECT as typed/agents.py `run_pb` draws them: the place and words of one in a channel not in
+/// `shown` left out.
+pub(crate) async fn drawn(
+    call: &Call,
+    rows: &[tokio_postgres::Row],
+    shown: &HashSet<i64>,
+) -> Result<Vec<Value>, ApiError> {
     let runs: Vec<Run> = rows
         .iter()
         .filter(|r| shown.contains(&r.get::<_, i64>(2)))
@@ -110,8 +128,8 @@ pub async fn list_runs(call: Call, given: Value) -> Result<Value, ApiError> {
             workspace: r.get(12),
         })
         .collect();
-    let items = run_items(&call, &runs).await?;
-    let runs: Vec<Value> = rows
+    let items = run_items(call, &runs).await?;
+    Ok(rows
         .iter()
         .map(|r| {
             let (id, channel): (i64, i64) = (r.get(0), r.get(2));
@@ -144,12 +162,5 @@ pub async fn list_runs(call: Call, given: Value) -> Result<Value, ApiError> {
             }
             o
         })
-        .collect();
-    let held: Vec<(&Value, &str)> = runs.iter().map(|r| (r, "pointman.v1.Run")).collect();
-    let cards = linked(&call, &w, &held).await?;
-    let mut out = json!({"runs": runs, "linked": cards});
-    if more {
-        out["page"] = json!({"next": format!("run_{}", rows.last().map_or(0, |r| r.get::<_, i64>(0)))});
-    }
-    call.answer::<pointman_types::pb::ListRunsResponse>(out)
+        .collect())
 }

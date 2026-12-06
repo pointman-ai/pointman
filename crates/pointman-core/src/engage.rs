@@ -27,7 +27,7 @@ static CHANNEL_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ch_[1-9][0-9
 static ENGAGEMENT_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^eng_[1-9][0-9]*$").unwrap());
 
 /// refs.proto's TaskRef rules, at `at`.
-fn task_rules(found: &mut Vec<(String, String)>, at: &str, r: &pointman_types::pb::TaskRef) {
+pub(crate) fn task_rules(found: &mut Vec<(String, String)>, at: &str, r: &pointman_types::pb::TaskRef) {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^task_[1-9][0-9]*$").unwrap());
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$").unwrap());
     static ID_SHAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]+_[0-9]+$").unwrap());
@@ -146,7 +146,7 @@ pub async fn create_engagement(mut call: Call, given: Value) -> Result<Value, Ap
 
 /// conversations.py `visible` for a channel by its id: one in the workspace the caller may read (a channel, or a DM
 /// they're in), else 404.
-async fn visible(call: &Call, w: &Workspace, ch: &str) -> Result<i64, ApiError> {
+pub(crate) async fn visible(call: &Call, w: &Workspace, ch: &str) -> Result<i64, ApiError> {
     let n = decode("ch", "channel", ch)?;
     let row = call
         .db
@@ -161,7 +161,7 @@ async fn visible(call: &Call, w: &Workspace, ch: &str) -> Result<i64, ApiError> 
 
 /// A task named by its ref in the workspace (projects.py `item`): a live ref before one it had (item_refs), with its
 /// level.
-async fn by_ref(call: &Call, ws: i64, name: &str) -> Result<Option<(i64, String)>, ApiError> {
+pub(crate) async fn by_ref(call: &Call, ws: i64, name: &str) -> Result<Option<(i64, String)>, ApiError> {
     let r = name.to_uppercase();
     let live =
         call.db.query_opt("SELECT id, level FROM items WHERE ref = $1 AND workspace_id = $2", &[&r, &ws]).await?;

@@ -33,6 +33,7 @@ log = logging.getLogger("messageboard.pg")
 
 WRITER_LOCK = 0x6D62      # pg_advisory_xact_lock key: "mb", the board's one-writer lock (db.transaction)
 EVENTS_LOCK = 0x6D6265    # "mbe": the event log's, so its ids are in commit order (SCHEMA: events)
+MOVE_LOCK = 0x6D626D      # "mbm": a write outside a transaction holds it shared; a freeze takes it once (set_move)
 SLOW_LOCK = 0.2           # seconds: a write that waits for the writer lock, or holds it, this long is logged
 CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.changes)
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
@@ -246,22 +247,36 @@ class Connection:
         raw = self._tx
         if raw is not None:
             return _timed(raw.execute, sql, params)
-        raw = self._pool.get()
-        try:
-            return _timed(raw.execute, sql, params)
-        finally:
-            self._pool.put(raw)
+        return self._alone(sql, lambda raw: _timed(raw.execute, sql, params))
 
     def executemany(self, sql: str, seq) -> None:
         _wrote(sql)
         sql = placeholders(sql)
-        raw = self._tx or self._pool.get()
-        try:
+
+        def run(raw):
             with raw.cursor() as cur:
                 _timed(cur.executemany, sql, list(seq))
+        if self._tx is not None:
+            return run(self._tx)
+        self._alone(sql, run)
+
+    def _alone(self, sql: str, run):
+        """A statement outside a transaction, on a connection of its own. One that writes (but for WHILE_MOVING's) runs
+        in a transaction of its own under the move lock, taken shared, and is refused while the board moves: a freeze
+        waits for those already past the check (set_move), and every later one sees it."""
+        raw = self._pool.get()
+        try:
+            if not _WRITTEN.search(_LOCKS.sub("", sql)) or WHILE_MOVING.match(sql):
+                return run(raw)
+            _timed(raw.execute, "BEGIN")
+            _timed(raw.execute, f"SELECT pg_advisory_xact_lock_shared({MOVE_LOCK})")
+            if row := _timed(raw.execute, "SELECT state, moved_to FROM core_move").fetchone():
+                raise refused(*row)
+            out = run(raw)
+            _timed(raw.execute, "COMMIT")
+            return out
         finally:
-            if raw is not self._tx:
-                self._pool.put(raw)
+            self._pool.put(raw)     # (rolled back if it didn't commit)
 
     def executescript(self, sql: str) -> None:
         """Statements without parameters, in one round trip."""
@@ -281,6 +296,9 @@ class Connection:
                 self._locked = time.perf_counter()
                 if self._locked - asked >= SLOW_LOCK:
                     log.warning("writer lock: %s waited %d ms", _caller(), (self._locked - asked) * 1000)
+                # in a statement of its own, after the lock: a write that waited while a freeze committed sees it
+                if row := _timed(raw.execute, "SELECT state, moved_to FROM core_move").fetchone():
+                    raise refused(*row)
             else:
                 _timed(raw.execute, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         except BaseException:
@@ -343,6 +361,12 @@ def _caller() -> str:
 _READS = re.compile(r"\s*\(*\s*(select|with)\b", re.I)
 _WRITES = re.compile(r"\b(insert|update|delete|merge|truncate|create|alter|drop)\b", re.I)
 _LOCKS = re.compile(r"\bfor\s+(?:no\s+key\s+)?update\b", re.I)
+# what a write outside a transaction may still do while the board moves: who's here and what they've read, which a
+# move may lose; everything else is refused (Connection._alone)
+WHILE_MOVING = re.compile(r"\s*(?:(?:insert\s+into|update|delete\s+from)\s+(?:channel_presence|node_streams|node_status|"
+                          r"needs_you_status|agents)\b|update\s+(?:tokens\s+set\s+last_used|members\s+set\s+(?:last_seen|"
+                          r"inbox_cursor)|channel_members\s+set\s+last_read|thread_follows\s+set\s+last_read_id|"
+                          r"files\s+set\s+width)\b)", re.I)
 _WRITTEN = re.compile(r'\b(?:insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+'
                       r'(?:only\s+)?(?:\w+\.)?"?(\w+)', re.I)
 
@@ -371,6 +395,54 @@ def _timed(call, *args):
 
 def connect(url: str) -> Connection:
     return Connection(url)
+
+
+# ---------------------------------------------------------------- a board moving to another core (core_move)
+
+
+MOVE_SECONDS = 5.0      # how long a core goes by what it last read of core_move (move())
+_moves: dict[str, tuple[float, tuple | None]] = {}      # what it read, and when, by database
+
+
+def move(conn) -> tuple | None:
+    """The board's move: ('moving', None), ('moved', the core that has it now), or None as usual. Read at most every
+    MOVE_SECONDS, for every call's answer (app.Moved) and background passes (which wait while there's one). A write
+    transaction reads it itself, under the writer lock (begin)."""
+    at, row = _moves.get(conn.url, (float("-inf"), None))
+    if time.monotonic() - at >= MOVE_SECONDS:
+        row = conn.execute("SELECT state, moved_to FROM core_move").fetchone()
+        _moves[conn.url] = (time.monotonic(), row and tuple(row))
+    return row and tuple(row)
+
+
+def refused(state: str, moved_to: str | None):
+    """What a write gets while the board moves: 409 moving (try again later), or 410 moved, saying where."""
+    from .v1.common import ApiError
+
+    if state == "moved":
+        return ApiError(410, "moved", f"the board moved to {moved_to}", {"X-MB-Moved-To": moved_to},
+                        {"movedTo": moved_to})
+    return ApiError(409, "moving", "the board is moving to another core, so nothing can change until it's there: "
+                    "try again in a few minutes", {"Retry-After": "60"})
+
+
+def set_move(conn, state: str | None, moved_to: str | None = None) -> None:
+    """`pointman core move`: freeze ('moving'), moved (to `moved_to`), or back as usual (None). Under the writer lock,
+    so a write already in its transaction commits first, and every one after it reads the new state."""
+    raw = conn._pool.get()
+    try:
+        raw.execute("BEGIN")
+        raw.execute(f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
+        raw.execute("DELETE FROM core_move")
+        if state:
+            raw.execute("INSERT INTO core_move (id, state, moved_to, at) VALUES (1, %s, %s, %s)",
+                        (state, moved_to, time.time()))
+        raw.execute("COMMIT")
+        if state:       # and once every write outside a transaction that read the board as it was has finished
+            raw.execute(f"SELECT pg_advisory_lock({MOVE_LOCK}), pg_advisory_unlock({MOVE_LOCK})")
+    finally:
+        conn._pool.put(raw)     # (which rolls back a transaction a failed statement left open, and so its lock)
+    _moves.pop(conn.url, None)
 
 
 # ---------------------------------------------------------------- the change feed

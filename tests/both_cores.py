@@ -207,7 +207,7 @@ def routed(binary: str):
 
     global LIVE
     cores: dict[str, RustCore] = {}
-    LIVE = cores                                 # (for a test that sends to it itself: test_rust_forward.py)
+    before, LIVE = LIVE, cores                   # (for a test that sends to it itself: test_rust_forward.py)
     handle = _TestClientTransport.handle_request
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -230,5 +230,6 @@ def routed(binary: str):
         yield cores
     finally:
         _TestClientTransport.handle_request = handle
+        LIVE = before                            # else a later Python-only test reads these as live (CI shard 7, PR 401)
         for core in cores.values():
             core.stop()
