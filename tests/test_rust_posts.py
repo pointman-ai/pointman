@@ -285,3 +285,46 @@ def test_an_agents_post_writes_through_its_tools_on_both_cores(env, tmp_path, mo
     assert not sql(env, f"SELECT 1 FROM post_pins WHERE post_id = {first[5:]}")
     if both_cores.CORE == "rust":
         assert len(sent) == 4 and None not in sent, sent      # each one Rust's, the DELETE too
+
+
+# ---------------------------------------------------------------- C1-b2: a post's tasks after it's written
+
+
+def test_linking_a_post_to_tasks_on_both_cores(env, tmp_path, monkeypatch):  # noqa: F811
+    """test_post_tasks.py runs every link and unlink on the Rust core; here each answer that changes nothing, and each
+    refusal, is the same as Python's, and an agent's link_post and unlink_post tools are Rust's too."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    made = board(env)
+    a, b = (ok(c.post(f"{W}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {"work": {"title": t}}}),
+               201)["task"] for t in ("Link one", "Link two"))
+    plain = post(c, james, made["channel"], "nothing named")
+    assert once(c, scene, "POST", f"posts/{plain}:link", {"task": {"name": a["ref"]}}) == 200
+    assert once(c, james, "POST", f"posts/{plain}:link", {"task": {"id": b["id"]}}) == 200
+    status, got = again(c, james, "POST", f"posts/{plain}:link", {"task": {"name": a["ref"]}})   # has it: no change
+    assert status == 200 and {t["ref"] for t in got["linked"]["tasks"]} >= {a["ref"], b["ref"]}
+    again(c, james, "POST", f"posts/{plain}:unlink", {"task": {"name": "MB-1"}})                 # hasn't it
+    rich, hidden = made["rich"], post(c, james, made["dm"], "only us")
+    named = sql(env, f"SELECT i.ref FROM text_refs t JOIN items i ON CAST(i.id AS text) = t.target "
+                     f"WHERE t.owner = 'post' AND t.owner_id = {rich[5:]} AND t.kind = 'item' LIMIT 1")[0][0]
+    for who, path, body, want in (
+            (james, f"posts/{rich}:unlink", {"task": {"name": named}}, 409),          # its words name it
+            (james, f"posts/{plain}:link", {"task": {"name": "MB-999"}}, 404),
+            (james, f"posts/{plain}:link", {"task": {"name": "MB"}}, 422),            # not a task's ref
+            (james, f"posts/{plain}:link", {"task": {"id": "task_999999"}}, 404),
+            (james, f"posts/{plain}:link", {"task": {"name": a["ref"], "id": b["id"]}}, 422),
+            (james, f"posts/{plain}:link", {}, 422),
+            (scene, f"posts/{hidden}:link", {"task": {"name": a["ref"]}}, 404),       # a DM scene isn't in
+            (james, "posts/post_999999:unlink", {"task": {"name": a["ref"]}}, 404)):
+        assert again(c, who, "POST", path, body)[0] == want, (path, body)
+    sql(env, f"UPDATE messages SET meta = '{{\"ready\": {{\"for\": [1]}}}}' WHERE id = {made['asked'][5:]}")
+    assert again(c, james, "POST", f"posts/{made['asked']}:link", {"task": {"name": a["ref"]}})[0] == 409
+    # an agent's tools, through the signed forward
+    run = placed(env)
+    sent = forwarded(env, tmp_path, monkeypatch)
+    for tool in ("link_post", "unlink_post"):
+        text, err = call(c, run, tool, post=plain, task=b["ref"])
+        assert not err, (tool, text)
+    if both_cores.CORE == "rust":
+        assert len(sent) == 2 and None not in sent, sent
+    ok(c.post(f"{W}/channels/{made['channel']}:archive", headers=james, json={}))
+    assert again(c, james, "POST", f"posts/{plain}:link", {"task": {"name": b["ref"]}, "own": True})[0] == 409
