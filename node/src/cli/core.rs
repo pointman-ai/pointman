@@ -24,6 +24,12 @@ enum CoreCmd {
     #[command(about = "the workspace's catalogue of extensions: list, or remove one from its own repo \
                        (`pointman add owner/repo` brings one in)")]
     Ext(ExtArgs),
+    #[command(about = "this machine's local board, in the foreground (`pointman up`'s service runs it); --once: \
+                       start it to make what a first start makes, then stop")]
+    Run {
+        #[arg(long)]
+        once: bool,
+    },
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -53,6 +59,10 @@ pub fn where_core_is(cmd: &str) -> anyhow::Error {
 
 pub fn run(a: CoreArgs) -> Result<()> {
     match a.cmd {
+        #[cfg(unix)]
+        CoreCmd::Run { once } => super::up::core_run(&super::setup::Places::here(), once),
+        #[cfg(not(unix))]
+        CoreCmd::Run { .. } => bail!("{}", crate::compat::not_yet("a local board")),
         CoreCmd::Ext(ExtArgs { cmd: ExtCmd::List }) => {
             println!("{}", ext_list(&super::board()?.core(None)?)?);
             Ok(())

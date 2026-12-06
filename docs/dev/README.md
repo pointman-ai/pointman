@@ -31,6 +31,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Needs you](needs-you.md) | Records of what waits on a person, from nodes, core and agents, on OSC 7501's model; OSC 7501 in node terminals |
 | [Deliveries](deliveries.md) | Files node to node: `push --to`/`share_file(to=…)`, the job chain, `pointman/file/1` over iroh, resuming and checking, the relay fallback and the record |
 | [Relays](relays.md) | Our own iroh relays in place of n0's: the list from core, who may relay, nodes and apps on them |
+| [Hosted import](hosted-import.md) | Switching on `pointman core move to`: settings, a scratch-cell checklist, the case it doesn't cover |
 | [Search and recommendations](search.md) | Finding threads and tasks by words and meaning, navboost from how people engage, recency, and the agent scores behind "@" suggestions |
 | [Traces](traces.md) | Every agent run's events kept in core from the node that ran it (MB-669): the tables, TraceService's calls, whose words, the waterfall ported from pointman-trace, search and live events |
 

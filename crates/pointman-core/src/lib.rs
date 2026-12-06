@@ -28,6 +28,7 @@ pub mod groups;
 pub mod health;
 pub mod init;
 pub mod item_writes;
+pub mod item_edits;
 pub mod items;
 pub mod jobs;
 pub mod launch;
@@ -39,6 +40,9 @@ pub mod members;
 pub mod moves;
 pub mod panes;
 pub mod post_reads;
+pub mod post_create;
+pub mod post_thread;
+pub mod post_words;
 pub mod post_writes;
 pub mod posts;
 pub mod projects;
@@ -46,6 +50,7 @@ pub mod py;
 mod python;
 pub mod readstate;
 pub mod refs;
+pub mod text_refs;
 pub mod runs;
 mod schema;
 pub mod status;
@@ -168,6 +173,15 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("EpicService", "MoveEpic", |c, r| Box::pin(item_writes::move_epic(c, r))),
     ("TaskService", "DiscussTask", |c, r| Box::pin(item_writes::discuss_task(c, r))),
     ("EpicService", "DiscussEpic", |c, r| Box::pin(item_writes::discuss_epic(c, r))),
+    // batch C3 writes W2: create and update (item_edits.rs)
+    ("TaskService", "CreateTask", |c, r| Box::pin(item_edits::create_task(c, r))),
+    ("EpicService", "CreateEpic", |c, r| Box::pin(item_edits::create_epic(c, r))),
+    ("TaskService", "UpdateTask", |c, r| Box::pin(item_edits::update_task(c, r))),
+    ("EpicService", "UpdateEpic", |c, r| Box::pin(item_edits::update_epic(c, r))),
+    // batch C3 writes W3: transitions and their undo (item_writes.rs)
+    ("TaskService", "TransitionTask", |c, r| Box::pin(item_writes::transition_task(c, r))),
+    ("EpicService", "TransitionEpic", |c, r| Box::pin(item_writes::transition_epic(c, r))),
+    ("MoveService", "UndoMove", |c, r| Box::pin(item_writes::undo_move(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -209,6 +223,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
     ("PostService", "LinkPost", |c, r| Box::pin(post_writes::link_post(c, r))),
     ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
+    // batch C1-c: a post of words and files (post_create.rs)
+    ("PostService", "CreatePost", |c, r| Box::pin(post_create::create_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
@@ -551,6 +567,9 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("mirror_items", &["item_id", "tool", "remote_id"]),
     ("mirror_released", &["tool", "remote_id", "item_id", "at"]),
     ("mirror_pending", &["item_id"]),
+    ("items", &["created_by", "todo_at", "outcome", "lead_id", "extra"]),
+    ("item_links", &["created_at"]),
+    ("text_refs_done", &["owner", "owner_id"]),
     // EventService.ListEvents (events.rs)
     ("events", &["at", "subject"]),
     ("devices", &["member_id", "token_id", "share_panes"]),
@@ -642,6 +661,14 @@ impl Call {
             return Err(ApiError::moving(row.get(0)));
         }
         Ok(tx)
+    }
+
+    /// A read mark (board.read_channel, replies.read, the inbox cursor): one UPDATE on the call's own connection, as
+    /// Python's run outside a transaction, so no writer lock, and let through while the board moves (pg.py WHILE_MOVING).
+    pub async fn mark(&self, sql: &str, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> Result<(), ApiError> {
+        self.wrote.store(true, Ordering::SeqCst);
+        self.db.execute(sql, params).await?;
+        Ok(())
     }
 
     /// The answer as the response message `T` writes it: protobuf's standard JSON, whole numbers as integers (Python's

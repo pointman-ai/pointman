@@ -1,5 +1,6 @@
 """A board's rows from one core to another (boardcopy.py, `pointman core move dump|load`): data only, into a new
 frozen board, refusing what that board hasn't, and making nothing of the load's own."""
+import hashlib
 import io
 import json
 import re
@@ -98,20 +99,23 @@ def fake_cloud(cell) -> tuple[FastAPI, dict]:
     async def start(name: str, request: Request):
         signed(request)
         cell.mkdir(exist_ok=True)
-        (cell / "secret").write_text(seen.setdefault("secret", (await request.json())["secret"]))
+        got = await request.json()
+        (cell / "secret").write_text(seen.setdefault("secret", got["secret"]))
+        seen["announced"] = (got["size"], got["sha256"])
         return {"id": "imp_1", "uploadUrl": seen.get("upload_url", "https://testserver/uploads/imp_1")}
 
     @app.put("/uploads/{imp}")
     async def put(imp: str, request: Request):
         assert "authorization" not in request.headers         # the account's sign-in stays with the cloud
-        (cell / "in.dump").write_bytes(await request.body())
+        (cell / "in.dump").write_bytes(body := await request.body())
+        assert seen["announced"] == (len(body), hashlib.sha256(body).hexdigest())    # what the cloud checks
 
     @app.post("/v1/workspaces/{name}/imports/{imp}:load")
     def load(name: str, imp: str, request: Request):
         signed(request)
         move(cell, "freeze")
         try:
-            boardcopy.load(db.connect(cell / "board.db"), cell / "in.dump")
+            seen["report"] = boardcopy.load(db.connect(cell / "board.db"), cell / "in.dump", hosted=True)["report"]
             seen["state"] = "loaded"
         except SystemExit as e:
             seen.update(state="failed", error=str(e))
@@ -120,11 +124,21 @@ def fake_cloud(cell) -> tuple[FastAPI, dict]:
     @app.get("/v1/workspaces/{name}/imports/{imp}")
     def state(name: str, imp: str, request: Request):
         signed(request)
-        return {"state": seen["state"], "error": seen.get("error")}
+        return {"state": seen["state"], "error": seen.get("error"), "report": seen.get("report")}
+
+    @app.post("/v1/workspaces/{name}/imports/{imp}:done")
+    def done(name: str, imp: str, request: Request):
+        signed(request)
+        assert seen["state"] == "loaded"
+        if seen.get("done_fails"):
+            raise HTTPException(503)
+        seen["state"] = "done"
 
     @app.post("/v1/workspaces/{name}/imports/{imp}:abort")
     def abort(name: str, imp: str, request: Request):
         signed(request)
+        if seen["state"] == "done":     # nothing can empty a cell whose import is done
+            raise HTTPException(404)
         seen["aborted"] = True
         if seen.get("abort_fails"):
             raise HTTPException(503)
@@ -146,8 +160,10 @@ def scratch(tmp_path, monkeypatch):
     assert not any((tmp_path / "tmp").iterdir())
 
 
-def test_a_board_moves_to_its_hosted_workspace_files_and_all_and_says_where(env, tmp_path, scratch):
+def test_a_board_moves_to_its_hosted_workspace_files_and_all_and_says_where(env, tmp_path, scratch, capsys):
     c, james, a, cell = env["client"], env["james"], env["data"], tmp_path / "cell"
+    db.connect(a / "board.db").execute("INSERT INTO github_installations (id, workspace_id, account, created_at) "
+                                       "VALUES (7, 1, 'acme', 0)")
     ch = new_channel(c, james, "cuts", "first")["id"]
     say(c, james, ch, "second")
     sha = upload(c, james, b"a file of its own")
@@ -156,6 +172,8 @@ def test_a_board_moves_to_its_hosted_workspace_files_and_all_and_says_where(env,
     with TestClient(api, base_url="https://testserver") as cloud:
         assert move_to(a, cell, cloud) == URL
     assert seen["secret"] == (a / "secret").read_text().strip() and not seen["aborted"]
+    assert seen["state"] == "done"          # ended before the board says it moved: no abort can empty it now
+    assert "  GitHub: 1 connection cleared; connect GitHub again in Settings" in capsys.readouterr().out
     r = c.get("/v1/me", headers=james)      # what this board's nodes and apps follow
     assert (r.status_code, r.headers["x-mb-moved-to"]) == (410, URL)
     with TestClient(create_app(cell)) as on_cell:
@@ -176,6 +194,17 @@ def test_a_move_that_fails_leaves_the_board_as_it_was_and_the_import_aborted(env
     assert seen["aborted"] and "didn't take the abort" in capsys.readouterr().out
     assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200
     assert not db.connect(a / "board.db").execute("SELECT 1 FROM tokens WHERE name LIKE 'move-loft-%'").fetchone()
+
+
+def test_a_move_the_cloud_wont_end_is_aborted_and_the_board_left_as_it_was(env, tmp_path, scratch):
+    c, james, a, cell = env["client"], env["james"], env["data"], tmp_path / "cell"
+    api, seen = fake_cloud(cell)
+    seen["done_fails"] = True
+    with TestClient(api, base_url="https://testserver") as cloud, \
+            pytest.raises(SystemExit, match="stopped finishing the import"):
+        move_to(a, cell, cloud)
+    assert seen["aborted"]
+    assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200
 
 
 def test_a_move_sends_the_secret_the_dump_and_a_token_only_sealed(env, tmp_path, scratch):
@@ -201,3 +230,41 @@ def test_a_move_to_a_cell_older_than_this_board_is_refused_and_leaves_it_as_it_w
         move_to(a, cell, cloud)
     assert seen["aborted"]
     assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200
+
+
+def test_a_hosted_load_clears_what_the_old_core_acted_on_and_says_what_it_changed(env, tmp_path, capsys):
+    """MB-1086's rule: the App's installations and the search outboxes cleared, workflows a webhook starts switched
+    off (their senders still call the old core), the rest left on and listed; everything else as it came."""
+    from tests.test_workflow_graph import G
+    from messageboard.server import workflow_graph as graph
+
+    c, james, a, b, dump = env["client"], env["james"], env["data"], tmp_path / "b", tmp_path / "board.dump"
+    new_channel(c, james, "cuts", "first")
+    for name, trigger in (("deploy-hook", ("t", "trigger.webhook", {})),
+                          ("daily", ("t", "trigger.schedule", {"cron": "0 9 * * *"}))):
+        g = G([trigger, ("s", "stop", {})], [["t.fire", "s.in"]])
+        r = c.post(f"/v1/workspaces/ws_1/workflows/{name}:save", headers=james, json={"text": graph.dump(name, True, g)})
+        assert r.status_code == 200, r.text
+    a_conn = db.connect(a / "board.db")
+    a_conn.execute("INSERT INTO github_installations (id, workspace_id, account, created_at) VALUES (7, 1, 'acme', 0)")
+    assert a_conn.execute("SELECT count(*) FROM search_outbox").fetchone()[0] > 0
+    move(a, "freeze")
+    move(a, "dump", str(dump))
+    move(b, "freeze")
+    capsys.readouterr()
+    move(b, "load", str(dump), "--hosted")
+    said = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["report"]
+    assert said == ["GitHub: 1 connection cleared; connect GitHub again in Settings",
+                    "Switched off, as their senders still call the old address: deploy-hook. Give each sender its new "
+                    "address, then switch it on",
+                    "Workflows still on: daily (schedule)"]
+    b_conn = db.connect(b / "board.db")
+    for t in boardcopy.HOSTED_CLEARED:
+        assert b_conn.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0] == 0, t
+    assert dict(b_conn.execute("SELECT name, enabled FROM workflows").fetchall()) == {"deploy-hook": 0, "daily": 1}
+    left = rows(b_conn)
+    for t in (*boardcopy.HOSTED_CLEARED, "workflows"):
+        left.pop(t)
+    assert left == {t: v for t, v in rows(a_conn).items() if t not in (*boardcopy.HOSTED_CLEARED, "workflows")}
+    with pytest.raises(SystemExit, match="for `load` only"):
+        move(a, "dump", str(dump), "--hosted")
