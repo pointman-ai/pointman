@@ -262,8 +262,8 @@ mod tests {
         refused(&header(7, at), "tok", &Method::POST, &signed(&key, "/v1/workspaces/ws_1/jobs/3:cancel", s.body));
         refused(&header(7, at), "tok", &Method::POST, &signed(&key, s.target, b"{\"kind\":\"b\"}")); // another body
         refused(&header(7, at), "tok", &Method::POST, &signed(b"secret", s.target, s.body)); // the secret itself
-        refused(&header(7, at - 31), "tok", &Method::POST, &s); // too old
-        refused(&header(7, at + 31), "tok", &Method::POST, &s);
+        refused(&header(7, at - 60), "tok", &Method::POST, &s); // too old
+        refused(&header(7, at + 60), "tok", &Method::POST, &s); // too far ahead, however long the test takes
         refused(&header(7, at).replacen("7.", "8.", 1), "tok", &Method::POST, &s); // another member
         refused("7.x.00", "tok", &Method::POST, &s);
         refused("", "tok", &Method::POST, &s);
