@@ -1,12 +1,15 @@
 """Events instead of polls (v1/events.py; ionet, thread 7376 [7455]): channels and members, so an app that
 follows events never lists them again."""
 
+import pytest
 import time
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.stream_wire import opened
+
+pytestmark = pytest.mark.both_cores     # ListEvents: the Rust core answers it too (events.rs)
 
 E = "/v1/workspaces/ws_1/events"
 

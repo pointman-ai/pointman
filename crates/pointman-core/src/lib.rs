@@ -19,12 +19,16 @@ pub mod devices;
 pub mod docs;
 pub mod engage;
 pub mod error;
+pub mod event_nodes;
+pub mod events;
 pub mod extensions;
+pub mod feed;
 pub mod files;
 pub mod groups;
 pub mod health;
 pub mod init;
 pub mod item_writes;
+pub mod item_edits;
 pub mod items;
 pub mod jobs;
 pub mod launch;
@@ -169,6 +173,15 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("EpicService", "MoveEpic", |c, r| Box::pin(item_writes::move_epic(c, r))),
     ("TaskService", "DiscussTask", |c, r| Box::pin(item_writes::discuss_task(c, r))),
     ("EpicService", "DiscussEpic", |c, r| Box::pin(item_writes::discuss_epic(c, r))),
+    // batch C3 writes W2: create and update (item_edits.rs)
+    ("TaskService", "CreateTask", |c, r| Box::pin(item_edits::create_task(c, r))),
+    ("EpicService", "CreateEpic", |c, r| Box::pin(item_edits::create_epic(c, r))),
+    ("TaskService", "UpdateTask", |c, r| Box::pin(item_edits::update_task(c, r))),
+    ("EpicService", "UpdateEpic", |c, r| Box::pin(item_edits::update_epic(c, r))),
+    // batch C3 writes W3: transitions and their undo (item_writes.rs)
+    ("TaskService", "TransitionTask", |c, r| Box::pin(item_writes::transition_task(c, r))),
+    ("EpicService", "TransitionEpic", |c, r| Box::pin(item_writes::transition_epic(c, r))),
+    ("MoveService", "UndoMove", |c, r| Box::pin(item_writes::undo_move(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -215,6 +228,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
+    ("EventService", "ListEvents", |c, r| Box::pin(events::list_events(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -553,6 +567,18 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("mirror_items", &["item_id", "tool", "remote_id"]),
     ("mirror_released", &["tool", "remote_id", "item_id", "at"]),
     ("mirror_pending", &["item_id"]),
+    ("items", &["created_by", "todo_at", "outcome", "lead_id", "extra"]),
+    ("item_links", &["created_at"]),
+    ("text_refs_done", &["owner", "owner_id"]),
+    // EventService.ListEvents (events.rs)
+    ("events", &["at", "subject"]),
+    ("devices", &["member_id", "token_id", "share_panes"]),
+    // node.updated's node (event_nodes.rs)
+    ("machine_keys", &["opens"]),
+    ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
+    ("resident_sessions", &["state_since"]),
+    ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
+    ("node_streams", &["version"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -585,6 +611,8 @@ pub struct Core {
     themes: Arc<themes::Files>,
     /// The bucket MB_STORAGE=s3 names, when its keys are set too: big files' stream links are signed here.
     pub bucket: Option<bucket::Bucket>,
+    /// What Postgres NOTIFYs, for whatever waits on it (feed.rs): ListEvents' long polls.
+    pub feed: Arc<feed::Feed>,
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
@@ -1038,6 +1066,7 @@ async fn endpoint(
     member: &OnceLock<i64>,
     spent: &Arc<timing::Spent>,
 ) -> Result<Response, ApiError> {
+    let begun = tokio::time::Instant::now(); // what's handed to Python must be answered by a deadline from here
     let query = match Query::<Vec<(String, String)>>::try_from_uri(&uri) {
         Ok(Query(q)) => q,
         Err(_) => return Err(ApiError::bad("the query isn't readable")), // never as no query: a list unfiltered
@@ -1052,12 +1081,16 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
-    // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
+    // a node reading its owner's Needs you, records or events (`Pointman-Reads-As: owner`) is Python's: its read is
+    // kept in the audit
     if headers.contains_key("pointman-reads-as")
-        && matches!(route.input.as_str(), "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest")
+        && matches!(
+            route.input.as_str(),
+            "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest" | "pointman.v1.ListEventsRequest"
+        )
         && !signed
     {
-        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
     }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
     let json = headers
@@ -1072,7 +1105,7 @@ async fn endpoint(
                 if signed {
                     return Err(pass("a body this core can't read"));
                 }
-                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
             }
             Ok(v) => {
                 if let Some(why) = unbounded(&v) {
@@ -1080,7 +1113,7 @@ async fn endpoint(
                         if signed {
                             return Err(pass("a number past 64 bits"));
                         }
-                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
                     }
                     return Err(ApiError::bad(why));
                 }
@@ -1159,7 +1192,7 @@ async fn endpoint(
         Err(e) if e.code == "to_python" => {
             eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
             handed(wrote.load(Ordering::SeqCst), signed, &e.message)?;
-            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
         }
         out => out?,
     };
@@ -1378,6 +1411,9 @@ impl Core {
             stream_calls: Default::default(),
             themes,
             bucket: bucket::Bucket::from_env(),
+            feed: feed::Feed::start(
+                std::env::var("MB_DATABASE_LISTEN_URL").ok().filter(|u| !u.is_empty()).unwrap_or(database_url.into()),
+            ),
         }))
     }
 

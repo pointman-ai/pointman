@@ -173,7 +173,16 @@ async fn launch(call: Call, given: Value) -> Result<Value, ApiError> {
         }
         let uri = format!("/v1/workspaces/ws_{}/launch?{}", w.id, query.join("&"));
         let uri = uri.parse().map_err(|_| ApiError::new(500, "internal", "a launch's query isn't a URI"))?;
-        let r = python::pass(&core.python, &Method::GET, &uri, &headers, &address, Default::default()).await;
+        let r = python::pass(
+            &core.python,
+            &Method::GET,
+            &uri,
+            &headers,
+            &address,
+            Default::default(),
+            tokio::time::Instant::now(),
+        )
+        .await;
         let status = r.status();
         let body = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap_or_default();
         let body: Value = serde_json::from_slice(&body).unwrap_or_default();

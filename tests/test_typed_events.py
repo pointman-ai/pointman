@@ -2,10 +2,14 @@
 from events_service.proto, each kind of event its own payload in Event's oneof, holding what changed as step 2's
 resources, with the summaries of what they link. Each test makes the real change and reads its event back."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_permissions import ask as ask_permission
 from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
 from tests.test_v1 import machine_ref
+
+pytestmark = pytest.mark.both_cores     # ListEvents: the Rust core answers it too (events.rs)
 
 NEXT = "/v1/workspaces/ws_1"
 

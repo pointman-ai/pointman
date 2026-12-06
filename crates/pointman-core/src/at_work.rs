@@ -607,6 +607,15 @@ pub(crate) fn member_rules(found: &mut Vec<(String, String)>, at: &str, r: Optio
     }
 }
 
+/// Each agent's rows at work in workspace `ws` as the caller sees them (v1/agents.py `at_work` with `member_ids`).
+pub(crate) async fn of_agents(call: &Call, ws: i64, agents: &[i64]) -> Result<HashMap<i64, Vec<Value>>, ApiError> {
+    let mut out = HashMap::new();
+    for a in agents {
+        out.insert(*a, at_work(call, ws, Some(*a)).await?.iter().map(Row::json).collect());
+    }
+    Ok(out)
+}
+
 /// GetAtWork: one agent at work, its busiest row; 404 once it's stopped.
 pub async fn get_at_work(call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pointman_types::pb::GetAtWorkRequest = call.parse(given)?;

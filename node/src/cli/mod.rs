@@ -31,6 +31,8 @@ pub mod slash; // thread 7431 [13755]: the slash commands, in the same words
 pub mod themes; // MB-382: `pointman themes`
 pub mod tree; // tests/cli_mirror.rs
 pub mod typed; // TYPES-4, TYPES-8: every method's command, read from the .proto files
+#[cfg(unix)]
+pub mod up; // MB-1011: `pointman up` and `down`, a board on this machine alone
 pub mod vault;
 pub mod view; // PT-4: plain `pm` on a terminal
 pub mod workflows; // FLOW-5: `pointman workflows`

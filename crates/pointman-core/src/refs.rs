@@ -146,6 +146,19 @@ pub async fn fill(
                 .iter()
                 .map(|r| (r.get(0), r.get(1)))
                 .collect(),
+            // a vault item of the call's workspace (names.py secret_names); none without one
+            "secret" => match w {
+                Some(w) => db
+                    .query(
+                        "SELECT id, name FROM vault_items WHERE id = ANY($1) AND workspace_id = $2",
+                        &[&numbers, &w.id],
+                    )
+                    .await?
+                    .iter()
+                    .map(|r| (r.get(0), r.get(1)))
+                    .collect(),
+                None => HashMap::new(),
+            },
             // only the call's own workspace, by its slug (refs.py _names)
             "workspace" => w.filter(|w| numbers.contains(&w.id)).map(|w| (w.id, w.slug.clone())).into_iter().collect(),
             "device" => {
@@ -186,6 +199,18 @@ pub async fn fill(
                     .iter()
                     .map(|r| (r.get::<_, String>(1), format!("machine_{}", r.get::<_, i64>(0))))
                     .collect()
+            }
+            // a vault item by its name exactly, in the call's workspace when there's one (names.py found_ids)
+            "secret" => {
+                let given: Vec<&String> = names.iter().collect();
+                db.query(
+                    "SELECT id, name FROM vault_items WHERE name = ANY($1) AND ($2::bigint IS NULL OR workspace_id = $2)",
+                    &[&given, &w.map(|w| w.id)],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, String>(1), format!("secret_{}", r.get::<_, i64>(0))))
+                .collect()
             }
             // a device's name is its short name among the caller's own devices: a person's (refs.py _ids)
             "device" if p.kind == "human" => devices_of(db, p.member_id)
