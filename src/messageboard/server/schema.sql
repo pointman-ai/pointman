@@ -3347,6 +3347,19 @@ CREATE TABLE IF NOT EXISTS node_streams (
 );
 -- the request kinds it takes (its pane.open decides Today's extension sections): a row from before it reads as none
 ALTER TABLE node_streams ADD COLUMN IF NOT EXISTS kinds text NOT NULL DEFAULT '[]';
+-- each pane open now as a core process's relay holds it, copied for the Rust core (pane_live.py): whether its node
+-- is away, and the format and title its node said; `n` orders one process's writes. Out of the change feed, as above
+CREATE TABLE IF NOT EXISTS pane_live (
+    core text NOT NULL,
+    pane_id bigint NOT NULL,
+    n bigint NOT NULL,
+    away boolean NOT NULL,
+    format text,
+    title text,
+    at double precision NOT NULL,
+    PRIMARY KEY (core, pane_id)
+);
+CREATE INDEX IF NOT EXISTS pane_live_pane ON pane_live (pane_id);
 
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there
@@ -3590,7 +3603,8 @@ DROP TRIGGER IF EXISTS mb_changed ON node_streams;   -- an earlier image's loop 
 DO $$
 DECLARE t text;
 BEGIN
-    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'node_streams' LOOP
+    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema()
+                 AND tablename NOT IN ('node_streams', 'pane_live') LOOP
         EXECUTE format('CREATE OR REPLACE TRIGGER mb_changed AFTER INSERT OR UPDATE OR DELETE ON %I '
                        'FOR EACH STATEMENT EXECUTE FUNCTION mb_changed()', t);
     END LOOP;

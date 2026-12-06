@@ -106,3 +106,113 @@ pub async fn get_pane_layout(mut call: Call, given: Value) -> Result<Value, ApiE
     let cards = linked(&call, &w, &[(&layout, "pointman.v1.PaneLayout")]).await?;
     call.answer::<pointman_types::pb::GetPaneLayoutResponse>(json!({"layout": layout, "linked": cards}))
 }
+
+/// One page of Python's typed/v1bits.py `paged` over panes in id order: those after `after` (`int()` of what follows its
+/// last `_`), at most `limit` (50 unless given, 1 to 200), and the next page's `after` when there's more.
+fn paged(
+    rows: Vec<tokio_postgres::Row>,
+    p: &pointman_types::pb::PageRequest,
+) -> Result<(Vec<tokio_postgres::Row>, Option<String>), ApiError> {
+    let limit = p.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(ApiError::new(422, "invalid_request", "page.limit: from 1 to 200"));
+    }
+    let after = match p.after.as_deref() {
+        None => None,
+        Some(a) => Some(after_number(a)?),
+    };
+    let mut rows: Vec<_> =
+        rows.into_iter().filter(|r| after.is_none_or(|n| i128::from(r.get::<_, i64>(0)) > n)).collect();
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = more.then(|| format!("pane_{}", rows.last().map_or(0, |r| r.get::<_, i64>(0))));
+    Ok((rows, next))
+}
+
+/// Python's `int(after.rsplit("_", 1)[1])`: its whitespace stripped, a sign, then digits (no `_` can follow the last
+/// one). Anything past ASCII goes to Python, whose int() takes other digits and spaces.
+fn after_number(after: &str) -> Result<i128, ApiError> {
+    let bad = || ApiError::new(422, "invalid_request", "page.after: the `next` of the last page");
+    let (_, tail) = after.rsplit_once('_').ok_or_else(bad)?;
+    if !tail.is_ascii() {
+        return Err(ApiError::to_python("a page's `after` past ASCII"));
+    }
+    let n = tail.trim_matches(|c: char| matches!(c, ' ' | '\t'..='\r' | '\x1c'..='\x1f'));
+    let (neg, digits) = match n.as_bytes().first() {
+        Some(b'-') => (true, &n[1..]),
+        Some(b'+') => (false, &n[1..]),
+        _ => (false, n),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    // past any pane's id either way: only its sign matters then
+    let v = digits.trim_start_matches('0').parse::<i128>().unwrap_or(if digits.trim_start_matches('0').is_empty() {
+        0
+    } else {
+        i128::MAX
+    });
+    Ok(if neg { -v } else { v })
+}
+
+/// typed/panes.py `pane_pb` of v1/panes.py `pane_out` for an open pane: its state, format and title as the relay holds
+/// them (pane_live.py's newest copy), else as its row has them, opening.
+fn pane_out(r: &tokio_postgres::Row) -> Value {
+    let id: i64 = r.get(0);
+    let away: Option<bool> = r.get(8);
+    let some = |i: usize| r.get::<_, Option<String>>(i).filter(|s| !s.is_empty());
+    let live_format = some(9);
+    let state = match (away, &live_format) {
+        (Some(true), _) => "STATE_AWAY",
+        (Some(false), Some(_)) => "STATE_OPEN",
+        _ => "STATE_OPENING",
+    };
+    let mut out = json!({"id": format!("pane_{id}"), "state": state, "openedAt": stamp(r.get(6))});
+    let open: String = r.get(2);
+    if !open.is_empty() {
+        out["open"] = open.into();
+    }
+    if let Some(e) = some(1) {
+        out["extension"] = json!({"id": e});
+    }
+    if let Some(m) = some(3) {
+        out["machine"] = json!({"name": m});
+    }
+    // typed/v1bits.py `value`: a word PaneFormat hasn't is none
+    let format =
+        live_format.or_else(|| some(4)).map(|f| format!("PANE_FORMAT_{}", f.to_uppercase().replace(['-', '.'], "_")));
+    if let Some(f) =
+        format.filter(|f| ["BLOCKS", "BOARD", "PAGE", "VIDEO", "CALL"].iter().any(|k| f == &format!("PANE_FORMAT_{k}")))
+    {
+        out["format"] = f.into();
+    }
+    if let Some(t) = some(10).or_else(|| r.get::<_, Option<String>>(5)) {
+        out["title"] = t.into();
+    }
+    if let Some(why) = r.get::<_, Option<String>>(7) {
+        out["closeReason"] = why.into();
+    }
+    out
+}
+
+/// ListPanes: your panes open now, oldest first.
+pub async fn list_panes(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::ListPanesRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let sql = "SELECT p.id, p.extension, p.pane, (SELECT name FROM machines WHERE id = p.machine_id), p.format, \
+         p.title, p.opened_at, p.close_reason, l.away, l.format, l.title FROM panes p \
+         LEFT JOIN LATERAL (SELECT away, format, title FROM pane_live WHERE pane_id = p.id ORDER BY at DESC LIMIT 1) l \
+         ON true WHERE p.workspace_id = $1 AND p.member_id = $2 AND p.closed_at IS NULL ORDER BY p.id";
+    let rows = call.db.query(sql, &[&w.id, &call.p.member_id]).await?;
+    let (rows, next) = paged(rows, &req.page)?;
+    let panes: Vec<Value> = rows.iter().map(pane_out).collect();
+    let held: Vec<(&Value, &str)> = panes.iter().map(|p| (p, "pointman.v1.Pane")).collect();
+    let mut out = json!({"panes": panes, "linked": linked(&call, &w, &held).await?});
+    if let Some(next) = next {
+        out["page"] = json!({"next": next});
+    }
+    call.answer::<pointman_types::pb::ListPanesResponse>(out)
+}
