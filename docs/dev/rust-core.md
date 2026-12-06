@@ -79,8 +79,10 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg. A client that doesn't take a
   frame in that time is dropped the same way, and a message over 16 MiB (uvicorn's limit) closes its stream.
 - **Caddy sends every stream here** (deploy/caddy/Caddyfile `@stream`), and to Python when the Rust core is down:
-  those streams are Python's whole until they next reconnect. To switch back, revert that block and deploy; the
-  streams open then stay on their legs until `docker compose restart board-rs` drops them.
+  those streams are Python's whole until they next reconnect, which may be hours. So Python keeps serving every
+  kind of frame itself: a kind that moves to the Rust core never takes Python's own handling of it away. To switch
+  back, revert that block and deploy; the streams open then stay on their legs until `docker compose restart
+  board-rs` drops them.
 - One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
