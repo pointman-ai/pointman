@@ -412,14 +412,7 @@ impl Stream {
             let Ok(answer) = router.oneshot(call.request).await;
             let status = answer.status().as_u16();
             let said = match axum::body::to_bytes(answer.into_body(), usize::MAX).await {
-                Ok(raw) if raw.len() > MAX_REPLY => {
-                    let digits = raw.len().to_string();
-                    let grouped: Vec<&str> =
-                        digits.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap()).collect();
-                    let detail = format!("the answer is {} bytes; fetch it over HTTPS", grouped.join(","));
-                    // (with the space json.dumps writes, so the body is Python's byte for byte)
-                    reply(413, Some(format!("{{\"detail\": {}}}", Value::String(detail))))
-                }
+                Ok(raw) if raw.len() > MAX_REPLY => reply(413, Some(too_big(raw.len()))),
                 // the answer's JSON text as the route wrote it; one that isn't JSON as a JSON string of its text
                 Ok(raw) if raw.is_empty() => reply(status, None),
                 Ok(raw) => reply(
@@ -434,6 +427,13 @@ impl Stream {
             let _ = replies.send((said, Some(held)));
         });
     }
+}
+
+/// The body of the 413 an answer of `len` bytes gets, byte for byte stream.py's: its `{len:,}`, and json.dumps's space.
+fn too_big(len: usize) -> String {
+    let digits = len.to_string();
+    let grouped: Vec<&str> = digits.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap()).collect();
+    format!("{{\"detail\": \"the answer is {} bytes; fetch it over HTTPS\"}}", grouped.join(","))
 }
 
 /// Stream calls still running when this core stops are let finish, for at most `secs` (stream.py `drain`).
@@ -531,6 +531,31 @@ mod tests {
         // hmac.new(b"k", b"x-mb-stream/v1\n" + sha256(b"tok").hexdigest() + b"\nnode\ncalls,jobs\n1796540400", sha256)
         let said = super::serves(b"k", "tok", "node", "calls,jobs", 1_796_540_400);
         assert_eq!(said, format!("calls,jobs.1796540400.{}", SIGNATURE));
+    }
+
+    #[test]
+    fn an_answer_too_big_is_refused_in_pythons_words() {
+        // json.dumps({"detail": f"the answer is {23920048:,} bytes; fetch it over HTTPS"})
+        assert_eq!(super::too_big(23_920_048), r#"{"detail": "the answer is 23,920,048 bytes; fetch it over HTTPS"}"#);
+        assert_eq!(super::too_big(8_388_609), r#"{"detail": "the answer is 8,388,609 bytes; fetch it over HTTPS"}"#);
+    }
+
+    #[test]
+    fn a_call_is_counted_until_its_reply_has_gone_or_its_stream_has() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = std::sync::Arc::new(AtomicUsize::new(2));
+        let (replies, mut answered) = tokio::sync::mpsc::unbounded_channel::<super::Reply>();
+        for _ in 0..2 {
+            replies.send(("{}".into(), Some(super::Held(calls.clone())))).unwrap();
+        }
+        replies.send(("{}".into(), None)).unwrap(); // (a call refused before it ran was never counted)
+        assert_eq!(calls.load(Ordering::Relaxed), 2); // answered, but still waiting for the client to take them
+        let (_reply, held) = answered.try_recv().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 2); // being given to the client
+        drop(held);
+        assert_eq!(calls.load(Ordering::Relaxed), 1); // given
+        drop(answered); // the stream went: what waited for it goes too
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
     const SIGNATURE: &str = "ce21dd8cde77ee580bdc97a5f8925df23c992eea565bf3897afee56af959e3a5";
 }
