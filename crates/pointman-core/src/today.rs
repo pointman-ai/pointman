@@ -552,7 +552,7 @@ fn py_space(c: char) -> bool {
 }
 
 /// The post's text on one line, at most EXCERPT characters (post_pins.excerpt).
-fn excerpt(body: &str) -> String {
+pub(crate) fn excerpt(body: &str) -> String {
     let line = body.split(py_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     if line.chars().count() <= EXCERPT {
         return line;
