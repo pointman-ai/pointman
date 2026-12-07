@@ -113,12 +113,6 @@ def test_what_goes_to_python_and_the_refusals_on_both_cores(env):  # noqa: F811
     words = [{"text": {"markdown": "hello"}}]
     for body in ({**ch, "blocks": words, "requestId": "r-1"},
                  {**ch, "blocks": [{"text": {"markdown": "/spawn thumbs claude"}}]},
-                 {**ch, "blocks": [{"text": {"markdown": "A title", "heading": {"level": 2}}}, *words]},
-                 {**ch, "blocks": [*words, {"code": {"source": {"text": "x", "language": "python"}}}]},
-                 {**ch, "blocks": words, "needs": [{"name": "james"}]},
-                 {**ch, "blocks": words, "tasks": [{"name": "MB-1"}]},
-                 {**ch, "blocks": words, "links": ["https://example.org/a"]},
-                 {**ch, "blocks": [{"name": "w", "text": {"markdown": "named"}}]},
                  {**ch, "blocks": [{"text": {"markdown": "   "}}]},
                  {"channel": {"id": "ch_01"}, "blocks": words}):
         assert to_python(env, james, body).status_code < 500, body

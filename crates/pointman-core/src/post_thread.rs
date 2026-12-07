@@ -287,7 +287,7 @@ fn settles(meta: &Value, author: i64, body: &str) -> Option<usize> {
 
 /// Why settling decision `id` (its `meta`) runs Python (`on_decided`): an ask for one thing, or a workflow run waiting
 /// on it; None for a plain decision.
-async fn python_settles<C: deadpool_postgres::GenericClient>(
+pub(crate) async fn python_settles<C: deadpool_postgres::GenericClient>(
     db: &crate::Timed<C>,
     id: i64,
     meta: &Value,

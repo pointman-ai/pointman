@@ -203,9 +203,13 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - DeletePost of a post whose runs kept logs goes to Python, which drops the logs' bytes from storage at once
   (`collect_logs`); Rust would leave them for the hourly prune, and a signed link would serve them till then. An emoji
   that's only whitespace goes to Python too (board.py refuses it in its own words).
-- CreatePost is Rust's for a post of words and files (top-level text blocks with no heading, id or name, and files
-  blocks); every other block, a `request_id`, needs, expect, waiting_on, tasks, links, a node's or an extension's
-  post, words that may be a command, a post past its limits, and words `text_refs::python_only` refuses (an
+- CreatePost is Rust's for a post of words, files and display blocks (post_display.rs: headings, stats, meters,
+  rings, tables, lists, timelines, code, diffs, images, empties and stacks, each taking only the fields Python's
+  check reads), with its decision, needs, expect, waiting_on, tasks and links (post_extras.rs). Charts, custom,
+  spawn, form, tabs and other interactive blocks, a block id, a repeated or `_n` name, a question or two decisions, a
+  block Python would refuse (a stat of 2 rows, a heading level past 3, nesting past 8, about 50 KB of blocks), a
+  `request_id`, a node's or an extension's post, words that may be a command, a post past its limits, and words
+  `text_refs::python_only` refuses (an
   `extension/` address, a non-ASCII digit, a number past 64 bits, `İ`/`ı`/`ſ`) go to Python before any write. So does
   a reply that would settle a decision whose settling runs Python (a secret, an MCP server, a permission, a workflow,
   or one a workflow run waits on), checked again under the writer lock: one that came between is rolled back and
