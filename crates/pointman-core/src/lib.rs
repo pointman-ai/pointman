@@ -1158,7 +1158,8 @@ async fn endpoint(
             return Err(ApiError::bad(format!("{}: an object", f.json_name())));
         };
         match from_text(f, &value) {
-            Value::Object(text) if inner == "id" => held.extend(text),
+            // a Ref's id or name (routes.py: a name there finds it too); any other message's id is the text
+            Value::Object(text) if inner == "id" && text.keys().all(|k| k == "id" || k == "name") => held.extend(text),
             _ => {
                 held.insert(inner.to_string(), value.into());
             }
