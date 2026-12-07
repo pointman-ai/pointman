@@ -42,7 +42,7 @@ fn keeps() -> String {
 
 /// A node's pushes for as long as its stream is open: each frame's text given to `out`. It ends when the stream
 /// drops `out`'s other end, or core stops.
-pub async fn push(core: Arc<Core>, token: String, machine: Option<String>, out: mpsc::UnboundedSender<Reply>) {
+pub(crate) async fn push(core: Arc<Core>, token: String, machine: Option<String>, out: mpsc::UnboundedSender<Reply>) {
     if let Err(e) = pushed(&core, &token, machine.as_deref(), &out).await {
         eprintln!("stream: a node's pushes ended: {e}"); // (its stream goes on: it reads everything when it's back)
     }
