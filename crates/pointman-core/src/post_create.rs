@@ -173,14 +173,49 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
 
     let wrote = call.wrote.clone();
     let tx = call.write().await?;
+    let mid = match write(&tx, me, channel, in_thread, reply_to, req.also_in_channel, item, &text, &files, rows, None)
+        .await?
+    {
+        Ok(mid) => mid,
+        Err(why) => return Err(tx.hand_over(&wrote, why).await),
+    };
+    // its decision, tasks, links, needs and promise (typed/posts.py `extras`), in the same transaction
+    if let Some(why) = post_extras::then(&tx, mid, &extras).await? {
+        return Err(tx.hand_over(&wrote, why).await);
+    }
+    tx.commit().await?;
+
+    let (mut posts, _) = render(&call, &w, &[mid]).await?;
+    let mut out = json!({"post": posts.remove(0)});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.CreatePostResponse")]).await?;
+    call.answer::<pointman_types::pb::CreatePostResponse>(out)
+}
+
+/// board.post's rows, in the caller's write under the lock: the post `text` (its blocks' `rows`, its `files`, `meta`)
+/// by `me` where replies.place puts it, its links' files, mentions, references, reply and thread counts, and a reply
+/// settling plain decisions. Err(why): one it would settle runs Python, for the caller to hand over (tx.hand_over).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn write(
+    tx: &crate::Tx<'_>,
+    me: i64,
+    channel: i64,
+    in_thread: Option<i64>,
+    reply_to: Option<i64>,
+    also_in_channel: bool,
+    item: Option<i64>,
+    text: &str,
+    files: &[(i64, Option<i64>)],
+    rows: Vec<Row>,
+    meta: Option<&Value>,
+) -> Result<Result<i64, &'static str>, ApiError> {
     let ch = tx.query_one("SELECT kind, workspace_id FROM channels WHERE id = $1", &[&channel]).await?;
     let (kind, ws): (String, i64) = (ch.get(0), ch.get(1));
-    writable(&tx, channel).await?;
+    writable(tx, channel).await?;
     let in_thread = match in_thread {
-        Some(t) => Some(crate::post_thread::thread_of(&tx, t).await?),
+        Some(t) => Some(crate::post_thread::thread_of(tx, t).await?),
         None => None,
     };
-    let (in_thread, reply_to, also) = place(&tx, channel, in_thread, reply_to, req.also_in_channel).await?;
+    let (in_thread, reply_to, also) = place(tx, channel, in_thread, reply_to, also_in_channel).await?;
     let item = match item {
         Some(i) => Some(i),
         None => tx
@@ -189,13 +224,13 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
             .map(|r| r.get::<_, i64>(0)),
     };
     // a pasted link to a file attaches it: one its author may see, in this workspace, up to a post's 12
-    let mut attachments = files.clone();
+    let mut attachments = files.to_vec();
     let mut linked_files = vec![];
-    for (asset, version) in linked_assets(&tx, &text).await? {
+    for (asset, version) in linked_assets(tx, text).await? {
         if attachments.len() >= FILES_MAX || attachments.iter().any(|(a, _)| *a == asset) {
             continue;
         }
-        if files_seen(&tx, ws, me, &[(asset, None)]).await? {
+        if files_seen(tx, ws, me, &[(asset, None)]).await? {
             attachments.push((asset, version));
             linked_files.push((asset, version));
         }
@@ -208,8 +243,19 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
             // no traceparent: Python stores its own span's (otel.traceparent), and the Rust core exports none
             "INSERT INTO messages (channel_id, author_id, body, kind, meta, created_at, machine_id, reply_to, \
              in_thread, also_in_channel, item_id) \
-             VALUES ($1, $2, $3, 'message', NULL, $4, $5, $6, $7, $8, $9) RETURNING id",
-            &[&channel, &me, &text, &t, &machine, &reply_to, &in_thread, &also, &item],
+             VALUES ($1, $2, $3, 'message', $10, $4, $5, $6, $7, $8, $9) RETURNING id",
+            &[
+                &channel,
+                &me,
+                &text,
+                &t,
+                &machine,
+                &reply_to,
+                &in_thread,
+                &also,
+                &item,
+                &meta.map(|m| py::dumps(m, true)),
+            ],
         )
         .await?
         .get(0);
@@ -233,9 +279,9 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
         let body = stored(&json!({"files": {"files": refs}}));
         rows.push(Row { family: "files".into(), body, slot: String::new(), children: vec![] });
     }
-    post_display::write(&tx, mid, &rows).await?;
+    post_display::write(tx, mid, &rows).await?;
     let mut named = vec![];
-    for m in mentioned(&tx, ws, &text).await? {
+    for m in mentioned(tx, ws, text).await? {
         if m != me && !named.contains(&m) {
             tx.execute(
                 "INSERT INTO mentions (message_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
@@ -245,23 +291,14 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
             named.push(m);
         }
     }
-    store_refs(&tx, ws, "post", mid, &text).await?;
+    store_refs(tx, ws, "post", mid, text).await?;
     if let Some(thread) = in_thread {
-        on_reply(&tx, mid, thread, me, t, &named).await?;
+        on_reply(tx, mid, thread, me, t, &named).await?;
     }
-    after_post(&tx, mid, channel, me, in_thread, also, kind == "dm", author_kind == "robot").await?;
+    after_post(tx, mid, channel, me, in_thread, also, kind == "dm", author_kind == "robot").await?;
     // one that came after the check above, under the lock now: Python's, with nothing kept
-    if let Some(why) = decide_on_reply(&tx, mid).await? {
-        return Err(tx.hand_over(&wrote, why).await);
+    if let Some(why) = decide_on_reply(tx, mid).await? {
+        return Ok(Err(why));
     }
-    // its decision, tasks, links, needs and promise (typed/posts.py `extras`), in the same transaction
-    if let Some(why) = post_extras::then(&tx, mid, &extras).await? {
-        return Err(tx.hand_over(&wrote, why).await);
-    }
-    tx.commit().await?;
-
-    let (mut posts, _) = render(&call, &w, &[mid]).await?;
-    let mut out = json!({"post": posts.remove(0)});
-    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.CreatePostResponse")]).await?;
-    call.answer::<pointman_types::pb::CreatePostResponse>(out)
+    Ok(Ok(mid))
 }

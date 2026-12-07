@@ -15,6 +15,7 @@ pub mod bucket;
 pub mod channels;
 pub mod chanwrites;
 pub mod config;
+pub mod decisions;
 pub mod devices;
 pub mod docs;
 pub mod engage;
@@ -234,6 +235,9 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("BlockService", "UpdateBlock", |c, r| Box::pin(post_edits::update_block(c, r))),
     ("BlockService", "DeleteBlock", |c, r| Box::pin(post_edits::delete_block(c, r))),
     ("BlockService", "MoveBlock", |c, r| Box::pin(post_edits::move_block(c, r))),
+    // batch C1-f: a plain decision answered or settled (decisions.rs)
+    ("DecisionService", "AnswerDecision", |c, r| Box::pin(decisions::answer_decision(c, r))),
+    ("DecisionService", "SettleDecision", |c, r| Box::pin(decisions::settle_decision(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),

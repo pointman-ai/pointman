@@ -224,6 +224,12 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a chart (a redraw isn't an edit), an Ask or another drawn block, or tabs or custom blocks; someone else's post; a
   node's call; and every refusal of the change (a block that isn't there, the post's last block, a block moved into
   itself, an id that isn't the post's) go to Python, handed over from under the lock when only the edit shows it.
+- AnswerDecision and SettleDecision are Rust's for a plain decision, read under the writer lock: the answer posted as
+  its reply as CreatePost writes one (meta `answer`), the decision's record and its `decision.answer` or
+  `decision.settle` audit row (with the token). A decision for a secret, an MCP server, a permission or a workflow, or
+  one a workflow run waits on (its settling runs Python's `on_decided`); a node's call; words with line breaks only
+  Python's `splitlines` reads; and every refusal (not a decision, decided already, not theirs, no such option, no
+  words) go to Python, handed over from under the lock.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs

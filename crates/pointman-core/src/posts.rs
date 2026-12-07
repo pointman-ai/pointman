@@ -498,6 +498,19 @@ fn ask_of(
     Ok(found.unwrap_or_else(|| json!({kind: {}, "state": "STATE_GONE"})))
 }
 
+/// The decision in post `meta` as AnswerDecision and SettleDecision give it back (typed/conversations.py `ask_pb`).
+pub(crate) async fn decision_ask(call: &Call, meta: &Map<String, Value>) -> Result<Value, ApiError> {
+    let d = meta.get("decision").cloned().unwrap_or(Value::Null);
+    let handles: Vec<String> = [d.get("asker"), d.get("answer").and_then(|a| a.get("handle"))]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|h| h.trim_start_matches('@').to_lowercase())
+        .collect();
+    let rows = call.db.query("SELECT handle, id FROM members WHERE handle = ANY($1)", &[&handles]).await?;
+    decision(&d, meta, &rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+}
+
 /// A post's decision (conversations.py decision_out) as its Ask (blockrows.decision_ask).
 fn decision(d: &Value, meta: &Map<String, Value>, by_handle: &HashMap<String, i64>) -> Result<Value, ApiError> {
     let states = [("open", "OPEN"), ("answered", "ANSWERED"), ("settled", "SETTLED")];

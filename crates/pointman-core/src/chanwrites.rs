@@ -81,7 +81,7 @@ async fn answered(call: &Call, w: &Workspace, id: i64) -> Result<Value, ApiError
 }
 
 /// An audit row as audit.py writes it: `by` (a request's token with it) or `record` (the member alone).
-async fn audit(
+pub(crate) async fn audit(
     tx: &crate::Tx<'_>,
     call_p: &crate::auth::Principal,
     token: bool,
