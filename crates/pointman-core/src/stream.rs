@@ -443,6 +443,14 @@ pub async fn drained(core: &Core, secs: u64) {
     let _ = tokio::time::timeout(Duration::from_secs(secs), core.stream_calls.write()).await;
 }
 
+/// A node's hello, if this frame is one as Python reads it (typed/stream.py `loads`: the JSON name or the proto's,
+/// however it's spaced): its machine's name, 64 characters of it.
+fn hello(text: &str) -> Option<Option<String>> {
+    let frame: Value = serde_json::from_str(text).ok()?;
+    let hello = frame.get("nodeHello").or_else(|| frame.get("node_hello")).filter(|h| h.is_object())?;
+    Some(hello["machine"]["name"].as_str().map(|m| m.chars().take(64).collect()))
+}
+
 /// Frames passed both ways until either end goes: the close code the client was given, or 0 when it went first.
 async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
     let (mut to_client, mut from_client) = client.split();
@@ -455,14 +463,14 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
     // nothing of this core's own goes to the client before Python's welcome has: a node skips what comes before it
     let mut welcomed = false;
     // a node's pushes (pushes.rs) start at its hello, so nothing that changes from its welcome on is missed
-    let mut pushes: Option<tokio::task::JoinHandle<()>> = None;
+    let mut pushes: Option<tokio::task::JoinHandle<bool>> = None;
     let code = loop {
         tokio::select! {
             m = from_client.next() => match m {
                 Some(Ok(Message::Text(t))) => {
-                    if pushes.is_none() && !welcomed && stream.serves("pushes") && t.starts_with("{\"nodeHello\"") {
-                        let hello: Value = serde_json::from_str(&t).unwrap_or_default();
-                        let machine = hello["nodeHello"]["machine"]["name"].as_str().map(|m| m.chars().take(64).collect());
+                    // (only frames before the welcome are read for it: the hello is one of them)
+                    let said = (pushes.is_none() && !welcomed && stream.serves("pushes")).then(|| hello(&t)).flatten();
+                    if let Some(machine) = said {
                         let (core, token) = (stream.core.clone(), stream.token.clone());
                         pushes = Some(tokio::spawn(crate::pushes::push(core, token, machine, replies.clone())));
                     }
@@ -510,6 +518,14 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
             Some((reply, _held)) = answered.recv(), if welcomed => {
                 if !give(&mut to_client, Message::text(reply)).await {
                     break 0;
+                }
+            }
+            // its pushes failed (the database went): Python sends this stream none, so it's closed as a restart, and
+            // the node reads what it missed as it connects
+            sent = async { pushes.as_mut().unwrap().await }, if pushes.is_some() => {
+                pushes = None;
+                if !matches!(sent, Ok(true)) {
+                    break RESTART;
                 }
             }
             _ = look.tick() => {
@@ -569,6 +585,19 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 1); // given
         drop(answered); // the stream went: what waited for it goes too
         assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_hello_is_found_however_its_written() {
+        let named = Some(Some("studio".to_string()));
+        assert_eq!(super::hello(r#"{"nodeHello":{"machine":{"name":"studio"}}}"#), named);
+        assert_eq!(super::hello("{ \"node_hello\" : {\"protocol\": 2, \"machine\": {\"name\": \"studio\"}} }"), named);
+        assert_eq!(super::hello(r#"{"nodeHello":{}}"#), Some(None));
+        for other in
+            [r#"{"appHello":{}}"#, r#"{"nodeHello":"studio"}"#, r#"{"call":{"id":"nodeHello"}}"#, "{\"nodeHello\""]
+        {
+            assert_eq!(super::hello(other), None, "{other}");
+        }
     }
     const SIGNATURE: &str = "ce21dd8cde77ee580bdc97a5f8925df23c992eea565bf3897afee56af959e3a5";
 }
