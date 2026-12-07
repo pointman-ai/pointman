@@ -20,14 +20,23 @@ const AGAIN: Duration = Duration::from_secs(1); // between tries to reconnect
 pub enum Channel {
     /// mb_events: an event was written, its workspace the payload
     Events,
+    /// mb_vault: a vault item, version, grant or seal changed, its workspace the payload
+    Vault,
+    /// mb_notes: a note on a file changed, its workspace the payload (0 for a file whose workspace is gone)
+    Notes,
+    /// mb_syncs: the syncs changed
+    Syncs,
 }
 
 impl Channel {
-    const ALL: [Channel; 1] = [Channel::Events];
+    const ALL: [Channel; 4] = [Channel::Events, Channel::Vault, Channel::Notes, Channel::Syncs];
 
     fn name(self) -> &'static str {
         match self {
             Channel::Events => "mb_events",
+            Channel::Vault => "mb_vault",
+            Channel::Notes => "mb_notes",
+            Channel::Syncs => "mb_syncs",
         }
     }
 }
@@ -123,6 +132,8 @@ async fn listen(feed: Arc<Feed>, url: String) {
                             let mut got: HashMap<Channel, HashSet<String>> = HashMap::new();
                             for (name, payload) in burst {
                                 if let Some(ch) = Channel::ALL.iter().find(|c| c.name() == name) {
+                                    // (no workspace, a note whose file's is gone: 0, as Python's feed counts it)
+                                    let payload = if payload.is_empty() { "0".into() } else { payload };
                                     got.entry(*ch).or_default().insert(payload);
                                 }
                             }

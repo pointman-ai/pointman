@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from messageboard.server import stream
 from messageboard.server.app import create_app
+from tests import both_cores
 from tests.stream_wire import Typed
 from tests.test_server import make_token
 
@@ -364,9 +365,26 @@ def test_an_apps_call_the_rust_core_answers_comes_back_as_its_answer(core, monke
     monkeypatch.setattr(rust, "relay", relay)
     with connect(core["c"], core["james"], APP) as (ws, _):
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[1]["body"]["me"]["handle"] == "from-rust"
+        # (on the Rust core's own stream the call never reaches Python: it's the Rust core's own answer, stream.rs)
+        assert replies(ws, 1)[1]["body"]["me"]["handle"] == ("james" if both_cores.CORE == "rust" else "from-rust")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
         assert "nodes" in replies(ws, 1)[2]["body"]
+
+
+def test_a_call_the_rust_core_hands_to_python_comes_back_on_the_stream_as_pythons_answer(core):
+    # a job naming the github extension: its card is Python's alone, so the Rust core passes the request on
+    # (test_typed_jobs.py). Over the stream too, whichever core ran the call: the same id, Python's answer
+    from messageboard.server import db
+
+    conn = db.connect(core["data"] / "board.db")
+    jid = conn.execute("""INSERT INTO requests (kind, params, created_by, workspace_id, created_at, updated_at)
+                          VALUES ('extension.install', '{"id": "github", "version": "1.0.0", "want": ""}', 'james', 1,
+                                  0, 0) RETURNING id""").fetchone()[0]
+    conn.close()
+    with connect(core["c"], core["james"], APP) as (ws, _):
+        ws.send_json({"t": "call", "id": 41, "method": "GET", "path": f"/v1/workspaces/ws_1/jobs/job_{jid}"})
+        reply = replies(ws, 1)[41]
+        assert reply["status"] == 200 and reply["body"]["job"]["params"]["extensionInstall"]["extension"]["id"] == "github"
 
 
 def test_an_open_app_keeps_its_person_seen_and_a_closed_one_stops(core, monkeypatch):
@@ -545,6 +563,32 @@ def frames_up_to_a_reply(ws, cid: int) -> list[dict]:
     return out
 
 
+def test_a_nodes_vault_settings_and_themes_are_pushed_to_the_node_that_keeps_them(core):
+    """On either core: a `vault` frame for its workspace's vault, and `config` and `themes` for the person who approved
+    its machine's key, to the node whose token that key is; a node of a machine nobody approved for them gets the
+    vault's alone."""
+    from messageboard.server import db
+    from tests.test_node_vault_cache import stored
+    from tests.test_themes import bind
+
+    c, james = core["c"], core["james"]
+    conn = db.connect(core["data"] / "board.db")
+    bind(conn, "mac", "studio", "james")
+    jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    box = make_token(core["data"], "box", "agent")
+    with connect(c, core["mac"], {**HELLO, "kinds": []}) as (ws, _), \
+            connect(c, box, {**HELLO, "node": "box-rs", "machine": "box", "kinds": []}) as (other, _):
+        stored(conn, "rota.work", jid)
+        assert c.patch("/v1/me/config", headers=james,
+                       json={"version": 0, "values": {"app.panes.agents": False}}).status_code == 200
+        conn.execute("INSERT INTO person_themes (member_id, version, updated_at) VALUES (?, 3, ?)", (jid, time.time()))
+        got = frames_up_to_a_reply(ws, 1)
+        assert sorted(m["t"] for m in got) == ["config", "themes", "vault"], got
+        assert next(m for m in got if m["t"] == "config")["version"] == 1
+        assert [m["t"] for m in frames_up_to_a_reply(other, 1)] == ["vault"]
+    conn.close()
+
+
 def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
     """VEL-9: a node's extensions read the notes and syncs when core says they changed, so nothing polls them. A note
     added, changed or deleted is a `notes` frame; a sync added, paused or removed a `syncs` frame. What an extension
@@ -605,6 +649,7 @@ def test_a_workspace_a_node_joins_while_connected_is_a_notes_frame_and_then_its_
     from messageboard.server import db, stream
 
     monkeypatch.setattr(stream, "WORKSPACES_RECHECK", 0.2)
+    monkeypatch.setenv("MB_STREAM_RECHECK", "0.2")      # the Rust core's, started with this test's first request
     c, mac = core["c"], core["mac"]
     conn = db.connect(core["data"] / "board.db")
     try:

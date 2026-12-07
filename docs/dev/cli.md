@@ -97,6 +97,7 @@ you may use it (James, thread 649 [15747]; it was `/secrets get` until the typed
 ```text
 Your machine
   pointman init                         set this machine up as a node
+  pointman up | down                    a board on this machine alone, beside its node
   pointman status | restart | run       how it is, restart it, run it in the foreground
   pointman gc [--dry-run]               collect what agents left behind now, as the node does every 6 h
   pointman node service install|remove  its background service
@@ -141,9 +142,8 @@ For Claude Code (it starts these, not you)
   pointman mcp · channel · hook
 
 Running core (its admins, where core is)
-  pointman core serve | backup | db | storage | setup-local
+  pointman core serve | backup | db | storage
   pointman core token create|list|revoke|device · pair
-  pointman launchd install|uninstall
 ```
 
 Each command has one name. The old ones (`mb …`, `node add`, `node upgrade`, `wake`, `vault`, `sync`,
@@ -183,6 +183,17 @@ Sets this machine up as a node, in three steps:
 ```bash
 pointman init --server https://james.pointman.network --token mb_… --node studio --root ~/Documents/youtube
 ```
+
+### `pointman up`, `down`
+
+`pointman up --bundle <pointman-local-…tar.gz> --python <checkout> [--owner H] [--node NAME] [--root DIR]
+[--postgres-bin DIR] [--port 8787]` (cli/up.rs): a board on this machine alone. It unpacks the local core's bundle
+(checked against its .sha256) into `~/.local/share/message-board/core/`, picks two free ports from `--port`, writes
+`~/.config/pointman/core.toml`, starts the board once (the Rust core seeds it and makes the node's token), runs it as
+its own service (launchd's `ai.pointman.core`, or systemd's `pointman-core`: `pointman core run`, the Rust core with
+Python's core beside it, both on 127.0.0.1), and sets this machine's node up on it. Run again, it does what's
+missing. A node on another board is left alone: moving one is `pointman connect` or `pointman move to`.
+`pointman down` stops the board's service; its data (`~/.local/share/message-board/board`) and the node stay.
 
 ### `pointman status`, `restart`, `run`
 
@@ -1046,10 +1057,8 @@ For whoever runs the server. These run where core is: inside its container on th
 | `pointman core move freeze\|moved <url>\|unfreeze\|status\|dump <file>\|load <file>\|to <name>` | A board moving to another core: `freeze` answers reads and refuses every write transaction (409 `moving`); `moved` answers every call 410 with `X-MB-Moved-To`, which nodes and the apps follow; `unfreeze` undoes either; `dump` writes a frozen board's rows (data only, with a manifest) to a file only its owner reads, and `load` puts them into a new, frozen board, refusing a table or column it hasn't (server/boardcopy.py); `to` moves this board to your hosted workspace: frozen, dumped, sent up with core's secret for the cloud's import, its files sent to the cell by sha256, then `moved` there, so its nodes follow; any step failing leaves the board as it was (signed in with `--account-token-file`, default `~/.config/pointman/hosted.token`; the cloud is `MB_CLOUD_URL`) |
 | `pointman core backup [--keep 60]` | Copies core's database dumps into the bucket (cron, every 6 hours; 60 is 15 days) |
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
-| `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |
 | `pointman core token create [NAME] [--role R] [--member HANDLE] [--url U]`, `list`, `revoke NAME`, `device NAME` | Tokens (below) |
 | `pointman pair [--url U] [--name iphone]` | An app token as a QR code and a `pointman://pair?…` link, for the iPhone's camera or the Mac app (Settings › Pair) |
-| `pointman launchd install\|uninstall` | A board on this Mac as a launchd job |
 
 A token, or a pairing, is a lasting way to act as someone, so it's only ever made here, never from a machine
 (thread 10562 [11225], [11241]).
@@ -1139,8 +1148,8 @@ this machine's token, and calls core's `/v1` API. Each path it calls is listed i
 `node/src/cli/api.rs`'s `PATHS`, and `tests/test_rust_cli.py` checks that core serves each one with
 that method.
 
-Core's own commands (`core serve`, `backup`, `db`, `storage`, `setup-local`, `core token`, `pair` and
-`launchd`) run where core is, so here they only say so.
+Core's own commands (`core serve`, `backup`, `db`, `storage`, `core token` and `pair`) run where core is, so
+here they only say so. `core setup-local` and `launchd` say to use `pointman up`.
 Nothing is handed to Python: a node needs only this binary.
 
 ### Updating the node

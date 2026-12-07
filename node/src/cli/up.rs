@@ -202,11 +202,19 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
         write_private(&core_toml_path(p), &core_toml_text(&c)?)?;
         writeln!(out, "wrote {}", core_toml_path(p).display())?;
     }
+    // the node's token: made on the board's first start, and until the node is on the board, checked again (the
+    // core makes it again when the board doesn't know it: a first start cut short). `--once` needs core's service off.
     let token_file = c.data.join("node-token");
-    if !token_file.exists() {
+    let fresh = !token_file.exists();
+    if fresh || node.is_none() {
+        if unit_file(p).exists() {
+            stop_core(p, m);
+        }
         let exe = setup::node_bin(p).to_string_lossy().into_owned();
         setup::checked(m, &[exe, "core".into(), "run".into(), "--once".into()])?;
-        writeln!(out, "made the board in {}", c.data.display())?;
+        if fresh {
+            writeln!(out, "made the board in {}", c.data.display())?;
+        }
     }
     // the node's own uv, which runs Python's core (init places it too, after the service has started)
     let exe = std::env::current_exe().ok();
@@ -216,7 +224,14 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
         writeln!(out, "this machine's node is on this board already ({})", p.agent_toml.display())?;
     } else {
         let token = std::fs::read_to_string(&token_file)
-            .with_context(|| format!("no {}: the board's first start didn't make it", token_file.display()))?;
+            .with_context(|| {
+                format!(
+                    "no {}: the board makes a node's token only for a machine it hasn't got, and it has {} \
+                     already. Pass --node <another name>",
+                    token_file.display(),
+                    c.machine
+                )
+            })?;
         let init = setup::Init {
             node: Some(&c.machine),
             server: Some(&c.server),
@@ -311,6 +326,14 @@ fn install(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn Write) -
         c.rust_port, c.server
     )?;
     Ok(())
+}
+
+fn stop_core(p: &Places, m: &mut dyn Machine) {
+    if p.mac {
+        setup::bootout(p, m, LABEL);
+    } else {
+        let _ = m.run(&setup::strings(&[&"systemctl", &"--user", &"stop", &UNIT]));
+    }
 }
 
 /// `pointman down`: core's service stopped and removed. Nothing of the board is deleted.
@@ -606,6 +629,26 @@ mod tests {
         assert!(!again.ran.iter().any(|a| a[1..] == ["core", "run", "--once"]));
         assert!(!again.ran.iter().any(|a| a[..2] == ["launchctl", "bootstrap"] || a[..2] == ["launchctl", "bootout"]));
         assert_eq!(std::fs::read_to_string(home.join(".config/pointman/agent.toml")).unwrap(), agent);
+    }
+
+    #[test]
+    fn until_the_node_is_on_the_board_up_has_the_core_check_its_token_again() {
+        let home = scratch("orphan");
+        let tarball = bundle(&home, true);
+        let data = home.join(".local/share/message-board/board");
+        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false };
+        // the node isn't set up (no such folder to publish), and the token file holds one the board never kept
+        up_with(&home, &mut m, &args(&home, Some(&tarball), "/nowhere")).unwrap_err();
+        std::fs::write(data.join("node-token"), "mb_orphan\n").unwrap();
+        let mut again = Fake { ran: vec![], data, loaded: false };
+        let root = home.to_string_lossy().into_owned();
+        up_with(&home, &mut again, &args(&home, None, &root)).unwrap();
+        // core's service stopped, the core checked the token (and made it again), core's service back, the node on it
+        let at = |w: &[&str]| again.ran.iter().position(|a| a[..2] == w[..2] || a[1..] == w[..]).unwrap();
+        assert!(at(&["launchctl", "bootout"]) < at(&["core", "run", "--once"]));
+        assert!(at(&["core", "run", "--once"]) < at(&["launchctl", "bootstrap"]));
+        let agent = std::fs::read_to_string(home.join(".config/pointman/agent.toml")).unwrap();
+        assert!(agent.contains("token = \"mb_first\""), "{agent}");
     }
 
     #[test]

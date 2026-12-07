@@ -49,6 +49,7 @@ pub mod post_words;
 pub mod post_writes;
 pub mod posts;
 pub mod projects;
+pub mod pushes;
 pub mod py;
 mod python;
 pub mod readstate;
@@ -570,6 +571,15 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    // EventService.ListEvents (events.rs)
+    ("events", &["at", "subject"]),
+    ("devices", &["member_id", "token_id", "share_panes"]),
+    // node.updated's node (event_nodes.rs)
+    ("machine_keys", &["opens"]),
+    ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
+    ("resident_sessions", &["state_since"]),
+    ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
+    ("node_streams", &["version"]),
     ("items", &["counter"]),
     ("item_evidence", &["item_id"]),
     ("mirror_items", &["item_id", "tool", "remote_id"]),
@@ -608,6 +618,14 @@ pub struct Core {
     signs_stream: Vec<u8>,
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
+    /// The calls Caddy sends this core (MB_RUST_CALLS, deploy/caddy/rust-calls): a stream's are run here too.
+    rust_calls: stream::Lines<Vec<regex::Regex>>,
+    /// The kinds of frame this core serves itself on a stream (MB_RUST_STREAM, deploy/caddy/rust-stream).
+    rust_stream: stream::Lines<Vec<(String, String)>>,
+    /// Its own routes, for the calls that come over a stream.
+    router: OnceLock<Router>,
+    /// Held (read) by each stream call while it runs: stopping waits for them (stream.rs `drained`).
+    stream_calls: tokio::sync::RwLock<()>,
     themes: Arc<themes::Files>,
     /// The bucket MB_STORAGE=s3 names, when its keys are set too: big files' stream links are signed here.
     pub bucket: Option<bucket::Bucket>,
@@ -1345,10 +1363,12 @@ pub fn router(core: Arc<Core>) -> Router {
         r = r.route(&path, on(filter, handle));
     }
     // (an answer Python's core gave, passed on, keeps its own: `python`)
-    r.layer(axum::middleware::map_response(|mut r: Response| async move {
+    let r = r.layer(axum::middleware::map_response(|mut r: Response| async move {
         r.headers_mut().entry("x-pointman-core").or_insert(HeaderValue::from_static("rust"));
         r
-    }))
+    }));
+    let _ = core.router.set(r.clone());
+    r
 }
 
 /// What this core answers, by full method name.
@@ -1404,6 +1424,10 @@ impl Core {
             signs_stream: derive(&secret, "x-mb-stream-serves/v1"),
             secret,
             python,
+            rust_calls: stream::Lines::at(std::env::var_os("MB_RUST_CALLS"), stream::rust_calls),
+            rust_stream: stream::Lines::at(std::env::var_os("MB_RUST_STREAM"), stream::rust_stream),
+            router: OnceLock::new(),
+            stream_calls: Default::default(),
             themes,
             bucket: bucket::Bucket::from_env(),
             feed: feed::Feed::start(

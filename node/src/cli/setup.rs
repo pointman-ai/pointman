@@ -182,7 +182,7 @@ pub(super) struct AgentToml {
 
 pub(super) fn agent_toml(path: &Path) -> Result<AgentToml> {
     let text = std::fs::read_to_string(path).map_err(|_| {
-        anyhow!("No agent config at {}. Run `pointman init` (or `pointman core setup-local`).", path.display())
+        anyhow!("No agent config at {}. Run `pointman init`, or `pointman up` for a board on this machine.", path.display())
     })?;
     toml::from_str(&text).with_context(|| format!("reading {}", path.display()))
 }

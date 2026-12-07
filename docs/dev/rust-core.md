@@ -34,7 +34,8 @@ beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and 
 loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
 the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
 machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
-whether or not the file is still there.
+whether or not the file is still there. A file whose token the board doesn't know (a first start stopped between the file
+and its commit) is made again; `pointman up` has the core check it this way until its node is on the board.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
@@ -82,7 +83,23 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
   under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
-  time, a line each. None has moved yet: the list is empty. A stream with no header is Python's alone, as before.
+  time, a line each. A stream with no header is Python's alone, as before.
+- **A kind moves with a line in `deploy/caddy/rust-stream`,** `<node|app> <kind>`, in its own commit. The Rust core
+  (`MB_RUST_STREAM`) looks at the file every 2 s, with no reload, and closes the streams whose kinds changed (1012):
+  they reconnect with the new ones in their header. A kind this build doesn't serve is never said to Python.
+- **`calls`:** a `call` frame for a call `rust-calls` names (`MB_RUST_CALLS`, the list Caddy routes by) is run on the
+  Rust core's own routes, as Python's `run_call` sends it there today: the same headers kept, the stream's token,
+  `X-MB-Conn: stream:<conn>:<session>`, at most 512 at once for a node and 64 for an app (429), an answer over 8 MiB
+  a 413. Every other call (`/mcp`, one Python answers), a call before Python's welcome, and one Python would refuse
+  (a number out of bounds) goes to the leg as it came. Replies come in any order, as they always could. Calls still
+  running when the Rust core stops get 5 s to finish.
+- **`pushes`** (a node's; `pushes.rs`): the Rust core sends the node its `vault`, `notes`, `syncs`, `config` and
+  `themes` frames, woken by the feed (`mb_vault`, `mb_notes`, `mb_syncs`, `mb_events`), and Python sends that stream
+  none. They start at the node's hello and are held until Python's welcome has gone to it. Pushes that fail (the
+  database went) close the stream with 1012: the node reads what it missed as it connects again. Which node keeps a
+  person's settings is `person_config.nodes_of`'s rule in one statement (`keeps`): a core on its own Postgres, where
+  any node of an unapproved machine keeps them, isn't covered, as it runs no Rust door. A node's workspaces are read
+  again every 300 s (`MB_STREAM_RECHECK`). After the feed reconnects, each of vault, notes and syncs is sent once.
 - **A leg that ends closes its stream:** with Python's own close code and reason (4400, 4403, 1009), or 1012 when
   Python went without one (a restart). The leg is never dialled again behind an open stream, since Python's hello went
   with it: the client reconnects, as it does to Python. Stopping the Rust core drops its streams without a close.
