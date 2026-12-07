@@ -254,3 +254,24 @@ def test_a_call_rust_calls_names_is_answered_here_once_python_has_welcomed(door)
         assert closed.value.rcvd.code == 1012
     with connect(url, additional_headers=door["mac"]) as ws:
         assert python.legs[1]["X-MB-Stream-Serves"].split(".")[0] == ""
+
+
+def test_a_node_whose_pushes_fail_is_closed_as_a_restart(door):
+    """Python sends a `pushes` stream none of them, so one left open after they failed would hear of no vault, settings
+    or notes change. The hello is found as Python reads it, not by how it's written."""
+    def python(ws):
+        for _ in ws:
+            pass
+
+    kinds = door["data"] / "rust-stream"
+    kinds.write_text("node pushes\n")
+    python, url = door["open"](python, MB_RUST_STREAM=str(kinds))
+    with connect(url, additional_headers=door["mac"]) as ws:
+        conn = db.connect(door["data"] / "board.db")
+        conn.execute("UPDATE tokens SET token_hash = 'gone' WHERE name = 'mac'")   # its first read finds no token
+        conn.commit()
+        conn.close()
+        ws.send('{ "node_hello": {"protocol": 2} }')
+        with pytest.raises(ConnectionClosed) as closed:
+            ws.recv(timeout=10)
+        assert closed.value.rcvd.code == 1012

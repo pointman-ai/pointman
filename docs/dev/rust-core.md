@@ -95,7 +95,8 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   running when the Rust core stops get 5 s to finish.
 - **`pushes`** (a node's; `pushes.rs`): the Rust core sends the node its `vault`, `notes`, `syncs`, `config` and
   `themes` frames, woken by the feed (`mb_vault`, `mb_notes`, `mb_syncs`, `mb_events`), and Python sends that stream
-  none. They start at the node's hello and are held until Python's welcome has gone to it. Which node keeps a
+  none. They start at the node's hello and are held until Python's welcome has gone to it. Pushes that fail (the
+  database went) close the stream with 1012: the node reads what it missed as it connects again. Which node keeps a
   person's settings is `person_config.nodes_of`'s rule in one statement (`keeps`): a core on its own Postgres, where
   any node of an unapproved machine keeps them, isn't covered, as it runs no Rust door. A node's workspaces are read
   again every 300 s (`MB_STREAM_RECHECK`). After the feed reconnects, each of vault, notes and syncs is sent once.
