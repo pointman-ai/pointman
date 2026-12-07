@@ -111,7 +111,9 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   kind of frame itself: a kind that moves to the Rust core never takes Python's own handling of it away. To switch
   back, revert that block and deploy; the streams open then stay on their legs until `docker compose restart
   board-rs` drops them.
-- One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
+- Two lines a stream, in board-rs's log. Once Python has welcomed it: `stream: <node <machine>|app> from <address>
+  open, serves <kinds|nothing>` (the machine as the node's hello named it). When it ends: `stream: <node|app> from
+  <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
 

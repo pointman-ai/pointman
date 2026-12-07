@@ -443,6 +443,13 @@ pub async fn drained(core: &Core, secs: u64) {
     let _ = tokio::time::timeout(Duration::from_secs(secs), core.stream_calls.write()).await;
 }
 
+/// A stream's line once Python has welcomed it: `stream: node mac-m4 from <address> open, serves calls,pushes`.
+fn opened(stream: &Stream, machine: Option<&str>) -> String {
+    let whose = [stream.whose.unwrap_or("?"), machine.unwrap_or_default()].join(" ");
+    let serves = if stream.kinds.is_empty() { "nothing" } else { &stream.kinds };
+    format!("stream: {} from {} open, serves {serves}", whose.trim_end(), stream.origin[0].1)
+}
+
 /// A node's hello, if this frame is one as Python reads it (typed/stream.py `loads`: the JSON name or the proto's,
 /// however it's spaced): its machine's name, 64 characters of it.
 fn hello(text: &str) -> Option<Option<String>> {
@@ -464,15 +471,19 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
     let mut welcomed = false;
     // a node's pushes (pushes.rs) start at its hello, so nothing that changes from its welcome on is missed
     let mut pushes: Option<tokio::task::JoinHandle<bool>> = None;
+    // a node's machine, as its hello named it: its open line says it, to match Python's `connected` line
+    let mut machine: Option<String> = None;
     let code = loop {
         tokio::select! {
             m = from_client.next() => match m {
                 Some(Ok(Message::Text(t))) => {
                     // (only frames before the welcome are read for it: the hello is one of them)
-                    let said = (pushes.is_none() && !welcomed && stream.serves("pushes")).then(|| hello(&t)).flatten();
-                    if let Some(machine) = said {
-                        let (core, token) = (stream.core.clone(), stream.token.clone());
-                        pushes = Some(tokio::spawn(crate::pushes::push(core, token, machine, replies.clone())));
+                    if let Some(said) = (machine.is_none() && !welcomed).then(|| hello(&t)).flatten() {
+                        if stream.serves("pushes") {
+                            let (core, token) = (stream.core.clone(), stream.token.clone());
+                            pushes = Some(tokio::spawn(crate::pushes::push(core, token, said.clone(), replies.clone())));
+                        }
+                        machine = Some(said.unwrap_or_default());
                     }
                     match stream.call(&t).filter(|_| welcomed) {
                         Some(call) => stream.run(call, &replies),
@@ -499,7 +510,10 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
             },
             m = from_leg.next() => match m {
                 Some(Ok(tungstenite::Message::Text(t))) => {
-                    welcomed = welcomed || t.starts_with("{\"nodeWelcome\"") || t.starts_with("{\"appWelcome\"");
+                    if !welcomed && (t.starts_with("{\"nodeWelcome\"") || t.starts_with("{\"appWelcome\"")) {
+                        welcomed = true;
+                        eprintln!("{}", opened(stream, machine.as_deref()));
+                    }
                     if !give(&mut to_client, Message::text(t.as_str())).await {
                         break 0;
                     }
