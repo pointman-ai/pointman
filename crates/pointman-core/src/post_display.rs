@@ -48,13 +48,18 @@ const TONES: [&str; 5] = ["TONE_NEUTRAL", "TONE_GOOD", "TONE_WARN", "TONE_BAD", 
 
 /// The blocks as a new post brings them, checked; None for anything Python must check or refuse.
 pub(crate) fn checked(blocks: &[Block]) -> Option<Display> {
-    if blocks.is_empty() {
+    let json: Vec<Value> = blocks.iter().map(serde_json::to_value).collect::<Result<_, _>>().ok()?;
+    checked_json(&json)
+}
+
+/// [`checked`] for blocks as protobuf's JSON, with no ids (a change's, read from their rows and edited as JSON).
+pub(crate) fn checked_json(json: &[Value]) -> Option<Display> {
+    if json.is_empty() {
         return None;
     }
-    let json: Vec<Value> = blocks.iter().map(serde_json::to_value).collect::<Result<_, _>>().ok()?;
     let mut seen = Seen::default();
     let mut rows = vec![];
-    for b in &json {
+    for b in json {
         rows.push(block(b, 1, &mut seen)?);
     }
     if seen.asks > 1 {
@@ -75,7 +80,7 @@ pub(crate) fn checked(blocks: &[Block]) -> Option<Display> {
             return None;
         }
     }
-    let text = words(&json).join("\n\n");
+    let text = words(json).join("\n\n");
     if text.is_empty() && (seen.others || seen.files.is_empty()) {
         return None; // Python's 422: a post with other blocks needs words, and every post words or files
     }

@@ -198,6 +198,13 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a reply that would settle a decision whose settling runs Python (a secret, an MCP server, a permission, a workflow,
   or one a workflow run waits on), checked again under the writer lock: one that came between is rolled back and
   handed over (`hand_over`). Its wakes, Needs you, stream events and search rows come from the tables' triggers.
+- UpdatePost and BlockService's CreateBlock, UpdateBlock, DeleteBlock and MoveBlock are Rust's for the author's own
+  post of words, files, stacks and the display blocks CreatePost takes: its rows read under the writer lock, edited
+  as protobuf JSON, checked by post_display.rs and saved as board.edit saves them (words, edited time, mentions,
+  references, the `post.edit` audit row, files attached afresh, a block given with its id keeping its row). A post with
+  a chart (a redraw isn't an edit), an Ask or another drawn block, or tabs or custom blocks; someone else's post; a
+  node's call; and every refusal of the change (a block that isn't there, the post's last block, a block moved into
+  itself, an id that isn't the post's) go to Python, handed over from under the lock when only the edit shows it.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
