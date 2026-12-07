@@ -20,11 +20,12 @@ pytestmark = pytest.mark.both_cores
 
 
 def ms(answer: dict) -> dict:
-    """Times as whole milliseconds, as lib.rs `stamp` cuts them: Python writes a time kept as a float with its float
-    noise (rust-core.md)."""
+    """Times as whole milliseconds, their digits past the third cut, as lib.rs `stamp` and `stamp_ns` cut them: Python
+    writes a time kept as a float with its float noise (rust-core.md). Rounding the noise (`…848999999`) gave 849
+    where Rust writes 848."""
     def at(m) -> str:
-        whole = datetime.fromisoformat(m[1] + "+00:00").timestamp()
-        return f'"{round((whole + float("0" + (m[2] or ""))) * 1e6) // 1000} ms"'
+        whole = int(datetime.fromisoformat(m[1] + "+00:00").timestamp())
+        return f'"{whole * 1000 + int((m[2] or ".")[1:4].ljust(3, "0"))} ms"'
     return json.loads(re.sub(r'"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z"', at, json.dumps(answer)))
 
 
