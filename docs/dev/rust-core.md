@@ -93,6 +93,12 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a 413. Every other call (`/mcp`, one Python answers), a call before Python's welcome, and one Python would refuse
   (a number out of bounds) goes to the leg as it came. Replies come in any order, as they always could. Calls still
   running when the Rust core stops get 5 s to finish.
+- **`pushes`** (a node's; `pushes.rs`): the Rust core sends the node its `vault`, `notes`, `syncs`, `config` and
+  `themes` frames, woken by the feed (`mb_vault`, `mb_notes`, `mb_syncs`, `mb_events`), and Python sends that stream
+  none. They start at the node's hello and are held until Python's welcome has gone to it. Which node keeps a
+  person's settings is `person_config.nodes_of`'s rule in one statement (`keeps`): a core on its own Postgres, where
+  any node of an unapproved machine keeps them, isn't covered, as it runs no Rust door. A node's workspaces are read
+  again every 300 s (`MB_STREAM_RECHECK`). After the feed reconnects, each of vault, notes and syncs is sent once.
 - **A leg that ends closes its stream:** with Python's own close code and reason (4400, 4403, 1009), or 1012 when
   Python went without one (a restart). The leg is never dialled again behind an open stream, since Python's hello went
   with it: the client reconnects, as it does to Python. Stopping the Rust core drops its streams without a close.

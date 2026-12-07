@@ -46,6 +46,7 @@ pub mod post_words;
 pub mod post_writes;
 pub mod posts;
 pub mod projects;
+pub mod pushes;
 pub mod py;
 mod python;
 pub mod readstate;
@@ -562,6 +563,15 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    // EventService.ListEvents (events.rs)
+    ("events", &["at", "subject"]),
+    ("devices", &["member_id", "token_id", "share_panes"]),
+    // node.updated's node (event_nodes.rs)
+    ("machine_keys", &["opens"]),
+    ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
+    ("resident_sessions", &["state_since"]),
+    ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
+    ("node_streams", &["version"]),
     ("items", &["counter"]),
     ("item_evidence", &["item_id"]),
     ("mirror_items", &["item_id", "tool", "remote_id"]),

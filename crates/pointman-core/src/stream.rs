@@ -101,7 +101,8 @@ pub fn rust_calls(text: &str) -> Vec<regex::Regex> {
 /// kinds this build serves: one it doesn't know is never said to Python, which would leave it to nobody.
 pub fn rust_stream(text: &str) -> Vec<(String, String)> {
     let lines = text.lines().filter_map(|l| l.trim().split_once(' '));
-    lines.filter(|l| matches!(l, ("node" | "app", "calls"))).map(|(w, k)| (w.into(), k.into())).collect()
+    let serves = |l: &(&str, &str)| matches!(l, ("node" | "app", "calls") | ("node", "pushes"));
+    lines.filter(serves).map(|(w, k)| (w.into(), k.into())).collect()
 }
 
 /// The kinds this core serves on a node's or an app's stream now, as the header says them: sorted, joined by commas.
@@ -279,7 +280,7 @@ struct Stream {
 
 /// One of a stream's calls, counted until its reply has gone to the client or been dropped with the stream, as
 /// stream.py counts a call until its reply is sent: a client that reads slowly is held to that many answers.
-struct Held(Arc<AtomicUsize>);
+pub(crate) struct Held(Arc<AtomicUsize>);
 
 impl Drop for Held {
     fn drop(&mut self) {
@@ -287,8 +288,9 @@ impl Drop for Held {
     }
 }
 
-/// A ReplyFrame's text, with the call it answers still counted (none for a call refused before it ran).
-type Reply = (String, Option<Held>);
+/// A frame for the client: a ReplyFrame's text with the call it answers still counted (none for a call refused before
+/// it ran, and for a push).
+pub(crate) type Reply = (String, Option<Held>);
 
 /// One CallFrame this core answers itself.
 struct Call {
@@ -452,10 +454,18 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
     let (replies, mut answered) = mpsc::unbounded_channel();
     // nothing of this core's own goes to the client before Python's welcome has: a node skips what comes before it
     let mut welcomed = false;
+    // a node's pushes (pushes.rs) start at its hello, so nothing that changes from its welcome on is missed
+    let mut pushes: Option<tokio::task::JoinHandle<()>> = None;
     let code = loop {
         tokio::select! {
             m = from_client.next() => match m {
                 Some(Ok(Message::Text(t))) => {
+                    if pushes.is_none() && !welcomed && stream.serves("pushes") && t.starts_with("{\"nodeHello\"") {
+                        let hello: Value = serde_json::from_str(&t).unwrap_or_default();
+                        let machine = hello["nodeHello"]["machine"]["name"].as_str().map(|m| m.chars().take(64).collect());
+                        let (core, token) = (stream.core.clone(), stream.token.clone());
+                        pushes = Some(tokio::spawn(crate::pushes::push(core, token, machine, replies.clone())));
+                    }
                     match stream.call(&t).filter(|_| welcomed) {
                         Some(call) => stream.run(call, &replies),
                         None if to_leg.send(tungstenite::Message::text(t.as_str())).await.is_err() => break RESTART,
@@ -497,7 +507,7 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
                 // send_bytes under server/), and one it ever sent would be dropped here
                 Some(Ok(_)) => {}
             },
-            Some((reply, _held)) = answered.recv() => {
+            Some((reply, _held)) = answered.recv(), if welcomed => {
                 if !give(&mut to_client, Message::text(reply)).await {
                     break 0;
                 }
@@ -516,6 +526,9 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
             }
         }
     };
+    if let Some(pushes) = pushes {
+        pushes.abort();
+    }
     if code != 0 {
         let said = CloseFrame { code, reason: "core restarted: connect again".into() };
         let _ = to_client.send(Message::Close(Some(said))).await;
