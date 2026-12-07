@@ -46,7 +46,7 @@ fn python_only_request(call: &Call, req: &pointman_types::pb::CreatePostRequest)
 
 /// Each file one the author can see in this workspace, its pinned version one of its own (blockrows.check through
 /// v1/files.py `file_row`): false for any that isn't, whose refusal is Python's to say.
-async fn files_seen<C: deadpool_postgres::GenericClient>(
+pub(crate) async fn files_seen<C: deadpool_postgres::GenericClient>(
     db: &Timed<C>,
     ws: i64,
     author: i64,

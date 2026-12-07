@@ -42,6 +42,7 @@ pub mod panes;
 pub mod post_reads;
 pub mod post_create;
 pub mod post_display;
+pub mod post_edits;
 pub mod post_extras;
 pub mod post_thread;
 pub mod post_words;
@@ -228,6 +229,11 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
     // batch C1-c: a post of words and files (post_create.rs)
     ("PostService", "CreatePost", |c, r| Box::pin(post_create::create_post(c, r))),
+    ("PostService", "UpdatePost", |c, r| Box::pin(post_edits::update_post(c, r))),
+    ("BlockService", "CreateBlock", |c, r| Box::pin(post_edits::create_block(c, r))),
+    ("BlockService", "UpdateBlock", |c, r| Box::pin(post_edits::update_block(c, r))),
+    ("BlockService", "DeleteBlock", |c, r| Box::pin(post_edits::delete_block(c, r))),
+    ("BlockService", "MoveBlock", |c, r| Box::pin(post_edits::move_block(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
@@ -1176,7 +1182,8 @@ async fn endpoint(
             return Err(ApiError::bad(format!("{}: an object", f.json_name())));
         };
         match from_text(f, &value) {
-            Value::Object(text) if inner == "id" => held.extend(text),
+            // a Ref's id or name (routes.py: a name there finds it too); any other message's id is the text
+            Value::Object(text) if inner == "id" && text.keys().all(|k| k == "id" || k == "name") => held.extend(text),
             _ => {
                 held.insert(inner.to_string(), value.into());
             }
