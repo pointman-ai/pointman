@@ -1066,6 +1066,30 @@ impl ThreadView {
         }
         out
     }
+
+    /// VEL-232: the Wrap and Copy of the post's code blocks whose first node is `base`, as they were drawn (blocks.rs)
+    fn code_nodes(&self, base: u64, rects: &std::collections::HashMap<u64, gpui::Bounds<gpui::Pixels>>, nodes: &mut Vec<(NodeId, Node)>) -> Vec<NodeId> {
+        let drawn = self.ctx.code_nodes.borrow();
+        let mut mine: Vec<(&u64, &blocks::CodeNode)> = drawn.iter().filter(|(_, c)| c.base == base).collect();
+        mine.sort_by_key(|(id, _)| **id);
+        let mut out = vec![];
+        for (&id, c) in mine {
+            let wrapped = self.ctx.state.borrow().wrapped.contains(&c.key);
+            for (part, label) in [(0, blocks::WRAP_LABEL), (blocks::PART_COPY, blocks::COPY_LABEL)] {
+                let Some(b) = rects.get(&(id + part)) else { continue };
+                let mut k = Node::new(Role::Button);
+                k.set_label(label);
+                k.add_action(A11yAction::Click);
+                k.set_bounds(arect(*b));
+                if part == 0 {
+                    k.set_toggled(if wrapped { accesskit::Toggled::True } else { accesskit::Toggled::False });
+                }
+                nodes.push((NodeId(id + part), k));
+                out.push(NodeId(id + part));
+            }
+        }
+        out
+    }
 }
 
 /// The first post you haven't read (ReadPlace.swift's firstUnread): walking back from the newest, the `unread`-th post
@@ -1104,6 +1128,9 @@ impl Render for ThreadView {
         // dd-calls (VEL-109): the call cards' nodes as this frame draws them (call_card.rs)
         forget(&self.ctx.rects, call_card::A_CARD0..call_card::A_CARD0 + call_card::CARD_RANGE);
         self.ctx.chip_nodes.borrow_mut().clear();
+        // VEL-232: the code blocks' Wrap and Copy, as this frame draws them
+        forget(&self.ctx.rects, blocks::A_CODE0..blocks::A_CODE0 + blocks::CODE_RANGE);
+        self.ctx.code_nodes.borrow_mut().clear();
         // dd-files (VEL-120): the failed card whose Retry has the node, as this frame draws them (tiles.rs)
         *self.ctx.retry_node.borrow_mut() = None;
         self.watch_chips(window, cx);
@@ -1459,6 +1486,7 @@ impl Screen for ThreadView {
             }
             // dd-chips (VEL-102): its secrets' chips, as they were drawn (secret.rs)
             kids.extend(self.chip_nodes(base, &rects, &mut nodes));
+            kids.extend(self.code_nodes(base, &rects, &mut nodes));
             // dd-calls (VEL-109): its call card, as Swift's call-card-live or -ended (call_card.rs)
             if post.call.as_option().is_some() {
                 kids.extend(call_card::card_nodes(&self.ctx, post, ix, now, &rects, &mut nodes));
@@ -1660,6 +1688,21 @@ impl Screen for ThreadView {
             }
             let on = self.ctx.on_event.clone();
             cx.defer(move |cx| on(PostEvent::Secret { post, name, act }, cx));
+            return true;
+        }
+        // VEL-232: a code block's Wrap or Copy, as their clicks
+        if (blocks::A_CODE0..blocks::A_CODE0 + blocks::CODE_RANGE).contains(&id) {
+            let wrap = (id - blocks::A_CODE0).is_multiple_of(2);
+            let Some(c) = self.ctx.code_nodes.borrow().get(&(id - if wrap { 0 } else { blocks::PART_COPY })).cloned() else { return false };
+            if req.action != A11yAction::Click {
+                return false;
+            }
+            if wrap {
+                let ctx = self.ctx.clone();
+                cx.defer(move |cx| blocks::toggle_wrap(&ctx, &c.key, Some(c.base), cx));
+            } else {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(c.text));
+            }
             return true;
         }
         // dd-calls (VEL-109): a call card's Join or Open, or a "Shown in the call" line: as their clicks (call_card.rs)
@@ -3835,5 +3878,100 @@ mod tests {
         let row = rect(cx, post::base_of(ix)).expect("drawn");
         let landed = rect(cx, post::A_MARK);
         assert!(on_row(landed, row), "the bar on the row, not over the new line: {landed:?}, row {row:?}");
+    }
+
+    /// VEL-232: a post with one fenced line far wider than the thread, drawn, and the scroll its box keeps
+    fn long_code(cx: &mut TestAppContext) -> (gpui::Entity<ThreadView>, &mut gpui::VisualTestContext) {
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let long = format!("let words = \"{}\";", "lorem ipsum ".repeat(30));
+        let post: Post = serde_json::from_value(json!({"id": "post_94147", "channel": {"id": "ch_30003"}, "author": {"id": "mem_290", "name": "loupe"},
+            "createdAt": "2026-12-09T02:00:00Z", "blocks": [{"text": {"markdown": format!("Look:\n\n```rust\n{long}\nlet b = 2;\n```")}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
+        cx.simulate_resize(gpui::size(px(700.), px(700.)));
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        }
+        (view, cx)
+    }
+
+    /// the fenced code's key (`{post}-{block}-{piece}`, its box's id) and its scroll
+    fn code_scroll(view: &gpui::Entity<ThreadView>, cx: &mut gpui::VisualTestContext) -> (String, gpui::ScrollHandle) {
+        view.read_with(cx, |v, _| v.ctx().state.borrow().scrolls.iter().find(|(k, _)| k.starts_with("post_94147")).map(|(k, h)| (k.clone(), h.clone())))
+            .expect("the code box keeps its scroll")
+    }
+
+    fn redraw(cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// VEL-232: a code line wider than its box scrolls sideways: the rows keep their own width (a flex row, items at the
+    /// start), where as a block they took the box's and gpui had nothing to scroll. A sideways swipe scrolls it; the
+    /// wheel's up and down don't (they're the thread's). Its trailing edge fades while there's more, its leading once
+    /// it's scrolled.
+    #[gpui::test]
+    fn a_long_code_line_scrolls_sideways_and_only_a_sideways_swipe_scrolls_it(cx: &mut TestAppContext) {
+        use gpui::{ScrollDelta, ScrollWheelEvent, point};
+        let (view, cx) = long_code(cx);
+        let (_, h) = code_scroll(&view, cx);
+        let max = h.max_offset().width;
+        assert!(max > px(200.), "the long line is measured past the box: {max:?}");
+        assert_eq!(blocks::fades(0., f32::from(max)), (false, true), "at the start, only the trailing edge fades");
+        let b = h.bounds();
+        let at = point(b.left() + px(40.), b.center().y);
+        let wheel = |delta| ScrollWheelEvent { position: at, delta: ScrollDelta::Pixels(delta), ..Default::default() };
+        cx.simulate_event(wheel(point(px(0.), px(-60.))));
+        redraw(cx);
+        assert_eq!(h.offset().x, px(0.), "the wheel's up and down don't scroll it sideways");
+        cx.simulate_event(wheel(point(px(-120.), px(0.))));
+        redraw(cx);
+        assert_eq!(h.offset().x, px(-120.), "a sideways swipe (or shift+wheel) does");
+        assert_eq!(blocks::fades(120., f32::from(max)), (true, true));
+        cx.simulate_event(wheel(point(px(-5000.), px(0.))));
+        redraw(cx);
+        assert_eq!(h.offset().x, -max, "it stops at the line's end");
+        assert_eq!(blocks::fades(f32::from(max), f32::from(max)), (true, false), "at the end, only the leading edge fades");
+    }
+
+    /// VEL-232: Wrap, left of Copy, wraps the code's lines in the box, which grows; again, they scroll sideways again.
+    /// Both are nodes VoiceOver can press: "Wrap lines" (on or off) and "Copy code".
+    #[gpui::test]
+    fn wrap_wraps_a_code_blocks_lines_in_its_box_and_says_so(cx: &mut TestAppContext) {
+        let (view, cx) = long_code(cx);
+        let (key, h) = code_scroll(&view, cx);
+        let width = h.bounds().size.width;
+        let run = |view: &gpui::Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().find(|r| r.post == "post_94147" && r.text.starts_with("let words")).map(|r| r.layout.bounds()))
+                .expect("the code's run, painted")
+        };
+        let before = run(&view, cx);
+        let wrap = view.read_with(cx, |v, _| v.ctx().code_nodes.borrow().iter().find(|(_, c)| c.key == key).map(|(id, _)| *id)).expect("its Wrap has a node");
+        let node = |view: &gpui::Entity<ThreadView>, cx: &mut gpui::VisualTestContext, id: u64| {
+            view.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().find(|(n, _)| n.0 == id).map(|(_, n)| n)).expect("in the tree")
+        };
+        let n = node(&view, cx, wrap);
+        assert_eq!((n.role(), n.label()), (Role::Button, Some(blocks::WRAP_LABEL)));
+        assert_eq!(n.toggled(), Some(accesskit::Toggled::False), "off to start with");
+        assert_eq!(node(&view, cx, wrap + blocks::PART_COPY).label(), Some(blocks::COPY_LABEL));
+        // a click on Wrap, where it's drawn
+        let b = view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&wrap).copied()).expect("Wrap is drawn");
+        assert!(b.size.width >= px(24.) && b.size.height >= px(24.), "a 24 pt target at least: {b:?}");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        redraw(cx);
+        assert!(view.read_with(cx, |v, _| v.ctx().state.borrow().wrapped.contains(&key)));
+        let after = run(&view, cx);
+        assert!(after.size.height > before.size.height * 2., "its lines wrap, so it's taller: {before:?} to {after:?}");
+        assert!(after.size.width <= width, "inside the box: {after:?}, the box {width:?} wide");
+        assert_eq!(node(&view, cx, wrap).toggled(), Some(accesskit::Toggled::True), "on");
+        // VoiceOver's press turns it off again
+        assert!(view.update(cx, |v, cx| v.act(&click(wrap), cx)));
+        redraw(cx);
+        assert!(!view.read_with(cx, |v, _| v.ctx().state.borrow().wrapped.contains(&key)));
+        assert_eq!(run(&view, cx).size.height, before.size.height, "one line again, scrolling sideways");
     }
 }

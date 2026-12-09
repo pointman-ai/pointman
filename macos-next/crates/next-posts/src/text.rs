@@ -279,7 +279,7 @@ pub fn markdown_at(
     if next_board::secrets::has(&src) {
         return crate::secret::words(&src, p, ctx, post, block_ix, heading, node);
     }
-    md_blocks(&src, p, ctx, post, block_ix, heading, 0)
+    md_blocks(&src, p, ctx, post, block_ix, heading, 0, node)
 }
 
 /// A text block's markdown with core's references and the board's file links written in as links (`md::link_refs`,
@@ -289,8 +289,10 @@ pub(crate) fn words_source(src: &str, refs: &[md::Ref], ctx: &PostCtx) -> String
 }
 
 /// A text's markdown blocks, one under the other; `first`: the number of its first in the text map's regions (a
-/// secret's line takes a number of its own between them).
-pub(crate) fn md_blocks(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, block_ix: usize, heading: Option<u8>, first: usize) -> AnyElement {
+/// secret's line takes a number of its own between them); `node`: its post's first node, which its code's Wrap and
+/// Copy are numbered from (VEL-232).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn md_blocks(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, block_ix: usize, heading: Option<u8>, first: usize, node: Option<u64>) -> AnyElement {
     let base = Base::new(p);
     // body: 14 pt on 1.55 (MessageViews.swift:327, Type.swift's body)
     let mut col = div().flex().flex_col().gap(rems(0.4)).typed(TypeStyle::Body, p);
@@ -337,7 +339,7 @@ pub(crate) fn md_blocks(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, b
                 .child(div().flex_none().w(rems(0.18)).rounded_full().bg(p.dim))
                 .child(div().flex_1().min_w_0().child(rich(id, &inl, &base, p, ctx, region)))
                 .into_any_element(),
-            Block::Code { language, text } => crate::blocks::code_card_in(&text, language.as_deref(), p, id, region.map(|(post, r)| (ctx, post, r))),
+            Block::Code { language, text } => crate::blocks::code_card_in(&text, language.as_deref(), p, id, region.map(|(post, r)| (ctx, post, r, node))),
             Block::Rule => div().h(px(1.)).my(rems(0.3)).bg(p.edge).into_any_element(),
             // a table, as wide as its cells or its rows stacked (table.rs)
             Block::Table { header, align, rows } => div()

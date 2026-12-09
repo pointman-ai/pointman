@@ -8,7 +8,7 @@ use gpui::{
     relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
-use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt, status_card};
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt, status_card};
 use next_theme::{Palette, icon};
 use next_ui::track;
 
@@ -207,28 +207,139 @@ fn removed(p: &Palette) -> Rgba {
     p.alert
 }
 
-/// Copy over a code block (PostBody.swift:270's CopyCode): all of it to the clipboard
-fn copy_button(p: &Palette, id: SharedString, text: String) -> AnyElement {
+/// A button over a code block (PostBody.swift:270's CopyCode): its symbol and word in the caption, at least the 24 pt
+/// target (HoverTarget), filled under the pointer and deeper pressed; `on` (a Wrap that's on) in the accent. `node`:
+/// its accessibility node, where it's drawn (VEL-232).
+fn code_button(p: &Palette, id: SharedString, symbol: &'static str, word: &'static str, on: bool, node: Option<(&PostCtx, u64)>) -> gpui::Stateful<gpui::Div> {
+    let (tint, hover) = if on { (p.accent, alpha(p.accent, 0.22)) } else { (p.dim, alpha(p.text, Fill::HOVER_TARGET)) };
     div()
         .id(id)
+        .relative()
         .flex()
         .flex_none()
         .items_center()
+        .justify_center()
         .gap(pt(Space::XS))
         .px(pt(Space::S))
-        .h(pt(24.))
+        .h(pt(Parts::HOVER_TARGET))
+        .min_w(pt(Parts::HOVER_TARGET))
+        .rounded(pt(Radius::CONTROL))
         .cursor_pointer()
         .typed(TypeStyle::Caption2, p)
-        .text_color(p.dim)
-        .child(icon("doc.on.doc").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
-        .child("Copy")
+        .text_color(tint)
+        .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(alpha(tint, 0.3)))
+        .child(icon(symbol).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(tint))
+        .child(word)
+        .when_some(node, |d, (ctx, n)| d.child(track(&ctx.rects, n)))
+}
+
+/// Copy over a code block: all of it to the clipboard
+fn copy_button(p: &Palette, id: SharedString, text: String, node: Option<(&PostCtx, u64)>) -> AnyElement {
+    code_button(p, id, "doc.on.doc", "Copy", false, node)
         .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone())))
         .into_any_element()
 }
 
+/// VEL-232: a post's code blocks' Wrap and Copy nodes: 70_000_000 up, 256 a post (its place among the drawn posts, as
+/// the posts' own wrap), past the call cards' (60_000_000 + 290 × 8) and under the tables' (100_000_000).
+pub const A_CODE0: u64 = 70_000_000;
+pub const PER_POST_CODE: u64 = 256;
+pub const CODE_RANGE: u64 = crate::post::WRAP as u64 * PER_POST_CODE;
+/// a code block's Copy: the node after its Wrap
+pub const PART_COPY: u64 = 1;
+/// what VoiceOver says of them
+pub const WRAP_LABEL: &str = "Wrap lines";
+pub const COPY_LABEL: &str = "Copy code";
+
+/// The Wrap node of the code in `region` (select.rs's: a block's `block * 1000 + i`) of the post whose first node is
+/// `base` (post.rs's `base_of`): a post's first 8 blocks' first 16 pieces; past those, none.
+pub fn code_node(base: u64, region: usize) -> Option<u64> {
+    let (block, i) = (region / 1000, region % 1000);
+    if block >= 8 || i >= 16 {
+        return None;
+    }
+    let slot = base.saturating_sub(crate::post::A_POST0) / crate::post::PER_POST % crate::post::WRAP as u64;
+    Some(A_CODE0 + slot * PER_POST_CODE + (block * 16 + i) as u64 * 2)
+}
+
+/// What a code block's Wrap and Copy nodes press, as it was drawn: its id, its words, its post's first node
+#[derive(Clone, Debug)]
+pub struct CodeNode {
+    pub key: String,
+    pub text: String,
+    pub base: u64,
+}
+
+/// VEL-232: Wrap on or off for code block `key`, and its post measured again, since its height changes
+pub fn toggle_wrap(ctx: &PostCtx, key: &str, base: Option<u64>, cx: &mut gpui::App) {
+    {
+        let mut s = ctx.state.borrow_mut();
+        if !s.wrapped.remove(key) {
+            s.wrapped.insert(key.to_string());
+        }
+    }
+    match base.and_then(|b| ctx.seen.borrow().get(&b).copied()) {
+        Some(ix) => (ctx.refresh)(ix, cx),
+        None => (ctx.redraw)(cx),
+    }
+}
+
+/// a code box's sideways scroll, kept in the posts' state by its id (VEL-232)
+fn scroll_of(ctx: &PostCtx, id: &str) -> gpui::ScrollHandle {
+    ctx.state.borrow_mut().scrolls.entry(id.to_string()).or_default().clone()
+}
+
+/// How wide a sideways box's fade is, at most a quarter of the box
+const FADE_W: f32 = 28.;
+
+/// Which of a sideways box's edges fade, (leading, trailing): each only while there's more beyond it. `scrolled` is
+/// how far it's scrolled in, `max` how far it can go (VEL-122's open note).
+pub fn fades(scrolled: f32, max: f32) -> (bool, bool) {
+    (max > 0.5 && scrolled > 0.5, max > 0.5 && max - scrolled > 0.5)
+}
+
+/// VEL-232: rows that scroll sideways together when they're wider than their box. It's a flex row with its rows at
+/// the start, so they keep their own width and it has something to scroll: as a block, they took the box's width,
+/// gpui measured nothing past it, and the lines were cut at its edge. Only a sideways swipe (or shift+wheel) scrolls
+/// it; the wheel's up and down go on to the thread. With `scroll`, its offset is kept there and an edge with more
+/// beyond it fades into `bg`, its outer corners rounded as the box's.
+fn sideways(bg: Rgba, id: &SharedString, scroll: Option<gpui::ScrollHandle>, rows: gpui::Div) -> AnyElement {
+    let mut x = div().id(SharedString::from(format!("{id}-x"))).flex().items_start().w_full().overflow_x_scroll();
+    x.style().restrict_scroll_to_axis = Some(true);
+    let Some(h) = scroll else { return x.child(rows.flex_none().min_w_full()).into_any_element() };
+    let x = x.track_scroll(&h);
+    let fade = canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let (lead, trail) = fades(f32::from(-h.offset().x), f32::from(h.max_offset().width));
+            let w = px(FADE_W).min(b.size.width / 4.);
+            let r = pt(Radius::CONTROL).to_pixels(window.rem_size());
+            let clear = gpui::Rgba { a: 0., ..bg };
+            if trail {
+                let at = gpui::Bounds::new(gpui::point(b.right() - w, b.top()), gpui::size(w, b.size.height));
+                let g = gpui::linear_gradient(90., gpui::linear_color_stop(clear, 0.), gpui::linear_color_stop(bg, 1.));
+                window.paint_quad(gpui::fill(at, g).corner_radii(gpui::Corners { bottom_right: r, ..Default::default() }));
+            }
+            if lead {
+                let at = gpui::Bounds::new(b.origin, gpui::size(w, b.size.height));
+                let g = gpui::linear_gradient(270., gpui::linear_color_stop(clear, 0.), gpui::linear_color_stop(bg, 1.));
+                window.paint_quad(gpui::fill(at, g).corner_radii(gpui::Corners { bottom_left: r, ..Default::default() }));
+            }
+        },
+    )
+    .absolute()
+    .top(px(0.))
+    .left(px(0.))
+    .right(px(0.))
+    .bottom(px(0.));
+    div().relative().w_full().child(x.child(rows.flex_none().min_w_full())).child(fade).into_any_element()
+}
+
 /// A box of code: a header on the theme's track, then its rows on the surface, which scroll sideways together
 /// (CodeBoxes.swift:322's CodeBox). `rows` None: folded to its header.
-fn code_box(p: &Palette, id: SharedString, header: AnyElement, rows: Option<gpui::Div>) -> AnyElement {
+fn code_box(p: &Palette, id: SharedString, header: AnyElement, rows: Option<gpui::Div>, scroll: Option<gpui::ScrollHandle>) -> AnyElement {
     div()
         .id(id.clone())
         .flex()
@@ -240,7 +351,7 @@ fn code_box(p: &Palette, id: SharedString, header: AnyElement, rows: Option<gpui
         .border_color(p.edge)
         .overflow_hidden()
         .child(div().flex().items_center().gap(pt(Space::S)).px(pt(Space::S)).py(pt(6.)).bg(p.track).child(header))
-        .when_some(rows, |d, r| d.child(div().id(SharedString::from(format!("{id}-x"))).w_full().overflow_x_scroll().child(r.flex_none().min_w_full())))
+        .when_some(rows, |d, r| d.child(sideways(p.surface, &id, scroll, r)))
         .into_any_element()
 }
 
@@ -268,8 +379,9 @@ pub fn code_card(text: &str, language: Option<&str>, header: Option<&str>, first
     file_or_code(text, language, header, first_line, None, p, id, None)
 }
 
-/// A post's code (dd-posts, VEL-101): its words selectable by drag, as the post's run `region` (select.rs).
-pub fn code_card_in(text: &str, language: Option<&str>, p: &Palette, id: SharedString, sel: Option<(&Rc<PostCtx>, &str, usize)>) -> AnyElement {
+/// A post's code (dd-posts, VEL-101): its words selectable by drag, as the post's run `region` (select.rs), with a
+/// Wrap beside its Copy (VEL-232) whose nodes are numbered from its post's first, `base`.
+pub fn code_card_in(text: &str, language: Option<&str>, p: &Palette, id: SharedString, sel: Option<(&Rc<PostCtx>, &str, usize, Option<u64>)>) -> AnyElement {
     file_or_code(text, language, None, None, None, p, id, sel)
 }
 
@@ -282,15 +394,20 @@ fn file_or_code(
     picked: Option<(i32, i32)>,
     p: &Palette,
     id: SharedString,
-    sel: Option<(&Rc<PostCtx>, &str, usize)>,
+    sel: Option<(&Rc<PostCtx>, &str, usize, Option<u64>)>,
 ) -> AnyElement {
     let text = text.strip_suffix('\n').unwrap_or(text);
     let lines: Vec<&str> = text.split('\n').collect();
+    let scroll = sel.map(|(ctx, ..)| scroll_of(ctx, &id));
+    // VEL-232: its Wrap's node, and its Copy's after it
+    let node = sel.and_then(|(ctx, _, region, base)| Some((&**ctx, code_node(base?, region)?)));
     if path.is_none() && first_line.is_none() && picked.is_none() {
-        let mut col = code_text(div()).flex().flex_col().whitespace_nowrap().px(pt(Space::M)).pb(pt(Space::S));
+        // VEL-232: wrapped, its lines wrap in the box and it grows; else they scroll sideways
+        let wrap = sel.is_some_and(|(ctx, ..)| ctx.state.borrow().wrapped.contains(id.as_ref()));
+        let mut col = code_text(div()).flex().flex_col().when(!wrap, |d| d.whitespace_nowrap()).px(pt(Space::M)).pb(pt(Space::S));
         match sel {
             // in a post: its words one run, selectable by drag as the post's words are (select.rs)
-            Some((ctx, post, region)) => {
+            Some((ctx, post, region, _)) => {
                 let words = lines.iter().map(|l| l.replace('\t', "    ")).collect::<Vec<_>>().join("\n");
                 let styled = gpui::StyledText::new(words.clone());
                 let layout = styled.layout().clone();
@@ -330,9 +447,10 @@ fn file_or_code(
                     .pt(pt(2.))
                     .when_some(language, |d, l| d.child(div().mono(TypeStyle::Caption2).text_color(p.dim).child(l.to_string())))
                     .child(div().flex_1())
-                    .child(copy_button(p, SharedString::from(format!("{id}-copy")), text.to_string())),
+                    .when_some(sel, |d, (ctx, .., base)| d.child(wrap_button(p, ctx, &id, text, wrap, base, node.map(|(_, n)| n))))
+                    .child(copy_button(p, SharedString::from(format!("{id}-copy")), text.to_string(), node.map(|(ctx, n)| (ctx, n + PART_COPY)))),
             )
-            .child(div().id(SharedString::from(format!("{id}-x"))).w_full().overflow_x_scroll().child(col.flex_none().min_w_full()))
+            .child(if wrap { div().w_full().child(col.w_full()).into_any_element() } else { sideways(p.track, &id, scroll, col) })
             .into_any_element();
     }
     let first = first_line.unwrap_or(1).max(0) as i64;
@@ -358,7 +476,20 @@ fn file_or_code(
             d.child(div().flex_none().typed(TypeStyle::Caption, p).text_color(p.highlight).child(words))
         })
         .into_any_element();
-    code_box(p, id, header, Some(rows))
+    code_box(p, id, header, Some(rows), scroll)
+}
+
+/// VEL-232: a post's code's Wrap, left of its Copy (only in a post, which keeps its state): on, its lines wrap in the
+/// box. Its node, and so its Copy's, is kept with what they press (`CodeNode`).
+#[allow(clippy::too_many_arguments)]
+fn wrap_button(p: &Palette, ctx: &Rc<PostCtx>, id: &SharedString, text: &str, on: bool, base: Option<u64>, node: Option<u64>) -> AnyElement {
+    if let (Some(b), Some(n)) = (base, node) {
+        ctx.code_nodes.borrow_mut().insert(n, CodeNode { key: id.to_string(), text: text.to_string(), base: b });
+    }
+    let (c, key) = (ctx.clone(), id.to_string());
+    code_button(p, SharedString::from(format!("{id}-wrap")), "arrow.turn.down.left", "Wrap", on, node.map(|n| (&**ctx, n)))
+        .on_click(move |_, _, cx| toggle_wrap(&c, &key, base, cx))
+        .into_any_element()
 }
 
 /// A diff's line, numbered from its hunk's header
@@ -407,7 +538,7 @@ pub const DIFF_FOLDS: usize = 20;
 /// One changed file (CodeBoxes.swift:251's CodeDiffBox): a header with its status, path and +/− counts, then its
 /// lines numbered old and new, added and removed ones tinted. `folded`: Some(true) folded to its header, Some(false)
 /// open with a chevron, None no chevron.
-fn diff_box(f: &pb::code::diff::FileDiff, p: &Palette, id: SharedString, folded: Option<bool>) -> gpui::Stateful<gpui::Div> {
+fn diff_box(f: &pb::code::diff::FileDiff, p: &Palette, id: SharedString, folded: Option<bool>, scroll: Option<gpui::ScrollHandle>) -> gpui::Stateful<gpui::Div> {
     let lines = diff_lines(&f.patch);
     let digits = lines
         .iter()
@@ -471,7 +602,7 @@ fn diff_box(f: &pb::code::diff::FileDiff, p: &Palette, id: SharedString, folded:
         }
         rows
     });
-    div().id(SharedString::from(format!("{id}-box"))).w_full().child(code_box(p, id, header, rows))
+    div().id(SharedString::from(format!("{id}-box"))).w_full().child(code_box(p, id, header, rows, scroll))
 }
 
 /// A code block: a file's lines, or a diff's files with their patches. As a pane draws it: every file open.
@@ -482,7 +613,7 @@ pub fn code_view(c: &Code, p: &Palette, key: &SharedString) -> AnyElement {
         Some(Kind::Diff(d)) => {
             let mut col = div().flex().flex_col().gap(pt(Space::M));
             for (fi, f) in d.files.iter().enumerate() {
-                col = col.child(diff_box(f, p, SharedString::from(format!("{key}-f{fi}")), None));
+                col = col.child(diff_box(f, p, SharedString::from(format!("{key}-f{fi}")), None, None));
             }
             col.into_any_element()
         }
@@ -525,7 +656,7 @@ fn post_code_view(c: &Code, bx: &Bx, key: &SharedString, block_ix: usize) -> Any
         && s.first_line.is_none()
         && s.from_line.is_none()
     {
-        return code_card_in(&s.text, s.language.as_deref(), p, key.clone(), Some((ctx, bx.post, block_ix * 1000)));
+        return code_card_in(&s.text, s.language.as_deref(), p, key.clone(), Some((ctx, bx.post, block_ix * 1000, Some(bx.base))));
     }
     let Some(Kind::Diff(d)) = &c.kind else { return code_view(c, p, key) };
     let mut col = div().flex().flex_col().gap(pt(Space::M));
@@ -535,7 +666,8 @@ fn post_code_view(c: &Code, bx: &Bx, key: &SharedString, block_ix: usize) -> Any
         let flipped = ctx.state.borrow().expanded.contains(&id);
         let folded = long != flipped;
         let (c2, index, id2) = (ctx.clone(), bx.index, id.clone());
-        col = col.child(diff_box(f, p, SharedString::from(id), Some(folded)).cursor_pointer().on_click(move |_, _, cx| {
+        let scroll = scroll_of(ctx, &id);
+        col = col.child(diff_box(f, p, SharedString::from(id), Some(folded), Some(scroll)).cursor_pointer().on_click(move |_, _, cx| {
             {
                 let mut s = c2.state.borrow_mut();
                 if !s.expanded.remove(&id2) {

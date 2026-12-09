@@ -58,7 +58,7 @@ pub fn words(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, block_ix: us
     let mut chips = 0;
     for (k, part) in secrets::parts_outside_code(src).into_iter().enumerate() {
         col = col.child(match part {
-            Part::Text(t) => md_blocks(&t, p, ctx, post, block_ix, heading, k * 100),
+            Part::Text(t) => md_blocks(&t, p, ctx, post, block_ix, heading, k * 100, base),
             Part::Line(pieces) => {
                 let mut line = div().flex().flex_wrap().items_center().gap_y(pt(4.)).w_full();
                 for (i, piece) in pieces.into_iter().enumerate() {

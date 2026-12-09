@@ -100,6 +100,11 @@ pub struct UiState {
     pub expanded: HashSet<String>,
     /// how much of each spawn card's line fits its width, as it last measured itself (blocks.rs `SpawnLine::fit`)
     pub spawn_fit: HashMap<String, u8>,
+    /// VEL-232: the code blocks whose lines wrap in their box, by their id (Wrap pressed); the rest scroll sideways
+    pub wrapped: HashSet<String>,
+    /// VEL-232: each code box's sideways scroll, by its id: kept, so its offset lasts from frame to frame and its
+    /// fades know whether there's more to either side
+    pub scrolls: HashMap<String, gpui::ScrollHandle>,
 }
 
 /// What a file tile's accessibility node is, as it was last drawn (tiles.rs), so VoiceOver's press opens what's there.
@@ -140,6 +145,9 @@ pub struct PostCtx {
     pub file_nodes: RefCell<HashMap<u64, FileNode>>,
     /// dd-chips (VEL-102): each secret chip's node as it was drawn (secret.rs's `node`): its post and the secret's name
     pub chip_nodes: RefCell<HashMap<u64, (String, String)>>,
+    /// VEL-232: each code block's Wrap node as it was drawn (its Copy's is the next): the block's id, its words and
+    /// its post's first node (blocks.rs's `code_node`)
+    pub code_nodes: RefCell<HashMap<u64, crate::blocks::CodeNode>>,
     /// dd-files (VEL-120): what the posts' file cards say for a while, by (post, file), as the app last set it
     /// (tiles.rs's `FileStates`), read as each post is drawn
     pub file_states: RefCell<HashMap<(String, String), crate::tiles::FileState>>,
@@ -176,6 +184,7 @@ impl PostCtx {
             ring: RefCell::default(),
             file_nodes: RefCell::default(),
             chip_nodes: RefCell::default(),
+            code_nodes: RefCell::default(),
             file_states: RefCell::default(),
             retry_node: RefCell::default(),
             images: RefCell::default(),
