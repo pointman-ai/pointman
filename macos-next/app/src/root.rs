@@ -4604,12 +4604,12 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Pointman Next");
-        root.update(cx, |r, _| r.mode = Some("Read-only: james.pointman.network".into()));
-        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network");
+        root.update(cx, |r, _| r.mode = Some("Read-only: delta.pointman.network".into()));
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: delta.pointman.network");
         root.update(cx, |r, _| r.status = "Not sent: Next is read-only (your post)".into());
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Not sent: Next is read-only (your post)");
         root.update(cx, |r, _| r.status.clear());
-        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network", "back once it's said");
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: delta.pointman.network", "back once it's said");
     }
 
     /// VEL-183: opened from the Inbox's list, an unread thread is read and leaves it, and stays open, J and K

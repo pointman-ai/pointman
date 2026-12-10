@@ -178,8 +178,8 @@ mod tests {
     #[test]
     fn a_folder_as_claude_code_names_it() {
         assert_eq!(
-            folder_name("/Users/jamesbriggs/Documents/message-board"),
-            "-Users-jamesbriggs-Documents-message-board"
+            folder_name("/Users/alexjohnson/Documents/message-board"),
+            "-Users-alexjohnson-Documents-message-board"
         );
         assert_eq!(
             folder_name("/private/tmp/claude-501/-Users-j/abc_d.noindex"),

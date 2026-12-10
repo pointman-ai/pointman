@@ -413,7 +413,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
         if wait > 0, path.hasSuffix("/needRecords") { try await Task.sleep(for: .seconds(wait)) }
         if seenWait > 0, path.hasSuffix(":acknowledge") { try await Task.sleep(for: .seconds(seenWait)) }
         let (status, answer): (Int, String) = switch path {
-        case Typed.mePath: (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+        case Typed.mePath: (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/needRecords"):
             getStatus == 200 ? (200, records) : (getStatus, #"{"error": {"code": "unavailable", "message": "core is down"}}"#)
         case let p where p.hasSuffix(":acknowledge"):

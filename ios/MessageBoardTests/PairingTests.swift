@@ -5,16 +5,16 @@ import XCTest
 @MainActor
 final class PairingTests: XCTestCase {
     func testCodeAndTokenLinksBothPair() throws {
-        let code = try XCTUnwrap(AppModel.parsePairing("dailies://pair?url=https%3A%2F%2Fjames.pointman.network&code=abcd1234efgh"))
-        XCTAssertEqual(code.url.absoluteString, "https://james.pointman.network")
+        let code = try XCTUnwrap(AppModel.parsePairing("dailies://pair?url=https%3A%2F%2Fdelta.pointman.network&code=abcd1234efgh"))
+        XCTAssertEqual(code.url.absoluteString, "https://delta.pointman.network")
         XCTAssertEqual(code.code, "abcd1234efgh")
         XCTAssertNil(code.token)                           // a QR from Settings › Pair a device never holds a token
         let token = try XCTUnwrap(AppModel.parsePairing(" dailies://pair?url=http://mac.local:8787&token=dl_x&name=ipad\n"))
         XCTAssertEqual(token.token, "dl_x")                // mb pair's links still work
         XCTAssertEqual(token.name, "ipad")
-        XCTAssertNil(AppModel.parsePairing("dailies://pair?url=https://james.pointman.network"))
-        XCTAssertNil(AppModel.parsePairing("dailies://pair?url=https://james.pointman.network&code="))
-        XCTAssertNil(AppModel.parsePairing("https://james.pointman.network/pair?code=abcd1234"))
+        XCTAssertNil(AppModel.parsePairing("dailies://pair?url=https://delta.pointman.network"))
+        XCTAssertNil(AppModel.parsePairing("dailies://pair?url=https://delta.pointman.network&code="))
+        XCTAssertNil(AppModel.parsePairing("https://delta.pointman.network/pair?code=abcd1234"))
     }
 
     func testCodesCountDown() {
@@ -22,7 +22,7 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(Pairing.left(until: 1600, now: now), "10:00")
         XCTAssertEqual(Pairing.left(until: 1065.9, now: now), "1:05")
         XCTAssertNil(Pairing.left(until: 1000, now: now))
-        XCTAssertNotNil(Pairing.qr("dailies://pair?url=https%3A%2F%2Fjames.pointman.network&code=abcd1234efgh"))
+        XCTAssertNotNil(Pairing.qr("dailies://pair?url=https%3A%2F%2Fdelta.pointman.network&code=abcd1234efgh"))
     }
 
     /// A code is traded at core for this device's own token (CreateApp, no token), and a code core won't take says why.

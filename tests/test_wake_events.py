@@ -377,12 +377,12 @@ def test_a_jobs_end_quotes_its_result(core):
         done(c, mac, wake)
         # a long one, in its own words (an extension's answer's `text`), with backticks of its own: cut, and where
         # the rest is
-        long = "accounts: " + "aurelio-max 5h 26% · " * 40 + "```end```"
+        long = "accounts: " + "example-max 5h 26% · " * 40 + "```end```"
         rid = render()
         c.patch(f"/api/requests/{rid}", headers=mac, json={"status": "done", "message": "blender.render",
                                                           "result": {"text": long, "accounts": [1, 2, 3]}})
         body = posts(core, root)[-1][1]
-        assert body.startswith(f"@scene blender.render (job {rid}) is done\n\n```\naccounts: aurelio-max 5h 26%")
+        assert body.startswith(f"@scene blender.render (job {rid}) is done\n\n```\naccounts: example-max 5h 26%")
         assert body.endswith(f"…\n```\n(cut short: get_job({rid}) has all of it)")
         assert len(body.split("```\n")[1]) == waking.JOB_QUOTE + len("…\n")
         text, err = call(c, scene, "get_job", job=rid)

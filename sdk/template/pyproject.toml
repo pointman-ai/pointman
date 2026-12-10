@@ -7,7 +7,7 @@ dependencies = []
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "pointman-extension @ git+https://github.com/jamescalam/message-board#subdirectory=sdk/python",
+    "pointman-extension @ git+https://github.com/pointman-ai/pointman#subdirectory=sdk/python",
 ]
 
 [tool.pytest.ini_options]

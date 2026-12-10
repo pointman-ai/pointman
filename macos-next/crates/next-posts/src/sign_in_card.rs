@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(s(&c[1], 0), "You cancelled on Mercury's page");
         assert_eq!(s(&c[1], 1), "Finishing in your browser\u{2026}");
         assert!(s(&c[1], 2).starts_with("\u{2713} Signed in \u{b7} "));
-        assert!(s(&c[4], 0).starts_with("\u{2713} as aurelio \u{b7} "));
+        assert!(s(&c[4], 0).starts_with("\u{2713} as example \u{b7} "));
         assert_eq!(s(&c[3], 0), "Expired");
     }
 
@@ -532,10 +532,10 @@ mod tests {
         assert_eq!(shown[0], "Two sign-ins for the finance review, read only.");
         assert_eq!(shown[1], "Three sign-ins for the finance review, read only.");
         assert_eq!(shown[2], "Sign in to PayPal so I can read balances for the finance review:");
-        assert_eq!(shown[4], "Signed in to Google Drive as aurelio on mac-m4.");
+        assert_eq!(shown[4], "Signed in to Google Drive as example on mac-m4.");
         // the edit's words are the post's own
         let edit = next_board::posts::editable_text(&posts[4]);
-        assert_eq!(edit, "Signed in to Google Drive as aurelio on mac-m4. sgn_9108");
+        assert_eq!(edit, "Signed in to Google Drive as example on mac-m4. sgn_9108");
         let link = next_board::posts::editable_text(&posts[2]);
         assert!(link.ends_with(": https://pointman.ai/oauth/go/e76e1b9074c1a918f74cc3686e7f5009aa07ad7f44ed61db4def91f1e22c8b9b"), "{link}");
         // a board that hasn't summed the sign-in up draws no card, so its link stays

@@ -394,7 +394,7 @@ final class AgentProfilesTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
                 return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "harness": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"id": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))

@@ -323,7 +323,7 @@ enum JumpBoard {
     static func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://jumps-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#
         let head: [String: Any] = [
             "channel": Typed.channel(5000, name: "Jumps", posts: 300, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
             "posts": (5250...5299).map(post), "earlier": "c5250", "linked": linked,
@@ -695,7 +695,7 @@ final class TaskLinkTests: XCTestCase {
         let made = Locked(false), renamed = Locked(false), lists = Locked(0)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if method == "GET", path == Typed.path("/projects") {
                 lists.withLock { $0 += 1 }

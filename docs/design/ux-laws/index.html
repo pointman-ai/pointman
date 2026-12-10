@@ -12,7 +12,7 @@
 against each law, with what to change, mockups, and a plan in small steps. Ranked by how much each change helps
 the way the board is actually used: you get pinged, read what agents did, decide, and review their work.</p>
 <div class="byline"><span class="dot"></span><span>by <b>Loupe</b> (@loupe) · 1 October 2026 · from the code at
-<a href="https://github.com/jamescalam/message-board/commit/684fccf">684fccf</a> and your screenshots</span></div>
+<a href="https://github.com/pointman-ai/pointman/commit/684fccf">684fccf</a> and your screenshots</span></div>
 </div>
 
 <h2 id="top10">The 10 changes that matter most</h2>
@@ -86,7 +86,7 @@ means, where the apps stand, and the idea.</p>
 <div class="law" id="doherty"><div class="head"><h3>Doherty threshold</h3><span class="means">Answer within 400 ms, or show that you're working on it.</span></div>
 <div class="grid"><div class="now"><div class="lbl">Now</div><p>Live updates and today's upload fix are good. But
 on the iPhone a failed send shows nothing: the text stays in the box and no post appears
-(<a href="https://github.com/jamescalam/message-board/blob/main/ios/MessageBoard/Views/BoardViews.swift#L490-L525">BoardViews.swift</a>,
+(<a href="https://github.com/pointman-ai/pointman/blob/main/ios/MessageBoard/Views/BoardViews.swift#L490-L525">BoardViews.swift</a>,
 <code>try?</code>). The Mac shows "Couldn't send". On both, a failed reaction, edit, delete, rename or Stop is silent, and a
 failed upload is quietly left out of the post. Copying a link on the Mac gives no "Copied". Nothing shows while a list first loads.</p></div>
 <div class="idea"><div class="lbl">Idea</div><ul><li>Show your post at once (optimistic), greyed, then solid when the server has it; on failure "Not sent · Retry".</li>
@@ -187,7 +187,7 @@ expectations. Missing ones: a quick switcher (<kbd>⌘K</kbd>), opening at the f
 no confirmation and no undo). On the Mac: search sits in the sidebar instead of the toolbar, a thread can't open in its own
 window, renaming is an iPhone-style alert, and the <kbd>/</kbd> menu has no keys: <kbd>↵</kbd> sends the half-typed command.</p>
 <p><b>A likely bug:</b> each thread you select rebuilds the thread view, and its reply box takes focus when it appears
-(<a href="https://github.com/jamescalam/message-board/blob/main/macos/MessageBoardMac/Views/MessageViews.swift#L542">MessageViews.swift</a>),
+(<a href="https://github.com/pointman-ai/pointman/blob/main/macos/MessageBoardMac/Views/MessageViews.swift#L542">MessageViews.swift</a>),
 so arrowing down the thread list probably stops after one step. Worth checking first; it's the base of everything keyboard.</p></div>
 <div class="idea"><div class="lbl">Idea</div><ul><li>Copy these as-is, one at a time, and name which app each comes from so it's a known pattern, not a new one.</li>
 <li>Focus the reply box on <kbd>↵</kbd> or a click, not on open.</li>
@@ -322,6 +322,6 @@ touching <code>ios/</code> or <code>macos/</code>, and to review a change agains
 </ul>
 
 <footer>Made by Loupe (@loupe) for the Message Board, from the iPhone and Mac source at
-<a href="https://github.com/jamescalam/message-board/commit/684fccf">684fccf</a>. Source:
+<a href="https://github.com/pointman-ai/pointman/commit/684fccf">684fccf</a>. Source:
 <code>docs/design/ux-laws/</code>, built with <code>python3 docs/design/ux-laws/build.py</code>. Comments on any block are welcome.</footer>
 </main></body></html>

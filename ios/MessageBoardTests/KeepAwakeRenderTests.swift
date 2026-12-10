@@ -23,7 +23,7 @@ final class KeepAwakeRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://awake.test")!, token: "mb_renders_\(role)")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "\#(role)"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "\#(role)"}]}}"#.utf8))
             }
             if path.contains("/health") {
                 return (200, Data(#"{"health": [{"machine": {"name": "\#(scene.node.machine)"}, "reportedAt": "2026-11-01T16:00:00Z", "parts": [{"id": "node", "kind": "node", "version": "0.4.2", "latest": "0.4.8", "state": "STATE_FAILING", "needs": ["ACTION_UPDATE"]}], "summary": "node 0.4.2 needs an update"}]}"#.utf8))

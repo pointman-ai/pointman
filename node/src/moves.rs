@@ -1274,8 +1274,8 @@ mod tests {
     #[test]
     fn project_folders_are_named_as_claude_code_names_them() {
         assert_eq!(
-            project_dir_name("/Users/jamesbriggs/Documents/mb-nodemove-scratch/proj"),
-            "-Users-jamesbriggs-Documents-mb-nodemove-scratch-proj"
+            project_dir_name("/Users/alexjohnson/Documents/mb-nodemove-scratch/proj"),
+            "-Users-alexjohnson-Documents-mb-nodemove-scratch-proj"
         );
         assert_eq!(project_dir_name("/a/b.c/d_e f"), "-a-b-c-d-e-f");
     }
@@ -1387,15 +1387,15 @@ mod tests {
 
     #[test]
     fn a_folder_on_another_machine_is_found_here_by_its_home() {
-        let mac = "/Users/jamesbriggs";
+        let mac = "/Users/alexjohnson";
         assert_eq!(
-            here_folder("/home/jamesbriggs/Documents/message-board", "/home/jamesbriggs", mac),
-            "/Users/jamesbriggs/Documents/message-board"
+            here_folder("/home/alexjohnson/Documents/message-board", "/home/alexjohnson", mac),
+            "/Users/alexjohnson/Documents/message-board"
         );
-        assert_eq!(here_folder("/home/jamesbriggs", "/home/jamesbriggs", mac), mac);
+        assert_eq!(here_folder("/home/alexjohnson", "/home/alexjohnson", mac), mac);
         // not under its home, or a name that only starts the same: as it is
-        assert_eq!(here_folder("/srv/agents/x", "/home/jamesbriggs", mac), "/srv/agents/x");
-        assert_eq!(here_folder("/home/jamesbriggs2/x", "/home/jamesbriggs", mac), "/home/jamesbriggs2/x");
+        assert_eq!(here_folder("/srv/agents/x", "/home/alexjohnson", mac), "/srv/agents/x");
+        assert_eq!(here_folder("/home/alexjohnson2/x", "/home/alexjohnson", mac), "/home/alexjohnson2/x");
         assert_eq!(here_folder("/home/j/x", "", mac), "/home/j/x");
     }
 

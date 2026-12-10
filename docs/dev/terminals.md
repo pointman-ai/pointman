@@ -1,7 +1,7 @@
 # Terminals from the apps: agents' questions, their sessions, a shell on any node
 
-**Status:** core's part built (MB-264, branch `tty/core`), with the fixes from shipwright's review
-([security-review-2026-10-07-terminals.md](security-review-2026-10-07-terminals.md): B2, B4, B6); not
+**Status:** core's part built (MB-264, branch `tty/core`), with the fixes from shipwright's security
+review (B2, B4, B6); not
 yet deployed. Shells and typing wait for device-signed requests (MB-269,
 [terminals-signing.md](terminals-signing.md)) · **Epic:** MB-259 (owner
 cairn) · **PRD:** [spacesheep.dev/@james/pointman-terminals-prd](https://spacesheep.dev/@james/pointman-terminals-prd)

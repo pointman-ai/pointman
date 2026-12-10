@@ -56,7 +56,7 @@ final class TaskCloseCore: @unchecked Sendable {
         let n = named.flatMap { Int($0.split(separator: ":")[0].replacingOccurrences(of: "task_", with: "").replacingOccurrences(of: "PFE-", with: "")) }
         let notFound = (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         switch (method, verb) {
         case ("GET", nil) where bare == TypedJSON.path("/projects") && path.contains("archived=true"):

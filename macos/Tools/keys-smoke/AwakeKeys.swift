@@ -46,7 +46,7 @@ struct AwakeCore: ClientTransport {
             version.withLock { $0 += 1 }
             answer = #"{"job": {"state": "STATE_DONE"}, "node": \#(node())}"#
         } else if path.hasSuffix("/me") {
-            answer = #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_MEMBER"}]}}"#
+            answer = #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_MEMBER"}]}}"#
         } else {
             status = 404
             answer = #"{"error": {"code": "not_found", "message": "Not Found"}}"#

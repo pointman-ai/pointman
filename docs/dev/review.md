@@ -36,7 +36,7 @@ What the extension keeps, and what `review.get` answers. Ids are the extension's
 
 ```json
 {"id": "rv_7", "rev": 12, "files_rev": 9, "state": "open",
- "title": "shipwright's gc fix", "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc",
+ "title": "shipwright's gc fix", "machine": "mac-m4", "folder": "/Users/alexjohnson/Documents/mb-gc",
  "channel": 15864, "in_thread": null, "agent": "shipwright", "by": "james",
  "source": {"kind": "agent", "agent": "shipwright", "base": "origin/main", "head": "HEAD", "uncommitted": true},
  "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19, "deletions": 1,
@@ -149,7 +149,7 @@ diff block's files plus what's drawn on and between the lines. It is a pane bloc
 
 ```json
 {"type": "review", "id": "rv", "review": "rv_7", "rev": 12, "files_rev": 9,
- "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc", "channel": 15864, "in_thread": null,
+ "machine": "mac-m4", "folder": "/Users/alexjohnson/Documents/mb-gc", "channel": 15864, "in_thread": null,
  "title": "shipwright's gc fix", "source": "agent's copy · origin/main…HEAD · uncommitted too", "uncommitted": true,
  "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19, "deletions": 1, "patch": "…"}],
  "threads": [{"id": "c1", "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503,

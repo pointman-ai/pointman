@@ -1899,12 +1899,12 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(youtube.waitForExistence(timeout: 5), "the machine's folders show without typing ~")
         shot(app, "spawn-2-folders")
         composer.typeText("spark")
-        let spark = app.buttons["command-choice-~/Documents/aurelio/alai/spark/main"]
+        let spark = app.buttons["command-choice-~/Documents/acme/lab/spark/main"]
         XCTAssertTrue(spark.waitForExistence(timeout: 5))
         XCTAssertFalse(youtube.exists)
         shot(app, "spawn-3-narrowed")
         spark.tap()
-        XCTAssertTrue((composer.value as? String ?? "").hasSuffix("Pro ~/Documents/aurelio/alai/spark/main"),
+        XCTAssertTrue((composer.value as? String ?? "").hasSuffix("Pro ~/Documents/acme/lab/spark/main"),
                       composer.value as? String ?? "")
         shot(app, "spawn-4-picked")
     }

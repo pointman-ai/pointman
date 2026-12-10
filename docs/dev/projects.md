@@ -185,7 +185,7 @@ owner = "@james"
 team = "mb"
 initiative = "engine-first"
 goal = "People and their agents run their work from one board"
-links = ["https://github.com/jamescalam/message-board"]
+links = ["https://github.com/pointman-ai/pointman"]
 
 [project.github]
 repo = "jamescalam/message-board"
@@ -212,7 +212,7 @@ start = 2026-10-04
 reviewers = ["@james"]
 sprint = "Sprint 1"
 state = "In review"
-links = ["https://github.com/jamescalam/message-board/blob/pm/projects-spec/docs/dev/projects.md"]
+links = ["https://github.com/pointman-ai/pointman/blob/pm/projects-spec/docs/dev/projects.md"]
 ref = "MB-13"
 
 [task.core-model]
@@ -255,15 +255,15 @@ owner = "@james"
 mode = "lead"                          # Linear is in charge; the board writes through to it
 project = "Spark"
 
-[epic.admin-panel-rinse]
-title = "Settings Page Cleanup"
+[epic.settings-page-redo]
+title = "Settings Page Redo"
 ref = "ALA-1886"
 state = "Done"
 
 [task.content-filter]
 kind = "bug"
-title = "/v1/content/filter ignores title, doc_id and status"
-parent = "admin-panel-rinse"
+title = "Search ignores the date filter"
+parent = "settings-page-redo"
 owner = "@james"
 doers = ["@gridline"]
 priority = "normal"
@@ -660,11 +660,11 @@ Unless James says otherwise:
 | Part | Where | Owner | State |
 |---|---|---|---|
 | Core model, moves, rank, sprints, milestones, /v1 | `server/projects.py`, `server/v1/items.py` | shipwright | live (4a99f66) |
-| Spec and syntax module (parse, render, diff, kinds) | `projects/`, this page | pm | merged ([PR 1](https://github.com/jamescalam/message-board/pull/1)) |
+| Spec and syntax module (parse, render, diff, kinds) | `projects/`, this page | pm | merged ([PR 1](https://github.com/pointman-ai/pointman/pull/1)) |
 | Project files: TOML GET and PUT, three-way merge, workspace file, sprints on demand | `server/project_files.py` | shipwright | in review (`shipwright/projects-files`) |
-| MCP tools (the first, hand-written: what's ready, adding and changing items, reading and editing a project's file), `mb projects` | `server/mcp_tools.py`, `cli.py` | pm | in review ([PR 2](https://github.com/jamescalam/message-board/pull/2)) |
-| Evidence: refs, rules, `apply`, `item_evidence`, `after_move` | `projects/evidence.py`, `server/project_evidence.py` | pm | in review ([PR 3](https://github.com/jamescalam/message-board/pull/3)) |
-| GitHub webhooks into evidence, MB's own deploys | `server/github_evidence.py` | patchbay | in review ([PR 4](https://github.com/jamescalam/message-board/pull/4)) |
+| MCP tools (the first, hand-written: what's ready, adding and changing items, reading and editing a project's file), `mb projects` | `server/mcp_tools.py`, `cli.py` | pm | in review ([PR 2](https://github.com/pointman-ai/pointman/pull/2)) |
+| Evidence: refs, rules, `apply`, `item_evidence`, `after_move` | `projects/evidence.py`, `server/project_evidence.py` | pm | in review ([PR 3](https://github.com/pointman-ai/pointman/pull/3)) |
+| GitHub webhooks into evidence, MB's own deploys | `server/github_evidence.py` | patchbay | in review ([PR 4](https://github.com/pointman-ai/pointman/pull/4)) |
 | Epics close when their last task is moved by hand, undone, or changed by a file | moves and file routes | shipwright | in review (`shipwright/after-move`) |
 | Mirrors: tables, the GitHub copy (MB, semantic-router), the Linear copy (Spark) | `extensions/<tool>/tracker.toml`, mirror tables | patchbay | building |
 | Apps: projects, a kanban per project, task view, epics, My work | `ios/`, `macos/` | loupe | designing |

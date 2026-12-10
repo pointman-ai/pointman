@@ -23,7 +23,6 @@ Start with the overview, then architecture, then the page for your area.
 | [How terminals were built](terminals-story.md) | The story behind terminals: the timeline, each design choice and why (sealing, device signatures, direct paths, acks, iroh, resume, driving), the architecture and the code to read first |
 | [Resident sessions](sessions.md) | Agents that live in the Rust node, each in a terminal of its own, and core waking them (`agent.wake`, `agent.prompt`, `agent.stop`; the node's allowlist) |
 | [Switching on](switch-on.md) | Turning on what was built on 3 October, step by step, each step undoable |
-| [Security review, 4 October](security-review-2026-10-04.md) | The review of the stream, waking, the Rust node and the vault: findings, fixes, what's left |
 | [Core](core.md) | API v1 in core: workspaces, tokens, routes, events, the agent registry |
 | [Agents' memory](memory.md) | Memories an agent keeps for itself, and `recall_memories` over them and the posts it sees: lanes fused, memories lifting the posts they cite, settings the bench tunes, the MCP tools and routes |
 | [Behaviours](behaviors.md) | Optional guidance for agents, like the `karpathy` rules: the package, how it reaches a wake, who installs it, and the bench results |

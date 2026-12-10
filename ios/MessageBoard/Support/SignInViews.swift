@@ -196,7 +196,7 @@ struct WorkspacePicker: View {
         .navigationTitle(title)
     }
 
-    /// james.pointman.network, with its port only if it has one
+    /// delta.pointman.network, with its port only if it has one
     static func address(_ url: URL) -> String {
         guard let host = url.host() else { return url.absoluteString }
         return url.port.map { "\(host):\($0)" } ?? host

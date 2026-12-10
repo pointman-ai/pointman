@@ -183,7 +183,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testSeveralWorkspacesAskWhichOne() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio", role: "member"), StandIn.workspace("lab", state: "creating")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("example", role: "member"), StandIn.workspace("lab", state: "creating")]
         let standIn = StandIn(workspaces: all)
         let (flow, paired) = flow(standIn)
         await flow.start(web: standIn.web)
@@ -196,8 +196,8 @@ final class SignInTests: XCTestCase {
 
         await flow.join(all[1])
         XCTAssertEqual(flow.step, .signedIn(all[1]))
-        XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://aurelio.cores.test")!])
-        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_aurelio"])
+        XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://example.cores.test")!])
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_example"])
     }
 
     func testOneWorkspaceStillBeingMadeIsShownNotJoined() async throws {
@@ -233,7 +233,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testAGrantThatRanOutFromThePickerGoesBackToIt() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("example")]
         let standIn = StandIn(workspaces: all)
         standIn.expiredGrants = 5
         let (flow, _) = flow(standIn)
@@ -311,7 +311,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testCancellingThePickerGoesBack() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("example")]
         let standIn = StandIn(workspaces: all)
         let store = MemoryAccountStore()
         let (flow, paired) = flow(standIn, store: store)
@@ -324,7 +324,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testAKeptSessionSkipsTheWebPage() async throws {
-        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("example")])
         let kept = standIn.keptRefresh()
         let store = MemoryAccountStore(AccountSession(refresh: kept, email: "james@example.com"))
         let (flow, _) = flow(standIn, store: store)
@@ -352,7 +352,7 @@ final class SignInTests: XCTestCase {
 
     func testARefreshTokenNoLongerTakenOpensTheWebPage() async throws {
         let standIn = StandIn(workspaces: [StandIn.workspace("james")])
-        let store = MemoryAccountStore(AccountSession(refresh: "rt_revoked", email: "old@aurelio.ai"))
+        let store = MemoryAccountStore(AccountSession(refresh: "rt_revoked", email: "old@example.com"))
         let (flow, paired) = flow(standIn, store: store)
         await flow.start(web: standIn.web)
         XCTAssertEqual(standIn.webOpened.count, 1)
@@ -362,7 +362,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testAnAccessTokenThatRanOutIsRefreshedOnce() async throws {
-        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("example")])
         // the flow's step as each request goes out
         final class Seen { var steps: [(String, SignInFlow.Step)] = [] }
         let seen = Seen()
@@ -380,8 +380,8 @@ final class SignInTests: XCTestCase {
         standIn.staleAccess = "at2"                       // the access token the sign-in got (code1, then at2, rt3)
         await flow.join(standIn.workspaces[1])
         XCTAssertEqual(flow.step, .signedIn(standIn.workspaces[1]))
-        XCTAssertEqual(Array(standIn.asked.suffix(4)), ["POST /v1/workspaces/aurelio/grant", "POST /user_management/authenticate refresh_token",
-                                                         "POST /v1/workspaces/aurelio/grant", "POST \(Typed.v1("/me/apps"))"])
+        XCTAssertEqual(Array(standIn.asked.suffix(4)), ["POST /v1/workspaces/example/grant", "POST /user_management/authenticate refresh_token",
+                                                         "POST /v1/workspaces/example/grant", "POST \(Typed.v1("/me/apps"))"])
         let refresh = seen.steps.last { $0.0 == "/user_management/authenticate" }
         XCTAssertEqual(refresh?.1, .joining(standIn.workspaces[1]), "a refresh mid-join is still joining: the picker stays up")
     }
@@ -399,21 +399,21 @@ final class SignInTests: XCTestCase {
     // MARK: a workspace's link (pointman://workspace/<name>, the console's Open)
 
     func testALinkJoinsItsWorkspaceWithNoPicker() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio", role: "member")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("example", role: "member")]
         let standIn = StandIn(workspaces: all)
         let (flow, paired) = flow(standIn)
-        await flow.start(web: standIn.web, into: "aurelio")
+        await flow.start(web: standIn.web, into: "example")
 
         XCTAssertEqual(flow.step, .signedIn(all[1]), "two workspaces, but the link named one: no picker")
         XCTAssertFalse(flow.picking)
         XCTAssertNil(flow.problem)
-        XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://aurelio.cores.test")!])
+        XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://example.cores.test")!])
         XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
-                                       "POST /v1/workspaces/aurelio/grant", "POST \(Typed.v1("/me/apps"))"])
+                                       "POST /v1/workspaces/example/grant", "POST \(Typed.v1("/me/apps"))"])
     }
 
     func testALinkToTheWorkspaceThisAppIsInJoinsNothing() async throws {
-        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("example")])
         let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
         let (flow, paired) = flow(standIn, store: store)
         flow.current = URL(string: "https://james.cores.test/")       // the core this app's signed in to
@@ -429,7 +429,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testALinkFromAnotherWorkspaceSwitchesWithTheKeptSession() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("example")]
         let standIn = StandIn(workspaces: all)
         let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
         let (flow, paired) = flow(standIn, store: store)
@@ -437,14 +437,14 @@ final class SignInTests: XCTestCase {
         await flow.reload(web: { _ in
             XCTFail("no web page with a session kept")
             throw CancellationError()
-        }, into: "aurelio")
+        }, into: "example")
 
         XCTAssertEqual(flow.step, .signedIn(all[1]))
-        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_aurelio"])
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_example"])
     }
 
     func testALinkToAWorkspaceYoureNotInSaysSoInThePicker() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("example")]
         let standIn = StandIn(workspaces: all)
         let (flow, paired) = flow(standIn)
         await flow.start(web: standIn.web, into: "harbour")
@@ -485,7 +485,7 @@ final class SignInTests: XCTestCase {
         let (flow, _) = flow(standIn)
         await flow.start(web: standIn.web)
         XCTAssertEqual(flow.problem, .unverified(email: "james@example.com"))
-        standIn.workspaces = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        standIn.workspaces = [StandIn.workspace("james"), StandIn.workspace("example")]
         await flow.another(web: standIn.web)
         XCTAssertEqual(flow.step, .picking(standIn.workspaces))
     }
@@ -515,10 +515,10 @@ final class SignInTests: XCTestCase {
     }
 
     func testAWorkspacesCoreIsByHostAndPort() {
-        let ws = AccountWorkspace(name: "james", url: URL(string: "https://james.pointman.network")!)
-        XCTAssertTrue(ws.isCore(URL(string: "https://james.pointman.network/")))
-        XCTAssertFalse(ws.isCore(URL(string: "https://james.pointman.network:8443")))
-        XCTAssertFalse(ws.isCore(URL(string: "https://aurelio.pointman.network")))
+        let ws = AccountWorkspace(name: "james", url: URL(string: "https://delta.pointman.network")!)
+        XCTAssertTrue(ws.isCore(URL(string: "https://delta.pointman.network/")))
+        XCTAssertFalse(ws.isCore(URL(string: "https://delta.pointman.network:8443")))
+        XCTAssertFalse(ws.isCore(URL(string: "https://example.pointman.network")))
         XCTAssertFalse(ws.isCore(nil))
     }
 
@@ -530,10 +530,10 @@ final class SignInTests: XCTestCase {
 
     func testWorkspaceLinksCarryTheirCore() {
         func core(_ s: String) -> URL? { WorkspaceLink(URL(string: s)!)?.url }
-        XCTAssertEqual(core("pointman://workspace/james?url=https%3A%2F%2Fjames.pointman.network"), URL(string: "https://james.pointman.network"))
+        XCTAssertEqual(core("pointman://workspace/james?url=https%3A%2F%2Fdelta.pointman.network"), URL(string: "https://delta.pointman.network"))
         XCTAssertEqual(core("pointman://workspace/james?url=http://localhost:8941"), URL(string: "http://localhost:8941"))
         XCTAssertNil(core("pointman://workspace/james"))
-        for bad in ["", "james.pointman.network", "javascript:alert(1)", "pointman://workspace/james", "file:///etc/hosts", "https://"] {
+        for bad in ["", "delta.pointman.network", "javascript:alert(1)", "pointman://workspace/james", "file:///etc/hosts", "https://"] {
             let link = WorkspaceLink(URL(string: "pointman://workspace/james?url=\(bad.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")!)
             XCTAssertEqual(link?.name, "james", "the name still opens it: \(bad)")
             XCTAssertNil(link?.url, bad)
