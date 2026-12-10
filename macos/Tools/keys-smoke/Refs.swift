@@ -105,7 +105,7 @@ import SwiftUI
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, json(head)) }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }

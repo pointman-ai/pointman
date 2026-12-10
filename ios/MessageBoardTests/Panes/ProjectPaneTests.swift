@@ -104,7 +104,7 @@ final class ProjectArchiveTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://archive.test")!, token: token)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if method == "GET", path == Typed.path("/projects") {
                 return (200, Typed.json(["projects": live.withLock { $0 }.enumerated().map { i, key in
@@ -339,7 +339,7 @@ final class ArchiveRenderTests: XCTestCase {
                                 "linked": linked])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if method == "GET", path == Typed.path("/projects") { return (200, live) }
             if method == "GET", path.hasPrefix(Typed.path("/tasks") + "?"), path.contains("project=OLD") { return (200, cards) }

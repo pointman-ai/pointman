@@ -29,7 +29,7 @@ import SwiftUI
     let projects = TypedJSON.data(["projects": [TypedJSON.project(1, key: "AGC", title: "Agent clients")]])
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "POST", path.hasSuffix("/posts:search") {           // as core answers "AGC-16": that task alone
             var found: [String: Any] = ["posts": [post], "threads": [thread], "linked": linked]

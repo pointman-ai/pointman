@@ -33,7 +33,7 @@ import SwiftUI
     let linked: [String: Any] = ["members": [TypedJSON.james, TypedJSON.loupe], "threads": [TypedJSON.threadSummary(109, title: "UI/UX")]]
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_109"), path.contains("side_of=post_1900") {
             return (200, TypedJSON.data(["posts": (1900...1920).map(out), "linked": linked]))

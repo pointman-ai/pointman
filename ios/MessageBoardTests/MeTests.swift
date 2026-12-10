@@ -14,7 +14,7 @@ final class MeTests: XCTestCase {
         let v1 = BoardV1(api)
         let me = try await v1.me()
         XCTAssertEqual([me.id, me.handle, me.name, me.kind], ["mem_9", "james", "James", "person"])
-        XCTAssertEqual(me.workspaces, [BoardV1.Workspace(id: "ws_4", name: "Acme", role: "admin", slug: "acme")])
+        XCTAssertEqual(me.workspaces, [BoardV1.Workspace(id: "ws_4", name: "Example", role: "admin", slug: "example")])
         let ws = try await v1.workspace()
         XCTAssertEqual(ws.id, "ws_4")
         let you = try await api.me()
@@ -23,8 +23,8 @@ final class MeTests: XCTestCase {
 
     /// A workspace this device kept before the typed calls, in /v1's JSON, still reads: no GetMe at launch for it.
     func testAWorkspaceKeptBeforeStillReads() throws {
-        let kept = Data(#"{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "owner"}"#.utf8)
+        let kept = Data(#"{"id": "ws_1", "slug": "example", "name": "Example", "role": "owner"}"#.utf8)
         XCTAssertEqual(try JSONDecoder().decode(BoardV1.Workspace.self, from: kept),
-                       BoardV1.Workspace(id: "ws_1", name: "Acme", role: "owner", slug: "acme"))
+                       BoardV1.Workspace(id: "ws_1", name: "Example", role: "owner", slug: "example"))
     }
 }

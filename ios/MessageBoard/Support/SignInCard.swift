@@ -17,7 +17,7 @@ struct SignInRow: Codable, Hashable, Identifiable {
     let state: String               // waiting | finishing | done | failed | expired
     var expiresAt: Double? = nil
     var doneAt: Double? = nil
-    var account: String? = nil      // done: the label it was stored as (acme)
+    var account: String? = nil      // done: the label it was stored as (example)
     var error: String? = nil        // failed: why, in a person's words
     /// the go link the post names it by, which opens it; nil for one named as sgn_N
     var link: String? = nil

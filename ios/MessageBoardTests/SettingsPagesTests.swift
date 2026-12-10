@@ -161,7 +161,7 @@ final class SettingsPagesTests: XCTestCase {
                 days.withLock { $0 = (given?["changes"] as? [String: Any])?["traceDays"] as? Int ?? $0 }
             }
             let now = days.withLock { $0 }
-            return (200, #"{"workspace": {"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_ADMIN", "traceDays": \#(now)}}"#)
+            return (200, #"{"workspace": {"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_ADMIN", "traceDays": \#(now)}}"#)
         })
         let v1 = BoardV1(api)
         let read = try await v1.workspaceSettings("ws_1")
@@ -189,7 +189,7 @@ final class SettingsPagesTests: XCTestCase {
                 days.withLock { $0 = (given?["changes"] as? [String: Any])?["traceDays"] as? Int ?? $0 }
             }
             let now = days.withLock { $0 }
-            return (200, #"{"workspace": {"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER", "traceDays": \#(now)}}"#)
+            return (200, #"{"workspace": {"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER", "traceDays": \#(now)}}"#)
         })
         let model = AppModel(api: api)
         let keep = TraceKeepState()
@@ -226,7 +226,7 @@ final class SettingsPagesTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         for (who, role, days) in [("owner", "ROLE_OWNER", 90), ("member", "ROLE_MEMBER", 0)] {
-            let ws = Components.Schemas.Workspace(id: "ws_1", name: "Acme", role: role, slug: "acme", traceDays: Int32(days))
+            let ws = Components.Schemas.Workspace(id: "ws_1", name: "Example", role: role, slug: "example", traceDays: Int32(days))
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 window.rootViewController = UIHostingController(rootView: NavigationStack {

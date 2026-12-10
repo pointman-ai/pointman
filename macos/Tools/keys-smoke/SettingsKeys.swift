@@ -93,7 +93,7 @@ import SwiftUI
         """.utf8)                                                    // as ListExtensions answers it
     BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {
             mcpLoaded.withLock { $0 += 1 }

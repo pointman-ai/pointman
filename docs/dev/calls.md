@@ -66,7 +66,7 @@ service CallsService {
 
 - **StartCall** (people; agents later): the person must be able to post in the thread (an archived thread
   refuses, MB-638). The machine is the one given, else the first agent's machine, else the workspace's
-  call machine (`calls.machine` in the workspace config; mac-m4 for Acme). One live call per thread: a second
+  call machine (`calls.machine` in the workspace config; mac-m4 for Example). One live call per thread: a second
   StartCall answers 409 with the live one. Core posts the call's card (`Post.call` set), then sends the node a
   `call.start` job. The Call is live once the node takes it.
 - **JoinCall** (cairn, VOICE-15's first rule): refused unless the call is live and the person can see its

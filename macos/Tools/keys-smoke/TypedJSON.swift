@@ -39,7 +39,7 @@ enum TypedJSON {
 
     /// GetMe's answer: James, owner of ws_1.
     static let me: [String: Any] = ["me": ["id": "mem_\(9)", "handle": "james", "name": "James", "kind": "KIND_PERSON",
-                                           "workspaces": [["id": "ws_\(1)", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"]]]]
+                                           "workspaces": [["id": "ws_\(1)", "slug": "example", "name": "Example", "role": "ROLE_OWNER"]]]]
 
     static func data(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 }

@@ -62,7 +62,7 @@ final class SignInUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Settings › Account & devices offers Switch Workspace")
         shot("6-settings-account")
         row.tap()
-        XCTAssertTrue(app.buttons["workspace-aurelio"].waitForExistence(timeout: 15), "the kept session lists them again, no web page")
+        XCTAssertTrue(app.buttons["workspace-example"].waitForExistence(timeout: 15), "the kept session lists them again, no web page")
         sleep(1)
         shot("7-switch-workspace")
     }
@@ -83,7 +83,7 @@ final class SignInUITests: XCTestCase {
     }
 
     /// The console's Open for a workspace this account isn't in (pointman://workspace/<name>; stand-in run with
-    /// --workspaces james,acme): signed out, the link starts Sign in with Pointman itself, and the picker says so.
+    /// --workspaces james,example): signed out, the link starts Sign in with Pointman itself, and the picker says so.
     func testAWorkspaceLinkYoureNotIn() throws {
         guard let standIn else { throw XCTSkip("set TEST_RUNNER_SIGNIN_STANDIN") }
         let app = launch(standIn)

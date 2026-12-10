@@ -503,7 +503,7 @@ final class GraphCore: URLProtocol, @unchecked Sendable {
         asked.withLock { $0.append(line) }
         func ok(_ s: String) -> (Int, Data) { (200, Data(s.utf8)) }
         if path.hasSuffix("/me") {
-            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#)
+            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#)
         }
         if let a = WorkflowGraphStandIn.answer(method, path) { return a }
         let chain = ##"name = \"PR\"\non = true\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"ch_7\", text = \"hi\" }\n"##

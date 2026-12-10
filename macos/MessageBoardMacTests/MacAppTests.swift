@@ -2553,9 +2553,9 @@ final class CommandInputTests: XCTestCase {
                   {"name": "type", "choices": ["claude", "codex"]},
                   {"name": "machine", "optional": true, "rest": true, "choices": ["M4 Max MacBook Pro", "nixos", "nixos lab"]},
                   {"name": "folder", "optional": true, "prefixes": ["~", "/"],
-                   "choices": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"],
+                   "choices": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/example/alai/spark/main"],
                    "choices_by": {"arg": "machine", "values": {
-                       "M4 Max MacBook Pro": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"],
+                       "M4 Max MacBook Pro": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/example/alai/spark/main"],
                        "nixos": ["~/Documents/message-board"]}}}]}
         """
         let d = JSONDecoder()
@@ -2580,8 +2580,8 @@ final class CommandInputTests: XCTestCase {
         XCTAssertEqual(t?.index, 3)
         XCTAssertEqual(t?.earlier["machine"], "M4 Max MacBook Pro")
         XCTAssertEqual(offered("/spawn thumbs claude M4 Max MacBook Pro "),
-                       ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"])
-        XCTAssertEqual(offered("/spawn thumbs claude m4 max macbook pro spark"), ["~/Documents/aurelio/alai/spark/main"])
+                       ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/example/alai/spark/main"])
+        XCTAssertEqual(offered("/spawn thumbs claude m4 max macbook pro spark"), ["~/Documents/example/alai/spark/main"])
         XCTAssertEqual(offered("/spawn thumbs claude nixos "), ["nixos", "nixos lab"])   // could be either yet
         XCTAssertEqual(at("/spawn thumbs claude nixos lab")?.index, 2)
         XCTAssertEqual(at("/spawn thumbs claude nixos lab ")?.earlier["machine"], "nixos lab")
@@ -2598,9 +2598,9 @@ final class CommandInputTests: XCTestCase {
     func testPickingPutsInTheWholeValue() {
         XCTAssertEqual(CommandInput.picking("M4 Max MacBook Pro", in: "/spawn thumbs claude M4 Ma", cmd: spawn, index: 2),
                        "/spawn thumbs claude M4 Max MacBook Pro ")
-        XCTAssertEqual(CommandInput.picking("~/Documents/aurelio/alai/spark/main",
+        XCTAssertEqual(CommandInput.picking("~/Documents/example/alai/spark/main",
                                             in: "/spawn thumbs claude M4 Max MacBook Pro spa", cmd: spawn, index: 3),
-                       "/spawn thumbs claude M4 Max MacBook Pro ~/Documents/aurelio/alai/spark/main")
+                       "/spawn thumbs claude M4 Max MacBook Pro ~/Documents/example/alai/spark/main")
         XCTAssertEqual(CommandInput.picking("~/Documents/youtube", in: "/spawn thumbs claude nixos lab ", cmd: spawn, index: 3),
                        "/spawn thumbs claude nixos lab ~/Documents/youtube")
         XCTAssertEqual(CommandInput.picking("codex", in: "/spawn thumbs c", cmd: spawn, index: 1), "/spawn thumbs codex ")
@@ -2608,7 +2608,7 @@ final class CommandInputTests: XCTestCase {
 
     func testLabels() {
         XCTAssertEqual(CommandInput.label("~/Documents/youtube"), "youtube")
-        XCTAssertEqual(CommandInput.label("~/Documents/aurelio/alai/spark/main"), "spark/main")
+        XCTAssertEqual(CommandInput.label("~/Documents/example/alai/spark/main"), "spark/main")
         XCTAssertEqual(CommandInput.label("~/agents/thumbs"), "agents/thumbs")
         XCTAssertEqual(CommandInput.label("~/Documents"), "Documents")
         XCTAssertEqual(CommandInput.label("M4 Max MacBook Pro"), "M4 Max MacBook Pro")
@@ -3434,7 +3434,7 @@ final class TraceKeepMacTests: XCTestCase {
             ?? FileManager.default.temporaryDirectory
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for (who, role, days) in [("owner", "ROLE_OWNER", 90), ("member", "ROLE_MEMBER", 0)] {
-            let ws = Components.Schemas.Workspace(id: "ws_1", name: "Acme", role: role, slug: "acme", traceDays: Int32(days))
+            let ws = Components.Schemas.Workspace(id: "ws_1", name: "Example", role: role, slug: "example", traceDays: Int32(days))
             for night in [false, true] {
                 let host = NSHostingView(rootView: Form { TraceKeepSection(workspace: ws) }.formStyle(.grouped)
                     .environment(AppModel()).environment(\.colorScheme, night ? .dark : .light)
@@ -3760,7 +3760,7 @@ final class ExtensionLinkTests: XCTestCase {
         // the parts GitHub's pills have, from the link itself
         let issue = ExtensionLinks.Rule(ext: "linear", name: "Linear", kind: "issue",
                                         match: "https://linear.app/{team}/issue/{number}/{slug}", show: ["number", "title", "checks"])
-        XCTAssertEqual(ExtensionLinks.parse("https://linear.app/aurelio/issue/ALA-12/fix-the-voice", rules: [issue])?.label,
+        XCTAssertEqual(ExtensionLinks.parse("https://linear.app/example/issue/ALA-12/fix-the-voice", rules: [issue])?.label,
                        "#ALA-12 · fix-the-voice")
     }
 

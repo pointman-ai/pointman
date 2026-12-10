@@ -85,7 +85,7 @@ func controlled(holding: Bool, reason: String? = nil) -> Frame {
     defer { (PaneControl.canSign, PaneControl.sign, PaneControl.post) = kept }
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { _, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
