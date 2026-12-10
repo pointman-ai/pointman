@@ -352,7 +352,7 @@ final class PostComponentsTests: XCTestCase {
 
     func testEveryDisplayBlockFromAStandInCore() async throws {
         let api = API(baseURL: URL(string: "https://components-\(UUID().uuidString).example")!, token: "mb_test")
-        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#
         let post = try PostFixture.typedPost(901, by: "blockpost", "Every component, under its summary.", minute: 40,
                                              blocks: PostFixture.typedEvery)
         BoardV1.answer(api, with: StubTransport { method, path, _ in

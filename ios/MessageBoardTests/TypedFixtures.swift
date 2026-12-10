@@ -88,7 +88,7 @@ enum Typed {
     /// GetMe's answer: James (mem_9 unless `n`), in one workspace with `role`.
     static func me(_ n: Int = 9, role: String = "owner", ws: Int = 1) -> [String: Any] {
         ["me": ["id": "mem_\(n)", "handle": "james", "name": "James", "kind": "KIND_PERSON",
-                "workspaces": [["id": "ws_\(ws)", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\(role.uppercased())"]]]]
+                "workspaces": [["id": "ws_\(ws)", "slug": "acme", "name": "Acme", "role": "ROLE_\(role.uppercased())"]]]]
     }
 
     /// GetMe's path: `/v1/me`, under BoardV1.typed.

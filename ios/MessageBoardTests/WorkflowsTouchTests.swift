@@ -152,7 +152,7 @@ final class WorkflowsRenderTests: XCTestCase {
         // the graph's workflows (FLOW-12): FLOW-8's fixtures, as a core with FLOW-9 answers them
         if !path.hasSuffix("/workflowSchema"), let a = WorkflowGraphStandIn.answer(method, path) { return a }
         if path.hasSuffix("/me") {
-            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#)
         }
         if path.hasSuffix("/workflows") {
             return ok(#"{"workflows": ["# + [row("canary", "Canary token used", "canary", ago: 6 * 3600),

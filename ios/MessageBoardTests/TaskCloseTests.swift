@@ -163,7 +163,7 @@ final class TaskCloseTests: XCTestCase {
             if method != "GET" { sent.withLock { $0.append("\(method) \(path) \(body)") } }
             switch (method, path) {
             case ("GET", Typed.mePath):
-                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\#(role.uppercased())"}]}}"#)
+                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_\#(role.uppercased())"}]}}"#)
             case ("GET", Typed.path("/tasks")):
                 return (200, Typed.string(["tasks": [first, Typed.task(2, "Watch the relay", "In progress", "active", rank: "b"),
                                                      Typed.task(3, "Read the logs", rank: "c"),

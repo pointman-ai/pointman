@@ -3499,7 +3499,7 @@ mod tests {
             "still the channel"
         );
         // it moves when the hooks pick another account; one they never placed is on the machine's own login
-        assert_eq!(move_to(Some("aurelio-team"), Some("hotmail-max")).as_deref(), Some("hotmail-max"));
+        assert_eq!(move_to(Some("acme-team"), Some("hotmail-max")).as_deref(), Some("hotmail-max"));
         assert_eq!(move_to(Some("hotmail-max"), Some("hotmail-max")), None);
         assert_eq!(move_to(None, Some("default")), None);
         assert_eq!(move_to(None, Some("hotmail-max")).as_deref(), Some("hotmail-max"));
@@ -3515,7 +3515,7 @@ mod tests {
             harness: "claude".into(),
             model: Some("opus".into()),
             connectors: vec!["claude.ai Google Drive".into()],
-            account: Some("aurelio-team".into()),
+            account: Some("acme-team".into()),
             moved_at: 0.0,
             build: "1a2b-3c-4d.0".into(),
             mcp: Some("board".into()),

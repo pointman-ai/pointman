@@ -920,13 +920,13 @@ mod tests {
         }
     }
 
-    /// MB-1052: `/gdrive add aurelio`: no value to paste, Sign in (Return) starts the form's sign-in, its go link opens in
+    /// MB-1052: `/gdrive add acme`: no value to paste, Sign in (Return) starts the form's sign-in, its go link opens in
     /// the browser with OpenSignIn's key (never bare), the sheet says to finish there, and once core says done it says
     /// so; Return then closes it.
     #[gpui::test]
     fn a_form_that_signs_in_by_itself_opens_your_browser_and_says_when_its_done(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
-        root.update(cx, |r, cx| r.want_credential_form(gdrive(), Some("aurelio".into()), None, cx));
+        root.update(cx, |r, cx| r.want_credential_form(gdrive(), Some("acme".into()), None, cx));
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).map(Asked::shown)), Some(vec![0]), "its label alone");
         assert!(root.read_with(cx, |r, cx| r.credential_ready(&r.sheet_values(cx))));
@@ -934,7 +934,7 @@ mod tests {
         draw(cx);
         let hash = next_board::agents_writes::FIXTURE_HASH;
         let acts = fixture.borrow().agents.form_acts.clone();
-        assert_eq!(acts, [format!("CreateSignIn gdrive/account aurelio on mac-m4"), format!("OpenSignIn {hash}")]);
+        assert_eq!(acts, [format!("CreateSignIn gdrive/account acme on mac-m4"), format!("OpenSignIn {hash}")]);
         assert_eq!(cx.opened_url(), Some(format!("https://pointman.ai/oauth/go/{hash}?k=key1")), "the keyed link, not the bare one");
         let now = fixture.borrow().agents.form_sign_in.clone().and_then(Result::ok);
         assert_eq!(browser_line(&gdrive(), "Google Drive", now.as_ref()), "Finish in your browser\u{2026}");
@@ -943,7 +943,7 @@ mod tests {
             (s.state, s.version) = ("done".into(), Some(1));
         }
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.saved.clone())).as_deref(), Some("Signed in to gdrive as aurelio."));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.saved.clone())).as_deref(), Some("Signed in to gdrive as acme."));
         assert!(root.read_with(cx, |r, _| r.signing.is_none()));
         assert_eq!(root.read_with(cx, |r, _| (r.sheet_go_label(), r.sheet_cancel_label())), (Some("Done  \u{21a9}"), None), "Done alone");
         cx.simulate_keystrokes("enter");
@@ -956,7 +956,7 @@ mod tests {
     #[gpui::test]
     fn a_sign_in_that_isnt_yours_says_so_and_return_starts_again(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
-        root.update(cx, |r, cx| r.want_credential_form(gdrive(), Some("aurelio".into()), None, cx));
+        root.update(cx, |r, cx| r.want_credential_form(gdrive(), Some("acme".into()), None, cx));
         draw(cx);
         fixture.borrow_mut().agents.open_as = Some(next_board::agents_writes::Opening::NotYours);
         cx.simulate_keystrokes("enter");

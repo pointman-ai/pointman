@@ -6,7 +6,7 @@ memory (ios/MessageBoardTests/SignInTests.swift). Nothing here is real: any emai
 core is the one --core points at, with the --core-token you give.
 
     python3 ios/Tools/signin-standin.py --port 8931 --core http://127.0.0.1:8932 --core-token-file token.txt \\
-        --workspaces james,aurelio,lab:creating
+        --workspaces james,acme,lab:creating
 
 then run the app with
     -MBAuthClientID client_standin -MBAuthURL http://127.0.0.1:8931 -MBAccountsURL http://127.0.0.1:8931

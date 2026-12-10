@@ -13,7 +13,7 @@ import SwiftUI
     BoardV1.answer(api, with: StubTransport { method, path, _ in
         sent.withLock { $0.append("\(method) \(path)") }
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/machines") { return (200, Data("{}".utf8)) }   // no machine's key (ListMachines)
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

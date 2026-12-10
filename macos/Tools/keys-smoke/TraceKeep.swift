@@ -22,7 +22,7 @@ struct TraceKeepCore: ClientTransport {
         var status = 200
         var answer: String
         if path.hasSuffix("/me") {
-            answer = #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "\#(role)"}]}}"#
+            answer = #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "\#(role)"}]}}"#
         } else if path.hasSuffix("/workspaces/ws_1") {
             if request.method == .patch, let body {
                 let data = try await Data(collecting: body, upTo: 1 << 16)
@@ -31,7 +31,7 @@ struct TraceKeepCore: ClientTransport {
                 sent.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
                 if let d = (given?["changes"] as? [String: Any])?["traceDays"] as? Int { days.withLock { $0 = d } }
             }
-            answer = #"{"workspace": {"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "\#(role)", "traceDays": \#(days.withLock { $0 })}}"#
+            answer = #"{"workspace": {"id": "ws_1", "slug": "acme", "name": "Acme", "role": "\#(role)", "traceDays": \#(days.withLock { $0 })}}"#
         } else {
             status = 404
             answer = #"{"error": {"code": "not_found", "message": "Not Found"}}"#

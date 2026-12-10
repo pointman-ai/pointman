@@ -58,21 +58,21 @@ final class SignInCardTests: XCTestCase {
         let soon = Date().addingTimeInterval(15 * 60)
         let m = try Self.message(Self.post(1001, "Two sign-ins for the finance review, read only.", naming: [2, 1, 2]),
                                  [Self.summary(1, "paypal", "PayPal", state: "waiting", expires: soon),
-                                  Self.summary(2, "mercury", "Mercury", state: "done", expires: soon, done: Date(), account: "aurelio")])
+                                  Self.summary(2, "mercury", "Mercury", state: "done", expires: soon, done: Date(), account: "acme")])
         let rows = try XCTUnwrap(m.signIns)
         XCTAssertEqual(rows.map(\.id), ["sgn_2", "sgn_1"], "in the order the text names them, once each")
         XCTAssertEqual(rows[0].name, "Mercury")
         XCTAssertEqual(rows[0].person, "james")
         XCTAssertEqual(rows[0].agent, "cfo")
-        XCTAssertEqual(rows[0].account, "aurelio")
+        XCTAssertEqual(rows[0].account, "acme")
         XCTAssertEqual(rows[1].state, "waiting")
         XCTAssertEqual(rows[1].link, Self.go(1), "its go link, which opens it")
         XCTAssertEqual(MachineNames.shared.name(try XCTUnwrap(rows[1].machine)), "mac-m4")
     }
 
     func testABareIdHasNoLinkAndAPostWithoutSummariesHasNoCard() throws {
-        let m = try Self.message(Self.post(1005, by: 1, "Signed in to Google Drive as aurelio on mac-m4.", naming: [9], bare: true),
-                                 [Self.summary(9, "gdrive", "Google Drive", state: "done", agent: nil, expires: Date(), done: Date(), account: "aurelio")])
+        let m = try Self.message(Self.post(1005, by: 1, "Signed in to Google Drive as acme on mac-m4.", naming: [9], bare: true),
+                                 [Self.summary(9, "gdrive", "Google Drive", state: "done", agent: nil, expires: Date(), done: Date(), account: "acme")])
         XCTAssertNil(try XCTUnwrap(m.signIns).first?.link)
         let older = try Self.message(Self.post(1006, "words", naming: [9]), [])     // a core before MB-1056: no summaries
         XCTAssertNil(older.signIns)
@@ -100,9 +100,9 @@ final class SignInCardTests: XCTestCase {
         XCTAssertEqual(m.signIns?.map(\.link), [link, Self.go(2)])
         let mention = try XCTUnwrap(PostRefs.refs(for: m.body).first)
         XCTAssertEqual((m.body as NSString).substring(with: NSRange(location: mention.start, length: mention.end - mention.start)), "MB-5")
-        let form = try Self.message(Self.post(1005, by: 1, "Signed in to Google Drive as aurelio on mac-m4.", naming: [9], bare: true),
-                                    [Self.summary(9, "gdrive", "Google Drive", state: "done", agent: nil, expires: soon, done: Date(), account: "aurelio")])
-        XCTAssertEqual(form.body, "Signed in to Google Drive as aurelio on mac-m4.")
+        let form = try Self.message(Self.post(1005, by: 1, "Signed in to Google Drive as acme on mac-m4.", naming: [9], bare: true),
+                                    [Self.summary(9, "gdrive", "Google Drive", state: "done", agent: nil, expires: soon, done: Date(), account: "acme")])
+        XCTAssertEqual(form.body, "Signed in to Google Drive as acme on mac-m4.")
     }
 
     /// A line the cut leaves as only a label ("Mercury:") goes, with its break; a line with more on it, or a label the
@@ -184,7 +184,7 @@ final class SignInCardTests: XCTestCase {
         XCTAssertEqual(head([row(1, "PayPal", "waiting"), row(2, "Mercury", "waiting")], me: "sam"), "2 sign-ins wait for @james | Links expire 02:31, in 15 min")
         XCTAssertEqual(head([row(2, "Mercury", "failed"), row(3, "Google Drive", "finishing"), row(1, "PayPal", "done")]),
                        "1 of 3 signed in | Mercury failed · Google Drive is finishing")
-        XCTAssertEqual(head([row(1, "PayPal", "done", account: "aurelio")]), "PayPal is signed in | cfo can use it")
+        XCTAssertEqual(head([row(1, "PayPal", "done", account: "acme")]), "PayPal is signed in | cfo can use it")
         XCTAssertEqual(head([row(2, "Mercury", "expired", expires: -60)]), "Mercury's link expired | It ran out at 02:31 · For @cfo")
         XCTAssertEqual(head([row(9, "Google Drive", "done", agent: nil)]), "Google Drive is signed in | Agents can use it")
         XCTAssertEqual(head([row(1, "PayPal", "waiting", expires: -1)]), "PayPal's link expired | It ran out at 02:31 · For @cfo",
@@ -194,8 +194,8 @@ final class SignInCardTests: XCTestCase {
     func testRowWords() {
         let now = Date()
         let done = SignInRow(id: "sgn_1", service: "paypal", name: "PayPal", person: "james", agent: "cfo", state: "done",
-                             doneAt: 0, account: "aurelio")
-        XCTAssertEqual(SignInCard.status(done, me: "james", now: now, time: { _ in "02:24" }), "as aurelio · 02:24")
+                             doneAt: 0, account: "acme")
+        XCTAssertEqual(SignInCard.status(done, me: "james", now: now, time: { _ in "02:24" }), "as acme · 02:24")
         let finishing = SignInRow(id: "sgn_3", service: "gdrive", name: "Google Drive", person: "james", state: "finishing")
         XCTAssertEqual(SignInCard.status(finishing, me: "james", now: now), "Finishing in your browser…")
         XCTAssertEqual(SignInCard.status(finishing, me: "sam", now: now), "Finishing in @james's browser…")
@@ -221,16 +221,16 @@ final class SignInCardTests: XCTestCase {
             Self.summary(2, "mercury", "Mercury", state: "waiting", expires: soon),
             Self.summary(3, "mercury", "Mercury", state: "failed", expires: soon, error: "You cancelled on Mercury's page."),
             Self.summary(4, "gdrive", "Google Drive", state: "finishing", expires: soon),
-            Self.summary(5, "paypal", "PayPal", state: "done", expires: soon, done: done, account: "aurelio"),
-            Self.summary(6, "paypal", "PayPal", state: "done", expires: soon, done: done, account: "aurelio"),
+            Self.summary(5, "paypal", "PayPal", state: "done", expires: soon, done: done, account: "acme"),
+            Self.summary(6, "paypal", "PayPal", state: "done", expires: soon, done: done, account: "acme"),
             Self.summary(7, "mercury", "Mercury", state: "expired", expires: now.addingTimeInterval(-60)),
-            Self.summary(9, "gdrive", "Google Drive", state: "done", agent: nil, expires: soon, done: done, account: "aurelio"),
+            Self.summary(9, "gdrive", "Google Drive", state: "done", agent: nil, expires: soon, done: done, account: "acme"),
         ]
         let posts = [Self.post(1001, "Two sign-ins for the finance review, read only.", naming: [1, 2]),
                      Self.post(1002, "Three sign-ins for the finance review, read only.", naming: [3, 4, 5]),
                      Self.post(1003, "Sign in to PayPal so I can read balances for the finance review.", naming: [6]),
                      Self.post(1004, "Sign in to Mercury so I can read the account for the review.", naming: [7]),
-                     Self.post(1005, by: 1, "Signed in to Google Drive as aurelio on mac-m4.", naming: [9], bare: true)]
+                     Self.post(1005, by: 1, "Signed in to Google Drive as acme on mac-m4.", naming: [9], bare: true)]
             .filter { p in showing.contains { "post_\($0)" == p.post["id"] as? String } }
         let linked: [String: Any] = ["members": Self.people, "channels": [Typed.channelSummary(channel, name: "Finance")], "signIns": summaries]
         let out: [String: Any] = ["channel": Typed.channel(channel, name: "Finance", posts: posts.count),
@@ -238,7 +238,7 @@ final class SignInCardTests: XCTestCase {
         let api = API(baseURL: URL(string: Self.board)!, token: "mb_test")
         let model = AppModel(api: api)
         let handle = me == 1 ? "james" : "sam"
-        let meJSON = #"{"me": {"id": "mem_\#(me)", "handle": "\#(handle)", "name": "\#(handle.capitalized)", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let meJSON = #"{"me": {"id": "mem_\#(me)", "handle": "\#(handle)", "name": "\#(handle.capitalized)", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(meJSON.utf8)) }
             if method == "GET", path.contains("/channels/ch_\(channel)") { return (200, Typed.json(out)) }

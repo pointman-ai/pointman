@@ -183,7 +183,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testSeveralWorkspacesAskWhichOne() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio", role: "member"), StandIn.workspace("lab", state: "creating")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("acme", role: "member"), StandIn.workspace("lab", state: "creating")]
         let standIn = StandIn(workspaces: all)
         let (flow, paired) = flow(standIn)
         await flow.start(web: standIn.web)
@@ -197,7 +197,7 @@ final class SignInTests: XCTestCase {
         await flow.join(all[1])
         XCTAssertEqual(flow.step, .signedIn(all[1]))
         XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://aurelio.cores.test")!])
-        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_aurelio"])
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_acme"])
     }
 
     func testOneWorkspaceStillBeingMadeIsShownNotJoined() async throws {
@@ -233,7 +233,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testAGrantThatRanOutFromThePickerGoesBackToIt() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("acme")]
         let standIn = StandIn(workspaces: all)
         standIn.expiredGrants = 5
         let (flow, _) = flow(standIn)
@@ -311,7 +311,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testCancellingThePickerGoesBack() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("acme")]
         let standIn = StandIn(workspaces: all)
         let store = MemoryAccountStore()
         let (flow, paired) = flow(standIn, store: store)
@@ -324,7 +324,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testAKeptSessionSkipsTheWebPage() async throws {
-        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("acme")])
         let kept = standIn.keptRefresh()
         let store = MemoryAccountStore(AccountSession(refresh: kept, email: "james@example.com"))
         let (flow, _) = flow(standIn, store: store)
@@ -362,7 +362,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testAnAccessTokenThatRanOutIsRefreshedOnce() async throws {
-        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("acme")])
         // the flow's step as each request goes out
         final class Seen { var steps: [(String, SignInFlow.Step)] = [] }
         let seen = Seen()
@@ -399,10 +399,10 @@ final class SignInTests: XCTestCase {
     // MARK: a workspace's link (pointman://workspace/<name>, the console's Open)
 
     func testALinkJoinsItsWorkspaceWithNoPicker() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio", role: "member")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("acme", role: "member")]
         let standIn = StandIn(workspaces: all)
         let (flow, paired) = flow(standIn)
-        await flow.start(web: standIn.web, into: "aurelio")
+        await flow.start(web: standIn.web, into: "acme")
 
         XCTAssertEqual(flow.step, .signedIn(all[1]), "two workspaces, but the link named one: no picker")
         XCTAssertFalse(flow.picking)
@@ -413,7 +413,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testALinkToTheWorkspaceThisAppIsInJoinsNothing() async throws {
-        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("acme")])
         let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
         let (flow, paired) = flow(standIn, store: store)
         flow.current = URL(string: "https://james.cores.test/")       // the core this app's signed in to
@@ -429,7 +429,7 @@ final class SignInTests: XCTestCase {
     }
 
     func testALinkFromAnotherWorkspaceSwitchesWithTheKeptSession() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("acme")]
         let standIn = StandIn(workspaces: all)
         let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
         let (flow, paired) = flow(standIn, store: store)
@@ -437,14 +437,14 @@ final class SignInTests: XCTestCase {
         await flow.reload(web: { _ in
             XCTFail("no web page with a session kept")
             throw CancellationError()
-        }, into: "aurelio")
+        }, into: "acme")
 
         XCTAssertEqual(flow.step, .signedIn(all[1]))
-        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_aurelio"])
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_acme"])
     }
 
     func testALinkToAWorkspaceYoureNotInSaysSoInThePicker() async throws {
-        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let all = [StandIn.workspace("james"), StandIn.workspace("acme")]
         let standIn = StandIn(workspaces: all)
         let (flow, paired) = flow(standIn)
         await flow.start(web: standIn.web, into: "harbour")
@@ -485,7 +485,7 @@ final class SignInTests: XCTestCase {
         let (flow, _) = flow(standIn)
         await flow.start(web: standIn.web)
         XCTAssertEqual(flow.problem, .unverified(email: "james@example.com"))
-        standIn.workspaces = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        standIn.workspaces = [StandIn.workspace("james"), StandIn.workspace("acme")]
         await flow.another(web: standIn.web)
         XCTAssertEqual(flow.step, .picking(standIn.workspaces))
     }

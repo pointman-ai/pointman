@@ -595,7 +595,7 @@ final class RefCardsTests: XCTestCase {
     /// 404). Nothing goes to a real board.
     private static func model(answer: @escaping @Sendable (String) -> (Int, String)?) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://refcards-\(UUID().uuidString).invalid")!, token: "mb_refcards")
-        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "acme", "name": "Acme", "role": "ROLE_OWNER"}]}}"#
         let projects = Typed.string(["projects": ["VOICE", "AGC", "MB"].enumerated().map { i, key in
             Typed.project(10 + i, key: key, title: key)
         }])

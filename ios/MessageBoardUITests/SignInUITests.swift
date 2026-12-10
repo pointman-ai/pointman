@@ -83,7 +83,7 @@ final class SignInUITests: XCTestCase {
     }
 
     /// The console's Open for a workspace this account isn't in (pointman://workspace/<name>; stand-in run with
-    /// --workspaces james,aurelio): signed out, the link starts Sign in with Pointman itself, and the picker says so.
+    /// --workspaces james,acme): signed out, the link starts Sign in with Pointman itself, and the picker says so.
     func testAWorkspaceLinkYoureNotIn() throws {
         guard let standIn else { throw XCTSkip("set TEST_RUNNER_SIGNIN_STANDIN") }
         let app = launch(standIn)
