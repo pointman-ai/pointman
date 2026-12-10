@@ -348,7 +348,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(nav.thread, 41)
         XCTAssertTrue(nav.handle(URL(string: "dailies://thread/42")!))
         XCTAssertEqual(nav.thread, 42)
-        XCTAssertNotNil(AppModel.parsePairing("pointman://pair?url=https://james.pointman.network&code=abc"))
+        XCTAssertNotNil(AppModel.parsePairing("pointman://pair?url=https://delta.pointman.network&code=abc"))
     }
 
     func testMentionPickerKeys() {
@@ -2553,9 +2553,9 @@ final class CommandInputTests: XCTestCase {
                   {"name": "type", "choices": ["claude", "codex"]},
                   {"name": "machine", "optional": true, "rest": true, "choices": ["M4 Max MacBook Pro", "nixos", "nixos lab"]},
                   {"name": "folder", "optional": true, "prefixes": ["~", "/"],
-                   "choices": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/example/alai/spark/main"],
+                   "choices": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/acme/lab/spark/main"],
                    "choices_by": {"arg": "machine", "values": {
-                       "M4 Max MacBook Pro": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/example/alai/spark/main"],
+                       "M4 Max MacBook Pro": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/acme/lab/spark/main"],
                        "nixos": ["~/Documents/message-board"]}}}]}
         """
         let d = JSONDecoder()
@@ -2580,8 +2580,8 @@ final class CommandInputTests: XCTestCase {
         XCTAssertEqual(t?.index, 3)
         XCTAssertEqual(t?.earlier["machine"], "M4 Max MacBook Pro")
         XCTAssertEqual(offered("/spawn thumbs claude M4 Max MacBook Pro "),
-                       ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/example/alai/spark/main"])
-        XCTAssertEqual(offered("/spawn thumbs claude m4 max macbook pro spark"), ["~/Documents/example/alai/spark/main"])
+                       ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/acme/lab/spark/main"])
+        XCTAssertEqual(offered("/spawn thumbs claude m4 max macbook pro spark"), ["~/Documents/acme/lab/spark/main"])
         XCTAssertEqual(offered("/spawn thumbs claude nixos "), ["nixos", "nixos lab"])   // could be either yet
         XCTAssertEqual(at("/spawn thumbs claude nixos lab")?.index, 2)
         XCTAssertEqual(at("/spawn thumbs claude nixos lab ")?.earlier["machine"], "nixos lab")
@@ -2598,9 +2598,9 @@ final class CommandInputTests: XCTestCase {
     func testPickingPutsInTheWholeValue() {
         XCTAssertEqual(CommandInput.picking("M4 Max MacBook Pro", in: "/spawn thumbs claude M4 Ma", cmd: spawn, index: 2),
                        "/spawn thumbs claude M4 Max MacBook Pro ")
-        XCTAssertEqual(CommandInput.picking("~/Documents/example/alai/spark/main",
+        XCTAssertEqual(CommandInput.picking("~/Documents/acme/lab/spark/main",
                                             in: "/spawn thumbs claude M4 Max MacBook Pro spa", cmd: spawn, index: 3),
-                       "/spawn thumbs claude M4 Max MacBook Pro ~/Documents/example/alai/spark/main")
+                       "/spawn thumbs claude M4 Max MacBook Pro ~/Documents/acme/lab/spark/main")
         XCTAssertEqual(CommandInput.picking("~/Documents/youtube", in: "/spawn thumbs claude nixos lab ", cmd: spawn, index: 3),
                        "/spawn thumbs claude nixos lab ~/Documents/youtube")
         XCTAssertEqual(CommandInput.picking("codex", in: "/spawn thumbs c", cmd: spawn, index: 1), "/spawn thumbs codex ")
@@ -2608,7 +2608,7 @@ final class CommandInputTests: XCTestCase {
 
     func testLabels() {
         XCTAssertEqual(CommandInput.label("~/Documents/youtube"), "youtube")
-        XCTAssertEqual(CommandInput.label("~/Documents/example/alai/spark/main"), "spark/main")
+        XCTAssertEqual(CommandInput.label("~/Documents/acme/lab/spark/main"), "spark/main")
         XCTAssertEqual(CommandInput.label("~/agents/thumbs"), "agents/thumbs")
         XCTAssertEqual(CommandInput.label("~/Documents"), "Documents")
         XCTAssertEqual(CommandInput.label("M4 Max MacBook Pro"), "M4 Max MacBook Pro")
@@ -4161,7 +4161,7 @@ final class PrivateCommandTests: XCTestCase {
     /// The sheet with /member add's answer: a token to copy and a command in a code block.
     @MainActor func testRenderReply() throws {
         let model = AppModel()
-        let reply = "Added @thumbs (agent). Its token, shown this once:\n\n`mb_Q2x9fakeTokenForTheRender`\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http message-board https://james.pointman.network/mcp --header \"Authorization: Bearer mb_Q2x9…\"\n```"
+        let reply = "Added @thumbs (agent). Its token, shown this once:\n\n`mb_Q2x9fakeTokenForTheRender`\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http message-board https://delta.pointman.network/mcp --header \"Authorization: Bearer mb_Q2x9…\"\n```"
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 560, height: 420), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: PrivateCommandSheet(run: PrivateRun(text: "/member add thumbs agent makes thumbnails", name: "member"),

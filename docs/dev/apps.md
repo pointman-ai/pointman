@@ -71,7 +71,7 @@ macos/MessageBoardMac/
 | `status`, `statusError`, `agent`, `macOnline` | `GET /api/status`, refreshed by `refreshStatus()` |
 | `threadMedia: [Int: [ThreadMedia]]` | each thread's files in order, for paging between them |
 | `tab`, `paths: [Tab: [Route]]` | iPhone navigation (the Mac uses `Navigator`) |
-| `notice` | a banner such as "Moved to james.pointman.network" |
+| `notice` | a banner such as "Moved to delta.pointman.network" |
 | `pair`, `unpair`, `follow(to:)`, `preferFallback`, `tryFallback` | pairing and moving boards (section 8) |
 | `open(_:in:)`, `handle(url:)`, `route(for:)`, `link(asset:version:time:)` | navigation and links (section 4) |
 
@@ -695,7 +695,7 @@ simulator against the script, a screenshot a step.
 
 1. **Get a link,** either way:
    - **From another of your devices** (James, thread 649 [1990]): Settings › **Pair a device** (`PairDeviceView`, `Support/Pairing.swift`) asks core for a one-time code (`POST /v1/me/pairings`, 10 minutes, works once) and shows its link, `dailies://pair?url=<board>&code=<code>`, as a QR with a countdown and Copy link. The QR never holds a token, and no node is involved.
-   - **`mb pair`** (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://james.pointman.network --name mac`.
+   - **`mb pair`** (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://delta.pointman.network --name mac`.
 2. **Give it to the app.**
    - iPhone `PairingView`: scan the QR code (VisionKit `DataScannerViewController`, which accepts payloads starting `dailies://`), Paste pairing link, or enter a server and token.
    - Mac `PairingView`: paste the link (it fills in by itself if one is on the clipboard), or expand "Enter a server and token instead".

@@ -435,7 +435,7 @@
         {
           "id": "block_19788",
           "text": {
-            "markdown": "couldn't deliver releases-linux-amd64 to nixtest on nixos: /Users/jamesbriggs/.cache/pmcli-go/releases-linux-amd64 is outside the folders this may publish from"
+            "markdown": "couldn't deliver releases-linux-amd64 to nixtest on nixos: /Users/alexjohnson/.cache/pmcli-go/releases-linux-amd64 is outside the folders this may publish from"
           }
         }
       ]
@@ -454,7 +454,7 @@
         {
           "id": "block_19789",
           "text": {
-            "markdown": "couldn't deliver releases-linux-amd64 to nixtest on nixos: /Users/jamesbriggs/Documents/pmcli-out/releases-linux-amd64 is outside the folders this may publish from"
+            "markdown": "couldn't deliver releases-linux-amd64 to nixtest on nixos: /Users/alexjohnson/Documents/pmcli-out/releases-linux-amd64 is outside the folders this may publish from"
           }
         }
       ]

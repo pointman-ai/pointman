@@ -1222,7 +1222,7 @@ final class ErrorWordsTests: XCTestCase {
         let cf = NSError(domain: "kCFErrorDomainCFNetwork", code: -1005, userInfo: ["_kCFStreamErrorCodeKey": -4])
         let lost = NSError(domain: NSURLErrorDomain, code: -1005, userInfo: [
             NSLocalizedDescriptionKey: "The network connection was lost.", NSUnderlyingErrorKey: cf,
-            NSURLErrorFailingURLStringErrorKey: "https://james.pointman.network/v1/workspaces/ws_1/posts/post_13986/answer",
+            NSURLErrorFailingURLStringErrorKey: "https://delta.pointman.network/v1/workspaces/ws_1/posts/post_13986/answer",
             "_kCFStreamErrorCodeKey": -4, "_kCFStreamErrorDomainKey": 4])
         #if canImport(OpenAPIRuntime)
         return ClientError(operationID: "answerDecision", operationInput: (), causeDescription: "Transport threw an error.",

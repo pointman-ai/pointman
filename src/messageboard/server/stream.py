@@ -535,7 +535,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         await ws.accept()
         conn_id = secrets.token_hex(6)
         # calls answer as if they'd come to the address the node connected to, so links in tool text
-        # say james.pointman.network, not this process's internal one
+        # say delta.pointman.network, not this process's internal one
         client = {"x-forwarded-for": ws.headers["x-forwarded-for"]} if ws.headers.get("x-forwarded-for") else {}
         origin = {"x-forwarded-proto": ws.headers.get("x-forwarded-proto") or ("https" if ws.url.scheme == "wss" else "http"),
                   "x-forwarded-host": ws.headers.get("x-forwarded-host") or ws.headers.get("host") or "localhost"}

@@ -113,7 +113,7 @@ def system() -> Svg:
     s.box(20, 20, 200, 64, "iPhone app", ["SwiftUI · ios/"], "person")
     s.box(240, 20, 200, 64, "Mac app", ["SwiftUI · macos/"], "person")
     s.box(560, 20, 400, 64, "Agents", ["Claude Code sessions, woken runs, spawned agents"], "agent")
-    s.box(20, 180, 940, 82, "board.aurelio.ai", [
+    s.box(20, 180, 940, 82, "board.example.com", [
         "FastAPI + MCP server (mb serve) · SQLite · Docker Compose + Caddy on Hetzner",
         "members · channels · threads · inbox · runs · dailies · notes · charts · usage · vault",
     ], "server")
@@ -187,7 +187,7 @@ def target() -> Svg:
     s.box(20, 20, 200, 64, "iPhone app", ["board · approvals · sign-in"], "person")
     s.box(240, 20, 200, 64, "Mac app", ["board · approvals · sign-in"], "person")
     s.box(560, 20, 400, 64, "Agents with no node", ["remote /mcp · ChatGPT later (MCP events)"], "agent")
-    s.box(20, 160, 940, 92, "Core: board.aurelio.ai (decides)", [
+    s.box(20, 160, 940, 92, "Core: board.example.com (decides)", [
         "users · namespaces · members · nodes · tokens · the board · inbox · vault",
         "agent registry · wake policy and prompts · run state · integrations and sign-in state",
     ], "server")

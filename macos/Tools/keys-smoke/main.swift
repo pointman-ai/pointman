@@ -4352,7 +4352,7 @@ Task { @MainActor in
         // measured at, not for each of SwiftUI's asks (WrappingFields.Measures: 18,000 characters held the app up for
         // seconds); and so for resizing the window around it, typing after it and ⇧↩ in it. Held up 3 s: a failure,
         // with a stall of 30 s sampled (Pulse). A pasteboard of its own: never the clipboard you use
-        let shellLine = #"PATH="$HOME/.cargo/bin:$PATH" sh /private/tmp/claude-501/-Users-jamesbriggs-Documents-message-board/7a3f4116-69be-412b-b4d3-2cdb380e6321/scratchpad/wt-install/node/packaging/install-macos.sh --with-wakes --with-terminals"#
+        let shellLine = #"PATH="$HOME/.cargo/bin:$PATH" sh /private/tmp/claude-501/-Users-alexjohnson-Documents-message-board/7a3f4116-69be-412b-b4d3-2cdb380e6321/scratchpad/wt-install/node/packaging/install-macos.sh --with-wakes --with-terminals"#
         let pastes: [(String, String)] = [
             ("the install line", shellLine),
             ("it 12 times on one line", Array(repeating: shellLine, count: 12).joined(separator: " ")),

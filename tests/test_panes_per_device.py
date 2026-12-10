@@ -16,7 +16,7 @@ from messageboard.server.app import create_app, hash_token
 from tests.test_board import call, line
 from tests.test_pane_agents import placed
 from tests.test_server import make_token
-from tests.test_terminals import device_key, next_of, rows
+from tests.test_terminals import device_key, event, next_of, rows
 from tests.stream_wire import opened
 
 pytestmark = pytest.mark.both_cores     # DeviceService answers from either core
@@ -254,7 +254,7 @@ def test_the_layout_from_before_goes_to_the_first_device_that_reads_it(core):
             got = layout(c, core["mac"])                                            # the Mac reads first: it keeps it
             assert channels_in(got) == ["ch_1", "ch_2", "ch_3"] and got["version"] == 2
             assert got["device"] == {"id": core["mac_id"], "name": "James's Mac mini"}     # not sharing
-            assert next_of(mac, "event")["type"] == "layout.updated"
+            event(mac, "layout.updated")     # the clock's channel.status can come first (MB-1005)
         phone = layout(c, core["phone"])
         assert "version" not in phone and "windows" not in phone and "shares" not in phone["device"]
         assert "version" not in layout(c, core["cli"])
