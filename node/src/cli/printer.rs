@@ -513,7 +513,7 @@ mod tests {
                 json!({"installations": [
                     {"id": "ghi_1", "account": "pointman-ai", "accountKind": "ACCOUNT_KIND_ORGANIZATION",
                      "repos": "REPOS_SELECTED", "suspended": true},
-                    {"id": "ghi_2", "account": "jamesbriggs", "accountKind": "ACCOUNT_KIND_USER"}]}),
+                    {"id": "ghi_2", "account": "alexjohnson", "accountKind": "ACCOUNT_KIND_USER"}]}),
             ),
             // its one field a map, whose entry is a message too (TYPES-18): shown as the field, as the other maps
             ("pointman.v1.RenameGithubRepoResponse", json!({"moved": {"github_follows": 2}})),

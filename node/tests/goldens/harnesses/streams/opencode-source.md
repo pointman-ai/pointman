@@ -2,7 +2,7 @@
 
 These six fixtures are byte-for-byte copies of Loupe's real OpenCode 2.2.1
 captures from 2026-10-29 on mac-m4, supplied for AGC-75 review item 3:
-`/Users/jamesbriggs/Documents/loupe-ship.noindex/agc75-samples/{run3,run4,s1,s2,e1,e2}.jsonl`.
+`/Users/alexjohnson/Documents/loupe-ship.noindex/agc75-samples/{run3,run4,s1,s2,e1,e2}.jsonl`.
 The repository adds the `opencode-` filename prefix only. No event, identifier,
 timestamp, text, or harness gate/exit entry has been added or rewritten.
 

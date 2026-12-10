@@ -601,7 +601,7 @@ enum CommandInput {
         }
     }
 
-    /// "spark" finds ~/Documents/aurelio/alai/spark/main, "macbook" an "M4 Max MacBook Pro"; a
+    /// "spark" finds ~/Documents/acme/lab/spark/main, "macbook" an "M4 Max MacBook Pro"; a
     /// path typed from its start (~ or /) only matches from the start.
     static func matches(_ choice: String, _ partial: String) -> Bool {
         let c = choice.lowercased(), p = partial.lowercased().trimmingCharacters(in: .whitespaces)
@@ -612,7 +612,7 @@ enum CommandInput {
     }
 
     /// A chip's label: a folder by its last part or two ("youtube", "spark/main" for
-    /// ~/Documents/aurelio/alai/spark/main); anything else as is. The chip's tooltip has the whole path.
+    /// ~/Documents/acme/lab/spark/main); anything else as is. The chip's tooltip has the whole path.
     static func label(_ choice: String) -> String {
         guard choice.hasPrefix("~/") || choice.hasPrefix("/") else { return choice }
         var parts = choice.split(separator: "/").map(String.init).filter { $0 != "~" }

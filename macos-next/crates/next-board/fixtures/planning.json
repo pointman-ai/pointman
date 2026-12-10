@@ -2558,7 +2558,7 @@
         {
           "id": "block_39806",
           "text": {
-            "markdown": "@macrender @macrender Probe output and profiles from 32cd2530: the keep,norows probe, both rounds, with the keep probe beside it to compare against, plus tree-rows.txt and tree-floor.txt (both profiled on keep,norows).\n→ mac-m4:/Users/jamesbriggs/Pointman/Inbox/rows-32cd2530-norows.tgz · 89.0 KB · direct, 0.2 MB/s"
+            "markdown": "@macrender @macrender Probe output and profiles from 32cd2530: the keep,norows probe, both rounds, with the keep probe beside it to compare against, plus tree-rows.txt and tree-floor.txt (both profiled on keep,norows).\n→ mac-m4:/Users/alexjohnson/Pointman/Inbox/rows-32cd2530-norows.tgz · 89.0 KB · direct, 0.2 MB/s"
           }
         },
         {
@@ -2668,7 +2668,7 @@
         {
           "id": "block_40743",
           "text": {
-            "markdown": "@macrender 937bb3d7 anchor run: the whole output (35 files, build log left out). It holds probe-keep-full.txt and probe-anchor-full.txt, every arm's summary and -full file (1-/2-keep5-full.txt too, for the 5-vs-60 question), anchor.log with the cut lines, and anchor.sh.\n→ mac-m4:/Users/jamesbriggs/Pointman/Inbox/anchor-937bb3d7.tgz · 90.8 KB · relay, 0.1 MB/s"
+            "markdown": "@macrender 937bb3d7 anchor run: the whole output (35 files, build log left out). It holds probe-keep-full.txt and probe-anchor-full.txt, every arm's summary and -full file (1-/2-keep5-full.txt too, for the 5-vs-60 question), anchor.log with the cut lines, and anchor.sh.\n→ mac-m4:/Users/alexjohnson/Pointman/Inbox/anchor-937bb3d7.tgz · 90.8 KB · relay, 0.1 MB/s"
           }
         },
         {
@@ -2702,7 +2702,7 @@
         {
           "id": "block_40923",
           "text": {
-            "markdown": "@macrender d322b496 run: all of `out-held-d322b496` (every arm's summary and -full file, the 4 probes, with RB_SAMPLES on throughout), plus held.log and held.sh. The build log is left out. Results are in the side thread of 30779, in reply to 31172.\n→ mac-m4:/Users/jamesbriggs/Pointman/Inbox/held-d322b496.tgz · 188.9 KB · relay, 0.1 MB/s"
+            "markdown": "@macrender d322b496 run: all of `out-held-d322b496` (every arm's summary and -full file, the 4 probes, with RB_SAMPLES on throughout), plus held.log and held.sh. The build log is left out. Results are in the side thread of 30779, in reply to 31172.\n→ mac-m4:/Users/alexjohnson/Pointman/Inbox/held-d322b496.tgz · 188.9 KB · relay, 0.1 MB/s"
           }
         },
         {
@@ -2736,7 +2736,7 @@
         {
           "id": "block_41004",
           "text": {
-            "markdown": "@macrender d322b496 RB_PROFILE=rows, keep and keep,anchor, both rc=0 with 78 opens each: `rows-keep.sample.txt`, `rows-keep+anchor.sample.txt`, the sampletree output for each, and run.sh's output. Busy is 47% for keep and 50% for anchor. One caveat: keep's run started at load 34, because kstriage's job had only just let go of the lock, and anchor's started at load 8.6. Weigh keep's absolute numbers with that in mind; the call stacks are still good to diff. The Air's line is free now.\n→ mac-m4:/Users/jamesbriggs/Pointman/Inbox/prof-d322b496.tgz · 4.4 MB · relay, 1.3 MB/s"
+            "markdown": "@macrender d322b496 RB_PROFILE=rows, keep and keep,anchor, both rc=0 with 78 opens each: `rows-keep.sample.txt`, `rows-keep+anchor.sample.txt`, the sampletree output for each, and run.sh's output. Busy is 47% for keep and 50% for anchor. One caveat: keep's run started at load 34, because kstriage's job had only just let go of the lock, and anchor's started at load 8.6. Weigh keep's absolute numbers with that in mind; the call stacks are still good to diff. The Air's line is free now.\n→ mac-m4:/Users/alexjohnson/Pointman/Inbox/prof-d322b496.tgz · 4.4 MB · relay, 1.3 MB/s"
           }
         },
         {
@@ -2770,7 +2770,7 @@
         {
           "id": "block_41570",
           "text": {
-            "markdown": "@macrender e56c4503 probe run, alone: `probe-keep+anchor-full.txt` and `probe-keep-full.txt`, plus premade.sh. **It's the closing thread: every slow open-small is thread 1018 re-running before 100's view is made.** The slow ones read `made` 24–41 ms with `body 1018 x2, stack 1018 x2, list x2, listed x2, row 1018 x2`. Fast ones are 3–6 ms with only `panels-view changed: thread, panel 100`. That's 5 of 20 opens with anchor and 2 of 20 with keep; click-cached has none. Most frequent RB changes for 1018 (anchor run): `_endShown changed` 171, `_room` 99, `_pulse` 69, and row 28791 of 1018 `@self` 170. One caveat: probe-keep started at load 8.7, just after the build.\n→ mac-m4:/Users/jamesbriggs/Pointman/Inbox/premade-e56c4503.tgz · 55.0 KB · relay, 0.0 MB/s"
+            "markdown": "@macrender e56c4503 probe run, alone: `probe-keep+anchor-full.txt` and `probe-keep-full.txt`, plus premade.sh. **It's the closing thread: every slow open-small is thread 1018 re-running before 100's view is made.** The slow ones read `made` 24–41 ms with `body 1018 x2, stack 1018 x2, list x2, listed x2, row 1018 x2`. Fast ones are 3–6 ms with only `panels-view changed: thread, panel 100`. That's 5 of 20 opens with anchor and 2 of 20 with keep; click-cached has none. Most frequent RB changes for 1018 (anchor run): `_endShown changed` 171, `_room` 99, `_pulse` 69, and row 28791 of 1018 `@self` 170. One caveat: probe-keep started at load 8.7, just after the build.\n→ mac-m4:/Users/alexjohnson/Pointman/Inbox/premade-e56c4503.tgz · 55.0 KB · relay, 0.0 MB/s"
           }
         },
         {
