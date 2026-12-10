@@ -348,7 +348,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(nav.thread, 41)
         XCTAssertTrue(nav.handle(URL(string: "dailies://thread/42")!))
         XCTAssertEqual(nav.thread, 42)
-        XCTAssertNotNil(AppModel.parsePairing("pointman://pair?url=https://james.pointman.network&code=abc"))
+        XCTAssertNotNil(AppModel.parsePairing("pointman://pair?url=https://delta.pointman.network&code=abc"))
     }
 
     func testMentionPickerKeys() {
@@ -4161,7 +4161,7 @@ final class PrivateCommandTests: XCTestCase {
     /// The sheet with /member add's answer: a token to copy and a command in a code block.
     @MainActor func testRenderReply() throws {
         let model = AppModel()
-        let reply = "Added @thumbs (agent). Its token, shown this once:\n\n`mb_Q2x9fakeTokenForTheRender`\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http message-board https://james.pointman.network/mcp --header \"Authorization: Bearer mb_Q2x9…\"\n```"
+        let reply = "Added @thumbs (agent). Its token, shown this once:\n\n`mb_Q2x9fakeTokenForTheRender`\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http message-board https://delta.pointman.network/mcp --header \"Authorization: Bearer mb_Q2x9…\"\n```"
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 560, height: 420), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: PrivateCommandSheet(run: PrivateRun(text: "/member add thumbs agent makes thumbnails", name: "member"),

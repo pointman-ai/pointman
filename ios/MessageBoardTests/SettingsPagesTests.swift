@@ -50,7 +50,7 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertEqual(open("pointman://settings/machines")?.0, .machines)
         XCTAssertEqual(open("pointman://settings/devices")?.0, .account)
         XCTAssertNil(open("pointman://settings/nowhere"))
-        XCTAssertNil(open("https://james.pointman.network/settings/appearance"))
+        XCTAssertNil(open("https://delta.pointman.network/settings/appearance"))
         XCTAssertNil(open("pointman://channel/649"))
         let back = try XCTUnwrap(SettingsNav.link(SettingsNav.link(.security, item: "security.vault")))
         XCTAssertEqual(back.0, .security)

@@ -363,7 +363,7 @@ final class AppModel {
     /// core sends Needs you itself (needs_you.changed, and its count with each post's): it isn't asked for
     @ObservationIgnored private(set) var needsYouInEvents = false
 
-    /// "Moved to james.pointman.network" after following the board to its new address.
+    /// "Moved to delta.pointman.network" after following the board to its new address.
     var notice: String?
     /// why a sign-in link didn't open or finish here (MB-820, MB-832): shown with one Close
     var signInRefusal: String?

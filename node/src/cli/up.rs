@@ -658,11 +658,11 @@ mod tests {
         let root = home.to_string_lossy().into_owned();
         let toml = home.join(".config/pointman/agent.toml");
         std::fs::create_dir_all(toml.parent().unwrap()).unwrap();
-        let theirs = "server = \"https://james.pointman.network\"\ntoken = \"mb_hosted\"\n";
+        let theirs = "server = \"https://delta.pointman.network\"\ntoken = \"mb_hosted\"\n";
         std::fs::write(&toml, theirs).unwrap();
         let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false };
         let e = up_with(&home, &mut m, &args(&home, Some(&tarball), &root)).unwrap_err().to_string();
-        assert!(e.contains("https://james.pointman.network") && e.contains("pointman connect"), "{e}");
+        assert!(e.contains("https://delta.pointman.network") && e.contains("pointman connect"), "{e}");
         assert_eq!(std::fs::read_to_string(&toml).unwrap(), theirs);
         assert!(m.ran.is_empty() && !core_toml_path(&places(&home, true)).exists());
         assert!(!home.join(".local/share/message-board").exists());

@@ -224,7 +224,7 @@ or tokens. A problem shows as the action that fixes it
 ### Pairing: one code for every device and machine
 
 - **A pairing code is short** (`KQ7-4MX`), lasts 10 minutes and works once. The QR holds the code
-  and the core's address: `messageboard://pair?core=https://board.aurelio.ai&code=KQ7-4MX`.
+  and the core's address: `messageboard://pair?core=https://board.example.com&code=KQ7-4MX`.
   That way one app works with any core: hosted, local or self-hosted. A typed code means the hosted
   core; *Use another server* takes an address.
 - **A signed-in screen shows it:** the web page right after sign-up, and **Add a device** or **Add a
@@ -563,7 +563,7 @@ of which the round trip to Nuremberg is 205).
   The apps list them under each machine, with **Sign in** and **Reconnect**.
 - **Sign-in (claude's plan, thread 221 [855]):** the node starts the harness's own sign-in (the one
   `/mcp` uses) and sends the link to the app's sign-in sheet. The provider returns through
-  `board.aurelio.ai`, which hands the code to that node. The token was to land where the harness
+  `board.example.com`, which hands the code to that node. The token was to land where the harness
   already keeps it, so terminal sessions and woken runs share it (changed: next). This works from the iPhone for any
   machine.
 - **Changed: the token is sealed in the vault, not in each harness's store** (boardsmith and

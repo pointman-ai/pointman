@@ -515,9 +515,9 @@ final class SignInTests: XCTestCase {
     }
 
     func testAWorkspacesCoreIsByHostAndPort() {
-        let ws = AccountWorkspace(name: "james", url: URL(string: "https://james.pointman.network")!)
-        XCTAssertTrue(ws.isCore(URL(string: "https://james.pointman.network/")))
-        XCTAssertFalse(ws.isCore(URL(string: "https://james.pointman.network:8443")))
+        let ws = AccountWorkspace(name: "james", url: URL(string: "https://delta.pointman.network")!)
+        XCTAssertTrue(ws.isCore(URL(string: "https://delta.pointman.network/")))
+        XCTAssertFalse(ws.isCore(URL(string: "https://delta.pointman.network:8443")))
         XCTAssertFalse(ws.isCore(URL(string: "https://aurelio.pointman.network")))
         XCTAssertFalse(ws.isCore(nil))
     }
@@ -530,10 +530,10 @@ final class SignInTests: XCTestCase {
 
     func testWorkspaceLinksCarryTheirCore() {
         func core(_ s: String) -> URL? { WorkspaceLink(URL(string: s)!)?.url }
-        XCTAssertEqual(core("pointman://workspace/james?url=https%3A%2F%2Fjames.pointman.network"), URL(string: "https://james.pointman.network"))
+        XCTAssertEqual(core("pointman://workspace/james?url=https%3A%2F%2Fdelta.pointman.network"), URL(string: "https://delta.pointman.network"))
         XCTAssertEqual(core("pointman://workspace/james?url=http://localhost:8941"), URL(string: "http://localhost:8941"))
         XCTAssertNil(core("pointman://workspace/james"))
-        for bad in ["", "james.pointman.network", "javascript:alert(1)", "pointman://workspace/james", "file:///etc/hosts", "https://"] {
+        for bad in ["", "delta.pointman.network", "javascript:alert(1)", "pointman://workspace/james", "file:///etc/hosts", "https://"] {
             let link = WorkspaceLink(URL(string: "pointman://workspace/james?url=\(bad.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")!)
             XCTAssertEqual(link?.name, "james", "the name still opens it: \(bad)")
             XCTAssertNil(link?.url, bad)

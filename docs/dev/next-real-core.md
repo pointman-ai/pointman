@@ -57,7 +57,7 @@ POINTMAN_TEST_TOKEN=… cargo run -p next-live --example core_check -- --board h
 cargo run -p next-live --example core_check -- --stand-in --all     # the dry run, against a stand-in on this Mac
 ```
 
-- `--board` goes through `next_live::test_board::allowed`: never James's real board (james.pointman.network, or a name
+- `--board` goes through `next_live::test_board::allowed`: never James's real board (delta.pointman.network, or a name
   under it), and http only to this Mac. The token is `POINTMAN_TEST_TOKEN`, never `POINTMAN_TOKEN`.
 - `--all` reports every row instead of stopping. `--task`, `--file` and `--machine` name things on the test board a
   row may change; without them those rows are skipped.
