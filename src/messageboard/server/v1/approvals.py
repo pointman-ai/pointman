@@ -9,13 +9,14 @@ for `pm`'s view: GET routes only, as the person, for `lasts` seconds (12 h at mo
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import sqlite3
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import approvals, audit, board, node_binding, sessions, spawning, upgrades
+from .. import approvals, audit, board, devices, node_binding, sessions, settings, spawning, upgrades
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, person, workspace
 from .models import ApprovalAsk, ApprovalCallIn, ApprovalOut, ApprovalSigned, ApprovalsPage
@@ -149,6 +150,51 @@ async def node_call(aid: str, body: ApprovalCallIn, request: Request, p=Depends(
 
     await asyncio.to_thread(own, end)
     return {"status": status, "body": answer}
+
+
+@router.post("/node/approvals/{aid}/approve", response_model=ApprovalOut, include_in_schema=False)
+async def machine_approves(aid: str, body: ApprovalSigned, request: Request, p=Depends(caller)):
+    """`sudo pointman approve` on a board made by `pointman up` (MB_LOCAL_BOARD; any other core: 404): the machine's
+    owner approves a card for this machine at the machine itself, signed as a device signs one, by this node's own
+    machine key that's in (root's: only sudo signs with it; MB-1107). A card this node asked for, or a spawn's setup
+    card for this machine; the machine key's owner's. Then as POST /workspaces/{ws}/approvals/{aid}/approve, audited
+    with `on_machine` and the key's fingerprint."""
+    if not settings.on("LOCAL_BOARD"):
+        raise ApiError(404, "not_found", "Not Found")
+    try:
+        loopback = ipaddress.ip_address(request.client.host).is_loopback if request.client else False
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise ApiError(403, "forbidden", "only from this machine")
+    db_path = request.app.state.ctx.db_path
+
+    def decide(c):
+        machine = node_binding.machine_of(c, p.token_id) if node_binding.is_node(p) else None
+        if machine is None:
+            raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+        key = devices.machine_key(c, p.token_id, body.signed.device)
+        if key is None or key["left_at"] is not None:
+            raise ApiError(403, "forbidden", "signed.device: not this machine's own key that's in")
+        with core_db.transaction(c):
+            a = approvals.get(c, decode("approval", aid), lock=True)
+            if a is None or a["machine"] != machine or a["person_id"] != key["member_id"] or not (
+                    a["kind"] == "setup" or (a["kind"] in approvals.NODE_KINDS and a["asked_by"] == p.name)):
+                raise ApiError(404, "not_found", "no such approval")
+            a = approvals.approve(c, a, key["member_id"], body.signed, encode("workspace", a["workspace_id"]))
+            audit.by(c, p, "approval.approved", aid, {"device": a["decided_by_device"], "machine": a["machine"],
+                                                      "command": a["command"], "on_machine": True}, a["workspace_id"])
+            if a["kind"] == "setup":
+                spawning.setup_approved(c, a)
+        return a
+
+    try:
+        a = await asyncio.to_thread(_own, db_path, decide)
+    except approvals.Refused as e:
+        raise refused(e) from None
+    if a["kind"] == "setup":
+        a = await run_setup(request.app, db_path, a, p)
+    return await asyncio.to_thread(_own, db_path, lambda c: out(c, a))
 
 
 async def _as_person(app, token: str, method: str, path: str, body) -> tuple[int, object]:
