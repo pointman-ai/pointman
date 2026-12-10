@@ -1,0 +1,184 @@
+//! `sudo pointman approve <apr_…>` (MB-1107): on a board `pointman up` made, its owner approves a card for this
+//! machine at the machine itself, with no phone. It signs as a device signs one, with this machine's own key, which
+//! only root reads, so the password sudo asks for is the check. Core takes it only on such a board
+//! (MB_LOCAL_BOARD), from this machine, for a card this node asked for, and only while the key is in.
+//!
+//! What it doesn't stop: agents run as you, so one that can change this binary, its folder or your PATH, or a
+//! machine where sudo asks for no password, gets past it. A phone stays the strong way.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{bail, Context, Result};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use p256::ecdsa::signature::Signer;
+use p256::ecdsa::{Signature, SigningKey};
+use serde_json::{json, Value};
+
+use crate::{config, signed};
+
+/// Approve card `approval` on this machine: shows it, asks y/N on the terminal, signs it with the machine's key
+/// (made and registered first if there's none: in at once only on a board with no device in) and sends it.
+pub fn run(approval: &str) -> Result<String> {
+    super::machine::as_root("pointman approve")?;
+    let path = super::machine::sign_key_path();
+    if !path.exists() {
+        super::machine::key(&path)?;
+    }
+    let (sk, _) = super::machine::sign_key(&path, false)?;
+    let machine = config::load(&config::Overrides::default())?.machine;
+    let core = super::board()?.core(None)?;
+    let card = core.get(&format!("/v1/node/approvals/{approval}?machine={machine}"))?;
+    let ws = core.get("/v1/node/devices")?["ws"].as_str().unwrap_or_default().to_string();
+    if card["state"] != "pending" {
+        bail!("{approval} is {}: nothing to approve", card["state"].as_str().unwrap_or("gone"));
+    }
+    let mut tty =
+        std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").context("no terminal to ask on")?;
+    write!(tty, "{}\nApprove it as you? [y/N] ", shown(&card))?;
+    let mut said = String::new();
+    BufReader::new(&tty).read_line(&mut said)?;
+    if !matches!(said.trim(), "y" | "Y" | "yes") {
+        bail!("not approved: it waits for one of your devices, or for 10 minutes");
+    }
+    let mut nonce = [0u8; 16];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
+    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0);
+    let body = signed_approval(&sk, &card, &ws, &machine, ts, &nonce)?;
+    let (status, answer) = core.request("POST", &format!("/v1/node/approvals/{approval}/approve"), Some(&body), &[])?;
+    match status {
+        s if s < 400 => Ok(format!("Approved on {machine}: {}", card["command"].as_str().unwrap_or(approval))),
+        404 => bail!("core takes an approval made on the machine only on a board `pointman up` made"),
+        _ => bail!("core didn't take it: {}", answer["message"].as_str().unwrap_or("refused")),
+    }
+}
+
+/// The card as the person checks it before they say yes: the command, what it does, its routes and its limit.
+pub fn shown(card: &Value) -> String {
+    let mut lines = vec![
+        format!("{} asks to act as you:", card["machine"].as_str().unwrap_or("this machine")),
+        format!("  {}", card["command"].as_str().unwrap_or("?")),
+        format!("  {}", card["summary"].as_str().unwrap_or("")),
+    ];
+    for r in card["routes"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        lines.push(format!("  may call {} {}", r["method"].as_str().unwrap_or("?"), r["path"].as_str().unwrap_or("?")));
+    }
+    if let Some(n) = card["limit"].as_i64() {
+        lines.push(format!("  at most {n} call{}, for 2 minutes", if n == 1 { "" } else { "s" }));
+    }
+    lines.join("\n")
+}
+
+/// The approve's body: `{op: "approval", id, request_sha256, ws, machine, ts, nonce}` signed with the machine's
+/// key as the apps sign theirs (`pointman-sig-v1\n` and the payload, sorted, no spaces; raw r‖s).
+pub fn signed_approval(sk: &SigningKey, card: &Value, ws: &str, machine: &str, ts: i64, nonce: &str) -> Result<Value> {
+    let (Some(id), Some(sha)) = (card["id"].as_str(), card["request_sha256"].as_str()) else {
+        bail!("core didn't say the card's id and hash")
+    };
+    if ws.is_empty() {
+        bail!("core didn't say this machine's workspace");
+    }
+    let payload: BTreeMap<&str, Value> = BTreeMap::from([
+        ("id", json!(id)),
+        ("machine", json!(machine)),
+        ("nonce", json!(nonce)),
+        ("op", json!("approval")),
+        ("request_sha256", json!(sha)),
+        ("ts", json!(ts)),
+        ("ws", json!(ws)),
+    ]);
+    let text = serde_json::to_string(&payload)?;
+    let sig: Signature = sk.sign(format!("{}{text}", signed::PREFIX).as_bytes());
+    let device = signed::fingerprint(&super::machine::public_key(sk)).map_err(anyhow::Error::msg)?;
+    Ok(json!({"signed": {"device": device, "payload": text, "signature": B64.encode(sig.to_bytes())}}))
+}
+
+/// The binary `sudo` would run, as an absolute path, when only root or `uid` can change it or its folder; else why
+/// not. It narrows what an agent running as you can swap, and doesn't close it: you can change your own files.
+#[cfg(unix)]
+pub fn sudo_binary(exe: &Path, uid: u32) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
+    let exe = exe.canonicalize().map_err(|e| format!("{}: {e}", exe.display()))?;
+    for p in [exe.as_path(), exe.parent().unwrap_or(Path::new("/"))] {
+        let m = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if m.uid() != 0 && m.uid() != uid {
+            return Err(format!("{} belongs to another user", p.display()));
+        }
+        if m.mode() & 0o022 != 0 {
+            return Err(format!("{} can be changed by other users", p.display()));
+        }
+    }
+    Ok(exe)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use p256::ecdsa::signature::Verifier;
+    use p256::ecdsa::VerifyingKey;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_approval_is_signed_as_the_apps_sign_one() {
+        let sk = SigningKey::random(&mut rand_core::OsRng);
+        let card = json!({"id": "apr_3", "request_sha256": "ab", "machine": "studio"});
+        let body = signed_approval(&sk, &card, "ws_1", "studio", 1700000000, "n1").unwrap();
+        let text = body["signed"]["payload"].as_str().unwrap();
+        assert_eq!(
+            text,
+            r#"{"id":"apr_3","machine":"studio","nonce":"n1","op":"approval","request_sha256":"ab","ts":1700000000,"ws":"ws_1"}"#
+        );
+        let raw = B64.decode(body["signed"]["signature"].as_str().unwrap()).unwrap();
+        let sig = Signature::from_slice(&raw).unwrap();
+        let vk = VerifyingKey::from(&sk);
+        assert!(vk.verify(format!("{}{text}", signed::PREFIX).as_bytes(), &sig).is_ok());
+        assert_eq!(
+            body["signed"]["device"],
+            json!(signed::fingerprint(&super::super::machine::public_key(&sk)).unwrap())
+        );
+        assert!(signed_approval(&sk, &json!({"id": "apr_3"}), "ws_1", "studio", 1, "n").is_err());
+        assert!(signed_approval(&sk, &card, "", "studio", 1, "n").is_err());
+    }
+
+    #[test]
+    fn the_card_shows_its_command_routes_and_limit() {
+        let card = json!({"machine": "studio", "command": "pointman spawn helper claude", "summary": "Spawn @helper",
+                          "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/agents"}], "limit": 1});
+        assert_eq!(
+            shown(&card),
+            "studio asks to act as you:\n  pointman spawn helper claude\n  Spawn @helper\n  may call POST /v1/workspaces/ws_1/agents\n  at most 1 call, for 2 minutes"
+        );
+    }
+
+    #[test]
+    fn sudo_runs_only_a_binary_others_cant_change() {
+        let dir = std::env::temp_dir().join(format!("pm-approve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: getuid has no preconditions
+        let uid = unsafe { libc::getuid() };
+        let bin = dir.join("pointman");
+        std::fs::write(&bin, "x").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir.as_path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(sudo_binary(&bin, uid).unwrap(), bin.canonicalize().unwrap());
+        // owned by someone else
+        assert!(sudo_binary(&bin, uid + 1).unwrap_err().contains("another user"));
+        // writable by others: the file, then its folder
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(sudo_binary(&bin, uid).unwrap_err().contains("other users"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir.as_path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(sudo_binary(&bin, uid).unwrap_err().contains("other users"));
+        // a link is followed to the file it names
+        std::fs::set_permissions(dir.as_path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = dir.as_path().join("pm");
+        std::os::unix::fs::symlink(&bin, &link).unwrap();
+        assert_eq!(sudo_binary(&link, uid).unwrap(), bin.canonicalize().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
