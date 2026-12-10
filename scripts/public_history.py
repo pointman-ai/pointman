@@ -19,6 +19,7 @@ The private values file is never committed. Its sections, each line in git filte
 """
 
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ CUT = [                      # gone from every commit: a folder ends in /, glob:
     "node/target-main/",                             # build output committed once (266 MB)
     # the hosted service's operations: the local install reads none of them
     "deploy/cluster/", "deploy/cells/", "deploy/relay/", "deploy/host/", "deploy/grafana/", "deploy/push.sh",
-    "tests/test_cells.py", ".github/workflows/cluster-images.yml",   # test and build only those
+    "tests/test_cells.py", "tests/test_hosted_ops.py", ".github/workflows/cluster-images.yml",   # test or build only those
 ]
 
 
@@ -45,8 +46,9 @@ def git(repo, *args, **kw):
 def private(path):
     """The values file's sections: {"mailmap": [lines], "replace": [lines], "replace <glob>": [lines]}."""
     sections, cur = {}, None
-    for line in open(path, encoding="utf-8"):
-        line = line.rstrip("\n")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for line in lines:
         if re.fullmatch(r"\[(mailmap|replace(?: \S+)?)\]", line):
             cur = sections.setdefault(line[1:-1], [])
         elif line.strip() and not line.lstrip().startswith("#"):
@@ -99,10 +101,11 @@ def rewrite(src, values, out, tmp):
     spec = [(g.partition(" ")[2] or "*", [(rx.pattern.decode(), rep.decode()) for rx, rep in rules(ls)])
             for g, ls in sections.items() if g.startswith("replace")]
     files = {"cuts": "\n".join(CUT), "mailmap": "\n".join(sections.get("mailmap", [])),
-             "message": "\n".join(sections.get("replace", [])), "rules.json": __import__("json").dumps(spec),
+             "message": "\n".join(sections.get("replace", [])), "rules.json": json.dumps(spec),
              "callback.py": CALLBACK}
     for name, text in files.items():
-        open(f"{tmp}/{name}", "w").write(text + "\n")
+        with open(f"{tmp}/{name}", "w") as f:
+            f.write(text + "\n")
     subprocess.run(["git", "filter-repo", "--force", "--invert-paths", "--paths-from-file", f"{tmp}/cuts",
                     "--mailmap", f"{tmp}/mailmap", "--replace-message", f"{tmp}/message",
                     "--file-info-callback", f"{tmp}/callback.py"],
@@ -194,8 +197,8 @@ def check(src, out, sections):
             r = subprocess.run(["gitleaks", "git", "--no-banner", "--redact", "--report-format", "json",
                                 # -m: merges too (a plain log shows them no diff), each against every parent
                                 "--report-path", report.name, "--log-opts", f"-m {KEEP}", out],
-                               capture_output=True, text=True)
-            found = __import__("json").loads(open(report.name).read() or "[]")
+                               capture_output=True, text=True, check=False)
+            found = json.loads(report.read() or "[]")
         scanned = int((re.search(r"(\d+) commits scanned", r.stderr) or [0, 0])[1])
         say("gitleaks commits scanned", scanned, scanned > 0)
         first = {}

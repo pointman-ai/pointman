@@ -23,7 +23,7 @@ def shell_of(path: Path) -> str:
 
 
 def test_there_are_scripts_to_check():
-    assert "deploy/relay/provision.sh" in scripts()
+    assert "scripts/local-bundle.sh" in scripts()
 
 
 @pytest.mark.parametrize("script", scripts())
