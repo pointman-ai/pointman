@@ -110,10 +110,11 @@ def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: s
 
 def add_machine(conn, member_id: int, token_id: int, machine: str, key: str) -> tuple[dict, bool]:
     """A machine's own key, registered by its node: one of its owner's devices, kind machine, named after the
-    machine and on the node's token, so core knows which node's key it is ((it, whether it's new); it's in at once,
-    unless it was forgotten on this token, `forget`). The same key again is the same device, named as the machine
-    is now. An app's key isn't a machine's, and another machine's key stays that machine's: a node can read every
-    key core lists."""
+    machine and on the node's token, so core knows which node's key it is ((it, whether it's new). It's in at once
+    only while its owner has no device that's in (a new board: nobody to ask), and not when it was forgotten on this
+    token (`forget`); else it waits for one of theirs to let it in, since agents run as the person and can read the
+    node's token (MB-1109). The same key again is the same device, named as the machine is now. An app's key isn't
+    a machine's, and another machine's key stays that machine's: a node can read every key core lists."""
     public_key(key)
     fp = fingerprint(key)
     row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
@@ -132,8 +133,16 @@ def add_machine(conn, member_id: int, token_id: int, machine: str, key: str) -> 
                                                left_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
                        (member_id, token_id, machine, key, fp, db.now(), MACHINE,
-                        forgotten(conn, member_id, fp, token_id))).fetchone()
+                        forgotten(conn, member_id, fp, token_id) or (db.now() if any_in(conn, member_id) else None))
+                       ).fetchone()
     return dict(row), True
+
+
+def any_in(conn, member_id: int) -> bool:
+    """This person has a device that's in: any of theirs not taken out, or one pinned on a machine."""
+    roots_ = roots_of(conn, member_id)
+    return any(r["left_at"] is None or r["fingerprint"] in roots_
+               for r in conn.execute("SELECT fingerprint, left_at FROM devices WHERE member_id = ?", (member_id,)))
 
 
 def machine_key(conn, token_id: int, fp) -> dict | None:
@@ -257,13 +266,18 @@ def pinned_on(conn, machines: list[str]) -> dict[str, list[str]]:
 
 
 def roots(conn, workspace_ids) -> dict[str, list[str]]:
-    """The roots on these workspaces' machines: each one's fingerprint, and the machines that pinned it."""
+    """The roots on these workspaces' machines: each one's fingerprint, and the machines that pinned it. Not a
+    machine's key that's waiting: a node's token alone says what it pinned, so a pin mustn't let in a key that
+    token registered (MB-1109)."""
+    waiting = {r[0] for r in conn.execute("SELECT fingerprint FROM devices WHERE kind = ? AND left_at IS NOT NULL",
+                                          (MACHINE,))}
     out: dict[str, list[str]] = {}
     for r in conn.execute("""SELECT mc.name AS machine, d.devices FROM machine_devices d
                              JOIN machines mc ON mc.id = d.machine_id ORDER BY mc.name"""):
         if node_binding.workspace_of_machine(conn, r["machine"]) in workspace_ids:
             for fp in json.loads(r["devices"]):
-                out.setdefault(fp, []).append(r["machine"])
+                if fp not in waiting:
+                    out.setdefault(fp, []).append(r["machine"])
     return out
 
 

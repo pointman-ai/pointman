@@ -414,8 +414,9 @@ def register_machine(body: NewMachineKey, request: Request, response: Response, 
                      c: sqlite3.Connection = Depends(conn)) -> dict:
     """This machine's own key, made by `sudo pointman machine key` (only its public half comes here): one of the
     workspace owner's devices (the first owner's, when there are several), kind machine, named after the machine
-    this node's token speaks for (so a node can't ask to join under another device's name). It's in at once, as
-    any device registered (VEL-100), unless it was removed on this token, and a new one that's in is a push to the
+    this node's token speaks for (so a node can't ask to join under another device's name). It's in at once only
+    while the owner has no device that's in, and not when it was removed on this token; else it waits for one of
+    their devices to let it in (MB-1109: agents can read the node's token). A new one that's in is a push to the
     owner's devices ("studio is in"). The same
     key again is the same device (200). The device as GET /v1/node/devices lists it; audited."""
     machine = sessions.clean_machine(body.name)
