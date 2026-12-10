@@ -1,4 +1,4 @@
-# The review server, for Hetzner (or anywhere with Docker). See deploy/README.md. Built in GitHub Actions
+# The review server, for Hetzner (or anywhere with Docker). See docs/dev/operations.md. Built in GitHub Actions
 # (.github/workflows/core-image.yml), never on the server: its own build ran it out of memory (9 Oct).
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-BASE = "https://james.pointman.network"
+BASE = os.environ.get("POINTMAN_SERVER", "https://acme.pointman.network")
 
 
 def main():
