@@ -16,7 +16,7 @@ and the refs it names in that workspace's projects (MB-14), and core's `project_
   the App. Branch names in merge commits and PR titles in squash commits count as closing, so a feature
   closes on deploy only once a closing pr.merged has been seen.
 - **Releases:** like a deploy, from the last release's tag, plus the refs in the release notes.
-- **Core's own deploys** don't run on GitHub (deploy/push.sh). `git archive` writes the commit into
+- **Core's own deploys** don't run on GitHub (the hosted deploy script). `git archive` writes the commit into
   messageboard/DEPLOYED (.gitattributes, export-subst), and core records a deploy of its repo
   (MB_GITHUB_REPO, pointman-ai/pointman) when it starts on a new commit.
 

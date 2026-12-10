@@ -37,6 +37,13 @@ CUT = [                      # gone from every commit: a folder ends in /, glob:
     "deploy/README.md",                              # the hosted setup's runbook
     "tests/test_cells.py", "tests/test_hosted_ops.py", ".github/workflows/cluster-images.yml",   # test or build only those
 ]
+ALLOWED = {   # (tip file, text on its line): why it may name a cut path
+    (".gitignore", "bench/results/transcripts/"): "the bench writes transcripts there at runtime: kept out of git",
+    ("bench/agents/harness.py", "bench/results/transcripts/"): "where it writes its transcripts at runtime",
+    ("bench/agents/spawning.py", "bench/results/transcripts/"): "where it writes its transcripts at runtime",
+    ("src/messageboard/server/github_evidence.py", '"title": "deploy/push.sh"'):
+        "the label core puts on evidence of its own repo's deploys: data, not a file it reads",
+}
 CUT_BLOBS = [   # gone from every commit, under any path: a file's old versions whose newest is a stand-in that stays
     "3fc49f09c5e80a8be554999b6a8c200d880c1c0e", "613a1689702ed153997bf0dbba493d90244e0626",
     "2e10be8852bfce530197567e530e9c5e7afca127",   # ios/MessageBoardTests/Panes/trace-17856.json before daa07cd4c: a real trace
@@ -188,17 +195,26 @@ def check(src, out, sections):
     say("cut blobs in any commit", len(set(CUT_BLOBS) & set(new)), not set(CUT_BLOBS) & set(new))
 
     # a tip file that names a cut path: code and config break without it; docs (.md) only link to it
-    names = {}
+    names, allowed = {}, []
     for c in CUT:
         p = c[5:].split("*")[0] if c.startswith("glob:") else c
-        r = subprocess.run(["git", "-C", out, "grep", "--no-color", "-l", "-I", "-F", "-e", p, KEEP, "--",
+        r = subprocess.run(["git", "-C", out, "grep", "--no-color", "-n", "-I", "-F", "-e", p, KEEP, "--",
                             ":!scripts/public_history.py"], capture_output=True, text=True, check=False)
-        names[c] = [f.partition(":")[2] for f in r.stdout.splitlines()]
-    code = {c: [f for f in fs if not f.endswith(".md")] for c, fs in names.items()}
+        for hit in r.stdout.splitlines():
+            path, _, text = hit.partition(":")[2].partition(":")
+            why = next((w for (f, n), w in ALLOWED.items() if f == path and n in text.partition(":")[2]), None)
+            if why:
+                allowed.append(f"{path}  {why}")
+            else:
+                names.setdefault(c, set()).add(path)
+    code = {c: sorted(f for f in fs if not f.endswith(".md")) for c, fs in names.items()}
     say("tip: code and config naming a cut path", sum(map(len, code.values())), not any(code.values()))
     for c, fs in code.items():
         if fs:
             print(f"    {c}: {', '.join(fs)}")
+    print(f"--- tip: allowed to name a cut path: {len(set(allowed))}")
+    for a in sorted(set(allowed)):
+        print(f"    {a}")
     print("--- tip: docs naming a cut path (not a failure): " +
           (", ".join(f"{c} {n}" for c, fs in names.items() if (n := sum(f.endswith(".md") for f in fs))) or "none"))
 

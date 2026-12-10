@@ -2,7 +2,7 @@
 twice is stored once.
 
 - `LocalStorage`: a folder on disk (the local phase, or a Hetzner volume).
-- `BrokerStorage`: a hosted cell's blobs, kept in the bucket by the host's broker (deploy/cells/provisioner.py),
+- `BrokerStorage`: a hosted cell's blobs, kept in the bucket by the host's broker (the hosted provisioner),
   which holds the bucket's only key: the cell's core has a token that reaches its own workspace's objects and
   nothing else. Bytes go through the broker, so no presigned URLs and no direct uploads.
 - `S3Storage`: any S3-compatible bucket (Hetzner Object Storage, R2, MinIO).
