@@ -192,12 +192,17 @@ def check(src, out, sections):
     if shutil.which("gitleaks"):
         with tempfile.NamedTemporaryFile(suffix=".json") as report:
             r = subprocess.run(["gitleaks", "git", "--no-banner", "--redact", "--report-format", "json",
-                                "--report-path", report.name, "--log-opts", KEEP, out], capture_output=True, text=True)
+                                # -m: merges too (a plain log shows them no diff), each against every parent
+                                "--report-path", report.name, "--log-opts", f"-m {KEEP}", out],
+                               capture_output=True, text=True)
             found = __import__("json").loads(open(report.name).read() or "[]")
         scanned = int((re.search(r"(\d+) commits scanned", r.stderr) or [0, 0])[1])
         say("gitleaks commits scanned", scanned, scanned > 0)
-        say("gitleaks findings (all are listed for a person to read)", len(found))
-        for f in found:
+        first = {}
+        for f in found:   # a hit is listed once, at the first commit gitleaks met it in
+            first.setdefault((f["RuleID"], f["File"], f["Match"]), f)
+        say("gitleaks findings, distinct (all are listed for a person to read)", f"{len(first)} ({len(found)} in all)")
+        for f in first.values():
             print(f"    {f['RuleID']}  {f['File']}:{f['StartLine']}  {f['Commit'][:9]}")
     else:
         print("--- gitleaks not on the PATH: not run")
