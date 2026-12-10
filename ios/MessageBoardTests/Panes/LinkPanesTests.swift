@@ -12,7 +12,7 @@ final class LinkPanesTests: XCTestCase {
                                             match: "https://linear.app/{team}/issue/{ref}", show: ["title"])]
 
     func testALinkOpensItsExtensionsPane() {
-        let url = URL(string: "https://linear.app/aurelio/issue/ALA-1893")!
+        let url = URL(string: "https://linear.app/acme/issue/ALA-1893")!
         XCTAssertEqual(ExtensionPanes.request(for: url, rules: Self.rules, panes: ["linear": "board"]),
                        PaneRequest(ext: "linear", open: "board", target: .object(["url": .string(url.absoluteString)])))
         XCTAssertNil(ExtensionPanes.request(for: url, rules: Self.rules, panes: [:]), "no pane for links: as before")
