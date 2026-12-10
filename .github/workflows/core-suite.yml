@@ -1,5 +1,5 @@
 # Core's whole suite for one commit, in eight shards (MB-637, FLOW-54): it runs on every push, so a pushed head is checked before
-# anyone releases it, and sets pointman/core-suite on the commit; a release only looks that up (deploy/push.sh and
+# anyone releases it, and sets pointman/core-suite on the commit; a release only looks that up (the hosted deploy script and
 # release.suite still start it by hand for a commit it lacks). A commit tested once isn't tested again. The node's suite stays on nixos, where its Rust build is warm.
 name: core suite
 run-name: core suite ${{ inputs.sha || github.sha }}
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: the full commit to test (deploy/push.sh passes HEAD)
+        description: the full commit to test (the hosted deploy script passes HEAD)
         required: true
 
 permissions:

@@ -1,4 +1,4 @@
-"""When core was last busy, and when it next has to run (sleeping cores: deploy/cells/provisioner.py, thread 9927).
+"""When core was last busy, and when it next has to run (sleeping cores: the hosted provisioner, thread 9927).
 
 A hosted workspace's core is stopped by its provisioner after it has had nothing to do for a while, and started
 again by a request. The provisioner asks `GET /v1/health` on the core's own port, which then says more than "up":

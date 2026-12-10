@@ -95,7 +95,7 @@ def _sha256(path: Path) -> str:
 
 
 # `pointman` in Rust (MB-191; James, thread 2255 [2919]), by platform: the image builds Linux's
-# (/app/node-dist), and deploy/push.sh sends the Mac's when it runs on one (/app/node-bin, kept across
+# (/app/node-dist), and the hosted deploy script sends the Mac's when it runs on one (/app/node-bin, kept across
 # deploys; a later folder wins). Each `pointman-<arch>-<os>`, with the commit it was built from beside it
 # in `.commit` when that isn't core's own.
 BINARIES = [Path(d) for d in (env("NODE_BINARIES", "/app/node-dist:/app/node-bin") or "").split(":") if d]

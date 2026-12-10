@@ -241,7 +241,7 @@ def cmd_move(args) -> None:
             raise SystemExit(f"`{args.action}` takes the dump's file")
         m = boardcopy.load(conn, Path(args.url), hosted=args.hosted) if args.action == "load" else \
             boardcopy.dump(conn, Path(args.url))
-        if args.hosted:         # the last line, which the hosted provisioner reads (deploy/cells/provisioner.py)
+        if args.hosted:         # the last line, which the hosted provisioner reads
             print(json.dumps({"report": m.get("report", [])}))
             return
         print(f"{args.action}ed {sum(t['rows'] for t in m['tables'].values())} rows in {len(m['tables'])} tables; "

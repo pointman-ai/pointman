@@ -1,7 +1,7 @@
 # Core's image, with the Linux node in it, the search service's (deploy/search: Qdrant's API and the
 # embedding model) and the edge's (deploy/caddy-build: Caddy with the Cloudflare DNS module), built here and pushed to GHCR: the server only pulls them (James, thread 5922: its own
 # Rust build ran it out of memory on 9 Oct). It runs on every push (FLOW-54) and sets pointman/core-image on the
-# commit, so a release only looks that up; deploy/push.sh and release.suite still start it by hand for a commit it lacks.
+# commit, so a release only looks that up; the hosted deploy script and release.suite still start it by hand for a commit it lacks.
 # A commit built once isn't built again.
 name: core image
 run-name: core image ${{ inputs.sha || github.sha }}
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: the full commit to build (deploy/push.sh passes HEAD)
+        description: the full commit to build (the hosted deploy script passes HEAD)
         required: true
 
 permissions:

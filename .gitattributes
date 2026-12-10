@@ -1,2 +1,2 @@
-# git archive (deploy/push.sh) writes the commit into it: core records its own deploys (github_evidence.py)
+# git archive (the hosted deploy script) writes the commit into it: core records its own deploys (github_evidence.py)
 src/messageboard/DEPLOYED export-subst
