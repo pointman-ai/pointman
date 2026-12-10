@@ -737,7 +737,9 @@ def test_a_machine_key_registered_while_a_device_is_in_waits_until_one_lets_it_i
         assert r.status_code == 403 and "isn't in" in error(r), r.text
     # nor does its node's heartbeat pinning it make it a root
     pin(c, studio, key.fp)
+    assert states(c, james)["studio"] == ("waiting", None, [])
     assert let_in_from(c, studio, ipad, key).status_code == 403
+    assert join(c, james, ipad, key).status_code == 403          # nor on the apps' route
     # the same key again: unchanged
     r = c.post("/v1/node/devices", headers=studio, json={"name": "studio", "key": key.key})
     assert (r.status_code, r.json()["state"]) == (200, "waiting")
