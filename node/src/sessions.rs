@@ -1356,7 +1356,7 @@ mod tests {
         assert_eq!(pane_id("scout", 0), "scout-0");
         assert_eq!(pane_id("scout", 1_760_400_932_118), "scout-mgpt9gk6");
         let longest = format!(
-            "/Users/jamesbriggs/.local/state/message-board/sessions/{}.sock",
+            "/Users/alexjohnson/.local/state/message-board/sessions/{}.sock",
             pane_id(&"a".repeat(32), u64::MAX as u128 / 1000)
         );
         assert!(longest.len() <= 104, "{} bytes", longest.len());
@@ -1413,7 +1413,7 @@ mod tests {
     fn adding_a_folder_is_answered_only_for_the_launchs_own() {
         // Claude Code 2.1.330's dialog for --add-dir at start, byte for byte as nixos's terminal got it (MB-954:
         // `script`'s captures, its own first and last line off), on a screen as the node keeps one
-        let dir = "/home/jamesbriggs/.local/share/message-board/extensions/cve/0.14.2";
+        let dir = "/home/alexjohnson/.local/share/message-board/extensions/cve/0.14.2";
         let added = added_dirs(&["claude".into(), format!("--add-dir={dir}"), "--resume".into()]);
         assert_eq!(added, [dir]);
         // at the node's own size (COLS x ROWS), drawn once: the folder under the title, the cursor on "No, exit"

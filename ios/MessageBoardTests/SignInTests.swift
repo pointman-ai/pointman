@@ -352,7 +352,7 @@ final class SignInTests: XCTestCase {
 
     func testARefreshTokenNoLongerTakenOpensTheWebPage() async throws {
         let standIn = StandIn(workspaces: [StandIn.workspace("james")])
-        let store = MemoryAccountStore(AccountSession(refresh: "rt_revoked", email: "old@aurelio.ai"))
+        let store = MemoryAccountStore(AccountSession(refresh: "rt_revoked", email: "old@example.com"))
         let (flow, paired) = flow(standIn, store: store)
         await flow.start(web: standIn.web)
         XCTAssertEqual(standIn.webOpened.count, 1)

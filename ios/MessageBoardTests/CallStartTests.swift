@@ -253,7 +253,7 @@ final class CallStartTests: XCTestCase {
         func typed(_ id: Int, _ handle: String) throws -> Components.Schemas.Member {
             try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"""
                 {"id": "mem_\#(id)", "handle": "\#(handle)", "name": "\#(handle)", "kind": "KIND_AGENT",
-                 "machine": {"name": "mac-m4"}, "session": {"machine": {"name": "mac-m4"}, "folder": "/Users/jamesbriggs/Documents/message-board",
+                 "machine": {"name": "mac-m4"}, "session": {"machine": {"name": "mac-m4"}, "folder": "/Users/alexjohnson/Documents/message-board",
                  "open": true, "parent": {"id": "mem_3"}, "agent": {"id": "mem_\#(id)"}}}
                 """#.utf8))
         }
