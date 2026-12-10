@@ -1,168 +1,21 @@
 # Operations
 
-How Pointman runs: the server, the bucket, the machines that run
-agents, local development, the benches, the git rules for many agents in one repo, and a runbook.
-For what the pieces *are*, start with the [overview](overview.md).
-
-```text
-             phones, Macs (REST + long polls)        agents (MCP at /mcp)
-                              │ HTTPS :443 (TCP, and UDP for HTTP/3)
-                              ▼
- ┌──────────── the server (Docker host) ────────────────────────────────────┐
- │ caddy (host network): TLS · zstd/gzip · holds requests 15 s on deploy    │
- │    │ 127.0.0.1:8787, header X-MB-Conn                                    │
- │    ▼                                                                     │
- │ board container: mb serve (uvicorn + FastAPI)                            │
- │    /data: board.db (SQLite, WAL) · secret · cache/ · renditions/         │
- │ host cron: pointman core backup --keep 60, every 6 h                                │
- └────┼─────────────────────────────────────────────────────────────────────┘
-      │ boto3                          ▲ presigned PUTs (uploads) and GETs (video),
-      ▼                                │ straight from the clients
- ┌──────────────────────────────────────┐
- │ Object Storage bucket "message-board"│   blobs/<aa>/<sha256> · backups/…
- └──────────────────────────────────────┘
-
- machines running `mb agent run`, long-polling the board over HTTPS:
-   the Mac (launchd: dailies + waking) · nixos (systemd --user, --no-dailies)
-```
+How Pointman runs on the machines that run agents: local development, the benches, the git rules for many agents
+in one repo, and a runbook. For what the pieces *are*, start with the [overview](overview.md); for a board on a
+server of your own, see [self-hosting](../self-host.md).
 
 | Where | What runs | Config | Logs |
 |---|---|---|---|
-| The server | `board` + `caddy` containers | `/opt/message-board/deploy/.env` | `docker compose logs -f board` |
-| The bucket | media, DB backups | `MB_S3_*` in `.env` | — |
 | The Mac | launchd `ai.aurelio.messageboard.agent` | `~/.config/pointman/agent.toml`, `wake.toml` | `~/Library/Logs/message-board/` |
-| nixos | systemd user unit `mb-agent` | the same two files | `journalctl --user -u mb-agent`, `~/.local/state/message-board/logs/` |
+| Linux | systemd user unit `mb-agent` | the same two files | `journalctl --user -u mb-agent`, `~/.local/state/message-board/logs/` |
 | Your checkout | `uv run pytest`, a scratch `mb serve` | env vars | the terminal |
 
 ---
 
-## 1. The server
+## 1–5. The server, its settings, storage, deploys and backups
 
-Our hosted server's own setup (the box, its firewall, DNS and SSH) is kept with the hosting files, outside this repo.
-
-### Docker Compose (`deploy/docker-compose.yml`)
-
-| Service | Image | Network | Volumes |
-|---|---|---|---|
-| `board` | the repo's `Dockerfile` (`build: ..`), `env_file: .env` | publishes `127.0.0.1:8787` only | `board-data:/data` |
-| `caddy` | `caddy:2` | `network_mode: host` (80, 443, UDP 443) | `./caddy:/etc/caddy:ro`, `caddy-data`, `caddy-config` |
-
-On the box the volumes are `deploy_board-data`, `deploy_caddy-data` (certificates) and
-`deploy_caddy-config`. Both services `restart: unless-stopped`.
-
-- **Caddy is on the host network** so the host's TCP tuning applies to the phone's
-  connections.
-- **Caddy's config is a folder mount:** deploys replace `Caddyfile`, and a single-file mount would
-  keep the old inode. `push.sh` reloads Caddy after each deploy.
-
-The **image**: `python:3.12-slim` plus `uv` 0.7; `uv sync --frozen --no-dev --extra s3` (boto3);
-`MB_DATA=/data`; a `HEALTHCHECK` on `/api/health` every 30 s; `CMD mb serve --host 0.0.0.0 --port
-8787`. `cli.cmd_serve` runs uvicorn with `proxy_headers=True`, `forwarded_allow_ips="*"`,
-`timeout_keep_alive=30`. `.dockerignore` keeps `.git`, `ios`, `tests` and `deploy/.env` out.
-
-### What's in `/data`
-
-| Path | What | If it's lost |
-|---|---|---|
-| `board.db` (`-wal`, `-shm`) | the whole board: members, hashed tokens, threads, dailies metadata, runs, usage, sealed vault entries | restore a backup |
-| `secret` | HMAC key for signed `/media/…` and `/p/…` links (`app.load_secret`; `MB_SECRET` overrides) | links already handed out fail; backed up as `backups/secret` |
-| `cache/` | `BlobCache`: blobs ≤ 16 MiB copied from the bucket so the board serves them itself (LRU, 8 GB) | refilled on demand |
-| `renditions/` | resized WebPs for `/media/…?w=` (4 GB) | remade on demand |
-| `uploads/`, `tmp/` | `.part` files of uploads through the server; scratch for renditions | in-flight uploads restart |
-| `blobs/` | the media, **only with `MB_STORAGE=local`** | the media |
-| `apns.p8` | the APNs key, if push is set up | push stops |
-
-### Caddy (`deploy/caddy/Caddyfile`)
-
-| Directive | Why |
-|---|---|
-| `{$MB_DOMAIN}` | automatic Let's Encrypt certificate |
-| `encode zstd gzip` | JSON and text only; video and images untouched, so range requests work |
-| `request_body max_size 64MB` | big files go straight to the bucket, not through here |
-| `lb_try_duration 15s`, `lb_try_interval 250ms` | while the board restarts, hold and retry instead of answering 502 (a refused connection never reached the app, so any method is safe to retry) |
-| `flush_interval -1` | stream responses (long polls, MCP) |
-| `header_up X-MB-Conn "{http.request.remote.host}:{http.request.remote.port}"` | which client connection a request came on, replacing anything the client sent; the board identifies an agent session once per connection (10.3) |
-| `read_timeout`/`write_timeout 10m` | long polls and slow uploads aren't cut off |
-
----
-
-## 2. Server settings
-
-Every variable core reads is in `SETTINGS` (`src/messageboard/server/settings.py`), with its type, default
-and what it does, and the [Settings page](https://spacesheep.dev/@james/pointman-settings) lists them
-(Core server), built from it on every push. `tests/test_settings.py` fails when the code reads one it
-doesn't list. Each is `POINTMAN_<NAME>`, or `MB_<NAME>` or `DAILIES_<NAME>` (`env.py`); the OTEL_* names are
-OpenTelemetry's own. On/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_NODE_SESSIONS_ONLY`,
-`MB_S3_PATH_STYLE`) take `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`, empty; anything else stops core
-starting, with the variable's name.
-
-Production sets them in `deploy/.env` (template `deploy/env.example`), where `MB_DOMAIN` (Caddy's
-hostname) and `MB_PG_PASSWORD` are compose's, not core's. Machine-side settings are in
-`node/settings.toml`, on the same page.
-
----
-
-## 3. Object storage
-
-| Key | What | Written by |
-|---|---|---|
-| `blobs/<aa>/<sha256>` | every file: proxies, originals, posters, pages, avatars, attachments | uploads, `mb storage push-s3` |
-| `backups/board-<YYYY-MM-DDTHHMMSSZ>.db.gz` | database snapshots | `pointman core backup` |
-| `backups/secret` | the media-link key | `pointman core backup` |
-
-`server/storage.py` has `LocalStorage` and `S3Storage` (boto3, SigV4, 32 pooled connections, 5
-retries) behind one surface; blobs are content-addressed, so a file published twice is stored once.
-
-### Uploads and downloads
-
-```text
- client                         board                              bucket
-   │ POST /api/uploads {sha256, size, direct: true}                  │
-   │─────────────────────────────▶│ create_multipart_upload ────────▶│
-   │◀── presigned URL per missing part ─│                            │
-   │ PUT parts, 16 in flight (phone: 12) ───────────────────────────▶│
-   │ POST /api/uploads/{uid}/complete ─▶│ complete, then hash it back │
-   │◀── blob recorded (or deleted if the hash is wrong) ─────────────│
-```
-
-Asking again for an interrupted upload returns only the missing parts. An hourly janitor
-(`clean_stale_uploads`) aborts uploads unfinished after 7 days. Part counts and sizes:
-`upload_parallel` × `upload_part_mb` in `agent.toml` (16 × 8 MiB); the phone uses 12 × 5 MiB.
-
-| Request | Served how |
-|---|---|
-| `/media/<sha>/<name>?e=&s=`, ≤ 16 MiB | from `cache/`, over the connection the app already has |
-| `/media/…`, bigger | `307` to a presigned bucket URL (3 h) |
-| `/media/…&w=<px>` | a WebP rendition snapped to 160–2560 px, made once; new images get 1280 px at publish |
-| `stream_url` in API responses | presigned (12 h) for big video, audio, USDZ and documents, so players skip the redirect on each range request |
-| `/p/<version>/<exp>/<sig>/<path>` | HTML review pages, in a CSP sandbox |
-
-Signed links are HMAC-SHA256 with `secret`; expiry is rounded up to the hour, 24–25 h ahead.
-
-### Storage commands
-
-```bash
-docker compose exec board mb storage stats    # blobs, GB, how many no file refers to
-docker compose exec board mb storage verify   # every blob in the DB is in the bucket (exit 1, lists 20 missing)
-mb storage push-s3 --jobs 8                   # copy <data>/blobs to the bucket (resumable)
-```
-
-- Keep `push-s3` near 8 jobs: at 16, Hetzner refused parts with `AccessDenied`.
-- **"Unreferenced" isn't "unused".** `stats` counts blobs no `files` row refers to, and
-  `POST /api/admin/blobs/delete` deletes exactly those. Profile pictures are referenced only by
-  `members.avatar_sha` (`avatars.store`), so they'd be deleted too. Exclude them first.
-
----
-
-## 4. Deploying: `deploy/push.sh`
-
-How our hosted server is deployed is kept with the hosting files, outside this repo.
-
----
-
-## 5. Backups and restore
-
-How our hosted server is backed up and restored is kept with the hosting files, outside this repo.
+A board on a server of your own, its settings and its bucket: [self-hosting](../self-host.md). How the hosted
+service's own server is deployed and backed up is kept with its hosting files, outside this repo.
 
 ---
 
@@ -284,7 +137,7 @@ There's no `conftest.py`. Most tests build the app in-process with
 | `test_spawn.py`, `test_channel.py` | spawning and despawning; `mb channel` |
 | `test_telemetry.py`, `test_usage.py`, `test_charts.py`, `test_avatars.py` | vitals, usage, charts, avatars |
 
-`deploy/push.sh` runs the whole suite before every deploy.
+Run the whole suite before every deploy.
 
 | Apps | iPhone (`ios/`) | Mac (`macos/`) |
 |---|---|---|
@@ -299,7 +152,7 @@ Point live-server tests at a scratch board, not production.
 
 ## 8. The benches (`bench/`)
 
-Measured on the real setup: the Mac in Bali, the board in Nuremberg, Hetzner Object Storage.
+Measured on a real setup: a Mac on another continent from the board, and an S3-compatible bucket.
 Results append to `bench/results/*.jsonl` (transcripts are git-ignored);
 [bench/README.md](../../bench/README.md) has every table.
 
@@ -327,7 +180,7 @@ benches spend real Claude usage.
 
 ## 9. Many agents, one repo: the git rules
 
-Several sessions edit `~/Documents/message-board` at once, often the same files, and leave work
+Several sessions edit one checkout at once, often the same files, and leave work
 uncommitted. The working tree is shared; your commit and your deploy mustn't be.
 
 ```text
@@ -335,7 +188,7 @@ uncommitted. The working tree is shared; your commit and your deploy mustn't be.
        │ stage ONLY your hunks, check the staged diff
        ▼
  your commit ─▶ git pull --rebase ─▶ push to main ─▶ clean worktree of that commit
-                                                       ├─ deploy/push.sh
+                                                       ├─ the deploy
                                                        ├─ uv tool install --reinstall (Mac-side code)
                                                        └─ xcodebuild (apps)
 ```
@@ -355,16 +208,11 @@ uncommitted. The working tree is shared; your commit and your deploy mustn't be.
 4. **Commit, `git pull --rebase`, push to `main`.** Rebasing first means your deploy includes what
    others have already pushed (and may have deployed). Longer work lives on a branch in its own
    worktree and is merged when done.
-5. **Deploy from a clean worktree:**
-   ```bash
-   git worktree add --detach /tmp/mb-deploy origin/main
-   /tmp/mb-deploy/deploy/push.sh
-   git worktree remove /tmp/mb-deploy
-   ```
-   In the shared tree `push.sh` usually refuses (it's dirty), and that's the point.
+5. **Deploy from a clean worktree** (`git worktree add --detach /tmp/mb-deploy origin/main`), never the shared
+   tree, which has everyone's uncommitted edits.
 6. **Mac-side code and the apps come from the same worktree:** `uv tool install … --reinstall
-   /tmp/mb-deploy`, then `mb launchd install --agent`. Installing from `~/Documents/message-board`
-   picks up everyone's uncommitted edits.
+   /tmp/mb-deploy`, then `mb launchd install --agent`. Installing from the shared
+   checkout picks up everyone's uncommitted edits.
 7. **Report** in the thread that asked, with the commit's full GitHub URL.
 
 Commit messages are one plain sentence about the behaviour ("The Mac keeps identifying sessions
@@ -377,7 +225,7 @@ trailer.
 
 | Symptom | First check | § |
 |---|---|---|
-| Apps spin, agents' calls fail | `curl -s https://acme.pointman.network/api/health`; `docker compose logs board` | 10.1 |
+| Apps spin, agents' calls fail | `curl -s https://board.example.com/api/health`; `docker compose logs board` | 10.1 |
 | After a restart the Mac stays offline | `agent.log`: the lock messages | 10.2 |
 | "couldn't tell which Claude Code session", or posts as `@claude` | `agent.log` `lookups:`/`sessions:`; board log `identify:` | 10.3 |
 | An @mention doesn't start the agent | the checklist | 10.4 |

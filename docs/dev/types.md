@@ -805,11 +805,11 @@ Every program moves to the .proto's JSON in one release (thread 20439). What cha
 - **The release, in order:** the apps built, checked and uploaded to TestFlight, but not yet given to testers, and the
   Mac download built but not published (a Mac app updates itself from pointman-releases, and TestFlight can install
   by itself: either would move an app onto protocol 2 while core still speaks 1); James's go; core deployed with the
-  move-in (`MOVE_IN=1 deploy/push.sh`, core stopped while it runs, ~6 min at production's size); every node upgraded;
+  move-in (core deployed with `MOVE_IN=1`, core stopped while it runs, ~6 min at production's size); every node upgraded;
   the extensions released; the Mac download published and the TestFlight build given to testers, then installed.
 - **Nodes at the switch:** core refuses a node's protocol 1 hello, so a job can't reach an old node, and an old
   CLI's `pointman upgrade` stops at core's catalogue (`GET /v1/extensions` is gone) before it reaches the node. So
-  each machine runs this build's own `pointman upgrade` there, once core is on it: mac-m4 the one push.sh built, nixos
+  each machine runs this build's own `pointman upgrade` there, once core is on it: mac-m4 the one the deploy built, nixos
   one built from the same commit beforehand, started by a watcher there when core's /v1/openapi.json says API 2.0.0
   (/v1/health has no commit; its agents can't be woken until its node is back). An app's own node (the Air) comes
   with the Mac download.

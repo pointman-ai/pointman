@@ -29,7 +29,7 @@ from starlette.datastructures import QueryParams
 
 from ..env import env
 
-LINE = re.compile(r'^"~(\^[A-Z]+ /[^"]*\$)" yes$')   # push.sh checks every line has this shape
+LINE = re.compile(r'^"~(\^[A-Z]+ /[^"]*\$)" yes$')   # the deploy checks every line has this shape
 VAR = re.compile(r"\{([a-z_.]+)\}")
 _lines: tuple[float, list[re.Pattern]] = (-1.0, [])
 _client: httpx.AsyncClient | None = None
