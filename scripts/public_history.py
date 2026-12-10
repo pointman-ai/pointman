@@ -31,12 +31,15 @@ KEEP = "refs/heads/main"     # every other ref (branches, tags, refs/pull/*) is 
 CUT = [                      # gone from every commit: a folder ends in /, glob: lines are filter-repo globs
     "glob:docs/dev/security-review-2026-10-0*.md",   # attack paths
     "bench/results/transcripts/",                    # session logs naming a home folder
-    "ios/MessageBoardTests/Panes/trace-17856.json",  # a real trace
     "node/target-main/",                             # build output committed once (266 MB)
     # the hosted service's operations: the local install reads none of them
     "deploy/cluster/", "deploy/cells/", "deploy/relay/", "deploy/host/", "deploy/grafana/", "deploy/push.sh",
     "deploy/README.md",                              # the hosted setup's runbook
     "tests/test_cells.py", "tests/test_hosted_ops.py", ".github/workflows/cluster-images.yml",   # test or build only those
+]
+CUT_BLOBS = [   # gone from every commit, under any path: a file's old versions whose newest is a stand-in that stays
+    "3fc49f09c5e80a8be554999b6a8c200d880c1c0e", "613a1689702ed153997bf0dbba493d90244e0626",
+    "2e10be8852bfce530197567e530e9c5e7afca127",   # ios/MessageBoardTests/Panes/trace-17856.json before daa07cd4c: a real trace
 ]
 
 
@@ -101,13 +104,14 @@ def rewrite(src, values, out, tmp):
     sections = private(values)
     spec = [(g.partition(" ")[2] or "*", [(rx.pattern.decode(), rep.decode()) for rx, rep in rules(ls)])
             for g, ls in sections.items() if g.startswith("replace")]
-    files = {"cuts": "\n".join(CUT), "mailmap": "\n".join(sections.get("mailmap", [])),
+    files = {"cuts": "\n".join(CUT), "blobs": "\n".join(CUT_BLOBS), "mailmap": "\n".join(sections.get("mailmap", [])),
              "message": "\n".join(sections.get("replace", [])), "rules.json": json.dumps(spec),
              "callback.py": CALLBACK}
     for name, text in files.items():
         with open(f"{tmp}/{name}", "w") as f:
             f.write(text + "\n")
     subprocess.run(["git", "filter-repo", "--force", "--invert-paths", "--paths-from-file", f"{tmp}/cuts",
+                    "--strip-blobs-with-ids", f"{tmp}/blobs",
                     "--mailmap", f"{tmp}/mailmap", "--replace-message", f"{tmp}/message",
                     "--file-info-callback", f"{tmp}/callback.py"],
                    cwd=out, check=True, env={**os.environ, "PUBLIC_HISTORY_RULES": f"{tmp}/rules.json"})
@@ -181,6 +185,22 @@ def check(src, out, sections):
     say("cut paths in any commit", sum(cut(p) for ps in new.values() for p in ps), not any(cut(p) for ps in new.values() for p in ps))
     cut_blobs = {s for s, ps in old.items() if any(cut(p) for p in ps)}
     say("cut files' contents under any other path", len(cut_blobs & set(new)), not cut_blobs & set(new))
+    say("cut blobs in any commit", len(set(CUT_BLOBS) & set(new)), not set(CUT_BLOBS) & set(new))
+
+    # a tip file that names a cut path: code and config break without it; docs (.md) only link to it
+    names = {}
+    for c in CUT:
+        p = c[5:].split("*")[0] if c.startswith("glob:") else c
+        r = subprocess.run(["git", "-C", out, "grep", "--no-color", "-l", "-I", "-F", "-e", p, KEEP, "--",
+                            ":!scripts/public_history.py"], capture_output=True, text=True, check=False)
+        names[c] = [f.partition(":")[2] for f in r.stdout.splitlines()]
+    code = {c: [f for f in fs if not f.endswith(".md")] for c, fs in names.items()}
+    say("tip: code and config naming a cut path", sum(map(len, code.values())), not any(code.values()))
+    for c, fs in code.items():
+        if fs:
+            print(f"    {c}: {', '.join(fs)}")
+    print("--- tip: docs naming a cut path (not a failure): " +
+          (", ".join(f"{c} {n}" for c, fs in names.items() if (n := sum(f.endswith(".md") for f in fs))) or "none"))
 
     commits = git(out, "rev-list", KEEP).split()
     kinds = [(g, rx) for g, ls in sections.items() if g.startswith("replace") for rx, _ in rules(ls)]
