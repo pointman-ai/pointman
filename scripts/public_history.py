@@ -35,6 +35,7 @@ CUT = [                      # gone from every commit: a folder ends in /, glob:
     "node/target-main/",                             # build output committed once (266 MB)
     # the hosted service's operations: the local install reads none of them
     "deploy/cluster/", "deploy/cells/", "deploy/relay/", "deploy/host/", "deploy/grafana/", "deploy/push.sh",
+    "deploy/README.md",                              # the hosted setup's runbook
     "tests/test_cells.py", "tests/test_hosted_ops.py", ".github/workflows/cluster-images.yml",   # test or build only those
 ]
 
@@ -159,8 +160,8 @@ def check(src, out, sections):
     say("refs", " ".join(git(out, "for-each-ref", "--format=%(refname)").split()),
         git(out, "for-each-ref", "--format=%(refname)").split() == [KEEP])
     say("remotes", git(out, "remote").split() or "none", not git(out, "remote").strip())
-    say("commits before → after", f"{git(src, 'rev-list', '--count', KEEP).strip()} → "
-        f"{git(out, 'rev-list', '--count', KEEP).strip()}")
+    n_src, n_out = (int(git(r, "rev-list", "--count", KEEP)) for r in (src, out))
+    say("commits before → after (dropped: empty once cut)", f"{n_src} → {n_out} ({n_src - n_out})")
     say("pack MB before (all refs) → after", f"{size(src)} → {size(out)}")
 
     before = dict(l.split("\t")[::-1] for l in git(src, "ls-tree", "-r", "--format=%(objectname)\t%(path)", KEEP).splitlines())
@@ -169,9 +170,12 @@ def check(src, out, sections):
     say("tip: files cut", f"{len(gone)}, all on the cut list", all(cut(p) for p in gone))
     say("tip: files added", len(set(after) - set(before)), not set(after) - set(before))
     changed = sorted(p for p in set(before) & set(after) if before[p] != after[p])
-    scoped = [g.partition(" ")[2] for g in sections if g.startswith("replace ")]
-    say("tip: files changed", f"{len(changed)}: {', '.join(changed) or '-'}",
-        all(any(fnmatch.fnmatch(p, g) for g in scoped) or sections.get("replace") for p in changed))
+    # each changed file's old content matches a rule that applies to it: a [replace] rule, or its path's own
+    applies = [(g.partition(" ")[2] or "*", rx) for g, ls in sections.items() if g.startswith("replace") for rx, _ in rules(ls)]
+    unexplained = [p for p in changed if not any(n for n in hits(
+        src, [before[p]], [rx for g, rx in applies if g == "*" or fnmatch.fnmatch(p, g)]))]
+    say("tip: files changed, each by a rule that matched it", f"{len(changed)}: {', '.join(changed) or '-'}"
+        + (f"; by none: {', '.join(unexplained)}" if unexplained else ""), not unexplained)
 
     old, new = blobs(src, KEEP), blobs(out, KEEP)
     say("cut paths in any commit", sum(cut(p) for ps in new.values() for p in ps), not any(cut(p) for ps in new.values() for p in ps))
@@ -193,14 +197,18 @@ def check(src, out, sections):
                 people.count(addr), addr not in people)
 
     if shutil.which("gitleaks"):
-        with tempfile.NamedTemporaryFile(suffix=".json") as report:
-            r = subprocess.run(["gitleaks", "git", "--no-banner", "--redact", "--report-format", "json",
+        with tempfile.TemporaryDirectory() as d:
+            report = f"{d}/gitleaks.json"
+            r = subprocess.run(["gitleaks", "git", "--no-banner", "--no-color", "--redact", "--report-format", "json",
                                 # -m: merges too (a plain log shows them no diff), each against every parent
-                                "--report-path", report.name, "--log-opts", f"-m {KEEP}", out],
+                                "--report-path", report, "--log-opts", f"-m {KEEP}", out],
                                capture_output=True, text=True, check=False)
-            found = json.loads(report.read() or "[]")
+            with open(report) as f:   # by path: gitleaks replaces the file, so an open handle reads it empty
+                found = json.load(f)
         scanned = int((re.search(r"(\d+) commits scanned", r.stderr) or [0, 0])[1])
         say("gitleaks commits scanned", scanned, scanned > 0)
+        told = int((re.search(r"leaks found: (\d+)", r.stderr) or [0, 0])[1])
+        say("gitleaks findings read from its report", f"{len(found)} of {told}", len(found) == told)
         first = {}
         for f in found:   # a hit is listed once, at the first commit gitleaks met it in
             first.setdefault((f["RuleID"], f["File"], f["Match"]), f)
