@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""The public history: main's commits rewritten once by git filter-repo, with the cuts below, then checked.
+
+    scripts/public_history.py <mirror clone> <private values file> <out.git>
+
+<mirror clone> is read only: it's copied to <out.git> (which must not exist) and rewritten there. Nothing is pushed
+and <out.git> gets no remote. Needs git-filter-repo on the PATH (pip install git-filter-repo) and gitleaks for its
+last check (skipped, and said so, without it).
+
+The private values file is never committed. Its sections, each line in git filter-repo's --replace-text form
+(`old==>new`, `regex:old==>new`) except [mailmap]'s, which are .mailmap lines:
+
+    [mailmap]
+    Ada Lovelace <12345+ada@users.noreply.github.com> <ada@example.com>
+    [replace]                                # every file and every commit message
+    regex:\\b192\\.0\\.2\\.==>198.51.100.
+    [replace extensions/example/tracker.toml] # only in every version of that path (fnmatch)
+    Example Client==>Acme
+"""
+
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+KEEP = "refs/heads/main"     # every other ref (branches, tags, refs/pull/*) is dropped
+CUT = [                      # gone from every commit: a folder ends in /, glob: lines are filter-repo globs
+    "glob:docs/dev/security-review-2026-10-0*.md",   # attack paths
+    "bench/results/transcripts/",                    # session logs naming a home folder
+    "ios/MessageBoardTests/Panes/trace-17856.json",  # a real trace
+    "node/target-main/",                             # build output committed once (266 MB)
+    # the hosted service's operations: the local install reads none of them
+    "deploy/cluster/", "deploy/cells/", "deploy/relay/", "deploy/host/", "deploy/grafana/", "deploy/push.sh",
+    "deploy/README.md",                              # the hosted setup's runbook
+    "tests/test_cells.py", "tests/test_hosted_ops.py", ".github/workflows/cluster-images.yml",   # test or build only those
+]
+
+
+def git(repo, *args, **kw):
+    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True, **kw).stdout
+
+
+def private(path):
+    """The values file's sections: {"mailmap": [lines], "replace": [lines], "replace <glob>": [lines]}."""
+    sections, cur = {}, None
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for line in lines:
+        if re.fullmatch(r"\[(mailmap|replace(?: \S+)?)\]", line):
+            cur = sections.setdefault(line[1:-1], [])
+        elif line.strip() and not line.lstrip().startswith("#"):
+            if cur is None:
+                sys.exit(f"{path}: a line before any section")
+            cur.append(line)
+    return sections
+
+
+def rules(lines):
+    """--replace-text lines as (regex, replacement) pairs, bytes."""
+    out = []
+    for line in lines:
+        old, _, new = line.partition("==>")
+        rx = old[6:] if old.startswith("regex:") else re.escape(old)
+        out.append((re.compile(rx.encode()), (new if "==>" in line else "***REMOVED***").encode()))
+    return out
+
+
+# Run by filter-repo for every file in every commit: the [replace] rules everywhere, a path's own rules on it
+CALLBACK = """
+import fnmatch, json, os, re
+if "rules" not in value.data:
+    spec = json.load(open(os.environ["PUBLIC_HISTORY_RULES"]))
+    value.data["rules"] = [(g, [(re.compile(o.encode()), n.encode()) for o, n in rs]) for g, rs in spec]
+    value.data["done"] = {}
+if blob_id in value.data["done"].get(filename, {}):
+    return (filename, mode, value.data["done"][filename][blob_id])
+mine = [r for g, rs in value.data["rules"] if g == "*" or fnmatch.fnmatch(filename.decode(), g) for r in rs]
+new_id = blob_id
+if mine and mode != b"160000":
+    data = value.get_contents_by_identifier(blob_id)
+    if not value.is_binary(data):
+        new = data
+        for rx, rep in mine:
+            new = rx.sub(lambda m: rep, new)
+        if new != data:
+            new_id = value.insert_file_with_contents(new)
+value.data["done"].setdefault(filename, {})[blob_id] = new_id
+return (filename, mode, new_id)
+"""
+
+
+def rewrite(src, values, out, tmp):
+    git(".", "clone", "--quiet", "--mirror", "--no-local", src, out)
+    refs = git(out, "for-each-ref", "--format=%(refname)").split()
+    git(out, "update-ref", "--stdin", input="".join(f"delete {r}\n" for r in refs if r != KEEP))
+    git(out, "remote", "remove", "origin")
+    sections = private(values)
+    spec = [(g.partition(" ")[2] or "*", [(rx.pattern.decode(), rep.decode()) for rx, rep in rules(ls)])
+            for g, ls in sections.items() if g.startswith("replace")]
+    files = {"cuts": "\n".join(CUT), "mailmap": "\n".join(sections.get("mailmap", [])),
+             "message": "\n".join(sections.get("replace", [])), "rules.json": json.dumps(spec),
+             "callback.py": CALLBACK}
+    for name, text in files.items():
+        with open(f"{tmp}/{name}", "w") as f:
+            f.write(text + "\n")
+    subprocess.run(["git", "filter-repo", "--force", "--invert-paths", "--paths-from-file", f"{tmp}/cuts",
+                    "--mailmap", f"{tmp}/mailmap", "--replace-message", f"{tmp}/message",
+                    "--file-info-callback", f"{tmp}/callback.py"],
+                   cwd=out, check=True, env={**os.environ, "PUBLIC_HISTORY_RULES": f"{tmp}/rules.json"})
+    return sections
+
+
+def cut(path):
+    return any(fnmatch.fnmatch(path, c[5:]) if c.startswith("glob:") else
+               (path.startswith(c) if c.endswith("/") else path == c) for c in CUT)
+
+
+def blobs(repo, ref):
+    """Every blob in ref's history: {sha: set(paths)}."""
+    out = {}
+    for line in git(repo, "rev-list", "--objects", ref).splitlines():
+        sha, _, path = line.partition(" ")
+        if path:
+            out.setdefault(sha, set()).add(path)
+    return out
+
+
+def hits(repo, shas, regexes):
+    """How many of these objects (blobs or commits) match each regex."""
+    counts = [0] * len(regexes)
+    cat = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    for sha in shas:
+        cat.stdin.write(f"{sha}\n".encode())
+        cat.stdin.flush()
+        size = int(cat.stdout.readline().split()[2])
+        data = cat.stdout.read(size + 1)
+        for i, rx in enumerate(regexes):
+            counts[i] += bool(rx.search(data))
+    cat.stdin.close()
+    cat.wait()
+    return counts
+
+
+def check(src, out, sections):
+    """Numbers only: a private value is never printed, only which kind of rule it is and how often it's left."""
+    def size(repo):
+        return int(re.search(r"size-pack: (\d+)", git(repo, "count-objects", "-v"))[1]) // 1024
+
+    ok = True
+
+    def say(what, value, good=True):
+        nonlocal ok
+        ok &= good
+        print(f"{'ok ' if good else 'BAD'} {what}: {value}")
+
+    say("refs", " ".join(git(out, "for-each-ref", "--format=%(refname)").split()),
+        git(out, "for-each-ref", "--format=%(refname)").split() == [KEEP])
+    say("remotes", git(out, "remote").split() or "none", not git(out, "remote").strip())
+    n_src, n_out = (int(git(r, "rev-list", "--count", KEEP)) for r in (src, out))
+    say("commits before → after (dropped: empty once cut)", f"{n_src} → {n_out} ({n_src - n_out})")
+    say("pack MB before (all refs) → after", f"{size(src)} → {size(out)}")
+
+    before = dict(l.split("\t")[::-1] for l in git(src, "ls-tree", "-r", "--format=%(objectname)\t%(path)", KEEP).splitlines())
+    after = dict(l.split("\t")[::-1] for l in git(out, "ls-tree", "-r", "--format=%(objectname)\t%(path)", KEEP).splitlines())
+    gone = sorted(set(before) - set(after))
+    say("tip: files cut", f"{len(gone)}, all on the cut list", all(cut(p) for p in gone))
+    say("tip: files added", len(set(after) - set(before)), not set(after) - set(before))
+    changed = sorted(p for p in set(before) & set(after) if before[p] != after[p])
+    # each changed file's old content matches a rule that applies to it: a [replace] rule, or its path's own
+    applies = [(g.partition(" ")[2] or "*", rx) for g, ls in sections.items() if g.startswith("replace") for rx, _ in rules(ls)]
+    unexplained = [p for p in changed if not any(n for n in hits(
+        src, [before[p]], [rx for g, rx in applies if g == "*" or fnmatch.fnmatch(p, g)]))]
+    say("tip: files changed, each by a rule that matched it", f"{len(changed)}: {', '.join(changed) or '-'}"
+        + (f"; by none: {', '.join(unexplained)}" if unexplained else ""), not unexplained)
+
+    old, new = blobs(src, KEEP), blobs(out, KEEP)
+    say("cut paths in any commit", sum(cut(p) for ps in new.values() for p in ps), not any(cut(p) for ps in new.values() for p in ps))
+    cut_blobs = {s for s, ps in old.items() if any(cut(p) for p in ps)}
+    say("cut files' contents under any other path", len(cut_blobs & set(new)), not cut_blobs & set(new))
+
+    commits = git(out, "rev-list", KEEP).split()
+    kinds = [(g, rx) for g, ls in sections.items() if g.startswith("replace") for rx, _ in rules(ls)]
+    left_blobs = hits(out, list(new), [rx for _, rx in kinds])
+    left_msgs = hits(out, commits, [rx for _, rx in kinds])
+    for i, (g, _) in enumerate(kinds):
+        say(f"[{g}] rule {i + 1}: blobs, commits still matching", f"{left_blobs[i]}, {left_msgs[i]}",
+            not left_blobs[i] and not left_msgs[i])
+
+    people = git(out, "log", KEEP, "--format=%an <%ae>%n%cn <%ce>%n%(trailers:only,unfold)")
+    for i, line in enumerate(sections.get("mailmap", [])):
+        for addr in re.findall(r"<([^>]+)>", line)[1:]:
+            say(f"[mailmap] line {i + 1}: authors, committers, trailers with its old address",
+                people.count(addr), addr not in people)
+
+    if shutil.which("gitleaks"):
+        with tempfile.TemporaryDirectory() as d:
+            report = f"{d}/gitleaks.json"
+            r = subprocess.run(["gitleaks", "git", "--no-banner", "--no-color", "--redact", "--report-format", "json",
+                                # -m: merges too (a plain log shows them no diff), each against every parent
+                                "--report-path", report, "--log-opts", f"-m {KEEP}", out],
+                               capture_output=True, text=True, check=False)
+            with open(report) as f:   # by path: gitleaks replaces the file, so an open handle reads it empty
+                found = json.load(f)
+        scanned = int((re.search(r"(\d+) commits scanned", r.stderr) or [0, 0])[1])
+        say("gitleaks commits scanned", scanned, scanned > 0)
+        told = int((re.search(r"leaks found: (\d+)", r.stderr) or [0, 0])[1])
+        say("gitleaks findings read from its report", f"{len(found)} of {told}", len(found) == told)
+        first = {}
+        for f in found:   # a hit is listed once, at the first commit gitleaks met it in
+            first.setdefault((f["RuleID"], f["File"], f["Match"]), f)
+        say("gitleaks findings, distinct (all are listed for a person to read)", f"{len(first)} ({len(found)} in all)")
+        for f in first.values():
+            print(f"    {f['RuleID']}  {f['File']}:{f['StartLine']}  {f['Commit'][:9]}")
+    else:
+        print("--- gitleaks not on the PATH: not run")
+    return ok
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    src, values, out = (os.path.abspath(a) for a in sys.argv[1:])
+    os.environ["GIT_CONFIG_GLOBAL"] = os.devnull   # a global color.ui=always leaves gitleaks 0 commits to scan
+    if os.path.exists(out):
+        sys.exit(f"{out} exists: give a new path")
+    with tempfile.TemporaryDirectory() as tmp:
+        sections = rewrite(src, values, out, tmp)
+    sys.exit(0 if check(src, out, sections) else 1)
+
+
+if __name__ == "__main__":
+    main()
