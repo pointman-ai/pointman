@@ -69,7 +69,7 @@ def test_a_reads_query_is_an_apps():
 
 
 def test_every_rust_calls_line_is_read_by_the_board_and_push_sh():
-    # one plain method per line: push.sh refuses anything else, and the board's forward (rust.LINE) skips it
+    # one plain method per line: the deploy refuses anything else, and the board's forward (rust.LINE) skips it
     from pathlib import Path
     lines = (Path(__file__).parent.parent / "deploy/caddy/rust-calls").read_text().splitlines()
     bad = [n for n in lines if n.strip() and not n.startswith("#") and not rust.LINE.match(n.strip())]

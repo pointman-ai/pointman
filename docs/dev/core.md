@@ -548,9 +548,7 @@ standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Ser
   `agent/lookups`) and heartbeats, with everything inside it; nothing with no request behind it (the
   clock, background threads), which would be a trace of its own every few seconds (`otel.quiet_sampler`).
   Metrics count every request. `OTEL_TRACES_SAMPLER`, when set, replaces this.
-- **Dashboards, as code:** `deploy/grafana/dashboards.py` (Core, Agents and the stream, Slow requests,
-  in a "Pointman" folder): `apply` to change them, `verify` to run every panel's query. Run under
-  `pointman vault run` with a ticket for GRAFANA_API_KEY.
+- **Dashboards:** the hosted service keeps its Grafana dashboards with its hosting files, outside this repo.
 
 ## Signing an extension's account in from the apps (MB-216)
 

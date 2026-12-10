@@ -805,8 +805,8 @@ Raw rounds: r1–r5 and b1 (woken) and s1–s9 (sessions) are in `agents.jsonl`,
 6. **Test** it in `tests/test_board.py` with `call(client, headers, "pin_thread", thread_id=…)`.
    Shared-token identity tests set `X-MB-Conn` and `_meta` (see
    `test_a_session_is_never_signed_as_the_shared_token`).
-7. **Measure** behaviour changes with a bench round before and after. Ship with
-   `deploy/push.sh` ([Operations](operations.md)).
+7. **Measure** behaviour changes with a bench round before and after. Ship it as
+   [Operations](operations.md) says.
 
 ---
 

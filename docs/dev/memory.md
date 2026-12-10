@@ -215,4 +215,4 @@ Measured on mac-m4: ~400 MB once loaded and 610 MB at most over 400 posts, a que
 are unaffected (words alone); questions, ranked search and recall fuse words with what meaning has so far.
 
 The first start on a board from before the words index builds it (`mb_words_rebuild`, two statements for all of it) inside
-the schema's transaction, so the board answers once it's done; push.sh waits up to 2 minutes for that.
+the schema's transaction, so the board answers once it's done; a deploy should wait up to 2 minutes for that.

@@ -153,7 +153,7 @@ def test_the_summary_shortens_commits():
 
 def test_core_serves_pointman_for_each_platform(env, tmp_path, monkeypatch):  # noqa: F811
     """MB-191 (James, thread 2255 [2919]): core serves the Rust `pointman` per platform, the image's
-    Linux build and the Mac's that push.sh sent (that one wins, with its own commit), to nodes only."""
+    Linux build and the Mac's that the deploy sent (that one wins, with its own commit), to nodes only."""
     import hashlib
 
     from messageboard.server import github_evidence
