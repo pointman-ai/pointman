@@ -40,8 +40,8 @@ estimate = "Estimate"
 
 # Linear has no epics. Spark makes one a parent issue with its tasks as sub-issues, usually titled
 # "[EPIC] …" and labelled EPIC (about 60, e.g. https://linear.app/acmestudio/issue/ALA-1886). Some
-# have only one of the two, or an older title: "EPIC: …" (ALA-935), "Epic 3 — …" (the Autograph
-# Phase II client project). spark-triage checked them all (2065 [2100]). So an issue is an epic when
+# have only one of the two, or an older title: "EPIC: …" (ALA-935), "Epic 3 — …" (an older
+# project). spark-triage checked them all (2065 [2100]). So an issue is an epic when
 # it has the label or a title that matches; titles are kept as they are. An epic the board makes
 # gets Spark's usual form, prefix and label.
 # Epics nest: ALA-1767 holds seven epics, so an epic under an epic stays an epic.

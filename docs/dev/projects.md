@@ -255,15 +255,15 @@ owner = "@james"
 mode = "lead"                          # Linear is in charge; the board writes through to it
 project = "Spark"
 
-[epic.admin-panel-rinse]
-title = "Settings Page Cleanup"
+[epic.settings-page-redo]
+title = "Settings Page Redo"
 ref = "ALA-1886"
 state = "Done"
 
 [task.content-filter]
 kind = "bug"
-title = "/v1/content/filter ignores title, doc_id and status"
-parent = "admin-panel-rinse"
+title = "Search ignores the date filter"
+parent = "settings-page-redo"
 owner = "@james"
 doers = ["@gridline"]
 priority = "normal"

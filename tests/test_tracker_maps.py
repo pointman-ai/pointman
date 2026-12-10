@@ -219,11 +219,11 @@ def is_linear_epic(issue: dict) -> bool:
 
 def test_spark_epics_are_found():
     # every way Spark marks one (spark-triage, 2065 [2100])
-    assert is_linear_epic({"title": "[EPIC] Settings Page Cleanup", "labels": ["EPIC"]})   # ALA-1886
-    assert is_linear_epic({"title": "Studio & Beacon", "labels": ["EPIC"]})        # ALA-1661
-    assert is_linear_epic({"title": "[EPIC] Voice v2"})                                 # no label
-    assert is_linear_epic({"title": "EPIC: Codex"})                                     # ALA-935
-    assert is_linear_epic({"title": "Epic 3 — Reporting"})                              # Autograph
+    assert is_linear_epic({"title": "[EPIC] Settings Page Redo", "labels": ["EPIC"]})   # ALA-1886
+    assert is_linear_epic({"title": "Studio & Search", "labels": ["EPIC"]})            # ALA-1661
+    assert is_linear_epic({"title": "[EPIC] Import v2"})                                # no label
+    assert is_linear_epic({"title": "EPIC: Exports"})                                   # ALA-935
+    assert is_linear_epic({"title": "Epic 3 — Reporting"})                              # an older project
     assert not is_linear_epic({"title": "Store why a document failed and show it"})
     assert not is_linear_epic({"title": "Epic Games login fails", "labels": ["Bug"]})
     new = tracker("linear")["epic"]["new"]

@@ -1,12 +1,12 @@
 # Terminals, signed by the person's device (B3, MB-269)
 
-James, thread 2800 [3955]: terminals ship now, and this follows straight after. It closes the review's B3
-(docs/dev/security-review-2026-10-07-terminals.md): today a node opens a shell, lets someone type into an
+James, thread 2800 [3955]: terminals ship now, and this follows straight after. It closes B3 of
+the terminals security review (7 Oct): today a node opens a shell, lets someone type into an
 agent's pane, or presses an answer whenever core asks, because anyone holding the machine's public key
 (core has it) can seal a terminal key. After this, only a request signed by a device the person approved
 **on that machine** does any of those things. Core relays the signatures and can't make one.
 
-It's the terminals half of "signed seals and pinned keys" (docs/dev/security-review-2026-10-04.md): the
+It's the terminals half of "signed seals and pinned keys" (the 4 Oct security review): the
 same device keys, pinned the same way, later sign machine approvals and seals too.
 
 ## The pieces
