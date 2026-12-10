@@ -228,8 +228,10 @@ Any device **or machine** that's in can let a new device in (James, 1018 [8588])
   on a Mac, `/etc/pointman/machine-sign.key` on Linux, 0600, owned by root. Agents run as the user, so they
   can neither read it nor sign with it; only `sudo` can.
 - **It joins once, like a device:** the node registers its public half as one of its owner's devices, kind
-  `machine`, named after the machine (`POST /v1/node/devices {name, key}`, node token). It's in at once, and
-  the owner's devices get the push ("studio is in").
+  `machine`, named after the machine (`POST /v1/node/devices {name, key}`, node token). Agents can read that
+  token, so it isn't enough to trust a key: the key is in at once only while the owner has no device that's in
+  (a new board), and the owner's devices get the push ("studio is in"). Otherwise it waits, and one of their
+  devices lets it in (Settings › Devices). A node's pin doesn't count for a machine key that's waiting.
 - **Letting in from it:** `sudo pointman devices add <device>` signs `device.join` with the machine's key
   and sends `POST /v1/node/devices/{device}/join {signed}` (node token), for a device that was taken out.
   Core checks that the signer is this node's own machine key and that it's in, then keeps the join as from

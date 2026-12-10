@@ -680,8 +680,7 @@ def test_a_machine_lets_in_only_with_its_own_key_and_once_its_in(core):
     here, there = register_machine(c, studio, "studio"), register_machine(c, nixos, "nixos")
     ipad = register(c, james, "iPad")
 
-    # a machine that's out
-    assert leave(c, james, here, mac).status_code == 200
+    # a machine that's out: registered while the Mac was in, so waiting (MB-1109)
     r = let_in_from(c, studio, ipad, here)
     assert r.status_code == 403 and "isn't in" in error(r), r.text
     assert join(c, james, here, mac).status_code == 200 and join(c, james, there, mac).status_code == 200
@@ -713,6 +712,54 @@ def test_a_machine_lets_in_only_with_its_own_key_and_once_its_in(core):
     assert states(c, james)["iPad"] == ("joined", None, [])
     assert c.post(f"/v1/node/devices/{ipad.id}/join", headers=studio, json={"signed": sig}).status_code == 200
     assert states(c, james)["iPad"] == ("joined", here.fp, [])
+
+
+def test_a_machine_key_registered_while_a_device_is_in_waits_until_one_lets_it_in(core, monkeypatch):
+    """MB-1109: agents run as the person and can read the node's token, so the token alone mustn't make a trusted
+    key. A new machine key is in at once only while its owner has no device in; else it waits for a Let in."""
+    c, james, studio = core["c"], core["james"], core["mac"]
+    sent = []
+    monkeypatch.setattr(c.app.state.ctx.notifier, "send_async", lambda **kw: sent.append(kw))
+    phone = register(c, james, "James's iPhone")
+    ipad = register(c, james, "James's iPad")
+    assert leave(c, james, ipad, phone).status_code == 200
+    nixos = second_machine(core)
+    sent.clear()
+    key = register_machine(c, studio, "studio")
+
+    # registered, waiting, and no "studio is in" push
+    assert states(c, james)["studio"] == ("waiting", None, [])
+    assert sent == []
+    # no node trusts it, and it lets nothing in: not the iPad, not itself
+    assert vouched(c, studio, key.fp) is None and vouched(c, nixos, key.fp) is None
+    for target in (ipad, key):
+        r = let_in_from(c, studio, target, key)
+        assert r.status_code == 403 and "isn't in" in error(r), r.text
+    # nor does its node's heartbeat pinning it make it a root
+    pin(c, studio, key.fp)
+    assert let_in_from(c, studio, ipad, key).status_code == 403
+    # the same key again: unchanged
+    r = c.post("/v1/node/devices", headers=studio, json={"name": "studio", "key": key.key})
+    assert (r.status_code, r.json()["state"]) == (200, "waiting")
+
+    # the phone lets it in: then it's trusted, and lets the iPad in
+    assert join(c, james, key, phone).status_code == 200
+    assert vouched(c, nixos, key.fp)["key"] == key.key
+    assert let_in_from(c, studio, ipad, key).status_code == 200
+    assert states(c, james)["James's iPad"] == ("joined", key.fp, [])
+
+
+def test_a_machine_key_on_a_board_with_no_device_in_is_in_at_once_unless_forgotten(core):
+    """A new board has nobody to ask: its first machine key is in at once. One forgotten comes back waiting."""
+    c, james, studio = core["c"], core["james"], core["mac"]
+    key = register_machine(c, studio, "studio")
+    assert states(c, james)["studio"] == ("joined", None, [])
+    assert vouched(c, studio, key.fp)["key"] == key.key
+
+    assert c.delete(f"/v1/me/devices/{key.id}", headers=james).status_code == 200
+    r = c.post("/v1/node/devices", headers=studio, json={"name": "studio", "key": key.key})
+    assert (r.status_code, r.json()["state"]) == (201, "waiting")
+    assert vouched(c, studio, key.fp) is None
 
 
 def test_each_device_names_its_sign_in_so_remove_can_sign_it_out_too(core):
