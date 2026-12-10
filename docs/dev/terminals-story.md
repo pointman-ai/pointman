@@ -22,7 +22,7 @@ and its keystrokes take the fastest path there is.
 | When | What | Where |
 |---|---|---|
 | 7 Oct | Questions as cards, sealed terminals relayed through core, the node's PTYs | MB-259 epic; core MB-264, node MB-263, apps MB-265 |
-| 7 Oct | Security review: 6 blockers (B1–B6), all fixed before merge | [security-review-2026-10-07-terminals.md](security-review-2026-10-07-terminals.md) |
+| 7 Oct | Security review: 6 blockers (B1–B6), all fixed before merge | MB-259 (the review isn't published) |
 | 7–8 Oct | Signed by the device: a Secure Enclave key per app, pinned on each machine | MB-269 to MB-274, [terminals-signing.md](terminals-signing.md) |
 | 8 Oct | Many terminals per Mac window, terminals in panels, the Mac's key without Touch ID | 08738e45, 30caee59, 7a72071b |
 | 10 Oct | **Direct paths** phase 1: a listener on the home network, acks and in-order delivery | 4d009406, ce6d15f3, fdfbcff7 |

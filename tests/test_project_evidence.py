@@ -117,7 +117,7 @@ def test_linear_led_projects_keep_their_epics_open(env):
     c, james = env["client"], env["james"]
     r = c.patch(f"{BASE}/projects/ALA/file", headers=james, json={
         "text": '[project]\nkey = "ALA"\ntitle = "Spark"\n[project.linear]\nmode = "lead"\nproject = "Spark"\n'
-                '[epic.rinse]\ntitle = "[EPIC] Settings Page Cleanup"\n'
+                '[epic.rinse]\ntitle = "[EPIC] Settings Page Redo"\n'
                 '[task.filter]\ntitle = "Content filter"\nparent = "rinse"\n'})
     assert r.status_code in (200, 201), r.text
     close(c, james, "ALA-2", "done")
