@@ -1,6 +1,6 @@
 # The extension SDK as a package of its own (MB-38), so an extension in its own repo can import it and
 # test against a stand-in node without the board's packages:
-#     pip install "pointman-extension @ git+https://github.com/jamescalam/message-board#subdirectory=sdk/python"
+#     pip install "pointman-extension @ git+https://github.com/pointman-ai/pointman#subdirectory=sdk/python"
 # It ships the modules from src/messageboard/extensions/sdk (the protocol's types too), the same files a node puts on an
 # extension's path, so there's one copy of each. Standard library only.
 [project]

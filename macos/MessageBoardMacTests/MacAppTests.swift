@@ -3434,7 +3434,7 @@ final class TraceKeepMacTests: XCTestCase {
             ?? FileManager.default.temporaryDirectory
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for (who, role, days) in [("owner", "ROLE_OWNER", 90), ("member", "ROLE_MEMBER", 0)] {
-            let ws = Components.Schemas.Workspace(id: "ws_1", name: "Aurelio", role: role, slug: "aurelio", traceDays: Int32(days))
+            let ws = Components.Schemas.Workspace(id: "ws_1", name: "Example", role: role, slug: "example", traceDays: Int32(days))
             for night in [false, true] {
                 let host = NSHostingView(rootView: Form { TraceKeepSection(workspace: ws) }.formStyle(.grouped)
                     .environment(AppModel()).environment(\.colorScheme, night ? .dark : .light)
@@ -3760,7 +3760,7 @@ final class ExtensionLinkTests: XCTestCase {
         // the parts GitHub's pills have, from the link itself
         let issue = ExtensionLinks.Rule(ext: "linear", name: "Linear", kind: "issue",
                                         match: "https://linear.app/{team}/issue/{number}/{slug}", show: ["number", "title", "checks"])
-        XCTAssertEqual(ExtensionLinks.parse("https://linear.app/aurelio/issue/ALA-12/fix-the-voice", rules: [issue])?.label,
+        XCTAssertEqual(ExtensionLinks.parse("https://linear.app/example/issue/ALA-12/fix-the-voice", rules: [issue])?.label,
                        "#ALA-12 · fix-the-voice")
     }
 

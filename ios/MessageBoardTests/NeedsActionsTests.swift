@@ -328,7 +328,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
         let act = path.hasSuffix("/needsYou:clear") || path.hasSuffix("/needRecords:acknowledge") || path.hasSuffix("/needRecords:dismiss")
         if act, actWait > 0 { try await Task.sleep(for: .seconds(actWait)) }
         let (status, answer): (Int, String) = switch path {
-        case Typed.mePath: (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+        case Typed.mePath: (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/needRecords"): (200, records)
         case let p where p.hasSuffix(":dismiss") && !dismissRoute: (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
         case _ where act && actStatus == 204: (200, "{}")

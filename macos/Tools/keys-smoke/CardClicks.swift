@@ -552,7 +552,7 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]])
     BoardV1.answer(api, with: ClickStub { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "POST", path.hasSuffix("/posts:search") { return (200, found) }
         let bare = path.split(separator: "?").first.map(String.init) ?? path

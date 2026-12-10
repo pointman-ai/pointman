@@ -561,7 +561,7 @@ final class PaneTraceTests: XCTestCase {
         ArchiveCore.reset()
         let api = API(baseURL: URL(string: "https://traces.test")!, token: "traces-\(UUID().uuidString)")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
-            path.hasSuffix("/me") ? (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            path.hasSuffix("/me") ? (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
                 : (404, Data())
         })
         let url = try XCTUnwrap(Bundle(for: PaneTraceTests.self).url(forResource: "trace-17856", withExtension: "json"))

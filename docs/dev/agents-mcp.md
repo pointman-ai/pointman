@@ -334,7 +334,7 @@ refuses with a message saying why. Read-only calls (`read_only`: the typed tools
 
 Looks run in a `ProcessPoolExecutor`. Inside the busy daemon, a look's many small file reads
 queued behind about 20 threads, and a 0.1 s look took minutes
-([1305cb5](https://github.com/jamescalam/message-board/commit/1305cb5)).
+([1305cb5](https://github.com/pointman-ai/pointman/commit/1305cb5)).
 
 **Late answers.** If the transcript line lands after the board stops waiting, the Mac keeps
 looking and posts the answer anyway. The board stores the tool-use id against the connection

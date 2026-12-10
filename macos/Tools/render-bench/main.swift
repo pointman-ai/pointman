@@ -84,7 +84,7 @@ Task { @MainActor in
     guard let api = model.api else { stop("no API") }
     BoardV1.answer(api, with: StubTransport { method, p, _ in
         if p.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": "mem_2", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_2", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "example", "name": "Example", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", p.contains("/threads/thr_\(big)"), !p.contains("/threads/thr_\(big)/") { return (200, bigData) }
         if method == "GET", p.contains("/threads/thr_100"), !p.contains("/threads/thr_100/") { return (200, smallData) }
