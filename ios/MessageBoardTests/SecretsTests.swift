@@ -36,16 +36,16 @@ final class SecretsTests: XCTestCase {
     /// Only this board's go link opens in the system's sign-in window (MB-820): never a provider's link, another host's
     /// go link, or the board's callback.
     @MainActor func testOnlyThisBoardsGoLinksOpenInTheSignInWindow() {
-        let board = URL(string: "https://james.pointman.network")!
+        let board = URL(string: "https://delta.pointman.network")!
         let hash = String(repeating: "ab12", count: 16)
-        XCTAssertTrue(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/go/\(hash)")!, board: board))
-        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/go/\(hash)")!, board: nil))
+        XCTAssertTrue(SignInWindow.isSignIn(URL(string: "https://delta.pointman.network/oauth/go/\(hash)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://delta.pointman.network/oauth/go/\(hash)")!, board: nil))
         XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://evil.example/oauth/go/\(hash)")!, board: board))
-        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "http://james.pointman.network/oauth/go/\(hash)")!, board: board))
-        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/go/\(hash)?x=1")!, board: board))
-        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/callback?state=s&code=c")!,
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "http://delta.pointman.network/oauth/go/\(hash)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://delta.pointman.network/oauth/go/\(hash)?x=1")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://delta.pointman.network/oauth/callback?state=s&code=c")!,
                                              board: board))
-        let back = "https%3A%2F%2Fjames.pointman.network%2Foauth%2Fcallback"
+        let back = "https%3A%2F%2Fdelta.pointman.network%2Foauth%2Fcallback"
         XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://evil.example/x?redirect_uri=\(back)")!, board: board))
         XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://accounts.google.com/auth?redirect_uri=\(back)")!, board: board))
     }

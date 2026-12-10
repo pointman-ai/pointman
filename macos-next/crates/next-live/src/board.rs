@@ -24,7 +24,7 @@ pub fn writes(setting: Option<&str>) -> Writes {
     }
 }
 
-/// The status line's words for the board under `writes`: "Read-only: james.pointman.network".
+/// The status line's words for the board under `writes`: "Read-only: delta.pointman.network".
 pub fn status(url: &str, writes: &Writes) -> String {
     let host = crate::test_board::host(url).unwrap_or_else(|| url.trim().to_string());
     match writes {
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(writes(Some("  ")), Writes::None);
         assert_eq!(writes(Some(" ch_42 ")), Writes::Thread("ch_42".into()));
         assert_eq!(writes(Some(" all ")), Writes::All, "every write");
-        assert_eq!(status("https://james.pointman.network", &Writes::None), "Read-only: james.pointman.network");
-        assert_eq!(status("https://james.pointman.network/", &Writes::Thread("ch_42".into())), "Writes only in ch_42: james.pointman.network");
+        assert_eq!(status("https://delta.pointman.network", &Writes::None), "Read-only: delta.pointman.network");
+        assert_eq!(status("https://delta.pointman.network/", &Writes::Thread("ch_42".into())), "Writes only in ch_42: delta.pointman.network");
     }
 }

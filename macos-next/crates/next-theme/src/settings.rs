@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(Settings::parse("[test_board]\nurl = 1").test_board, None, "not words: off");
         assert_eq!(Settings::parse("test_board = \"https://test.pointman.network\"").test_board, None, "only its table's url");
         // whatever it names is next-live's to allow or refuse: read as written here
-        assert_eq!(Settings::parse("[test_board]\nurl = \"https://james.pointman.network\"").test_board.as_deref(), Some("https://james.pointman.network"));
+        assert_eq!(Settings::parse("[test_board]\nurl = \"https://delta.pointman.network\"").test_board.as_deref(), Some("https://delta.pointman.network"));
     }
 
     /// VEL-44: `[board]` names the board Next opens and the one thread it may write in; no writes thread: read-only.
@@ -457,10 +457,10 @@ mod tests {
     fn the_board_and_its_writes_thread_are_read_as_written_and_writes_are_off_unless_named() {
         let d = Settings::default();
         assert_eq!((d.board_url, d.board_writes), (None, None));
-        let s = Settings::parse("[board]\nurl = \" https://james.pointman.network \"\n");
-        assert_eq!(s.board_url.as_deref(), Some("https://james.pointman.network"));
+        let s = Settings::parse("[board]\nurl = \" https://delta.pointman.network \"\n");
+        assert_eq!(s.board_url.as_deref(), Some("https://delta.pointman.network"));
         assert_eq!(s.board_writes, None, "no writes thread: read-only");
-        let s = Settings::parse("[board]\nurl = \"https://james.pointman.network\"\nwrites = \"ch_42\"\n");
+        let s = Settings::parse("[board]\nurl = \"https://delta.pointman.network\"\nwrites = \"ch_42\"\n");
         assert_eq!(s.board_writes.as_deref(), Some("ch_42"));
         assert_eq!(Settings::parse("[board]\nwrites = \"  \"").board_writes, None, "empty: read-only");
         assert_eq!(Settings::parse("[board]\nwrites = 1").board_writes, None, "not words: read-only");

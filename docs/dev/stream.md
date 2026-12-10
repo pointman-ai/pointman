@@ -204,7 +204,7 @@ already open, never a new TLS handshake. When the node can't get an answer from 
 with `error` and status 503 (stream down), 502 (core failed), 504 (timed out) or 413 (too big).
 
 Calls answer as if they came to the address the node connected to (core sets `X-Forwarded-Host` and
-`-Proto` from the stream's own request), so links in tool text say `james.pointman.network`.
+`-Proto` from the stream's own request), so links in tool text say `delta.pointman.network`.
 
 The Rust node: `node/` (`pointman-node run`, `pointman-node mcp`, `pointman-node update`, `pointman-node bench`); see its
 README for the measurements.
