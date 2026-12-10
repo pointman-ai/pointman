@@ -226,15 +226,20 @@ pub(crate) async fn waiting(call: &Call, me: i64) -> Result<[Vec<(i64, i64, &'st
     let mut asking: Vec<(i64, i64, i64, &'static str)> = vec![];
     for r in db
         .query(
-            "SELECT m.id, m.channel_id, m.author_id, m.kind, m.meta FROM messages m WHERE m.deleted = 0 \
+            "SELECT m.id, m.channel_id, m.author_id, m.kind, m.meta, (SELECT p.state FROM permission_requests p \
+             WHERE p.message_id = m.id) FROM messages m WHERE m.deleted = 0 \
              AND m.created_at > $1 AND (m.meta::jsonb #>> '{needs}') IS NOT NULL ORDER BY m.id DESC LIMIT 200",
             &[&since],
         )
         .await?
     {
         let m = meta(r.get(4));
-        if has(m.get("needs")) {
-            let card = r.get::<_, String>(3) == "permission" || m.get("secret_request").is_some();
+        // a card already answered (a secret stored, a permission decided) asks nothing more (MB-1100)
+        let secret = m.get("secret_request").map(|s| s.get("status").and_then(Value::as_str));
+        let closed =
+            secret.is_some_and(|s| s != Some("open")) || r.get::<_, Option<String>>(5).is_some_and(|s| s != "open");
+        if has(m.get("needs")) && !closed {
+            let card = r.get::<_, String>(3) == "permission" || secret.is_some();
             asking.push((r.get(0), r.get(1), r.get(2), if card { "decision" } else { "request" }));
         }
     }
