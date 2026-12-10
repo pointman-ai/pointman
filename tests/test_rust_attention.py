@@ -232,6 +232,22 @@ def test_needs_you_and_asked_on_both_cores(env):  # noqa: F811
     # asked after james's last post here, so still open
     choice = post(c, scene, ch, "@james which lens?", {"ask": {"choice": {"options": ["35", "50"]}}})
     spend = post(c, scene, ch, "Approve the spend, please", needs=[{"name": "james"}])
+    # cards: a secret stored and a permission approved leave Needs you at once, open ones stay (MB-1100)
+    for name in ("SLACK_TOKEN", "LINEAR_KEY"):
+        ok(c.post(f"{W}/secrets/{name}:ask", headers=scene, json={"why": "the bot", "channel": {"id": ch}}))
+    sql(env, "UPDATE members SET wake_machine_id = (SELECT id FROM machines WHERE name = 'studio') "
+             "WHERE handle = 'scene'")
+    for rule in (RULE, "Bash(make test)"):
+        ok(c.post(f"{W}/permissions", headers=scene, json={"rule": rule, "list": "PERMISSION_LIST_ALLOW",
+                                                           "why": "it stops asking", "channel": {"id": ch}}), 201)
+    card = {name: f"post_{one(env, f'SELECT id FROM messages WHERE {where}')}" for name, where in (
+        ("stored", "CAST(meta AS jsonb) #>> '{secret_request,name}' = 'SLACK_TOKEN'"),
+        ("secret", "CAST(meta AS jsonb) #>> '{secret_request,name}' = 'LINEAR_KEY'"),
+        ("approved", f"id = (SELECT message_id FROM permission_requests WHERE rule = '{RULE}')"),
+        ("permission", "id = (SELECT message_id FROM permission_requests WHERE rule = 'Bash(make test)')"))}
+    sql(env, "UPDATE messages SET meta = CAST(jsonb_set(CAST(meta AS jsonb), '{secret_request,status}', "
+             "'\"stored\"') AS text) WHERE CAST(meta AS jsonb) #>> '{secret_request,name}' = 'SLACK_TOKEN'")
+    sql(env, "UPDATE permission_requests SET state = 'approved' WHERE rule = ?", (RULE,))
     sql(env, "INSERT INTO machines (name, created_at) VALUES ('quiet', 0)")
     sql(env, "INSERT INTO agents (name, last_seen) VALUES ('quiet', 1)")
     sql(env, "UPDATE members SET wake_machine_id = (SELECT id FROM machines WHERE name = 'quiet') "
@@ -247,6 +263,8 @@ def test_needs_you_and_asked_on_both_cores(env):  # noqa: F811
     needs, asked = same(c, james, f"{W}/needsYou"), same(c, james, f"{W}/asked")
     kinds = {i["post"]["id"]: i["kind"] for i in needs["items"]}
     assert kinds[stuck] == "KIND_STUCK" and kinds[offline] == "KIND_OFFLINE" and kinds[choice] == "KIND_DECISION", kinds
+    assert kinds[card["secret"]] == kinds[card["permission"]] == "KIND_DECISION", kinds
+    assert not {card["stored"], card["approved"]} & set(kinds), kinds
     waiting = [i["post"]["id"] for i in asked["items"]]
     assert spend in waiting and not {old, cleared, later} & set(waiting)
     assert waiting == sorted(waiting, key=lambda p: int(p.split("_")[1]))

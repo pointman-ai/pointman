@@ -327,11 +327,15 @@ def waiting(conn, member_id: int, limit: int = 50) -> tuple[list[tuple[dict, str
     asking: dict[int, tuple] = {}
     # posts that name what they need from them (create_post(needs=[...]), MB-73). A card that names them (a
     # permission request, ask_secret's "Add it") is an agent blocked on them: Needs you's, as a decision (MB-849)
-    for r in conn.execute(f"""SELECT m.* FROM messages m WHERE m.deleted = 0 AND m.created_at > ?
+    for r in conn.execute(f"""SELECT m.*, (SELECT p.state FROM permission_requests p WHERE p.message_id = m.id)
+                              AS permission_state FROM messages m WHERE m.deleted = 0 AND m.created_at > ?
                               AND {db.json_text('meta', 'needs')} IS NOT NULL ORDER BY m.id DESC LIMIT 200""",
                           (since,)):
         meta = db.loads(r["meta"], {}) or {}
-        if member_id in (meta.get("needs") or []):
+        # a card already answered (a secret stored, a permission decided) asks nothing more (MB-1100)
+        closed = ("secret_request" in meta and (meta["secret_request"] or {}).get("status") != "open"
+                  or r["permission_state"] not in (None, "open"))
+        if member_id in (meta.get("needs") or []) and not closed:
             card = r["kind"] == "permission" or "secret_request" in meta
             asking[r["id"]] = (r, "decision" if card else "request")
     # agents' questions and requests that @mention them: only what's needed to tell, the whole post for those
