@@ -32,7 +32,7 @@ from pathlib import Path
 
 import httpx
 
-SERVER = os.environ.get("POINTMAN_SERVER", "https://james.pointman.network")
+SERVER = os.environ.get("POINTMAN_SERVER", "https://acme.pointman.network")
 RUN_LOGS = Path.home() / ("Library/Logs" if os.uname().sysname == "Darwin" else ".local/state") / "message-board/runs"
 SESSIONS = Path.home() / ".claude/projects"
 RESULTS = Path(__file__).parent / "results" / "wake_split.jsonl"

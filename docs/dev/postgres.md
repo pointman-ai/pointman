@@ -27,7 +27,7 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
   idempotent, under a lock so two servers starting together don't race).
 - `MB_DATABASE_POOL` (default 32): how many Postgres connections a server process lends at once.
 - `MB_DATABASE_LISTEN_URL` (default: `MB_DATABASE_URL`): where the change feed LISTENs. Behind a transaction
-  pooler (PgBouncer, which a hosted workspace's core connects through: deploy/README.md) LISTEN needs a
+  pooler (PgBouncer, which a hosted workspace's core connects through: deploy/pgbouncer/) LISTEN needs a
   connection of its own that is kept, so it goes to Postgres direct. Everything else in core works pooled.
 - Backups: the server's `pg-backup` service dumps the board every night (`mb backup` says so).
 - The data folder still holds the blobs (or `MB_STORAGE=s3`), the media-link secret and caches;
