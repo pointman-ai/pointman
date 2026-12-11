@@ -255,7 +255,10 @@ may approve a card for that machine at the machine itself (MB-1107).
   as `approval.approved` by the node, with `on_machine` and the key's fingerprint.
 - **What it doesn't stop:** agents run as the person, so one that can change the binary, its folder or the `PATH`,
   or a machine where `sudo` asks for no password, gets past it. Checking the binary narrows the first; nothing here
-  closes it. With no second device, an approval is only as strong as the wall between the person's account and
+  closes it. The board's core runs as the person too, its data in their files (`up`'s `board` folder), so such an
+  agent can also change the board's data directly, or point `agent.toml` at another server: the card and its
+  `request_sha256` come from that server, so the card shown under `sudo` needn't be the one signed. With no second
+  device, an approval is only as strong as the wall between the person's account and
   root. A phone stays the strong way.
 
 ### No prompt per request

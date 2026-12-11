@@ -84,8 +84,10 @@ board and keeps its data.
 - **What approving on the Mac doesn't stop.** Agents run as you. One that can change `~/.local/bin/pointman-node`,
   its folder or your `PATH`, or a Mac where `sudo` asks for no password, can get past it. The command only offers a
   binary that nobody but you or root can change, and prints its path before the password prompt: that narrows the
-  first case, and doesn't close it. With no second device, an approval is only as strong as the wall between your
-  account and root. A phone stays the strong way, once pairing works without the hosted service.
+  first case, and doesn't close it. The board runs as you too, with its data in your files, so such an agent can
+  also change the board's data directly, or point `agent.toml` at another server so the card you're shown isn't the
+  one you sign. With no second device, an approval is only as strong as the wall between your account and root. A
+  phone stays the strong way, once pairing works without the hosted service.
 - **Updates.** Nothing updates itself, and updating hasn't been written up yet.
 
 ## Install on Linux
