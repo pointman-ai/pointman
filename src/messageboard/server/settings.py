@@ -119,6 +119,10 @@ SETTINGS: tuple[Setting, ...] = (
       "`agent.wake`.", "switches", local=True, default_doc="off; on for a core on its own Postgres (no `DATABASE_URL`)"),
     S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
       "switches"),
+    S("LOCAL_BOARD", "bool", "", "A board on one machine, made by `pointman up`: its owner may approve a card for "
+      "this machine on the machine itself, signed by the machine's own key that's in (`sudo pointman approve`; "
+      "MB-1107). Core won't start with it beside GRANT_ISSUER or WORKSPACE_SLUG. Off: only a device approves.",
+      "switches"),
     S("ROUTER_NODES", "bool", "", "The router on the nodes decides wakes: each person's post with no @mention goes to "
       "a node's `router` extension as a `router.decide` job, and the agents it would wake by today's rule wait up to "
       "10 s for the answer: then its pick wakes (with a backup when the pick's machine is off), or no one when it says "
@@ -311,3 +315,6 @@ def check() -> None:
     for s in SETTINGS:
         if s.type == "bool":
             on(s.name)
+    if on("LOCAL_BOARD") and (env("GRANT_ISSUER") or env("WORKSPACE_SLUG")):
+        raise SettingError(f"{given('LOCAL_BOARD')} is for a board on one machine (`pointman up`), not one that takes "
+                           "grants or is a hosted workspace (GRANT_ISSUER, WORKSPACE_SLUG)")
