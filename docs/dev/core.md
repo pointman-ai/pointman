@@ -102,7 +102,8 @@ secret. `server/grants.py`; tests in `tests/test_grants.py`.
   never taken as a removal, nor a removal as a grant (`act`). Errors as the grant's; audited as
   `auth.remove`. A start no longer joins everyone to workspace 1 again (only a board from before
   workspaces, once), so someone taken out stays out.
-- **A hosted workspace's core** (deploy/cells) is named before anyone joins: `MB_WORKSPACE_SLUG=acme`
+- **A hosted workspace's core** (made by the hosted service's hosting files, kept outside this repo) is
+  named before anyone joins: `MB_WORKSPACE_SLUG=acme`
   makes a new core's workspace `acme`, so grants for it work, and the first person to join doesn't
   rename it after themselves. Such a core holds exactly one workspace: its database refuses a second (a
   unique index on a constant, `workspaces_just_one`), and it won't start on one that has two. Core-wide
