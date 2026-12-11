@@ -359,9 +359,16 @@ fn offer_here(id: &str) {
         Ok(exe) => exe,
         Err(why) => return eprintln!("Not offering to approve it here ({why}): approve it on your device"),
     };
-    let line = format!("/usr/bin/sudo -k {} approve {id}", exe.display());
+    // sudo drops POINTMAN_AGENT_CONFIG and XDG_CONFIG_HOME, so this command's own config goes with it
+    let config = crate::config::default_config_path();
+    let line = format!("/usr/bin/sudo -k {} approve {id} --config {}", exe.display(), config.display());
     eprintln!("Or approve it here with your password. Runs: {line}");
-    let _ = std::process::Command::new("/usr/bin/sudo").arg("-k").arg(&exe).arg("approve").arg(id).status();
+    let _ = std::process::Command::new("/usr/bin/sudo")
+        .arg("-k")
+        .arg(&exe)
+        .args(["approve", id, "--config"])
+        .arg(&config)
+        .status();
 }
 
 #[cfg(not(unix))]

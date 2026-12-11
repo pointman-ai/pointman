@@ -22,12 +22,13 @@ use crate::{config, signed};
 
 /// Approve card `approval` on this machine: shows it, asks y/N on the terminal, signs it with the machine's key
 /// (made and registered first if there's none: in at once only on a board with no device in) and sends it.
-pub fn run(approval: &str) -> Result<String> {
+pub fn run(approval: &str, agent_toml: Option<&Path>) -> Result<String> {
     super::machine::as_root("pointman approve")?;
-    let path = super::machine::sign_key_path();
-    if !path.exists() {
-        super::machine::key(&path)?;
+    if let Some(c) = agent_toml {
+        std::env::set_var("POINTMAN_AGENT_CONFIG", c); // sudo drops it: the waiting command passes its own
     }
+    let path = super::machine::sign_key_path();
+    ready(&config::default_config_path(), &path, super::machine::key)?;
     let (sk, _) = super::machine::sign_key(&path, false)?;
     let machine = config::load(&config::Overrides::default())?.machine;
     let core = super::board()?.core(None)?;
@@ -55,6 +56,23 @@ pub fn run(approval: &str) -> Result<String> {
         404 => bail!("core takes an approval made on the machine only on a board `pointman up` made"),
         _ => bail!("core didn't take it: {}", answer["message"].as_str().unwrap_or("refused")),
     }
+}
+
+/// Checked before this machine's key is made or registered: the config's server must be a core on this machine
+/// (`http://127.0.0.1:<port>` or `localhost`), whatever any file says, so no other server ever gets the key.
+fn ready(config: &Path, key: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let text = std::fs::read_to_string(config).with_context(|| format!("no agent config at {}", config.display()))?;
+    let server = super::board_from(&text)?.server;
+    let on_here = server.strip_prefix("http://").and_then(|a| a.split_once(':')).is_some_and(|(host, port)| {
+        matches!(host, "127.0.0.1" | "localhost") && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+    });
+    if !on_here {
+        bail!("{server} isn't a board on this machine: approving here works only on a board `pointman up` made");
+    }
+    if !key.exists() {
+        make(key)?;
+    }
+    Ok(())
 }
 
 /// The card as the person checks it before they say yes: the command, what it does, its routes and its limit.
@@ -143,6 +161,38 @@ mod tests {
         );
         assert!(signed_approval(&sk, &json!({"id": "apr_3"}), "ws_1", "studio", 1, "n").is_err());
         assert!(signed_approval(&sk, &card, "", "studio", 1, "n").is_err());
+    }
+
+    #[test]
+    fn a_board_not_on_this_machine_is_refused_before_any_key() {
+        let dir = std::env::temp_dir().join(format!("pm-ready-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (config, key) = (dir.join("agent.toml"), dir.join("machine-sign.key"));
+        for server in [
+            "https://example.com",
+            "http://127.0.0.1.example.com:80",
+            "http://127.0.0.1:80@example.com",
+            "http://10.0.0.2:8787",
+            "http://localhost",
+        ] {
+            std::fs::write(&config, format!("server = \"{server}\"\ntoken = \"t\"\n")).unwrap();
+            let mut made = false;
+            assert!(ready(&config, &key, |_| {
+                made = true;
+                Ok(())
+            }).is_err(), "{server}");
+            assert!(!made && !key.exists(), "{server}: no key made or registered");
+        }
+        for server in ["http://127.0.0.1:18900", "http://localhost:18900/"] {
+            std::fs::write(&config, format!("server = \"{server}\"\ntoken = \"t\"\n")).unwrap();
+            let mut made = false;
+            ready(&config, &key, |_| {
+                made = true;
+                Ok(())
+            }).unwrap();
+            assert!(made, "{server}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

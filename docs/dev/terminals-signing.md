@@ -244,11 +244,13 @@ A local board has no phone to approve with until pairing works without the hoste
 may approve a card for that machine at the machine itself (MB-1107).
 - **The waiting command offers it:** with a terminal and a board `up` made (core.toml names the server), `person.ask`
   sets `tell_pending`, the node answers `{approval, state: "pending"}` first, and the command runs
-  `/usr/bin/sudo -k <its own binary> approve <approval>`. `-k` asks for the password every time. It offers only a
+  `/usr/bin/sudo -k <its own binary> approve <approval> --config <its agent.toml>` (sudo drops
+  `POINTMAN_AGENT_CONFIG` and `XDG_CONFIG_HOME`). `-k` asks for the password every time. It offers only a
   binary that only root or the person can change, file and folder, and prints the path first.
-- **`sudo pointman approve`** shows the card, asks y/N on the terminal, signs `{op: approval, id, request_sha256, ws,
-  machine, ts, nonce}` with the machine's own key (made and registered first if there's none), and sends
-  `POST /v1/node/approvals/{id}/approve` with the node's token.
+- **`sudo pointman approve`** first refuses any config whose server isn't `http://127.0.0.1:<port>` or
+  `localhost`, before a key is made or registered. Then it shows the card, asks y/N on the terminal, signs
+  `{op: approval, id, request_sha256, ws, machine, ts, nonce}` with the machine's own key (made and registered first
+  if there's none), and sends `POST /v1/node/approvals/{id}/approve` with the node's token.
 - **Core takes it only with `MB_LOCAL_BOARD`** (which `up` sets, and core refuses beside `MB_GRANT_ISSUER` or
   `MB_WORKSPACE_SLUG`), from loopback, signed by this node's own machine key while it's in, for a card this node
   asked for or a spawn's setup card for this machine, and the key owner's. Anything else is 404 or 403. It's audited

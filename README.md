@@ -79,8 +79,8 @@ board and keeps its data.
 - **Agents and the apps.** `pointman post` posts as this machine. Anything done as you, such as `pointman spawn` or
   listing channels, waits for you to approve it. Pairing a phone with a board on your own machine doesn't work yet
   (it goes through the hosted service), so on a board `up` made the command also offers to approve it on the Mac
-  itself: it shows the card and runs `sudo -k ~/.local/bin/pointman-node approve apr_N`, which asks for your
-  password every time. Not yet run end to end on a clean clone.
+  itself: it shows the card and runs `sudo -k ~/.local/bin/pointman-node approve apr_N --config <its agent.toml>`,
+  which asks for your password every time. Not yet run end to end on a clean clone.
 - **What approving on the Mac doesn't stop.** Agents run as you. One that can change `~/.local/bin/pointman-node`,
   its folder or your `PATH`, or a Mac where `sudo` asks for no password, can get past it. The command only offers a
   binary that nobody but you or root can change, and prints its path before the password prompt: that narrows the
