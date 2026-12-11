@@ -187,6 +187,7 @@ async fn a_device(call: &Call) -> Result<(), ApiError> {
 }
 
 /// devices.py `roots`: the devices pinned on these workspaces' machines, each with the machines that pinned it.
+/// Not a machine's key that's waiting: a node's token alone says what it pinned (MB-1109).
 async fn roots(
     db: &crate::Timed<impl GenericClient>,
     workspaces: &[i64],
@@ -196,10 +197,16 @@ async fn roots(
          WHERE {} = ANY($1) ORDER BY mc.name",
         WORKSPACE_OF.replace("$1", "mc.id")
     );
+    let waiting: HashSet<String> = db
+        .query("SELECT fingerprint FROM devices WHERE kind = 'machine' AND left_at IS NOT NULL", &[])
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     for r in db.query(&sql, &[&workspaces]).await? {
         let pinned: Vec<String> = serde_json::from_str(r.get(1)).unwrap_or_default();
-        for fp in pinned {
+        for fp in pinned.into_iter().filter(|fp| !waiting.contains(fp)) {
             out.entry(fp).or_default().push(r.get(0));
         }
     }
