@@ -3,6 +3,7 @@ name = "next-settings"
 description = "Settings: account and devices, notifications and zoom, themes, keys, machines, extensions."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

@@ -3,6 +3,7 @@ name = "next-machines"
 description = "Machines: what's wrong with them first, then each machine with its nodes, its agents' memory, what it runs and its permission rules; agents that arrived lately. Read-only."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

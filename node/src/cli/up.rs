@@ -135,6 +135,12 @@ fn is_this_board(server: &str, c: &CoreToml) -> bool {
         .any(|port| ["127.0.0.1", "localhost"].iter().any(|h| s == format!("http://{h}:{port}")))
 }
 
+/// Whether `server` is a board `pointman up` made on this machine (its core.toml names it): a card here may be
+/// approved at the machine (`sudo pointman approve`, MB-1107).
+pub fn is_local_board(server: &str) -> bool {
+    matches!(read_core_toml(&Places::here()), Ok(Some(c)) if is_this_board(server, &c))
+}
+
 fn free(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
@@ -488,6 +494,7 @@ fn start_python(p: &Places, c: &CoreToml) -> Result<Child> {
         .env("MB_DATA", &c.data)
         .env("MB_STREAM", "1")
         .env("MB_CORE_WAKES", "1")
+        .env("MB_LOCAL_BOARD", "1") // its owner may approve at the machine, with sudo (MB-1107)
         .spawn()
         .context("starting Python's core")
 }

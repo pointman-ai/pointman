@@ -239,6 +239,30 @@ Any device **or machine** that's in can let a new device in (James, 1018 [8588])
 - **The apps** list machines among your devices, as **In** or **Waiting**, with Let in and Remove as for any
   device.
 
+### Approving at the machine (a board `pointman up` made)
+A local board has no phone to approve with until pairing works without the hosted service (MB-1012), so its owner
+may approve a card for that machine at the machine itself (MB-1107).
+- **The waiting command offers it:** with a terminal and a board `up` made (core.toml names the server), `person.ask`
+  sets `tell_pending`, the node answers `{approval, state: "pending"}` first, and the command runs
+  `/usr/bin/sudo -k <its own binary> approve <approval> --config <its agent.toml>` (sudo drops
+  `POINTMAN_AGENT_CONFIG` and `XDG_CONFIG_HOME`). `-k` asks for the password every time. It offers only a
+  binary that only root or the person can change, file and folder, and prints the path first.
+- **`sudo pointman approve`** first refuses any config whose server isn't `http://127.0.0.1:<port>` or
+  `localhost`, before a key is made or registered. Then it shows the card, asks y/N on the terminal, signs
+  `{op: approval, id, request_sha256, ws, machine, ts, nonce}` with the machine's own key (made and registered first
+  if there's none), and sends `POST /v1/node/approvals/{id}/approve` with the node's token.
+- **Core takes it only with `MB_LOCAL_BOARD`** (which `up` sets, and core refuses beside `MB_GRANT_ISSUER` or
+  `MB_WORKSPACE_SLUG`), from loopback, signed by this node's own machine key while it's in, for a card this node
+  asked for or a spawn's setup card for this machine, and the key owner's. Anything else is 404 or 403. It's audited
+  as `approval.approved` by the node, with `on_machine` and the key's fingerprint.
+- **What it doesn't stop:** agents run as the person, so one that can change the binary, its folder or the `PATH`,
+  or a machine where `sudo` asks for no password, gets past it. Checking the binary narrows the first; nothing here
+  closes it. The board's core runs as the person too, its data in their files (`up`'s `board` folder), so such an
+  agent can also change the board's data directly, or point `agent.toml` at another server: the card and its
+  `request_sha256` come from that server, so the card shown under `sudo` needn't be the one signed. With no second
+  device, an approval is only as strong as the wall between the person's account and
+  root. A phone stays the strong way.
+
 ### No prompt per request
 §1's keys asked for Face ID or Touch ID for every signature. Now a key signs without asking while the device
 is unlocked (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometry flag): the device's own lock is the

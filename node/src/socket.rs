@@ -137,7 +137,7 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     let mut lines = BufReader::new(r).lines();
     let mut n = 0u64;
     // the card a command that acts as you asked for on this connection, and only on it (approvals.rs)
-    let person = Arc::new(crate::approvals::Conn::from(peer));
+    let person = Arc::new(crate::approvals::Conn::from(peer).telling(tx.clone()));
     loop {
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => {}
@@ -165,6 +165,7 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     debug!("socket connection closed after {n} request(s)");
     // a card it asked for ends with it
     person.close(&ctx.stream, &ctx.machine).await;
+    drop(person); // it holds a sender for its `pending` lines: the writer ends once every sender's gone
     // answers still in flight finish (and are written if the session is still reading)
     drop(tx);
     let _ = writer.await;

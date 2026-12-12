@@ -3,6 +3,7 @@ name = "next-device"
 description = "This Mac's device key for Pointman Next, kept as the SwiftUI app keeps its own: the Secure Enclave's P-256 key, its registration with core, what it signs, and the machine keys the person confirmed (docs/dev/terminals-signing.md)."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

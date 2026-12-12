@@ -1,0 +1,3 @@
+# The kinds of frame the Rust core serves itself on a stream (docs/dev/rust-core.md "The stream"), a line a kind:
+# `<node|app> <kind>`. Empty, it passes every frame to Python. board-rs reads it again when it changes (no reload)
+# and closes the streams it changes, which reconnect. Kinds: calls (node, app), pushes (node).

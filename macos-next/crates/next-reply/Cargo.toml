@@ -3,6 +3,7 @@ name = "next-reply"
 description = "The reply box: multi-line input, @mention, task-ref and slash-command completion, vim keys, drafts per thread, reply-to and side-thread targets, attachments."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

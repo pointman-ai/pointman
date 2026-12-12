@@ -3,6 +3,7 @@ name = "next-call"
 description = "Calls (VEL-109): Start a Call…'s picker, the call bar, and a call's panel, as the Swift Mac app draws them; drawn from the Board's calls and a call pane's feed (next-board's calls.rs, call_room.rs)."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

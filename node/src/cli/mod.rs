@@ -5,6 +5,7 @@
 pub mod admin;
 pub mod agents; // #board-eng [7940]: `agents register`
 pub mod api;
+pub mod approve; // MB-1107: `sudo pointman approve` on a board `up` made
 #[cfg(unix)]
 pub mod attach; // P9 (MB-346)
 #[cfg(windows)]
