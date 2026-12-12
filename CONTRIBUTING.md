@@ -33,8 +33,13 @@ contribute: it comes in under the same licence.
 
 ## Pull requests from forks
 
-Code from a fork never runs on our own machines. A fork's pull request is checked by GitHub's hosted CI only, after
-a maintainer has read it; nothing from it runs on a maintainer's laptop or build machine until it's merged.
+Code from a fork runs nowhere until a maintainer has read all of it. CI here runs on pushes to this repo, not on
+pull requests, so a fork's pull request starts no checks by itself: once a maintainer has read it, they push its commits
+to a branch here, and CI runs on that push. Nothing from a fork runs on a maintainer's laptop or build machine before
+that, and a fork's pull request starts no Pointman workflow.
+
+Agents working on this repo follow the same rule: they read a fork's diff on GitHub, and never check it out, build it
+or run it on a machine.
 
 ## Security
 

@@ -675,12 +675,27 @@ def github_record(event: str, payload: dict) -> dict | None:
     return out
 
 
+def from_fork(event: str, payload: dict) -> bool:
+    """A fork's pull request, or an Actions run of one: its head is code from outside the repo that nobody here has
+    read, so it starts no workflow (a workflow can call a machine's command). A fork that's since been deleted has no
+    head repo and counts as one. Of the events workflows take, only these two carry another repo's head: a push or a
+    release is always the repo's own."""
+    if event == "pull_request":
+        head = ((payload.get("pull_request") or {}).get("head") or {}).get("repo")
+    elif event == "workflow_run":
+        head = (payload.get("workflow_run") or {}).get("head_repository")
+    else:
+        return False
+    return (head or {}).get("full_name") != (payload.get("repository") or {}).get("full_name")
+
+
 def github_events(conn, event: str, payload: dict) -> int:
     """Inside the caller's transaction, once per delivery: a GitHub delivery through the App, given to each switched-on
     workflow of a workspace that has its installation, whose trigger is `github.<event>` (FLOW-55). A repo webhook's
-    delivery (no installation) starts none: a workflow wanting one has trigger.webhook. How many runs started."""
+    delivery (no installation) starts none: a workflow wanting one has trigger.webhook, and neither does a fork's pull
+    request (from_fork). How many runs started."""
     record, installation = github_record(event, payload), (payload.get("installation") or {}).get("id")
-    if record is None or not installation:
+    if record is None or not installation or from_fork(event, payload):
         return 0
     spaces = {r[0] for r in conn.execute("""SELECT workspace_id FROM github_installations
                                             WHERE id = ? AND suspended_at IS NULL""", (installation,)).fetchall()}
