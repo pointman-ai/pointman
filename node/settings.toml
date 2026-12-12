@@ -603,6 +603,13 @@ doc = "`<url> <sha-256>`: the archive `pointman init`, `upgrade` and the node's 
 source = "node/src/uv.rs"
 
 [[group.setting]]
+key = "POINTMAN_RELEASES"
+type = "url"
+default_doc = "pointman-releases' GitHub release of this version"
+doc = "Where `pointman up` fetches this version's board bundle from, with none unpacked and no `--bundle`: https://, or http:// on this machine, with no `@`. Used only when its sha-256 is the one this build pins."
+source = "node/src/cli/up.rs"
+
+[[group.setting]]
 key = "POINTMAN_BOOT_TIME"
 type = "int"
 default_doc = "when the machine last started, as the system says"
