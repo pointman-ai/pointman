@@ -87,8 +87,8 @@ pub(crate) fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
                 // 3 a host, and a fourth call opens a new TLS connection, about 0.6 s more to a board far away
                 .max_idle_connections_per_host(IDLE_PER_HOST);
             if let Some(pinned) = &inner.pin {
-                if !inner.base.starts_with("https://") {
-                    return Err(Error::Request(format!("a pinned board is https, not {:?}", inner.base)));
+                if !inner.base.starts_with("https://") || !crate::pair::nearby(&inner.base) {
+                    return Err(crate::pair::not_nearby(&inner.base));
                 }
                 return crate::pin::agent(pinned, config.build());
             }

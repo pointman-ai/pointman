@@ -1558,6 +1558,7 @@
     "up",
     "down",
     "core run",
-    "approve"
+    "approve",
+    "pair"
   ]
 }

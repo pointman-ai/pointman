@@ -235,6 +235,16 @@ enum Cmd {
     Up(UpArgs),
     /// Stops this machine's local board and removes its service. Its data stays
     Down,
+    /// On a board `pointman up` made: pair a phone (a QR) or, with --machine, another machine (`pointman join`) at
+    /// home, with sudo; you type the number it shows. Opens the board's door to the Wi-Fi first; --close shuts it
+    Pair {
+        /// Another machine, not a phone: prints the link for `pointman join` there
+        #[arg(long)]
+        machine: bool,
+        /// Shut the board's door to the Wi-Fi (no sudo needed)
+        #[arg(long, conflicts_with = "machine")]
+        close: bool,
+    },
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
     /// Runs' traces in core (MB-669): `backfill` sends the run logs already on this machine
@@ -1007,8 +1017,10 @@ fn main() -> Result<()> {
         }),
         #[cfg(unix)]
         Cmd::Down => cli::up::down_here(),
+        #[cfg(unix)]
+        Cmd::Pair { machine, close } => cli::pair::run(machine, close),
         #[cfg(not(unix))]
-        Cmd::Up(_) | Cmd::Down => anyhow::bail!("{}", crate::compat::not_yet("a local board")),
+        Cmd::Up(_) | Cmd::Down | Cmd::Pair { .. } => anyhow::bail!("{}", crate::compat::not_yet("a local board")),
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
         Cmd::Traces(TracesArgs { cmd: TracesCmd::Backfill { since, pause_ms } }) => backfill_here(since, pause_ms),

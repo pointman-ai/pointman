@@ -5,10 +5,18 @@
 //! No SwiftUI app Keychain item is ever read or written; a link that carries a token (`mb pair`'s) is refused, and so
 //! is a link for another board than the setting's.
 //!
+//! A board on your Wi-Fi (MB-1012) gives `sudo pointman pair`'s link, with its core's key pinned (`&pin=sha256/…`): Next
+//! claims the code over that key alone, shows the 4 digits to type on the Mac, and once the Mac allows it keeps the pin
+//! ([`PIN_SERVICE`]) and the claim's secret as its token. The board then opens with a pinned client: another key is
+//! refused, and Next asks to pair again rather than trusting it.
+//!
 //! This Mac's name, its Keychain and the network are behind [`Here`] ([`ThisMac`] in the app), so a test signs in to a
 //! stand-in core and keeps its token in memory.
 
+use std::time::Duration;
+
 pub use pointman_client::Client;
+use pointman_client::pair::{self, Answer, ClaimBody};
 use serde_json::{Value, json};
 
 use crate::board::{self, TOKEN_SERVICE};
@@ -24,13 +32,34 @@ pub const WHERE: &str = "In Pointman on another device: Settings › Pair a devi
 /// What core's refusal says when it says nothing of its own (the SwiftUI app's words).
 const NOT_TAKEN: &str = "The board didn't take that code. Ask for a new one.";
 
+/// Next's own Keychain item for the key a board on your Wi-Fi was paired with (account: the board's host, as
+/// [`TOKEN_SERVICE`]'s): its client trusts that key alone.
+pub const PIN_SERVICE: &str = "ai.aurelio.pointman.next.board-pin";
+
+/// Over the 4 digits while a claim waits for the Mac.
+pub const ALLOW: &str = "Type this number on your Mac, where sudo\u{a0}pointman\u{a0}pair is asking. Next will then be able to approve for you.";
+
+/// How often a claim asks whether the Mac has allowed it.
+pub const ASK_EVERY: Duration = Duration::from_secs(2);
+
+/// A link with a key for an address that isn't on your network: refused, so a link can't take a public board off the
+/// system's roots
+pub const NOT_NEARBY: &str = "A link with a key is only for a board on your Wi-Fi, and this one's address isn't.";
+/// A link with another key than the one this board was paired with: asked before anything is sent (the sheet's Trust
+/// the new key)
+pub const NEW_KEY: &str =
+    "This board was paired with another key. Only trust this one if you've just run sudo\u{a0}pointman\u{a0}pair on that Mac.";
+pub const EXPIRED: &str = "The code ran out before your Mac allowed it. Run sudo\u{a0}pointman\u{a0}pair there for a new one.";
+
 /// A pairing link Next can sign in with: a one-time code for the board.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     /// the board's address, as the link gives it
     pub url: String,
-    /// the one-time code (core's CreatePairing)
+    /// the one-time code (core's CreatePairing, or `sudo pointman pair`'s)
     pub code: String,
+    /// a board on your Wi-Fi: its core's key (`sha256/…`), the only one trusted there
+    pub pin: Option<String>,
 }
 
 /// `[board] url`'s host when Next may sign in to it and open it: https, or http to this Mac only (a stand-in core).
@@ -72,6 +101,16 @@ pub fn parse(link: &str, board: &str) -> Result<Link, String> {
     }
     let url = get("url").ok_or_else(not_one)?;
     let Some(code) = get("code") else { return Err(format!("That link has no code. {WHERE}.")) };
+    if get("kind").as_deref() == Some("node") {
+        return Err("That link is for a machine to join with `pointman join`, not for Next.".into());
+    }
+    let pin = get("pin");
+    if pin.as_ref().is_some_and(|p| !p.starts_with("sha256/") || !url.starts_with("https://")) {
+        return Err(not_one());
+    }
+    if pin.is_some() && !pair::nearby(&url) {
+        return Err(NOT_NEARBY.into());
+    }
     if code.len() > 100 || code.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(not_one());
     }
@@ -80,7 +119,7 @@ pub fn parse(link: &str, board: &str) -> Result<Link, String> {
     if theirs != ours {
         return Err(format!("That link is for {theirs}: Next signs in to {ours} ([board] url in its settings file)."));
     }
-    Ok(Link { url, code })
+    Ok(Link { url, code, pin })
 }
 
 /// `%41` as `A`; None: a bad escape, or not UTF-8.
@@ -110,6 +149,15 @@ pub trait Here: Send + Sync {
     fn client(&self, url: &str, token: &str) -> Client;
     /// keeps `value` as the generic password `service`, `account`. Err: why it couldn't, in words to show
     fn set_password(&self, service: &str, account: &str, value: &str) -> Result<(), String>;
+    /// this Mac's device key, X9.63 base64, for a claim (the Mac's Allow trusts it); None: none to give
+    fn device_key(&self) -> Option<String> {
+        None
+    }
+    /// the board key kept from `account`'s pairing ([`PIN_SERVICE`]); None: it wasn't paired by its key
+    fn kept_pin(&self, account: &str) -> Option<String> {
+        let _ = account;
+        None
+    }
 }
 
 /// This Mac: its name, the network and its Keychain.
@@ -124,9 +172,17 @@ impl Here for ThisMac {
         Client::new(url, token)
     }
 
+    fn kept_pin(&self, account: &str) -> Option<String> {
+        test_board::Here::password(&test_board::ThisMac, PIN_SERVICE, account)
+    }
+
     fn set_password(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
         next_device::set_keychain_item(service, account, value.as_bytes())
             .map_err(|e| format!("Signed in, but the token couldn't be kept in the Keychain: {e}"))
+    }
+
+    fn device_key(&self) -> Option<String> {
+        next_device::DeviceKey::this_mac_in(next_device::SERVICE)?.public_key().ok()
     }
 }
 
@@ -154,6 +210,82 @@ pub fn redeem(link: &Link, board: &str, here: &dyn Here) -> Result<(), String> {
     here.set_password(TOKEN_SERVICE, &account, token)
 }
 
+/// Claims a pinned link's code at the board on your Wi-Fi, trusting only the link's key: the claim to [`wait`] on, with
+/// the 4 digits to type on the Mac. Blocking. Err: why, in words to show.
+pub fn claim(link: &Link, board: &str, here: &dyn Here, new_key: bool) -> Result<pair::Claim, String> {
+    let account = address(board)?;
+    if host(&link.url).as_deref() != Some(account.as_str()) {
+        return Err(format!("That link isn't for {account}."));
+    }
+    let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {WHERE}."))?;
+    // another key for a board paired already: asked first (`new_key`), never swapped in silently
+    if !new_key && here.kept_pin(&account).is_some_and(|kept| kept.trim() != pin) {
+        return Err(NEW_KEY.into());
+    }
+    let body = ClaimBody {
+        code: link.code.clone(),
+        name: app_name(here),
+        device_key: here.device_key(),
+        device_kind: Some("desktop".into()),
+        ..Default::default()
+    };
+    pair::claim(&link.url, pin, &body).map_err(words)
+}
+
+/// Asks `poll` every `every` until the Mac answers, or `stopped` (the sheet closed): allowed, the link's pin and then
+/// the claim's secret as Next's token are kept under the board's host, so the next launch opens it pinned; refused or
+/// run out, why. Blocking.
+pub fn wait(
+    link: &Link,
+    board: &str,
+    here: &dyn Here,
+    mut poll: impl FnMut() -> Result<Answer, pointman_client::Error>,
+    every: Duration,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let account = address(board)?;
+    let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {WHERE}."))?;
+    loop {
+        if stopped() {
+            return Err("Stopped waiting for your Mac.".into());
+        }
+        match poll().map_err(words)? {
+            Answer::Pending => std::thread::sleep(every),
+            // the pin first: a token kept without it would open unpinned, and the system's roots would refuse the board
+            Answer::Allowed { token, .. } => {
+                here.set_password(PIN_SERVICE, &account, pin)?;
+                return here.set_password(TOKEN_SERVICE, &account, &token);
+            }
+            Answer::Denied(why) => return Err(format!("Your Mac didn't allow Next: {why}. Run sudo\u{a0}pointman\u{a0}pair there to try again.")),
+            Answer::Expired => return Err(EXPIRED.into()),
+        }
+    }
+}
+
+/// Whether the Mac has allowed `claim` yet (pointman-client's pair::poll), for [`wait`].
+pub fn poll(claim: &pair::Claim) -> Result<Answer, pointman_client::Error> {
+    pair::poll(claim)
+}
+
+/// A claim's failure in words to show.
+fn words(e: pointman_client::Error) -> String {
+    match e {
+        pointman_client::Error::KeyChanged(_) => {
+            "That board's key isn't the one in the link, so nothing was sent. Run sudo\u{a0}pointman\u{a0}pair on your Mac again.".into()
+        }
+        pointman_client::Error::Status { message, .. } if !message.trim().is_empty() => message,
+        pointman_client::Error::Status { .. } => NOT_TAKEN.into(),
+        e => e.to_string(),
+    }
+}
+
+/// The pin kept for `board` ([`PIN_SERVICE`]): a board on your Wi-Fi, opened trusting that key alone.
+pub fn pin(board: &str, here: &dyn test_board::Here) -> Option<String> {
+    let p = here.password(PIN_SERVICE, &address(board).ok()?)?;
+    let p = p.trim();
+    (!p.is_empty()).then(|| p.to_string())
+}
+
 /// The token kept for `board` ([`TOKEN_SERVICE`], account its host); None: Next isn't signed in to it.
 pub fn token(board: &str, here: &dyn test_board::Here) -> Option<String> {
     let t = here.password(TOKEN_SERVICE, &address(board).ok()?)?;
@@ -173,7 +305,7 @@ pub(crate) fn launch(url: &str, writes: Option<&str>, here: &dyn test_board::Her
     match token(url, here) {
         Some(t) => {
             let writes = board::writes(writes);
-            let live = board::live(url, &t, &writes, here.refresh(TOKEN_SERVICE, &host));
+            let live = board::live(url, &t, &writes, here.refresh(TOKEN_SERVICE, &host), pin(url, here).as_deref());
             // VEL-140: core knows which device a call is from by the token that sent the device's key, so with every
             // write allowed this Mac's key goes for this sign-in, as it does for a POINTMAN_TOKEN (`open_from`)
             if writes == board::Writes::All {
@@ -216,7 +348,7 @@ mod tests {
     #[test]
     fn a_code_link_for_the_board_is_read() {
         // core's own (people.py: the url escaped, then the code)
-        assert_eq!(parse(&link(BOARD, &format!("&code={CODE}")), BOARD), Ok(Link { url: BOARD.into(), code: CODE.into() }));
+        assert_eq!(parse(&link(BOARD, &format!("&code={CODE}")), BOARD), Ok(Link { url: BOARD.into(), code: CODE.into(), pin: None }));
         // pasted with spaces and a newline, its address with a path and another case, the board's with a slash
         let l = format!("  {}\n", link("https://Board.Test/", &format!("&code={CODE}&name=Studio")));
         assert_eq!(parse(&l, "https://board.test/").map(|l| l.code), Ok(CODE.into()));
@@ -225,6 +357,97 @@ mod tests {
         assert!(parse(&format!("messageboard://pair/?code={CODE}&url=https%3a%2f%2fboard.test"), BOARD).is_ok());
         // a stand-in on this Mac
         assert!(parse(&link("http://127.0.0.1:7777", &format!("&code={CODE}")), "http://127.0.0.1:7777").is_ok());
+    }
+
+    const PIN: &str = "sha256/A/1i/G4sEI8ar4XIx3iXR3qf0DXfS5A/GQ93TotPNfI=";
+    const LAN: &str = "https://192.168.1.20:8443";
+
+    /// `sudo pointman pair`'s link (MB-1012): its pin is read, escaped or not; over http, not sha256, or a machine's
+    /// (`kind=node`), it's refused.
+    #[test]
+    fn a_pinned_link_for_a_board_on_your_wifi_is_read() {
+        let escaped: String = PIN.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let l = parse(&link(LAN, &format!("&host=mac.local&code={CODE}&pin={escaped}&kind=device")), LAN).unwrap();
+        assert_eq!(l, Link { url: LAN.into(), code: CODE.into(), pin: Some(PIN.into()) });
+        assert_eq!(parse(&link(LAN, &format!("&code={CODE}&pin={PIN}")), LAN).unwrap().pin.as_deref(), Some(PIN), "unescaped");
+        assert!(parse(&link(LAN, &format!("&code={CODE}&pin=md5%2Fxx")), LAN).is_err());
+        let http = "http://127.0.0.1:7777";
+        assert!(parse(&link(http, &format!("&code={CODE}&pin={escaped}")), http).is_err(), "a pin over http");
+        assert!(parse(&link(LAN, &format!("&code={CODE}&pin={escaped}&kind=node")), LAN).unwrap_err().contains("pointman join"));
+    }
+
+    /// The wait: asked until the Mac answers; allowed keeps the pin and then the claim's secret as the token under the
+    /// board's host; refused, run out, a changed key or a closed sheet keep nothing and say why.
+    #[test]
+    fn a_claim_waits_for_the_macs_allow_then_keeps_the_pin_and_the_token() {
+        let l = Link { url: LAN.into(), code: CODE.into(), pin: Some(PIN.into()) };
+        let never = || false;
+        let here = Pairing::default();
+        let mut answers = vec![Answer::Pending, Answer::Pending, Answer::Allowed { token: "mb_s".into(), handle: "james".into() }].into_iter();
+        let mut asked = 0;
+        let done = wait(&l, LAN, &here, || { asked += 1; Ok(answers.next().unwrap()) }, Duration::ZERO, &never);
+        assert_eq!(done, Ok(()));
+        assert_eq!(asked, 3);
+        let host = address(LAN).unwrap();
+        assert_eq!(*here.kept.lock().unwrap(), [(PIN_SERVICE.into(), host.clone(), PIN.into()), (TOKEN_SERVICE.into(), host, "mb_s".into())]);
+    }
+
+    /// The link's key is kept only once the Mac allows Next: denied, run out, a changed key or a closed sheet keep
+    /// nothing and say why.
+    #[test]
+    fn a_pin_isnt_kept_when_the_claim_is_denied_expires_or_is_stopped() {
+        let l = Link { url: LAN.into(), code: CODE.into(), pin: Some(PIN.into()) };
+        let never = || false;
+        let cases: [(Result<Answer, pointman_client::Error>, &str); 3] = [
+            (Ok(Answer::Denied("the number typed wasn't the one the device showed".into())), "Your Mac didn't allow Next: the number typed wasn't the one the device showed. Run sudo\u{a0}pointman\u{a0}pair there to try again."),
+            (Ok(Answer::Expired), EXPIRED),
+            (Err(pointman_client::Error::KeyChanged("x".into())), "That board's key isn't the one in the link, so nothing was sent. Run sudo\u{a0}pointman\u{a0}pair on your Mac again."),
+        ];
+        for (answer, said) in cases {
+            let here = Pairing::default();
+            let mut once = Some(answer);
+            assert_eq!(wait(&l, LAN, &here, || once.take().unwrap(), Duration::ZERO, &never), Err(said.to_string()));
+            assert!(here.kept.lock().unwrap().is_empty());
+        }
+        let here = Pairing::default();
+        assert_eq!(wait(&l, LAN, &here, || Ok(Answer::Pending), Duration::ZERO, &|| true), Err("Stopped waiting for your Mac.".into()));
+        assert!(here.kept.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_claim_for_another_board_is_refused_before_anything_is_sent() {
+        let l = Link { url: "https://10.0.0.9:8443".into(), code: CODE.into(), pin: Some(PIN.into()) };
+        assert_eq!(claim(&l, LAN, &Pairing::default(), false).unwrap_err(), "That link isn't for 192.168.1.20.");
+    }
+
+    /// Only a board on your network is trusted by its key alone: a pinned link for a public host is refused, and so
+    /// is a claim there, before anything is sent.
+    #[test]
+    fn a_public_host_with_a_pin_is_refused() {
+        for public in ["https://pointman.ai", "https://8.8.8.8", "https://172.32.0.1:8443", "https://mac.local.evil.com"] {
+            assert_eq!(parse(&link(public, &format!("&code={CODE}&pin={PIN}")), public), Err(NOT_NEARBY.into()), "{public}");
+            let l = Link { url: public.into(), code: CODE.into(), pin: Some(PIN.into()) };
+            let err = claim(&l, public, &Pairing::default(), true).unwrap_err();
+            assert!(err.contains("on your network"), "{public}: {err}");
+        }
+        for nearby in [LAN, "https://10.0.0.5", "https://172.16.0.1", "https://169.254.1.1", "https://mac.local:8443", "https://127.0.0.1:18443"] {
+            assert!(parse(&link(nearby, &format!("&code={CODE}&pin={PIN}")), nearby).is_ok(), "{nearby}");
+        }
+    }
+
+    /// A link with another key than the one a board was paired with asks first, sending nothing; Sign in again with
+    /// it (`new_key`) claims with that key, and the same key asks nothing.
+    #[test]
+    fn a_second_pin_for_a_paired_board_asks_first() {
+        let board = "https://127.0.0.1:1"; // refused at once if a claim goes out
+        let here = Pairing::default();
+        here.kept.lock().unwrap().push((PIN_SERVICE.into(), "127.0.0.1".into(), "sha256/the-key-it-was-paired-with".into()));
+        let l = Link { url: board.into(), code: CODE.into(), pin: Some(PIN.into()) };
+        assert_eq!(claim(&l, board, &here, false).unwrap_err(), NEW_KEY);
+        assert_ne!(claim(&l, board, &here, true).unwrap_err(), NEW_KEY, "trusted when asked to: the claim goes out");
+        let same = Link { pin: Some("sha256/the-key-it-was-paired-with".into()), ..l };
+        assert_ne!(claim(&same, board, &here, false).unwrap_err(), NEW_KEY, "the key it was paired with asks nothing");
+        assert_eq!(here.kept.lock().unwrap().len(), 1, "nothing kept");
     }
 
     #[test]
@@ -330,6 +553,9 @@ mod tests {
             self.kept.lock().unwrap().push((service.into(), account.into(), value.into()));
             Ok(())
         }
+        fn kept_pin(&self, account: &str) -> Option<String> {
+            self.kept.lock().unwrap().iter().rev().find(|(s, a, _)| s == PIN_SERVICE && a == account).map(|(_, _, v)| v.clone())
+        }
     }
 
     #[test]
@@ -372,7 +598,7 @@ mod tests {
         assert!(redeem(&l, &url, &here).unwrap_err().contains("couldn't be kept in the Keychain"));
         // a link for another board than the one asked: nothing sent
         let (url, seen) = core(201, json!({"token": "tok_next"}));
-        let l = Link { url: "https://other.test".into(), code: CODE.into() };
+        let l = Link { url: "https://other.test".into(), code: CODE.into(), pin: None };
         assert!(redeem(&l, &url, &Pairing::default()).is_err());
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(seen.lock().unwrap().is_empty());
@@ -445,7 +671,11 @@ mod tests {
         let l = crate::open_with(Some(&format!(" {url} ")), None, Some(&decoy), &m);
         assert_eq!(address_of(&l), Some(format!("{url}/v1")), "the board");
         assert_eq!((l.status.as_deref(), l.sign_in.as_deref(), l.test_board.as_ref()), (Some("Read-only: 127.0.0.1"), None, None));
-        assert_eq!(m.asked(), vec![format!("keychain {TOKEN_SERVICE} 127.0.0.1")], "its own item alone; no var, no test board");
+        assert_eq!(
+            m.asked(),
+            vec![format!("keychain {TOKEN_SERVICE} 127.0.0.1"), format!("keychain {PIN_SERVICE} 127.0.0.1")],
+            "its own items alone (its token, then a pin it may have: MB-1012); no var, no test board"
+        );
         drop(l);
         // and with a writes thread
         let l = crate::open_with(Some(&url), Some("ch_42"), None, &m);

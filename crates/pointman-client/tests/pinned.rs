@@ -221,6 +221,25 @@ fn the_claim_sends_only_the_fields_it_has() {
     assert!(matches!(e, Error::Request(_)), "{e:?}");
 }
 
+/// Only a board on your network is trusted by its key alone: a pinned client or claim for a public host is refused
+/// before anything is sent, so a link can't take hosted Pointman off the system's roots.
+#[test]
+fn a_public_host_with_a_pin_is_refused() {
+    for url in ["https://pointman.ai", "https://8.8.8.8", "https://172.32.0.1", "https://192.169.1.1", "https://[2001:db8::1]:8443", "https://local", "https://mac.local.evil.com", "https://10.0.0.5.nip.io", "https://evil.com\\@10.0.0.5", "https://evil.com@10.0.0.5", "https://user@192.168.1.20:8443", "https://10.0.0.5\\evil.com"] {
+        assert!(!pair::nearby(url), "{url}");
+        let body = ClaimBody { code: "abcd".into(), name: "n".into(), ..Default::default() };
+        assert!(matches!(pair::claim(url, PIN, &body), Err(Error::Request(_))), "{url}");
+        let e = get_me(&Client::pinned(url, "tok", PIN)).unwrap_err();
+        assert!(matches!(e, Error::Request(_)), "{url}: {e:?}");
+        let client = Client::pinned(url, "tok", PIN);
+        let first = futures::executor::block_on(Box::pin(client.events(None)).next());
+        assert!(matches!(first, Some(Err(Error::Request(_)))), "{url}: the stream too: {first:?}");
+    }
+    for url in ["https://10.0.0.5", "https://172.16.0.1", "https://172.31.255.1:8443", "https://192.168.1.20:8443/", "https://169.254.10.1", "https://127.0.0.1:18443", "https://[fe80::1]:8443", "https://[fd12::1]", "https://[::1]", "https://Mac.local:8443", "wss://192.168.1.20:8443/v1/stream"] {
+        assert!(pair::nearby(url), "{url}");
+    }
+}
+
 /// openssl's, P-256: PINNED and RENEWED share KEY_A; OTHER has KEY_B; PUBLIC (KEY_C) chains to TEST_ROOT.
 const PINNED: &str = "MIIBcDCCARWgAwIBAgIBATAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5wb2ludG1hbiBib2FyZDAeFw0yNjEyMTIwOTA4NDVaFw0zNjEyMDkwOTA4NDVaMBkxFzAVBgNVBAMMDnBvaW50bWFuIGJvYXJkMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwJiuS4lnH1NajDRSmib/xx+Xfea65XD4N3vdS5P/69UtFEeuwltjvROCMIunzIIZRbkWPlwMeVqIUNBhFB1emaNOMEwwHQYDVR0OBBYEFPHvy618UyOKPGG0HDZZWCXxiFyhMA8GA1UdEwEB/wQFMAMBAf8wGgYDVR0RBBMwEYcEfwAAAYIJbG9jYWxob3N0MAoGCCqGSM49BAMCA0kAMEYCIQCKUP+Pid77SKwd3OEWw4z9gH+Pp0ZJGdlueG8C4P1uNgIhAJsTifBTVfs97KQey+BisaliWsGElE3nstVJmJTscOp8";
 const RENEWED: &str = "MIIBbzCCARWgAwIBAgIBAjAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5wb2ludG1hbiBib2FyZDAeFw0yNjEyMTIwOTA4NDVaFw00NjEyMDcwOTA4NDVaMBkxFzAVBgNVBAMMDnBvaW50bWFuIGJvYXJkMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwJiuS4lnH1NajDRSmib/xx+Xfea65XD4N3vdS5P/69UtFEeuwltjvROCMIunzIIZRbkWPlwMeVqIUNBhFB1emaNOMEwwHQYDVR0OBBYEFPHvy618UyOKPGG0HDZZWCXxiFyhMA8GA1UdEwEB/wQFMAMBAf8wGgYDVR0RBBMwEYcEfwAAAYIJbG9jYWxob3N0MAoGCCqGSM49BAMCA0gAMEUCIFq7CT4xcS/UAu2nWvc0jnchA/9k1HzOQItMfVnBK8MMAiEAqL5Le9BdK/ydIHhc2fo4T6ItCLNE+5epMGVMMhi/9MI=";

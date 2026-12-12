@@ -1892,6 +1892,12 @@ pub fn status_here(nodes: &[String]) -> Result<()> {
     for line in status_lines(&s, &board.server, &here, &pick, now)? {
         println!("{line}");
     }
+    #[cfg(unix)]
+    {
+        if let Some(door) = super::pair::status_line(&Places::here()) {
+            println!("{door}");
+        }
+    }
     Ok(())
 }
 

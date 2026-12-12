@@ -43,12 +43,16 @@ pub fn open(url: &str, token: &str, writes: &Writes) -> Launch {
 
 /// [`open`], its token got again from `refresh` (the Keychain's item) when core refuses it (VEL-87).
 pub fn open_with_refresh(url: &str, token: &str, writes: &Writes, refresh: Option<pointman_client::Refresh>) -> Launch {
-    launch(live(url, token, writes, refresh), url, writes)
+    launch(live(url, token, writes, refresh, None), url, writes)
 }
 
 /// The board [`open_with_refresh`] opens, before the app has it (`sign_in::launch` sends this Mac's key with it first).
-pub(crate) fn live(url: &str, token: &str, writes: &Writes, refresh: Option<pointman_client::Refresh>) -> LiveBoard {
-    let mut board = open_board(url, token, writes);
+/// `pin`: a board on your Wi-Fi, its client trusting that key alone (sign_in.rs).
+pub(crate) fn live(url: &str, token: &str, writes: &Writes, refresh: Option<pointman_client::Refresh>, pin: Option<&str>) -> LiveBoard {
+    let mut board = match pin {
+        Some(pin) => with_client(pointman_client::Client::pinned(url.trim(), token, pin), url, writes),
+        None => open_board(url, token, writes),
+    };
     if let Some(r) = refresh {
         board = board.with_refresh(r);
     }
@@ -62,8 +66,11 @@ pub(crate) fn launch(board: LiveBoard, url: &str, writes: &Writes) -> Launch {
 
 /// The board itself: its client held to `writes` before it makes a single call, and the board to the same.
 pub fn open_board(url: &str, token: &str, writes: &Writes) -> LiveBoard {
-    let client = pointman_client::Client::new(url.trim(), token).with_writes(writes.clone());
-    LiveBoard::with_client(client).with_address(url).with_writes(writes.clone())
+    with_client(pointman_client::Client::new(url.trim(), token), url, writes)
+}
+
+fn with_client(client: pointman_client::Client, url: &str, writes: &Writes) -> LiveBoard {
+    LiveBoard::with_client(client.with_writes(writes.clone())).with_address(url).with_writes(writes.clone())
 }
 
 #[cfg(test)]

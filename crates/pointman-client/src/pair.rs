@@ -55,11 +55,38 @@ pub enum Answer {
     Expired,
 }
 
-/// Claims `body.code` at the board at `url` (https), trusting only the key `pin` names.
+/// Whether `url`'s host is on your own network: a private, link-local or loopback IP, or a `.local` name. Only such a
+/// board is trusted by its key alone, so a link can't take a public board (hosted Pointman) off the system's roots.
+/// A URL with `@` or `\` in it is refused outright: parsers disagree on where its host is (`https://evil.com\@10.0.0.5`).
+pub fn nearby(url: &str) -> bool {
+    if url.contains(['@', '\\']) {
+        return false;
+    }
+    let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    }
+    .to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+        // unique local fc00::/7, link-local fe80::/10
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.segments()[0] & 0xfe00 == 0xfc00 || ip.segments()[0] & 0xffc0 == 0xfe80,
+        Err(_) => host.len() > ".local".len() && host.ends_with(".local"),
+    }
+}
+
+/// Why a pinned client won't go to `url`: it isn't https on your network.
+pub(crate) fn not_nearby(url: &str) -> Error {
+    Error::Request(format!("a pinned board is https on your network (a private address or a .local name), not {url:?}"))
+}
+
+/// Claims `body.code` at the board at `url` (https on your network: [`nearby`]), trusting only the key `pin` names.
 pub fn claim(url: &str, pin: &str, body: &ClaimBody) -> Result<Claim, Error> {
     let url = url.trim().trim_end_matches('/').to_string();
-    if !url.starts_with("https://") {
-        return Err(Error::Request(format!("a pinned board is https, not {url:?}")));
+    if !url.starts_with("https://") || !nearby(&url) {
+        return Err(not_nearby(&url));
     }
     let pinned = Pinned::new(pin);
     let config = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(30))).build();

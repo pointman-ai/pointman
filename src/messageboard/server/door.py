@@ -39,24 +39,32 @@ def pin_of(cert: x509.Certificate) -> str:
 
 
 def certificate(data: Path) -> tuple[Path, Path, str]:
-    """Core's certificate and key (made the first time) and its pin: (cert, key, pin)."""
+    """Core's certificate and key and its pin: (cert, key, pin). The key is made once, and only when it's gone (a new
+    key unpairs every device); a missing or unreadable certificate is made again on the same key, keeping the pin."""
     folder = Path(data) / "tls"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     cert_path, key_path = folder / "cert.pem", folder / "key.pem"
-    if not (cert_path.exists() and key_path.exists()):
+    if key_path.exists():
+        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    else:
         key = ec.generate_private_key(ec.SECP256R1())
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption()))
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        if cert.public_key() != key.public_key():
+            raise ValueError("another key's")
+    except (OSError, ValueError):
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Pointman local board")])
         now = datetime.datetime.now(datetime.timezone.utc)
         cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
                 .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
                 .not_valid_after(now + datetime.timedelta(days=3650))
                 .sign(key, hashes.SHA256()))
-        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                      serialization.NoEncryption()))
         cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    pin = pin_of(x509.load_pem_x509_certificate(cert_path.read_bytes()))
+    pin = pin_of(cert)
     (folder / "pin").write_text(pin + "\n")
     return cert_path, key_path, pin
 

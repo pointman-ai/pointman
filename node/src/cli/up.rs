@@ -48,6 +48,10 @@ pub struct CoreToml {
     /// NixOS's Postgres (its bundle has none)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub postgres_bin: Option<PathBuf>,
+    /// The board's door to the Wi-Fi (`host:port`), open since `sudo pointman pair` opened it and until `pointman
+    /// pair --close`: Python's core serves it over TLS with its own certificate (MB-1012)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan: Option<String>,
 }
 
 pub struct Up<'a> {
@@ -120,7 +124,7 @@ pub fn core_toml_path(p: &Places) -> PathBuf {
     p.config_dir.join("core.toml")
 }
 
-fn read_core_toml(p: &Places) -> Result<Option<CoreToml>> {
+pub(crate) fn read_core_toml(p: &Places) -> Result<Option<CoreToml>> {
     let path = core_toml_path(p);
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(Some(toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?)),
@@ -130,7 +134,7 @@ fn read_core_toml(p: &Places) -> Result<Option<CoreToml>> {
 }
 
 /// Whether `server` is this local board: either of its cores, by 127.0.0.1 or localhost.
-fn is_this_board(server: &str, c: &CoreToml) -> bool {
+pub(crate) fn is_this_board(server: &str, c: &CoreToml) -> bool {
     let s = server.trim().trim_end_matches('/');
     [c.python_port, c.rust_port]
         .iter()
@@ -268,6 +272,7 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
             .unwrap_or_else(owner_here),
         machine,
         postgres_bin,
+        lan: have.as_ref().and_then(|c| c.lan.clone()),
     };
     if have.as_ref() != Some(&c) {
         write_private(&core_toml_path(p), &core_toml_text(&c)?)?;
@@ -354,7 +359,7 @@ fn wait_for_board(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn W
     bail!("the board didn't answer on {} in {BOARD_WAIT} s; its log: {log}", c.server)
 }
 
-fn core_toml_text(c: &CoreToml) -> Result<String> {
+pub(crate) fn core_toml_text(c: &CoreToml) -> Result<String> {
     Ok(format!(
         "# This machine's local board (`pointman up`): `pointman core run` starts it from here. `server` is the core\n\
          # this machine's node talks to.\n{}",
@@ -362,7 +367,7 @@ fn core_toml_text(c: &CoreToml) -> Result<String> {
     ))
 }
 
-fn write_private(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -433,6 +438,24 @@ fn install(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn Write) -
     Ok(())
 }
 
+/// core's service started again, so it reads core.toml anew: as its person, also under sudo (`pointman pair`).
+pub(crate) fn restart_core(p: &Places, m: &mut dyn Machine) -> Result<()> {
+    let user = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root");
+    let uid = std::env::var("SUDO_UID").ok().and_then(|u| u.parse().ok());
+    setup::checked(m, &restart_argv(p, user.as_deref().zip(uid)))
+}
+
+fn restart_argv(p: &Places, sudo: Option<(&str, u32)>) -> Vec<String> {
+    if p.mac {
+        let uid = sudo.map_or(p.uid, |(_, uid)| uid);
+        setup::strings(&[&"launchctl", &"kickstart", &"-k", &format!("gui/{uid}/{LABEL}")])
+    } else if let Some((user, _)) = sudo {
+        setup::strings(&[&"systemctl", &"--user", &"-M", &format!("{user}@"), &"restart", &UNIT])
+    } else {
+        setup::strings(&[&"systemctl", &"--user", &"restart", &UNIT])
+    }
+}
+
 fn stop_core(p: &Places, m: &mut dyn Machine) {
     if p.mac {
         setup::bootout(p, m, LABEL);
@@ -487,12 +510,13 @@ fn stop(child: &mut Child, wait: Duration) {
 }
 
 /// The Rust core on the board's folder, once it says it listens.
-fn start_rust(c: &CoreToml, once: bool) -> Result<Child> {
+/// `vault`: a first start (`--once`), which makes the node's token and approves its key for secrets.
+fn start_rust(c: &CoreToml, vault: Option<&str>) -> Result<Child> {
     let mut cmd = Command::new(c.bundle.join("pointman-core-rs"));
     cmd.arg("--data").arg(&c.data).arg("--listen").arg(format!("127.0.0.1:{}", c.rust_port));
     cmd.arg("--themes").arg(c.bundle.join("themes")).current_dir(&c.bundle);
-    if once {
-        cmd.args(["--node-token", &c.machine]);
+    if let Some(key) = vault {
+        cmd.args(["--node-token", &c.machine, "--vault-key", key]);
     }
     cmd.env("MB_OWNER", &c.owner).env("MB_PYTHON_URL", format!("http://127.0.0.1:{}", c.python_port));
     if let Some(bin) = &c.postgres_bin {
@@ -514,17 +538,24 @@ fn start_rust(c: &CoreToml, once: bool) -> Result<Child> {
 
 /// Python's core beside it, from the checkout, with the node's uv: on the board's database and folder, with the
 /// stream and waking on.
+/// What Python's core is started with: on 127.0.0.1, and its door to the Wi-Fi when core.toml has one.
+fn python_args(c: &CoreToml) -> Vec<String> {
+    let mut args = setup::strings(&[&"python", &"-m", &"messageboard.cli", &"core", &"serve", &"--host", &"127.0.0.1"]);
+    args.extend(["--port".into(), c.python_port.to_string(), "--data".into(), c.data.to_string_lossy().into_owned()]);
+    if let Some(lan) = &c.lan {
+        args.extend(["--lan".into(), lan.clone()]);
+    }
+    args
+}
+
 fn start_python(p: &Places, c: &CoreToml) -> Result<Child> {
     let url = std::fs::read_to_string(c.data.join("database-url"))?;
     let exe = std::env::current_exe().ok();
     let uv = crate::uv::find(exe.as_deref(), &p.home).context("no uv of the node's: `pointman up` places it")?;
-    let port = c.python_port.to_string();
     Command::new(uv)
         .args(["run", "--project"])
         .arg(&c.python)
-        .args(["python", "-m", "messageboard.cli", "core", "serve", "--host", "127.0.0.1", "--port", &port])
-        .arg("--data")
-        .arg(&c.data)
+        .args(python_args(c))
         .env("MB_DATABASE_URL", url.trim())
         .env("MB_DATA", &c.data)
         .env("MB_STREAM", "1")
@@ -545,7 +576,12 @@ pub fn core_run(p: &Places, once: bool) -> Result<()> {
         libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
     }
-    let mut rust = start_rust(&c, once)?;
+    // the board's first start approves the node's key for secrets with its token: the node opens the same file
+    let vault = once
+        .then(|| pointman_vault::MachineKey::load(&crate::secrets::default_key_file()).map(|k| k.public_key()))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!("this machine's key for secrets: {e}"))?;
+    let mut rust = start_rust(&c, vault.as_deref())?;
     if once {
         stop(&mut rust, Duration::from_secs(30));
         return Ok(());
@@ -890,6 +926,7 @@ mod tests {
             owner: "ada".into(),
             machine: "box1".into(),
             postgres_bin: Some("/run/current-system/sw/bin".into()),
+            lan: None,
         };
         let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false, quiet: 0 };
         install(&p, &mut m, &c, &mut Vec::new()).unwrap();
@@ -906,6 +943,34 @@ mod tests {
             ]
         );
         down(&p, &mut m, &mut Vec::new()).unwrap_err(); // no core.toml: nothing to stop
+    }
+
+    #[test]
+    fn the_wifi_door_is_pythons_lan_and_stays_in_core_toml() {
+        let home = scratch("lan");
+        let mut c: CoreToml = toml::from_str(
+            "server = \"http://127.0.0.1:18787\"\npython_port = 18787\nrust_port = 18788\ndata = \"/b\"\n\
+             bundle = \"/c\"\npython = \"/p\"\nowner = \"ada\"\nmachine = \"box1\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.lan, None); // a core.toml from before the door: closed
+        assert!(!python_args(&c).contains(&"--lan".to_string()));
+        c.lan = Some("192.168.1.20:8443".into());
+        let args = python_args(&c);
+        assert_eq!(args[args.len() - 2..], ["--lan", "192.168.1.20:8443"]);
+        assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"])); // the plain listener stays on loopback
+        let text = core_toml_text(&c).unwrap();
+        assert!(text.contains("lan = \"192.168.1.20:8443\""), "{text}");
+        let _ = home;
+    }
+
+    #[test]
+    fn core_restarts_as_its_person_under_sudo() {
+        let home = scratch("restart");
+        let sudo = Some(("ada", 501));
+        assert_eq!(restart_argv(&places(&home, true), sudo).join(" "), "launchctl kickstart -k gui/501/ai.pointman.core");
+        assert_eq!(restart_argv(&places(&home, false), sudo).join(" "), "systemctl --user -M ada@ restart pointman-core");
+        assert_eq!(restart_argv(&places(&home, false), None).join(" "), "systemctl --user restart pointman-core");
     }
 
     #[test]

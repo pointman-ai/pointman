@@ -10,7 +10,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import db, node_binding, person_config
+from .. import node_binding, person_config
 from .common import ApiError, conn, iso, person
 from .health import node
 from .models import ConfigIn, ConfigOut
@@ -66,15 +66,14 @@ async def put_config(body: ConfigIn, p=Depends(person), c: sqlite3.Connection = 
 
 def owner(c, p) -> int:
     """Whose settings and themes this node keeps: its machine's person (person_config.owner_of), and only for
-    the node token whose key for that machine a person approved (person_config.speaker). On a core on its own
-    Postgres, beside its node, a machine nobody has approved yet keeps its owner's too: approving needs a paired
-    device, and a board on one machine may have none (MB-1010)."""
+    the node token whose key for that machine was approved (person_config.speaker): by a person, or on a local
+    board's first start, which approves its node's key with its token (the Rust core's --vault-key)."""
     machine = node_binding.machine_of(c, p.token_id)
     speaker = person_config.speaker(c, machine)
     if speaker is not None and speaker != p.name:
         raise ApiError(403, "forbidden", f"{machine}'s approved key came with another node's token, so only that "
                                          "node keeps its person's settings")
-    who = person_config.owner_of(c, machine) if speaker is not None or (machine and db.embedded()) else None
+    who = person_config.owner_of(c, machine) if speaker is not None else None
     if who is None:
         raise ApiError(404, "not_found", "nobody has approved this machine's key yet, so it keeps no one's settings")
     return who
