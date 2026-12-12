@@ -1,0 +1,206 @@
+"""Pairing a phone or another machine with a local board, no cloud (MB-1012): the machine opens a code signed by its
+own key, the new device claims it from the Wi-Fi, and the person at the machine types the number it shows. Only with
+MB_LOCAL_BOARD, and the machine's side only from the machine."""
+
+import base64
+from types import SimpleNamespace
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from starlette.testclient import TestClient
+
+from messageboard.server import db
+from tests.test_device_network import register, register_machine
+from tests.test_server import make_token
+from tests.test_terminals import core, device_key, sign  # noqa: F401  (core: a fixture)
+
+WIFI = ("192.168.1.30", 50001)
+
+
+@pytest.fixture
+def local(core, monkeypatch):
+    """The core as `pointman up` runs it, MB_LOCAL_BOARD on: (a client on the machine, one on the Wi-Fi)."""
+    monkeypatch.setenv("MB_LOCAL_BOARD", "1")
+    return TestClient(core["c"].app, client=("127.0.0.1", 50000)), TestClient(core["c"].app, client=WIFI)
+
+
+def bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def open_code(c, node, key, kind="device", **over):
+    fields = {"op": "pairing.open", "kind": kind, "ws": "ws_1", "machine": "studio", **over}
+    return c.post("/v1/node/pairings", headers=node, json={"signed": sign(key.k, key.fp, **fields)})
+
+
+def decide(c, node, key, pid, op="allow", **over):
+    fields = {"op": f"pairing.{op}", "id": pid, "ws": "ws_1", "machine": "studio", **over}
+    return c.post(f"/v1/node/pairings/{pid}/{op}", headers=node, json={"signed": sign(key.k, key.fp, **fields)})
+
+
+def phone_claim(wifi, code, name="James's iPhone"):
+    _, public = device_key()
+    return wifi.post("/v1/pair/claim", json={"code": code, "name": name, "device_key": public, "device_kind": "mobile"})
+
+
+def poll(wifi, claim):
+    return wifi.get(f"/v1/pair/claim/{claim['claim']}", headers={"X-Claim-Secret": claim["secret"]})
+
+
+def opened(core, local, kind="device"):
+    here, _ = local
+    key = register_machine(core["c"], core["mac"], "studio")      # a new board: nobody to ask, so it's in at once
+    r = open_code(here, core["mac"], key, kind)
+    assert r.status_code == 201, r.text
+    return key, r.json()
+
+
+def test_a_phone_claims_the_code_and_is_in_once_its_number_is_typed_at_the_machine(core, local):
+    here, wifi = local
+    key, p = opened(core, local)
+    assert (p["kind"], p["state"], p["machine"], p["ws"]) == ("device", "open", "studio", "ws_1") and p["code"]
+    r = phone_claim(wifi, p["code"])
+    assert r.status_code == 201, r.text
+    claim = r.json()
+    assert claim["claim"] == p["id"] and len(claim["match"]) == 4 and claim["secret"].startswith("mb_")
+    # the machine sees who and from where, never the number: the person types that from the phone
+    seen = here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()
+    assert (seen["state"], seen["name"], seen["address"], seen["device_kind"]) == (
+        "pending", "James's iPhone", WIFI[0], "mobile")
+    assert "match" not in seen and seen["device"]
+    assert poll(wifi, claim).json() == {"state": "pending"}
+    assert wifi.get("/v1/me", headers=bearer(claim["secret"])).status_code == 401      # nothing before the Allow
+    r = decide(here, core["mac"], key, p["id"], match=claim["match"])
+    assert r.status_code == 200 and r.json()["state"] == "allowed", r.text
+    got = poll(wifi, claim).json()
+    assert got == {"state": "allowed", "token": claim["secret"], "handle": "james"}
+    assert wifi.get("/v1/me", headers=bearer(got["token"])).json()["me"]["handle"] == "james"
+    # its key is in, let in by the machine's: it can approve for its person from now on
+    assert core["c"].get(f"/v1/node/devices/{seen['device']}", headers=core["mac"]).status_code == 200
+    cx = db.connect(core["data"] / "board.db")
+    row = cx.execute("SELECT approved_by, left_at FROM devices WHERE fingerprint = ?", (seen["device"],)).fetchone()
+    assert (row["approved_by"], row["left_at"]) == (key.fp, None)
+    assert cx.execute("SELECT 1 FROM audit WHERE action = 'app.paired' AND target = ?", (p["id"],)).fetchone()
+    cx.close()
+    assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 409        # once
+
+
+def test_a_wrong_number_denies_the_claim_and_burns_the_code(core, local):
+    here, wifi = local
+    key, p = opened(core, local)
+    claim = phone_claim(wifi, p["code"]).json()
+    wrong = f"{(int(claim['match']) + 1) % 10000:04d}"
+    r = decide(here, core["mac"], key, p["id"], match=wrong)
+    assert r.status_code == 403, r.text
+    assert poll(wifi, claim).json()["state"] == "denied"
+    assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 409
+    assert phone_claim(wifi, p["code"]).status_code == 400
+    assert wifi.get("/v1/me", headers=bearer(claim["secret"])).status_code == 401
+
+
+def test_a_second_claim_on_a_code_burns_it(core, local):
+    """A copy of the QR used as well: neither gets in, and the first claim says why."""
+    here, wifi = local
+    key, p = opened(core, local)
+    first = phone_claim(wifi, p["code"]).json()
+    assert phone_claim(wifi, p["code"], "Not James").status_code == 409
+    assert poll(wifi, first).json() == {"state": "denied", "why": "claimed twice: someone else has this code"}
+    assert decide(here, core["mac"], key, p["id"], match=first["match"]).status_code == 409
+
+
+def test_the_machine_says_no(core, local):
+    here, wifi = local
+    key, p = opened(core, local)
+    claim = phone_claim(wifi, p["code"]).json()
+    assert decide(here, core["mac"], key, p["id"], "deny").json()["state"] == "denied"
+    assert poll(wifi, claim).json()["state"] == "denied"
+
+
+def test_a_claim_past_its_time_is_expired(core, local):
+    here, wifi = local
+    key, p = opened(core, local)
+    claim = phone_claim(wifi, p["code"]).json()
+    cx = db.connect(core["data"] / "board.db")
+    cx.execute("UPDATE local_pairings SET expires_at = expires_at - 3600")
+    cx.close()
+    assert poll(wifi, claim).json() == {"state": "expired"}
+    assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 409
+
+
+def test_a_claims_secret_and_a_codes_mistakes_get_nothing(core, local):
+    here, wifi = local
+    key, p = opened(core, local)
+    claim = phone_claim(wifi, p["code"]).json()
+    assert wifi.get(f"/v1/pair/claim/{claim['claim']}", headers={"X-Claim-Secret": "mb_nope"}).status_code == 404
+    assert wifi.get("/v1/pair/claim/pair_x", headers={"X-Claim-Secret": claim["secret"]}).status_code == 404
+    assert phone_claim(wifi, "not-a-real-code").status_code == 400
+    # a device's claim says what it is: its key and kind
+    q = open_code(here, core["mac"], key).json()
+    assert wifi.post("/v1/pair/claim", json={"code": q["code"], "name": "x"}).status_code == 400
+
+
+def test_off_on_any_core_but_a_local_board(core, local, monkeypatch):
+    here, wifi = local
+    key, p = opened(core, local)
+    monkeypatch.delenv("MB_LOCAL_BOARD")
+    assert open_code(here, core["mac"], key).status_code == 404
+    assert phone_claim(wifi, p["code"]).status_code == 404
+    assert wifi.get(f"/v1/pair/claim/{p['id']}", headers={"X-Claim-Secret": "x"}).status_code == 404
+    assert decide(here, core["mac"], key, p["id"], match="0000").status_code == 404
+    assert here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).status_code == 404
+
+
+def test_the_machines_side_only_from_the_machine_and_by_its_own_key_that_is_in(core, local):
+    here, wifi = local
+    c, james, studio = core["c"], core["james"], core["mac"]
+    key, p = opened(core, local)
+    claim = phone_claim(wifi, p["code"]).json()
+    # from the Wi-Fi, with whatever X-Forwarded-For it sends (uvicorn's proxy_headers is off in a TestClient: the
+    # door, PR 2, overwrites the header with the real address)
+    assert open_code(wifi, studio, key).status_code == 403
+    assert decide(wifi, studio, key, p["id"], match=claim["match"]).status_code == 403
+    assert wifi.get(f"/v1/node/pairings/{p['id']}", headers=studio).status_code == 403
+    # an app's key, a person's token, an agent's token, a key that isn't the machine's
+    phone = register(here, james, "James's iPhone")      # paired on the machine
+    assert open_code(here, studio, phone).status_code == 403
+    assert open_code(here, james, key).status_code == 403
+    assert open_code(here, make_token(core["data"], "scene2", "member", "agent"), key).status_code == 403
+    stranger = SimpleNamespace(k=device_key()[0], fp=key.fp)
+    assert open_code(here, studio, stranger).status_code == 400              # doesn't verify against the key
+    # the same signature twice
+    fields = {"op": "pairing.allow", "id": p["id"], "ws": "ws_1", "machine": "studio", "match": "0000"}
+    signed = {"signed": sign(key.k, key.fp, **fields)}
+    here.post(f"/v1/node/pairings/{p['id']}/allow", headers=studio, json=signed)
+    assert "nonce" in here.post(f"/v1/node/pairings/{p['id']}/allow", headers=studio, json=signed).text
+
+
+def test_a_machine_joins_with_its_nodes_token_its_signing_key_and_its_vault_key(core, local):
+    here, wifi = local
+    key, p = opened(core, local, "node")
+    _, signing = device_key()
+    vault_key = base64.b64encode(X25519PrivateKey.generate().public_key().public_bytes_raw()).decode()
+    r = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": "nixos", "machine_key": signing,
+                                          "vault_key": vault_key})
+    assert r.status_code == 201, r.text
+    claim = r.json()
+    seen = here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()
+    assert seen["machine_key"] and seen["vault_key"] and seen["name"] == "nixos"
+    assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 200
+    got = poll(wifi, claim).json()
+    assert (got["state"], got["handle"]) == ("allowed", "nixos")
+    node = bearer(got["token"])
+    keys = core["c"].get("/api/agent/machine-keys", params={"machines": "nixos"}, headers=node).json()
+    assert keys == {"nixos": vault_key}                                      # approved: secrets seal to it
+    assert core["c"].get(f"/v1/node/devices/{seen['machine_key']}", headers=core["mac"]).status_code == 200
+    # a machine's claim is a machine's: a name a node can have, and no device key
+    q = open_code(here, core["mac"], key, "node").json()
+    assert wifi.post("/v1/pair/claim", json={"code": q["code"], "name": "not a name!"}).status_code == 400
+
+
+def test_the_old_code_redeem_only_from_the_machine_on_a_local_board(core, local):
+    here, wifi = local
+    for client, status in ((wifi, 403), (here, 201)):
+        code = core["c"].post("/v1/me/pairings", headers=core["james"],
+                              json={"pairing": {"name": "Spare Mac"}}).json()["pairing"]["code"]
+        r = client.post("/v1/me/apps", json={"pairingCode": code, "app": {"name": "Spare Mac"}})
+        assert r.status_code == status, r.text

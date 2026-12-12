@@ -10,8 +10,9 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import (agent_registry, answer, audit, avatars, board, db as core_db, devices, ext_scope, extension_releases,
-                grants, machines, names, node_binding, node_settings, pairing, sessions, vault)
-from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
+                grants, machines, names, node_binding, node_settings, pairing, sessions, settings, vault)
+from .common import (FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found,
+                     on_this_machine, person, workspace)
 from .models import (AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, Removal, Removed, RoleChange, RoleChanged, WorkspaceOut)
@@ -116,7 +117,10 @@ def new_pairing(body: NewPairing, request: Request, p=Depends(person), c: sqlite
 @router.post("/pair", response_model=Paired, tags=["you"])
 def pair(body: Pair, request: Request, c: sqlite3.Connection = Depends(conn)):
     """A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
-    token needed to ask; wrong codes count against the address, like unknown tokens."""
+    token needed to ask; wrong codes count against the address, like unknown tokens. On a local board, only from
+    its machine: a device on the Wi-Fi pairs through an Allow typed there (v1/pairs.py, MB-1012)."""
+    if settings.on("LOCAL_BOARD") and not on_this_machine(request):
+        raise ApiError(403, "forbidden", "on this board, pair from the machine: `sudo pointman pair` there")
     address = request.client.host if request.client else "?"
     try:
         with core_db.transaction(c):
