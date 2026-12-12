@@ -86,7 +86,7 @@ def postgres_url(path: Path | None = None) -> str:
 
 def listen_url(path: Path | None = None) -> str:
     """Where the change feed LISTENs: MB_DATABASE_LISTEN_URL when set, else the same database. Behind a transaction
-    pooler (PgBouncer, deploy/cells) LISTEN needs a connection of its own that is kept, so it goes direct."""
+    pooler (PgBouncer: hosted cores) LISTEN needs a connection of its own that is kept, so it goes direct."""
     return env("DATABASE_LISTEN_URL") or postgres_url(path)
 
 

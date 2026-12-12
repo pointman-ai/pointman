@@ -92,7 +92,7 @@ use workspace::Workspace;
 type Answer = Pin<Box<dyn Future<Output = Result<Value, ApiError>> + Send>>;
 type Handler = fn(Call, Value) -> Answer;
 
-/// What this core answers, by service and method; Caddy sends only these to it (deploy/caddy/rust-calls).
+/// What this core answers, by service and method; Caddy sends only these to it (the hosted edge's rust-calls).
 const CALLS: &[(&str, &str, Handler)] = &[
     ("ConfigService", "GetConfig", |c, r| Box::pin(config::get_config(c, r))),
     ("ConfigService", "UpdateConfig", |c, r| Box::pin(config::update_config(c, r))),
@@ -622,9 +622,9 @@ pub struct Core {
     signs_stream: Vec<u8>,
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
-    /// The calls Caddy sends this core (MB_RUST_CALLS, deploy/caddy/rust-calls): a stream's are run here too.
+    /// The calls Caddy sends this core (MB_RUST_CALLS, the hosted edge's rust-calls): a stream's are run here too.
     rust_calls: stream::Lines<Vec<regex::Regex>>,
-    /// The kinds of frame this core serves itself on a stream (MB_RUST_STREAM, deploy/caddy/rust-stream).
+    /// The kinds of frame this core serves itself on a stream (MB_RUST_STREAM, the hosted edge's rust-stream).
     rust_stream: stream::Lines<Vec<(String, String)>>,
     /// Its own routes, for the calls that come over a stream.
     router: OnceLock<Router>,

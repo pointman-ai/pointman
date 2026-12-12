@@ -44,8 +44,8 @@ MB_PYTHON_URL = "the Rust core's: Python's core, for the requests only it answer
 MB_STREAM_HOLD = "the Rust core's: seconds a new stream is held while Python's core refuses the connection, a restart (15)"
 MB_STREAM_RECHECK = "the Rust core's: seconds between its looks at a node's workspaces, for the `notes` frames it pushes (300)"
 MB_STREAM_PING = "the Rust core's: seconds between its pings to a stream's client, and how long one has to answer or take a frame (20)"
-MB_RUST_CALLS = "the Rust core's: the file of the calls Caddy sends it (deploy/caddy/rust-calls), so a stream's are run by it too"
-MB_RUST_STREAM = "the Rust core's: the file of the kinds of frame it serves itself on a stream (deploy/caddy/rust-stream)"
+MB_RUST_CALLS = "the Rust core's: the file of the calls Caddy sends it (the hosted edge's rust-calls), so a stream's are run by it too"
+MB_RUST_STREAM = "the Rust core's: the file of the kinds of frame it serves itself on a stream (the hosted edge's rust-stream)"
 MB_STORAGE = "the Rust core's: Python's core's storage kind (`s3`: a file card with a bucket link is Python's to make)"
 MB_EXTENSIONS = "the Rust core's: the folder of the services core runs (else ./extensions), for their cards"
 MB_OWNER = "the Rust core's: the board's owner's handle, as Python's core's, for whose sign-ins an agent uses"
@@ -239,7 +239,7 @@ source = "node/src/config.rs"
 key = "terminals.iroh"
 type = "bool"
 default = true
-doc = "Whether terminals' frames can take iroh from anywhere else (a MacBook away from home, a phone on mobile data): direct when the networks allow, through our relays (core's list; docs/dev/relays.md) when they don't. Deliveries and moves go on the same endpoint. The key is `~/.config/pointman/iroh.key`, made at first start. Off: away from this machine and its network, frames go through core."
+doc = "Whether terminals' frames can take iroh from anywhere else (a MacBook away from home, a phone on mobile data): direct when the networks allow, through our relays (core's list) when they don't. Deliveries and moves go on the same endpoint. The key is `~/.config/pointman/iroh.key`, made at first start. Off: away from this machine and its network, frames go through core."
 source = "node/src/config.rs"
 
 [[group.setting]]

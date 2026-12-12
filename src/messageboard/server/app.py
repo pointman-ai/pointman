@@ -614,7 +614,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # the extensions core knows, from their manifests (registry.py): their command kinds are request kinds
     ctx.registry = registry.Registry()
     ctx.request_kinds = REQUEST_KINDS
-    # meaning as well as words, when the search service is set (search.py, deploy/search)
+    # meaning as well as words, when the search service is set (search.py)
     ctx.search_service = search.Service(env("SEARCH_URL")) if env("SEARCH_URL") else None
     # agents' recall (memory.py): its fusion's settings, read now so a bad one stops core with its name
     ctx.recall = memory.Config.from_env()

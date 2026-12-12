@@ -2,7 +2,7 @@
 
 Each trial is a real `claude -p` run woken the way the Mac wakes one (the production wake prompt,
 the board as its only MCP server), on a throwaway board where a stand-in Mac sets up whatever it
-spawns. It works in a scratch clone of this repo (no remote, no deploy/, no `mb` on PATH, so
+spawns. It works in a scratch clone of this repo (no remote, no hosting files, no `mb` on PATH, so
 nothing reaches the real board, GitHub or the server). A trial is cut off after --minutes: what's
 measured is the decision (did it spawn, how many, did each get a task), not the finished work.
 
@@ -116,7 +116,7 @@ REPO_REF = "origin/main"     # every trial works on the same code, whichever che
 
 
 def scratch_repo(dest: Path) -> Path:
-    """This repo's code at REPO_REF, as a repo of its own: no remote, no deploy/, nothing shared."""
+    """This repo's code at REPO_REF, as a repo of its own: no remote, no hosting files, nothing shared."""
     dest.mkdir(parents=True)
     archive = subprocess.run(["git", "archive", REPO_REF], cwd=ROOT, capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(dest)], input=archive, check=True)

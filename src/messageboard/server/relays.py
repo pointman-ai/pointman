@@ -3,8 +3,8 @@ iroh endpoints use, n0's gone, and one network of them for every workspace's cor
 for the list, a node's for its machine (`POST /v1/node/relays`, at its start and every 6 h) and an app's for its
 device (`POST /v1/workspaces/{ws}/relays`). Core records it (`iroh_endpoints`), passes it up to api.pointman.ai's
 registry with its own cloud token (`passed_up`: CLOUD_URL, CLOUD_TOKEN) and answers with the list the cloud gives
-back. The relays ask the cloud, not core, whom to let through: an endpoint any core passed up in the last week
-(src/messageboard/cloud/relays.py). So adding a region is the cloud's env alone, with no core, node or app release.
+back. The relays ask the cloud, not core, whom to let through: an endpoint any core passed up in the last week.
+So adding a region is the cloud's env alone, with no core, node or app release.
 
 A core with no CLOUD_TOKEN isn't on our relays: its nodes and apps get none and go direct. When the cloud doesn't
 answer, the node or app is told so and asks again (a node in a minute); the relays go on letting through what they
@@ -273,7 +273,7 @@ def _raise(conn, host: str, url: str, why: str, since: float) -> None:
     at = time.strftime("%H:%M UTC", time.gmtime(since))
     handle = _put(conn, {"id": _rid(host), "state": "error", "app": "pointman", "title": f"Relay {host} is down",
                          "msg": f"{why}, since {at}. Nodes and apps that can't reach each other directly have no path "
-                                "through it until it's back (docs/dev/relays.md).",
+                                "through it until it's back.",
                          "action": {"label": "Its health", "open": url + "healthz"}})
     if handle is None:
         log.warning("relays: %s is down (%s), and nobody runs this core to tell", host, why)
@@ -308,7 +308,7 @@ def _raise_bytes(conn, used: list[dict], over: tuple[str, ...], month_gb: float,
         parts.append(f"{_size(total[k])} sent {words[k]} (UTC{f', counted from {counted}' if counted else ''}), past "
                      f"{name} ({gb:g} GB) since {_when(since[k])}: "
                      + ", ".join(f"{r['relay']} {_size(r[k]['sent'])}" for r in each) + ".")
-    msg = " ".join(parts) + " Each relay's included traffic and its price past that: docs/dev/relays.md."
+    msg = " ".join(parts) + " Each relay's included traffic and its price past that are in the relays' runbook."
     handle = _put(conn, {"id": BYTES_ID, "state": "error", "app": "pointman", "title": title, "msg": msg})
     log.warning("relays: %s%s", title, f": told @{handle}" if handle else ", and nobody runs this core to tell")
     return title

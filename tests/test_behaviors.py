@@ -78,13 +78,9 @@ files = ["skills"]
 def test_a_process_may_carry_a_behaviour_and_stays_a_process():
     """pointman-resolve's editing rules ship with it (James, thread 10399 [14550]): a [behavior] beside [run] is
     guidance its nodes add to every wake, and the extension is still a process. Not beside a client or a profile."""
-    from messageboard.cloud import marketplace
-
     m = parse(RESOLVE)
     assert m.run is not None and m.behavior.skill == "SKILLS.md" and m.behavior.files == ["skills"]
     assert not m.guidance_only and not m.service
-    assert marketplace.kind_of(m, "pointman-ai/pointman-resolve")[0] == "process"
-    assert marketplace.kind_of(parse(MANIFEST.format(harnesses="")), "jamescalam/pointman-karpathy")[0] == "behavior"
     # with [run], file types too (a behaviour alone may not have them)
     typed = parse(RESOLVE + '\n[[files]]\nextensions = [".drp"]\nopen_with = "DaVinci Resolve"\n')
     assert typed.files[0].extensions == [".drp"]

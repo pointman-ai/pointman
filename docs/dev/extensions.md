@@ -1520,8 +1520,7 @@ Both answer 503 `no_app` when core has no App, and the token 404 `not_installed`
 installation on that owner, or only a suspended one. Each token given is audited (`github.token`: the node, the
 installation and its owner, never the token).
 
-**One App for every hosted workspace** (MB-517, thread 17571;
-[`cloud/github.py`](../../src/messageboard/cloud/github.py)). A GitHub App has one webhook URL and a few
+**One App for every hosted workspace** (MB-517, thread 17571). A GitHub App has one webhook URL and a few
 callback URLs, so it can't point at each `<name>.pointman.network`. Pointman's own App points at
 api.pointman.ai instead, and a hosted core is switched to it with `MB_GITHUB_SHARED=1` (it needs the
 `MB_CLOUD_TOKEN` and `MB_GRANT_ISSUER` cells have). A self-hosted core leaves it off and keeps its own App.
@@ -1555,8 +1554,7 @@ api.pointman.ai instead, and a hosted core is switched to it with `MB_GITHUB_SHA
   events above.
 
 **One Google client for every hosted workspace** (MB-839, MB-840; #extensions thread 32338;
-[`cloud/google.py`](../../src/messageboard/cloud/google.py), core's
-[`oauth_shared.py`](../../src/messageboard/server/oauth_shared.py)). A Google OAuth client has fixed redirect URIs and
+core's [`oauth_shared.py`](../../src/messageboard/server/oauth_shared.py)). A Google OAuth client has fixed redirect URIs and
 one secret, so, as with the App, Pointman's own client points at api.pointman.ai. A hosted core is switched to it
 with `MB_GOOGLE_SHARED=1` (with its `MB_CLOUD_TOKEN`). A self-hosted core leaves it off, and its extensions sign in
 with the client their person gives them, back to core's own `/oauth/callback` (MB-816). That's chosen by the

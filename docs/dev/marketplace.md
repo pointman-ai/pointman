@@ -6,7 +6,7 @@ for search engines. Both read the same API.
 
 | Part | Where | Who |
 |---|---|---|
-| The index: discovery, checks, tiers, the API | `src/messageboard/cloud/` (api.pointman.ai) | patchbay |
+| The index: discovery, checks, tiers, the API | api.pointman.ai (the hosted service) | patchbay |
 | In the apps: viewer, search, manager | `macos/`, `ios/` | loupe |
 | On the web: pointman.ai/extensions | the pointman.ai site | gtm |
 

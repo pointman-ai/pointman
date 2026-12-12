@@ -1,4 +1,4 @@
-"""Agents' tool calls that the Rust core answers (MB-1026; docs/dev/rust-core.md): a tool whose call deploy/caddy/rust-calls
+"""Agents' tool calls that the Rust core answers (MB-1026; docs/dev/rust-core.md): a tool whose call rust-calls
 names (MB_RUST_CALLS, the file Caddy routes by) goes to the Rust core (MB_RUST_URL) as the HTTP request an app would
 send, so one list moves both. The agent the call was placed on (mcp_tools.py `identify`) rides in X-MB-As, signed
 with core's key for this use alone (`derive("x-mb-as/v1")`), over the token's hash, the member, the method, path, body

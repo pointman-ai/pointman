@@ -3,8 +3,6 @@ gives is checked against Python's for the same request on the same database, sta
 and a node: a channel's posts and a thread's, both orders and their pages, one post, your pins, the refusals; then
 reactions, pins and deleting a post, made once by the Rust core and repeated on both, and agents' tools for each."""
 
-from pathlib import Path
-
 import httpx
 import pytest
 
@@ -100,6 +98,22 @@ def test_your_pins_on_both_cores(env):  # noqa: F811
         assert "error" in same(c, james, "pins", **params), params
 
 
+# rust-calls' post, pin and reaction lines, as the hosted edge routes them (the edge's own tests check it has each)
+POSTS_CALLS = """\
+"~^GET /v1/workspaces/[^/]+/posts(/[^/:]+)?$" yes
+"~^GET /v1/workspaces/[^/]+/pins$" yes
+"~^POST /v1/workspaces/[^/]+/posts/[^/]+/reactions$" yes
+"~^DELETE /v1/workspaces/[^/]+/posts/[^/]+/reactions/[^/]+$" yes
+"~^POST /v1/workspaces/[^/]+/posts/[^/:]+:(pin|unpin|link|unlink)$" yes
+"~^DELETE /v1/workspaces/[^/]+/posts/[^/:]+$" yes
+"~^POST /v1/workspaces/[^/]+/posts$" yes
+"~^PATCH /v1/workspaces/[^/]+/posts/[^/:]+$" yes
+"~^POST /v1/workspaces/[^/]+/posts/[^/:]+/blocks(/[^/:]+:move)?$" yes
+"~^PATCH /v1/workspaces/[^/]+/posts/[^/:]+/blocks/[^/:]+$" yes
+"~^DELETE /v1/workspaces/[^/]+/posts/[^/:]+/blocks/[^/:]+$" yes
+"""
+
+
 def forwarded(env, tmp_path, monkeypatch) -> list:
     """With the Rust core, agents' tool calls go to it as rust-calls' post, pin and reaction lines say (typed/rust.py):
     what each `send` gave back, None for one it didn't answer."""
@@ -108,9 +122,8 @@ def forwarded(env, tmp_path, monkeypatch) -> list:
         return sent
     env["client"].get(f"{W}/pins", headers=env["james"])     # (starts the Rust core)
     (core,) = both_cores.LIVE.values()
-    lines = (Path(__file__).parents[1] / "deploy/caddy/rust-calls").read_text().splitlines(True)
     calls = tmp_path / "rust-calls"
-    calls.write_text("".join(x for x in lines if any(k in x for k in ("/posts", "/pins", "/reactions"))))
+    calls.write_text(POSTS_CALLS)
     monkeypatch.setenv("MB_RUST_URL", core.base)
     monkeypatch.setenv("MB_RUST_CALLS", str(calls))
     monkeypatch.setattr(rust, "_client", None)

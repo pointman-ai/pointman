@@ -52,7 +52,7 @@ came from (Caddy's, or the board's for a stream call it relayed) and `rust`, or 
 2. Add it to `CALLS` in `lib.rs`, and its tables and columns to `SCHEMA`.
 3. Run its Python tests against Rust (`MB_TEST_CORE=rust`), and compare both cores' answers for the cases the tests
    don't cover.
-4. Add it to `deploy/caddy/rust-calls` in its own commit (`"~^<METHOD> <path regexp>$" yes`); that
+4. Add it to the hosted edge's `rust-calls` (`MB_RUST_CALLS`) in its own commit (`"~^<METHOD> <path regexp>$" yes`); that
    commit is what moves it.
 
 ## Agents' tool calls
@@ -84,7 +84,7 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
   under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
   time, a line each. A stream with no header is Python's alone, as before.
-- **A kind moves with a line in `deploy/caddy/rust-stream`,** `<node|app> <kind>`, in its own commit. The Rust core
+- **A kind moves with a line in the hosted edge's `rust-stream`,** `<node|app> <kind>`, in its own commit. The Rust core
   (`MB_RUST_STREAM`) looks at the file every 2 s, with no reload, and closes the streams whose kinds changed (1012):
   they reconnect with the new ones in their header. A kind this build doesn't serve is never said to Python.
 - **`calls`:** a `call` frame for a call `rust-calls` names (`MB_RUST_CALLS`, the list Caddy routes by) is run on the
@@ -106,7 +106,7 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **Pings:** the Rust core pings each client every 20 s and drops one that hasn't answered by the next (`MB_STREAM_PING`,
   in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg. A client that doesn't take a
   frame in that time is dropped the same way, and a message over 16 MiB (uvicorn's limit) closes its stream.
-- **Caddy sends every stream here** (deploy/caddy/Caddyfile `@stream`), and to Python when the Rust core is down:
+- **Caddy sends every stream here** (the hosted edge's `@stream`), and to Python when the Rust core is down:
   those streams are Python's whole until they next reconnect, which may be hours. So Python keeps serving every
   kind of frame itself: a kind that moves to the Rust core never takes Python's own handling of it away. To switch
   back, revert that block and deploy; the streams open then stay on their legs until `docker compose restart

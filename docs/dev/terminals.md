@@ -234,7 +234,7 @@ opens and closes every terminal, as above; only the frames move. The app picks t
 1. **The same machine:** the node's direct listener on `127.0.0.1`.
 2. **The same network:** the same listener, on one of the node's own addresses.
 3. **Anywhere else:** iroh, which goes direct when the two networks allow and through a relay when they
-   don't: ours, from core's list, which lets through only endpoints core has registered ([relays.md](relays.md)).
+   don't: ours, from core's list, which lets through only endpoints core has registered.
 
 The app tries 1 first (it fails at once when no node listens there). Otherwise it tries 2 and 3 together,
 and keeps whichever attaches first. While no direct path is attached, frames go through core as above.
@@ -342,7 +342,7 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   side that accepts a stream doesn't see it until something is written on it. The node ignores empty
   lines and says `hello` as on the listener (ttyapp, 6653 [6835]). The app's header says "direct" when
   iroh found a direct route, and "via relay" while it's relayed. The relays are ours, from core's list, and the
-  app's endpoint is registered before it dials (relays.md).
+  app's endpoint is registered before it dials.
 - **iroh is reachable by anyone with the node's ID, before attaching,** through the relay or a forwarded
   port. So a stranger can't hold memory or slots there:
   - **Streams:** no unidirectional ones and no datagrams, at most 8 bidirectional streams a connection,
