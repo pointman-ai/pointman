@@ -233,7 +233,7 @@ fn resolve(p: &Path) -> PathBuf {
 
 /// A node's name: letters, digits, - and _ (James, thread 2255 [3306]), so `--nodes` never needs quotes.
 /// `all` is taken: `--nodes all` is every node (James, thread 6914 [9881]).
-fn node_name(name: &str) -> Result<String> {
+pub(super) fn node_name(name: &str) -> Result<String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         bail!("a node's name is letters, digits, - and _ only, like mac or render-2: not {}", py_repr(name));
     }
@@ -286,6 +286,8 @@ pub struct Init<'a> {
     pub force: bool,
     pub no_service: bool,
     pub trust_device: &'a [String],
+    /// A board on your Wi-Fi's key (`pointman join`), kept beside `server` ([`crate::pinned`]).
+    pub pin: Option<&'a str>,
 }
 
 /// Where `init` asks core and the node: the owners' devices core lists for this machine (None when it
@@ -322,7 +324,7 @@ pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trus
         bail!("{} exists; pass --force to overwrite", p.agent_toml.display());
     }
     let root = publish_root(a.root, &p.home, m)?;
-    write_template(&p.agent_toml, server, token, &root)?;
+    write_template(&p.agent_toml, server, token, a.pin, &root)?;
     writeln!(out, "wrote {}", p.agent_toml.display())?;
     // a folder macOS guards asks the screen once (MB-612; James, thread 1018 [18726]): said now, while someone's here
     if let Some(guarded) = crate::guarded::guarded_folder(&root, &p.home) {
@@ -351,7 +353,7 @@ pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trus
 }
 
 /// agent.toml's `root`, the folder whose new work this machine publishes: asked for, never assumed.
-fn publish_root(root: Option<&str>, home: &Path, m: &mut dyn Machine) -> Result<PathBuf> {
+pub(super) fn publish_root(root: Option<&str>, home: &Path, m: &mut dyn Machine) -> Result<PathBuf> {
     let mut root = root.map(str::to_string);
     if root.is_none() && m.tty() {
         root = Some(m.ask("Which folder's work should this machine publish? ").unwrap_or_default().trim().to_string());
@@ -368,12 +370,14 @@ fn publish_root(root: Option<&str>, home: &Path, m: &mut dyn Machine) -> Result<
 
 /// config.py's TEMPLATE, as `write_template` fills it in: what the node and `pointman push` read. The
 /// dailies' settings went with the dailies to their extension (`[extension_settings.dailies]`).
-fn template(server: &str, token: &str, root: &Path) -> String {
+fn template(server: &str, token: &str, pin: Option<&str>, root: &Path) -> String {
+    // a board on your Wi-Fi (`pointman join`): the one key its core is trusted by
+    let pin = pin.map(|p| format!("pin = \"{p}\"\n")).unwrap_or_default();
     format!(
         r#"# This machine's node: core's address, its token, and the folder `pointman push` publishes from.
 server = "{server}"
 token = "{token}"
-root = "{root}"
+{pin}root = "{root}"
 
 # Folder or file names to skip anywhere in the tree (shell-style patterns).
 extra_ignore = []
@@ -394,7 +398,7 @@ video = {{ height = 720, bitrate = "2500k" }}
 
 /// Owner-only (it holds the machine's token).
 #[cfg(unix)]
-fn write_template(path: &Path, server: &str, token: &str, root: &Path) -> Result<()> {
+fn write_template(path: &Path, server: &str, token: &str, pin: Option<&str>, root: &Path) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -406,13 +410,13 @@ fn write_template(path: &Path, server: &str, token: &str, root: &Path) -> Result
         .open(path)
         .with_context(|| format!("writing {}", path.display()))?;
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    f.write_all(template(server, token, root).as_bytes())?;
+    f.write_all(template(server, token, pin, root).as_bytes())?;
     Ok(())
 }
 
 /// Windows: agent.toml holds the machine's token, owner-only, which isn't there yet (MB-361).
 #[cfg(windows)]
-fn write_template(path: &Path, _server: &str, _token: &str, _root: &Path) -> Result<()> {
+fn write_template(path: &Path, _server: &str, _token: &str, _pin: Option<&str>, _root: &Path) -> Result<()> {
     Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).into())
 }
 
@@ -2350,7 +2354,7 @@ mod tests {
         assert_eq!(systemd_unit("nixos-rust"), NODE_UNIT);
         let escaped = plist_xml(Plist::Str("/h/work & <stuff>".into()));
         assert!(escaped.contains("<string>/h/work &amp; &lt;stuff&gt;</string>"), "{escaped}");
-        let t = template("https://core.example", "mbn_t", Path::new("/h/work"));
+        let t = template("https://core.example", "mbn_t", None, Path::new("/h/work"));
         assert!(t.starts_with(AGENT_TOML_HEAD) && t.ends_with(AGENT_TOML_TAIL), "{t}");
         assert_eq!(t.len(), 508);
     }
@@ -2380,13 +2384,14 @@ mod tests {
             force: false,
             no_service: false,
             trust_device: &[],
+            pin: None,
         };
         let trust = Trust { listed: &mut listed, pin: &mut pin };
         assert!(init(&a, &p, &mut m, &mut out, trust).unwrap());
 
         // the name before the first table, as config.py's set_name puts it
         let toml = std::fs::read_to_string(&p.agent_toml).unwrap();
-        let want = template("https://core.example", "mbn_t", &work).replacen(
+        let want = template("https://core.example", "mbn_t", None, &work).replacen(
             "\n[video]\n",
             "\n# this node, as `--nodes` names it\nname = \"render-2\"\n\n[video]\n",
             1,
@@ -2477,6 +2482,23 @@ mod tests {
         assert!(!job.exists());
     }
 
+    /// `pointman join` (MB-1012): agent.toml keeps the board's pin beside its server, owner-only, where the node's
+    /// clients read it; without one, the file is as it always was.
+    #[test]
+    fn a_joined_boards_pin_is_kept_owner_only_beside_its_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = scratch("joined");
+        let path = home.join("agent.toml");
+        let pin = crate::pinned::tests::PIN;
+        write_template(&path, "https://192.168.1.20:8443", "mbn_t", Some(pin), Path::new("/h/work")).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let kept = crate::pinned::Pin::in_file(&path).unwrap().unwrap();
+        assert_eq!((kept.server.as_str(), kept.pin.as_str()), ("https://192.168.1.20:8443", pin));
+        assert!(super::super::board_from(&std::fs::read_to_string(&path).unwrap()).is_ok());
+        let plain = template("https://core.example", "mbn_t", None, Path::new("/h/work"));
+        assert!(!plain.contains("pin"));
+    }
+
     #[test]
     fn init_asks_for_the_root_and_on_linux_installs_the_unit() {
         let home = scratch("init-linux");
@@ -2491,6 +2513,7 @@ mod tests {
             force: false,
             no_service: false,
             trust_device: &[],
+            pin: None,
         };
         // nobody at the terminal: a root is needed
         let mut m = Fake::default();

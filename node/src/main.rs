@@ -68,6 +68,7 @@ mod node_tools; // TYPES-14: the node's own MCP tools, from node_tools.proto
 mod nodesettings;
 mod nodetoml; // MB-746: node.toml, this machine's own settings
 mod osc7501;
+mod pinned; // MB-1012: a board on your Wi-Fi, trusted by its key's pin
 mod otlp;
 mod permissions;
 mod profiles;
@@ -244,6 +245,21 @@ enum Cmd {
         /// Shut the board's door to the Wi-Fi (no sudo needed)
         #[arg(long, conflicts_with = "machine")]
         close: bool,
+    },
+    /// Join a board on your Wi-Fi with this machine's node, from the link `sudo pointman pair --machine` shows on
+    /// the board's machine: type the number this prints there
+    Join {
+        /// The `pointman://pair?…` link, quoted
+        link: String,
+        /// This node's name [default: this computer's]
+        #[arg(long)]
+        node: Option<String>,
+        /// The folder whose new work this machine publishes (asked when not given)
+        #[arg(long)]
+        root: Option<String>,
+        /// Move this machine's node from the board it's on now
+        #[arg(long)]
+        force: bool,
     },
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
@@ -993,6 +1009,7 @@ fn main() -> Result<()> {
                 force: a.force,
                 no_service: a.no_service,
                 trust_device: &a.trust_device,
+                pin: None,
             };
             // each device trusted is pinned as `pointman devices list` lists them
             cli::setup::init_here(&init, &mut |fp| {
@@ -1016,8 +1033,19 @@ fn main() -> Result<()> {
         Cmd::Down => cli::up::down_here(),
         #[cfg(unix)]
         Cmd::Pair { machine, close } => cli::pair::run(machine, close),
+        #[cfg(unix)]
+        Cmd::Join { link, node, root, force } => {
+            cli::join::run(&link, node.as_deref(), root.as_deref(), force, &mut |fp| {
+                cli::devices::pin(&wakes::default_allow_file(), fp)
+                    .map(|said| println!("{said}"))
+                    .map_err(|e| eprintln!("Error: {e:#}"))
+                    .is_ok()
+            })
+        }
         #[cfg(not(unix))]
-        Cmd::Up(_) | Cmd::Down | Cmd::Pair { .. } => anyhow::bail!("{}", crate::compat::not_yet("a local board")),
+        Cmd::Up(_) | Cmd::Down | Cmd::Pair { .. } | Cmd::Join { .. } => {
+            anyhow::bail!("{}", crate::compat::not_yet("a local board"))
+        }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
         Cmd::Traces(TracesArgs { cmd: TracesCmd::Backfill { since, pause_ms } }) => backfill_here(since, pause_ms),
@@ -1247,7 +1275,9 @@ async fn run(a: RunArgs) -> Result<()> {
     let offer =
         proto::Offer { kinds: base_kinds.clone(), harnesses: harnesses::installed(&harness_search), ..Default::default() };
     let url = config::stream_url(&cfg.server)?;
-    let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
+    // a board on your Wi-Fi: agent.toml's pin (`pointman join`), its host trusting that key alone
+    let pin = cfg.file.as_deref().map(pinned::Pin::in_file).transpose()?.flatten();
+    let tls = if url.starts_with("wss://") { Some(stream::tls_config_for(pin.as_ref())?) } else { None };
     let (token, server) = (cfg.token.clone(), cfg.server.clone());
     let link =
         stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine, config: cfg.file };

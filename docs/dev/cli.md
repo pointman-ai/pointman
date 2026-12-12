@@ -25,8 +25,9 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 never sees), `projects export|apply|check` and `workflows edit` (TOML files here), `traces backfill` (this
 machine's run logs, sent as its node), `up`, `down` and `core run` (a board on this machine alone, beside its
 node), `approve` (with sudo, this machine's key signs a card on a board `up` made), `pair` (with sudo, a phone or
-another machine pairs with a board `up` made, over its door to the Wi-Fi; `--close` shuts the door), and plain `pm`
-(the view, on this terminal).
+another machine pairs with a board `up` made, over its door to the Wi-Fi; `--close` shuts the door), `join` (this
+machine's node joins such a board from the link `pair --machine` shows, trusting its key alone), and plain `pm` (the
+view, on this terminal).
 
 **Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
 `/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to

@@ -259,6 +259,7 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
             force: false,
             no_service: false,
             trust_device: &[],
+            pin: None,
         };
         if !setup::init(&init, p, m, out, trust)? {
             bail!("the node is set up, but a device wasn't trusted");

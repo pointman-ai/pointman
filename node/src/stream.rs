@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{self, Message};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::frames;
 use crate::proto::{Call, Hello, Offer, OfferChange, Order, SettingsReport, Update, PROTOCOL};
@@ -212,7 +212,12 @@ async fn moved(link: &Link, to: &str) {
 }
 
 /// TLS with the system's trusted roots (the keychain on a Mac), and aws-lc-rs for the cryptography: the hybrid post-quantum key exchange first.
+/// With agent.toml's pin (`pointman join`), core's host trusts that key alone ([`crate::pinned`]).
 pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
+    tls_config_for(crate::pinned::Pin::here()?.as_ref())
+}
+
+pub fn tls_config_for(pin: Option<&crate::pinned::Pin>) -> Result<Arc<rustls::ClientConfig>> {
     let found = rustls_native_certs::load_native_certs();
     for e in &found.errors {
         warn!("reading the system's root certificates: {e}");
@@ -222,12 +227,7 @@ pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
     if added == 0 {
         bail!("no trusted root certificates on this machine");
     }
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
+    crate::pinned::rustls_config(roots, pin)
 }
 
 pub struct Stream {
@@ -683,6 +683,11 @@ impl Stream {
             match self.session(&link, &orders, &mut shutdown, &mut welcomed).await {
                 Ok(Ended::Shutdown) => return,
                 Ok(Ended::Lost) => {}
+                Err(e) if format!("{e:#}").contains(crate::pinned::KEY_CHANGED) => {
+                    error!("stream: {e:#}. The node stops connecting there: join the board again (`pointman join`)");
+                    self.detach();
+                    return;
+                }
                 Err(e) => warn!("stream: {e:#}"),
             }
             let failed = self.detach();
@@ -1095,6 +1100,35 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A board on your Wi-Fi (MB-1012): with agent.toml's pin, core's host takes that key alone; another key stops the
+    /// stream for good, with the line saying why, rather than trying the system's roots. Without a pin, as before.
+    #[tokio::test]
+    async fn with_a_pin_the_stream_trusts_that_key_alone_and_stops_on_another() {
+        use crate::pinned::tests::{board, handshake, KEY_A, KEY_B, OTHER, PIN, PINNED};
+        let pin = crate::pinned::Pin::new("https://127.0.0.1:8443", Some(PIN)).unwrap().unwrap();
+        let pinned = tls_config_for(Some(&pin)).unwrap();
+        assert_eq!(pinned.crypto_provider().kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
+        let ours = board(PINNED, KEY_A);
+        handshake(pinned.clone(), &ours, "127.0.0.1").unwrap();
+        let e = handshake(tls_config_for(None).unwrap(), &ours, "127.0.0.1").unwrap_err(); // no pin: the roots
+        assert!(!e.contains(crate::pinned::KEY_CHANGED) && e.contains("invalid peer certificate"), "{e}");
+
+        let theirs = board(OTHER, KEY_B);
+        let link = Link {
+            url: format!("{}/v1/stream", theirs.replace("https://", "wss://")),
+            token: "t".into(),
+            name: "nixos".into(),
+            machine: "nixos".into(),
+            tls: Some(pinned),
+            config: None,
+        };
+        let s = Stream::with_wait(Duration::from_millis(10), Offer::default());
+        let (_stop_tx, stop) = watch::channel(false);
+        let (orders, _) = mpsc::unbounded_channel();
+        // run returns by itself: no reconnecting to a board that answers with another key
+        tokio::time::timeout(Duration::from_secs(10), s.run(link, orders, stop)).await.expect("the stream stopped");
+    }
 
     /// The stream offers the hybrid post-quantum key exchange first, so a recorded session can't be opened later.
     #[test]
