@@ -8,8 +8,6 @@ name: local release
 run-name: local release ${{ github.sha }}
 
 on:
-  push:   # TEMPORARY, for trying it from this branch before it is on main: taken out before review
-    branches: [ossbin/one-line-install]
   workflow_dispatch:
     inputs:
       spawn:
