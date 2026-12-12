@@ -379,7 +379,7 @@ final class StreamSocket: CoreSocket {
         var req = URLRequest(url: url)
         req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = 20
-        let socket = StreamSocket(task: URLSession.shared.webSocketTask(with: req))
+        let socket = StreamSocket(task: PinnedTrust.session.webSocketTask(with: req))   // a pinned board's key, as the Wire checks it
         socket.task.maximumMessageSize = 1 << 20                    // core's frame limit (stream.md)
         socket.task.resume()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
