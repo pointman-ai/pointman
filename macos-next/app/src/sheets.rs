@@ -1474,7 +1474,7 @@ impl Root {
             }
             Kind::SignIn => {
                 body = body
-                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::WHERE))))
+                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::where_for(s.sign_in.as_ref().map_or("", |i| i.board.as_str()))))))
                     .child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
                 if let Some(digits) = s.sign_in.as_ref().and_then(|i| i.allow.as_ref()) {
                     body = body.child(caption(sign_in::ALLOW.into())).child(
@@ -1609,7 +1609,7 @@ impl Root {
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
         if s.kind == Kind::SignIn {
             let mut n = Node::new(Role::Label);
-            n.set_label(format!("{}.", sign_in::WHERE));
+            n.set_label(format!("{}.", sign_in::where_for(s.sign_in.as_ref().map_or("", |i| i.board.as_str()))));
             add(A_SHEET_WHERE, n, nodes);
         }
         let names: Vec<String> = open.unwrap_or_else(|| names.iter().map(|n| n.to_string()).collect());

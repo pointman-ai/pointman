@@ -28,6 +28,15 @@ const SCHEMES: &[&str] = &["pointman", "messageboard", "dailies", "pointman-dev"
 
 /// Where a link comes from, as the sign-in sheet says it.
 pub const WHERE: &str = "In Pointman on another device: Settings › Pair a device, then copy the link";
+/// Where the link comes from for a board on your Wi-Fi (MB-1012): the Mac it runs on, not another device.
+pub const WHERE_LOCAL: &str = "On the Mac with the board, run sudo\u{a0}pointman\u{a0}pair and paste the link it prints";
+
+/// Where `board`'s pairing link comes from: [`WHERE_LOCAL`] for a board's door on your Wi-Fi (https on your own
+/// network), else [`WHERE`] (a hosted board, or a dev core on http://127.0.0.1, paired from the apps).
+pub fn where_for(board: &str) -> &'static str {
+    let door = board.trim().get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) && pair::nearby(board);
+    if door { WHERE_LOCAL } else { WHERE }
+}
 
 /// What core's refusal says when it says nothing of its own (the SwiftUI app's words).
 const NOT_TAKEN: &str = "The board didn't take that code. Ask for a new one.";
@@ -76,7 +85,8 @@ pub fn address(url: &str) -> Result<String, String> {
 /// Reads a pairing link pasted from the current app, for `board` (`[board] url`). Err: why it won't do, in words to
 /// show: not a pairing link, one that carries a token (`mb pair`'s), one with no code, or one for another board.
 pub fn parse(link: &str, board: &str) -> Result<Link, String> {
-    let not_one = || format!("That isn't a pairing link. {WHERE}.");
+    let here = where_for(board);
+    let not_one = || format!("That isn't a pairing link. {here}.");
     let link = link.trim();
     let (scheme, rest) = link.split_once("://").ok_or_else(not_one)?;
     if !SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()) {
@@ -97,10 +107,10 @@ pub fn parse(link: &str, board: &str) -> Result<Link, String> {
     }
     let get = |k: &str| q.iter().find(|(had, _)| had == k).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
     if get("token").is_some() {
-        return Err(format!("That link carries a token (mb pair's): Next signs in with a one-time code only. {WHERE}."));
+        return Err(format!("That link carries a token (mb pair's): Next signs in with a one-time code only. {here}."));
     }
     let url = get("url").ok_or_else(not_one)?;
-    let Some(code) = get("code") else { return Err(format!("That link has no code. {WHERE}.")) };
+    let Some(code) = get("code") else { return Err(format!("That link has no code. {here}.")) };
     if get("kind").as_deref() == Some("node") {
         return Err("That link is for a machine to join with `pointman join`, not for Next.".into());
     }
@@ -217,7 +227,7 @@ pub fn claim(link: &Link, board: &str, here: &dyn Here, new_key: bool) -> Result
     if host(&link.url).as_deref() != Some(account.as_str()) {
         return Err(format!("That link isn't for {account}."));
     }
-    let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {WHERE}."))?;
+    let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {}.", where_for(board)))?;
     // another key for a board paired already: asked first (`new_key`), never swapped in silently
     if !new_key && here.kept_pin(&account).is_some_and(|kept| kept.trim() != pin) {
         return Err(NEW_KEY.into());
@@ -244,7 +254,7 @@ pub fn wait(
     stopped: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let account = address(board)?;
-    let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {WHERE}."))?;
+    let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {}.", where_for(board)))?;
     loop {
         if stopped() {
             return Err("Stopped waiting for your Mac.".into());
@@ -485,6 +495,19 @@ mod tests {
         }
         // a setting Next can't sign in to: said so, whatever the link
         assert!(parse(&link("http://board.test", &format!("&code={CODE}")), "http://board.test").unwrap_err().contains("needs https"));
+    }
+
+    #[test]
+    fn a_board_on_your_wifi_says_to_run_sudo_pointman_pair_there() {
+        for door in ["https://192.168.100.211:8443", "https://10.0.0.5:8443", "HTTPS://studio.local:8443"] {
+            assert_eq!(where_for(door), WHERE_LOCAL, "{door}");
+            let err = parse("hello", door).unwrap_err();
+            assert!(err.contains("run sudo\u{a0}pointman\u{a0}pair") && !err.contains("Settings"), "{door}: {err}");
+        }
+        // a hosted board, and a dev core on this Mac over http, still pair from the apps
+        for board in [BOARD, "https://delta.pointman.network", "http://127.0.0.1:8787", "http://192.168.1.20:8787"] {
+            assert_eq!(where_for(board), WHERE, "{board}");
+        }
     }
 
     /// What a stand-in core was sent: each request's line, its headers (names lowercased) and its body.
