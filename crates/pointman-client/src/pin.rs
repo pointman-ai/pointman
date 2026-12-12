@@ -61,6 +61,13 @@ fn element(d: &[u8], i: usize, tag: Option<u8>) -> Option<(std::ops::Range<usize
     Some((i..end, at..end))
 }
 
+/// The verifier [`crate::Client::pinned`] uses, for a TLS config of the caller's own (the node's, which wraps it: the pin
+/// for core's host, the system's roots for others). It trusts only `pin`'s key and checks the handshake's signature
+/// with it (aws-lc-rs); another key fails the handshake with `InvalidCertificate(ApplicationVerificationFailure)`.
+pub fn verifier(pin: &str) -> Arc<dyn ServerCertVerifier> {
+    Pinned::new(pin)
+}
+
 /// Trusts the one key whose pin it holds, checking the handshake's signature with it; remembers another key it was
 /// shown, so the caller can say the key changed rather than that the network failed.
 pub(crate) struct Pinned {

@@ -117,6 +117,28 @@ fn a_pinned_board_with_its_own_key_is_trusted_with_no_authority() {
     assert!(matches!(get_me(&Client::new(&url, "tok")), Err(Error::Network(_))), "unpinned, the system's roots don't know it");
 }
 
+/// The public verifier, in a TLS config of the caller's own (the node's): its key's handshake passes, another's fails.
+#[test]
+fn the_verifier_alone_trusts_only_the_pinned_key() {
+    for (cert, key, ok) in [(PINNED, KEY_A, true), (OTHER, KEY_B, false), (PUBLIC, KEY_C, false)] {
+        let (url, _) = board(cert, key, pending());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(pin::verifier(PIN))
+            .with_no_client_auth();
+        let mut conn = rustls::ClientConnection::new(Arc::new(config), ServerName::try_from("127.0.0.1").unwrap()).unwrap();
+        let mut tcp = std::net::TcpStream::connect(url.trim_start_matches("https://")).unwrap();
+        let mut done = Ok(());
+        while conn.is_handshaking() && done.is_ok() {
+            done = conn.complete_io(&mut tcp).map(|_| ());
+        }
+        assert_eq!(done.is_ok(), ok, "{cert:.20}: {done:?}");
+    }
+}
+
 #[test]
 fn another_key_is_key_changed_with_nothing_sent() {
     let (url, heard) = board(OTHER, KEY_B, pending());
