@@ -3,6 +3,7 @@ name = "next-board"
 description = "The data trait the screens draw from, and its fixture version; the API's pb types."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

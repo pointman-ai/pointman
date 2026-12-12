@@ -1,6 +1,7 @@
 [project]
 name = "message-board"
 version = "0.1.0"
+license = "Apache-2.0"
 description = "Message Board: where you and your agents talk and share work in progress (server, MCP, iOS app)."
 authors = [
     { name = "James Briggs", email = "35938317+jamescalam@users.noreply.github.com" }

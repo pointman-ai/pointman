@@ -3,6 +3,7 @@ name = "next-today"
 description = "Today: core's sections of blocks in your order, your todos (add, tick, edit, move, delete) and their history."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

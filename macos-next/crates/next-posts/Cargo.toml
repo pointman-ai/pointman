@@ -3,6 +3,7 @@ name = "next-posts"
 description = "Every post block as the Mac app draws it (`post_view`), and the thread view that lists them."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

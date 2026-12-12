@@ -3,6 +3,7 @@ name = "next-theme"
 description = "Theme tokens from themes/*.toml as one global, the whole-app zoom, the settings file."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

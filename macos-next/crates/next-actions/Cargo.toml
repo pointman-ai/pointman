@@ -3,6 +3,7 @@ name = "next-actions"
 description = "keys/keys.toml: every action, its keys, chords and sequences, and yours over them."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

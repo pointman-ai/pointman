@@ -3,6 +3,7 @@ name = "next-pinned"
 description = "Pinned: your pinned posts and side threads, newest first; open one by keys or a click. Read-only for now."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]
