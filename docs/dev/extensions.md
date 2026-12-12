@@ -1545,7 +1545,7 @@ api.pointman.ai instead, and a hosted core is switched to it with `MB_GITHUB_SHA
 - **Webhooks.** The cloud answers GitHub at once and queues each delivery (`github_forwards`), so a sleeping
   core can't make GitHub time out, and a restart loses none. Each workspace's go in order, its queue on its own
   (8 at once, MB-583), so a core that never answers holds only its own; one that fails is tried again for about
-  ten minutes, its last error kept (`python -m messageboard.cloud github forwards`). Core
+  ten minutes, its last error kept. Core
   takes each delivery once, installation events too, since a forward can repeat.
 - **Suspended or uninstalled** on GitHub: the cloud stops its tokens first, then forwards the event to core.
 - **Set once on github.com:** the App's name, public; callback URL `https://api.pointman.ai/v1/github/installed`
