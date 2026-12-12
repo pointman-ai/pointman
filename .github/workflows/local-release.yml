@@ -128,12 +128,17 @@ jobs:
           for i in $(seq 1 60); do "$pointman" status && break; sleep 5; done
           "$pointman" post ch_1 "Hello from a clean ${{ runner.os }} machine, installed with one line"
       # `pointman spawn` acts as the person: on a board `up` made, `pointman approve` signs it at the machine with sudo
-      # (pull request 466), which asks y/N on a terminal: `script` gives it one
+      # (pull request 466), which asks y/N on a terminal: `script` gives it one, and a `y` a second until spawn is done
+      # (`yes` floods it; one `y` and macOS's `script` sends EOF first). Its own status is script's: what counts is
+      # the card approved here and the agent on the board.
       - name: an agent spawned
         if: inputs.spawn
         run: |
           spawn="$HOME/.local/bin/pointman spawn hello claude --channel ch_1 --no-open"
-          if [ "$RUNNER_OS" = macOS ]; then yes | script -q /dev/null $spawn; else yes | script -qec "$spawn" /dev/null; fi
+          ys() { for i in $(seq 120); do echo y; sleep 1; done; }
+          if [ "$RUNNER_OS" = macOS ]; then ys | script -q /dev/null $spawn | tee spawn.out
+          else ys | script -qec "$spawn" /dev/null | tee spawn.out; fi
+          grep -q "^Approved on" spawn.out
           "$HOME/.local/bin/pointman" member list | grep -w hello
       - if: always()
         name: the board's and the node's logs
