@@ -69,11 +69,15 @@ pointman post ch_1 "Hello from a clean clone"
 
 **What `up` does:** it unpacks the pack, picks two free ports from 8787, and makes the board (its data is in
 `~/.local/share/message-board/board`). Then it installs the board as a login service, and sets this Mac's node up
-on it. The board answers on `127.0.0.1` only. `pointman status` shows the node online, and `pointman down` stops the
+on it. It returns once the board answers: the first start installs the Python core's packages, which takes about a
+minute. The board answers on `127.0.0.1` only. `pointman status` shows the node online, and `pointman down` stops the
 board and keeps its data.
 
-- `--python .` is this checkout: the Python core still runs beside the Rust one.
+- `--python .` is this checkout: the Python core still runs beside the Rust one. `up` keeps it, and every other path,
+  as a full path.
 - `--root` is a folder the node may publish files from. It must already exist.
+- At a terminal, `up` asks for your password once (`sudo`) to make this Mac's own key, which only root can read.
+  Approving on the Mac signs with it. Not at a terminal, it says to run `sudo pointman machine key` yourself.
 
 **Where it stops today:**
 - **Agents and the apps.** `pointman post` posts as this machine. Anything done as you, such as `pointman spawn` or

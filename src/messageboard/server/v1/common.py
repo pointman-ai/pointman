@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -30,7 +31,7 @@ PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "group": "grp",
             "milestone": "milestone", "secret": "sec", "sign_in": "sgn", "timing": "tim",
             "question": "q", "terminal": "term", "device": "dev",
             "permission": "perm", "pane": "pane",
-            "todo": "todo", "engagement": "eng", "approval": "apr", "pin": "pin"}
+            "todo": "todo", "engagement": "eng", "approval": "apr", "pin": "pin", "pairing": "pair"}
 CODES = {400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found",
          405: "method_not_allowed", 409: "conflict", 422: "invalid_request", 429: "rate_limited"}
 
@@ -98,6 +99,15 @@ def moment(name: str, value: str | None) -> float | None:
     if (t := timings.when(value)) is None:
         raise ApiError(400, "invalid_request", f"{name}: a time in ISO 8601, like 2026-10-06T14:00:00Z")
     return t
+
+
+def on_this_machine(request: Request) -> bool:
+    """The request came from core's own machine (loopback), as its client address says: a local board's door to the
+    Wi-Fi (MB-1012) gives the real one, whatever a client sends."""
+    try:
+        return ipaddress.ip_address(request.client.host).is_loopback if request.client else False
+    except ValueError:
+        return False
 
 
 def encode(kind: str, n: int | None) -> str | None:

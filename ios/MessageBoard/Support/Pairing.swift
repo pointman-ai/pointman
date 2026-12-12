@@ -12,12 +12,14 @@ import UIKit
 // `mb pair`'s links, which carry a token, still work. Shared with the Mac.
 
 /// A pairing link: dailies://pair?url=…&code=… (a one-time code from another of your apps) or
-/// …&token=… (`mb pair`'s, a token itself).
+/// …&token=… (`mb pair`'s, a token itself). `sudo pointman pair`'s, for a board on your Wi-Fi, has its key's
+/// pin too (`&pin=sha256/…`): the code is claimed, and the Mac allows it (MB-1012).
 struct PairingLink: Hashable, Identifiable {
     let url: URL
     let token: String?
     let code: String?
     let name: String?
+    var pin: String? = nil
     var id: String { url.absoluteString + (token ?? code ?? "") }
 }
 
@@ -50,6 +52,72 @@ enum Pairing {
         }
     }
 
+    /// How often a claim asks whether the Mac has allowed it.
+    nonisolated(unsafe) static var askEvery: Duration = .seconds(2)
+    /// what a claim's requests go on, the only Wire that trusts its key (tests: a stand-in core)
+    nonisolated(unsafe) static var wire = Wire(claims: true)
+
+    /// Claims `code` on a board on your Wi-Fi (its key pinned first: PinnedTrust): core answers with the claim, its
+    /// secret and the 4 digits to type on the Mac. The secret becomes this device's token once the Mac allows it.
+    static func claim(code: String, name: String, deviceKey: String?, at server: URL) async throws -> PairingClaim {
+        var body: [String: Any] = ["code": code, "name": name, "device_kind": deviceKind]
+        if let deviceKey { body["device_key"] = deviceKey }
+        let (status, json) = try await ask(server, "v1/pair/claim", body: body)
+        guard status == 201, let id = json["claim"] as? String, let secret = json["secret"] as? String,
+              let match = json["match"] as? String, !secret.isEmpty else {
+            throw BoardV1.Failure(status: status, code: "pairing", message: said(json) ?? "The board didn't take that code. Run `sudo\u{00A0}pointman\u{00A0}pair` again for a new one.")
+        }
+        return PairingClaim(url: server, id: id, secret: secret, match: match)
+    }
+
+    /// Whether the Mac has allowed `claim` yet.
+    static func answer(to claim: PairingClaim) async throws -> PairingClaim.Answer {
+        let (status, json) = try await ask(claim.url, "v1/pair/claim/\(claim.id)", secret: claim.secret)
+        switch (status, json["state"] as? String) {
+        case (200, "pending"): return .waiting
+        case (200, "allowed"): return .allowed
+        case (200, "denied"):
+            guard let why = json["why"] as? String else {
+                return .refused(AttributedString.ours("Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again."))
+            }
+            // the Mac's own words, never Markdown: a link or code in them is shown as typed
+            return .refused(AttributedString("Your Mac didn't allow this device: \(why)\(why.hasSuffix(".") ? "" : ".")"))
+        case (200, "expired"), (404, _):
+            return .refused(AttributedString.ours("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one."))
+        default: throw BoardV1.Failure(status: status, code: "pairing", message: said(json) ?? "The board didn't answer. Try again.")
+        }
+    }
+
+    private static var deviceKind: String {
+        #if os(iOS)
+        "mobile"
+        #else
+        "desktop"
+        #endif
+    }
+
+    /// A plain request on the Wire (its key checked by PinnedTrust): the status and the JSON object answered.
+    private static func ask(_ server: URL, _ path: String, body: [String: Any]? = nil, secret: String? = nil) async throws -> (Int, [String: Any]) {
+        var req = URLRequest(url: server.appending(path: path))
+        if let body {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        if let secret { req.setValue(secret, forHTTPHeaderField: "X-Claim-Secret") }
+        do {
+            let (data, answer) = try await wire.data(for: req)
+            return ((answer as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+        } catch let e as URLError where e.code == .cancelled || e.code == .serverCertificateUntrusted {
+            throw BoardV1.Failure(status: 0, code: "key_changed", message: "That board's key isn't the one in the code you scanned, so nothing was sent. Run `sudo\u{00A0}pointman\u{00A0}pair` on your Mac again.")
+        }
+    }
+
+    /// core's words in `{"error": {"message"}}`
+    private static func said(_ json: [String: Any]) -> String? {
+        ((json["error"] as? [String: Any])?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// A QR code of `text`, sharp at any size (draw it with .interpolation(.none)).
     static func qr(_ text: String) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
@@ -64,6 +132,21 @@ enum Pairing {
         let seconds = Int((expires - now.timeIntervalSince1970).rounded(.down))
         guard seconds > 0 else { return nil }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+/// A device's claim on a board on your Wi-Fi, waiting for the Mac's Allow (MB-1012).
+struct PairingClaim: Equatable, Sendable {
+    let url: URL
+    let id: String
+    /// this device's token, once the Mac allows it (core keeps only its hash)
+    let secret: String
+    /// the 4 digits to type on the Mac
+    let match: String
+
+    enum Answer: Equatable {
+        case waiting, allowed
+        case refused(AttributedString)
     }
 }
 
@@ -88,12 +171,177 @@ extension BoardV1 {
 
 extension AppModel {
     /// Signs this device in with a pairing link: a code is traded for its own token first.
-    func pair(_ link: PairingLink) async throws {
+    func pair(_ link: PairingLink, newKey: Bool = false) async throws {
         if let token = link.token { return try await pair(url: link.url, token: token, name: link.name) }
         guard let code = link.code else { return }
         let name = link.name ?? Pairing.deviceName
+        if let pin = link.pin {
+            // another key for an address paired already: asked first (`newKey`), never swapped in silently
+            if !newKey, let kept = PinnedTrust.place(link.url).flatMap(PinnedTrust.pin(at:)), kept != pin {
+                self.newKey = link
+                return
+            }
+            return try await pairNearby(link.url, code: code, pin: pin, name: name)
+        }
         let token = try await Pairing.redeem(code: code, name: name, at: link.url)
         try await pair(url: link.url, token: token, name: name)
+    }
+
+    /// A board on your Wi-Fi: its key alone is trusted there for the claim, and `allowing` shows the 4 digits until the
+    /// Mac allows this device (then the key is kept and it signs in with the claim's secret) or doesn't (`allowing` says
+    /// why). Cancelled (`allowing` cleared): returns, signed in to nothing. Not allowed, the key isn't kept.
+    private func pairNearby(_ url: URL, code: String, pin: String, name: String) async throws {
+        guard PinnedTrust.isNearby(url) else {
+            throw BoardV1.Failure(status: 0, code: "pairing", message: "A link with a key is only for a board on your Wi-Fi, and this one's address isn't, so nothing was sent.")
+        }
+        PinnedTrust.claiming(pin, at: url)
+        defer { PinnedTrust.claiming(nil, at: url) }
+        let claim = try await Pairing.claim(code: code, name: name, deviceKey: try? DeviceKey.publicKey(), at: url)
+        newKey = nil
+        allowing = Allowing(claim: claim)
+        do {
+            while true {
+                try await Task.sleep(for: Pairing.askEvery)
+                guard allowing?.claim == claim else { return }
+                switch try await Pairing.answer(to: claim) {
+                case .waiting: continue
+                case .allowed:
+                    PinnedTrust.keep(pin, for: url)
+                    try await pair(url: url, token: claim.secret, name: name)
+                    allowing = nil
+                    return
+                case .refused(let why):
+                    allowing?.refused = why
+                    return
+                }
+            }
+        } catch {
+            if allowing?.claim == claim { allowing = nil }    // the screen that asked says why
+            throw error
+        }
+    }
+}
+
+extension View {
+    /// The pairing screens' frame: centred, at most 440 wide, buttons 44 pt to tap, and scrolling once the largest text
+    /// sizes don't fit (the words were cut short at AX5).
+    func pairingScreen() -> some View {
+        let framed = controlSize(.large).padding(Space.xl).frame(maxWidth: 440)
+        return ViewThatFits(in: .vertical) {
+            framed.frame(maxWidth: .infinity, maxHeight: .infinity)
+            ScrollView { framed.frame(maxWidth: .infinity) }
+        }
+    }
+}
+
+/// A claim the Mac hasn't allowed yet, or why it didn't.
+struct Allowing: Equatable {
+    let claim: PairingClaim
+    var refused: AttributedString?
+}
+
+/// A pairing step on the board's own screen: the new-key question, then the Mac's Allow.
+struct NearbyView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let allowing = model.allowing {
+            AllowOnMacView(allowing: allowing)
+        } else if let link = model.newKey {
+            NewKeyView(link: link)
+        }
+    }
+}
+
+/// A link with another key for an address paired already: trusted only when you say so, since a board's key changes
+/// only when it's set up again. Nothing is sent to it before.
+struct NewKeyView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let link: PairingLink
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: Space.l) {
+            Spacer()
+            Image(systemName: "exclamationmark.shield").font(.system(size: 52)).foregroundStyle(Tone.needsYou)
+            Text("This board has a new key").font(.title2.bold())
+            Text("\(link.url.host(percentEncoded: false) ?? "This board") was paired with another key. Only trust this one if you've just run `sudo\u{00A0}pointman\u{00A0}pair` on that Mac.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if let error { Text(error).foregroundStyle(Tone.needsYou).multilineTextAlignment(.center) }
+            Button(busy ? "Connecting…" : "Trust the new key") {
+                Task {
+                    busy = true
+                    do {
+                        try await model.pair(link, newKey: true)
+                        if model.allowing == nil { dismiss() }
+                    } catch { self.error = LoadFailure(error).message }
+                    busy = false
+                }
+            }
+            .inkButton().disabled(busy)
+            Button("Cancel") { model.newKey = nil }.buttonStyle(.bordered)
+            Spacer()
+        }
+        .pairingScreen()
+    }
+}
+
+/// "Allow on your Mac": the 4 digits to type where `sudo pointman pair` asks, while the claim waits; why not, if it
+/// didn't. Cancel and Close clear it.
+struct AllowOnMacView: View {
+    @Environment(AppModel.self) private var model
+    let allowing: Allowing
+    @State private var scanning = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(spacing: Space.l) {
+            Spacer()
+            if !typeSize.isAccessibilitySize {                     // the largest sizes: the title and digits first
+                Image(systemName: allowing.refused == nil ? "desktopcomputer" : "xmark.shield")
+                    .font(.system(size: 52)).foregroundStyle(allowing.refused == nil ? Color.secondary : Tone.needsYou)
+            }
+            if let why = allowing.refused {
+                Text("Not allowed").font(.title2.bold())
+                Text(why).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                #if os(iOS)
+                Button("Pair again") { scanning = true }.inkButton()     // a new code from the Mac: the way forward
+                Button("Close") { model.allowing = nil }.buttonStyle(.bordered)
+                #else
+                Button("Close") { model.allowing = nil }.inkButton()
+                #endif
+            } else {
+                Text("Allow on your Mac").font(.title2.bold())
+                // the number first, at every size: it's all the person needs
+                Text(allowing.claim.match.map(String.init).joined(separator: " "))
+                    .font(.system(size: 56, weight: .semibold, design: .monospaced))
+                    .accessibilityLabel("The number to type: \(allowing.claim.match.map(String.init).joined(separator: " "))")
+                HStack(spacing: Space.s) {
+                    ProgressView()
+                    Text("Waiting for your Mac…").font(.footnote).foregroundStyle(.secondary)
+                }
+                Text("Type this number on your Mac, where `sudo\u{00A0}pointman\u{00A0}pair` is asking. This device will then be able to approve for you.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Cancel") { model.allowing = nil }.buttonStyle(.bordered)
+            }
+            Spacer()
+        }
+        .pairingScreen()
+        #if os(iOS)
+        .sheet(isPresented: $scanning) {
+            QRScannerSheet { text in
+                scanning = false
+                guard let link = AppModel.parsePairing(text) else { return }
+                model.allowing = nil
+                Task {
+                    do { try await model.pair(link) }
+                    catch { model.allowing = Allowing(claim: allowing.claim, refused: AttributedString(LoadFailure(error).message)) }
+                }
+            }
+        }
+        #endif
     }
 }
 
@@ -184,5 +432,13 @@ struct PairDeviceView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         #endif
+    }
+}
+
+extension AttributedString {
+    /// Our own sentence, its backticks drawn as code. A board's or a Mac's words go in as plain `AttributedString(_:)`. A static
+    /// func, not an init: an unlabelled `AttributedString.init` (as in `.map(AttributedString.init)`) would match it too.
+    static func ours(_ words: String) -> AttributedString {
+        (try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words)
     }
 }
