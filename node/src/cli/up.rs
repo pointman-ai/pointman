@@ -815,7 +815,7 @@ mod tests {
         let sum = crate::fetch::sha256_hex(&std::fs::read(&tarball).unwrap());
         let root = home.to_string_lossy().into_owned();
         let data = home.join(".local/share/message-board/board");
-        let mut m = Fake { ran: vec![], data, loaded: false };
+        let mut m = Fake { ran: vec![], data, loaded: false, quiet: 0 };
         let mut a = args(&home, None, &root);
         a.python = None;
         a.releases = format!("file://{}", release.display());
