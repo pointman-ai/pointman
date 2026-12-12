@@ -245,6 +245,10 @@ async fn run(
     let mut delay = timing.first;
     // (a failure is told once, not each try)
     let mut told = false;
+    if ends.pin.is_some() && !crate::pair::nearby(&ends.url) {
+        let _ = tx.send(Err(crate::pair::not_nearby(&ends.url))).await;
+        return;
+    }
     let tls = match &ends.pin {
         Some(p) => Some(p.config()),
         None => ends.url.starts_with("wss://").then(crate::http::stream_tls),
