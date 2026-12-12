@@ -1642,9 +1642,23 @@ struct TerminalClosedReason: View {
             .filter { $0.hasPrefix("pointman ") }
     }
 
+    /// The reason as typed, never Markdown, so a link in a node's or core's words stays text: only its backticked
+    /// parts are drawn as code. An unclosed backtick stays as typed.
+    static func styled(_ why: String) -> AttributedString {
+        let parts = why.components(separatedBy: "`")
+        var shown = AttributedString()
+        for (i, part) in parts.enumerated() {
+            let quoted = i % 2 == 1, closed = i < parts.count - 1
+            var piece = AttributedString(quoted && !closed ? "`" + part : part)
+            if quoted && closed { piece.inlinePresentationIntent = .code }
+            shown += piece
+        }
+        return shown
+    }
+
     var body: some View {
         VStack(spacing: Space.m) {
-            Text(LocalizedStringKey(why))                  // the backticks drawn as code
+            Text(Self.styled(why))
                 .foregroundStyle(.white).multilineTextAlignment(.center)
                 .textSelection(.enabled)
             ForEach(Self.commands(in: why), id: \.self) { command in
