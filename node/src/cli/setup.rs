@@ -42,6 +42,10 @@ pub trait Machine {
     /// The line they type after `prompt` (Python's `input`), without its newline; None at the end of input.
     fn ask(&mut self, prompt: &str) -> Option<String>;
     fn sleep(&mut self, d: Duration);
+    /// Whether `url` answers 200 within 2 s.
+    fn answers(&mut self, url: &str) -> bool {
+        crate::fetch::get(url, Duration::from_secs(2)).is_ok()
+    }
 }
 
 pub struct Real;
