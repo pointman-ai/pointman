@@ -9,16 +9,17 @@
 //! - **`file.fetch`** (the receiver's): the file in [`CHUNK`]s, [`LANES`] connections of [`EACH`] streams at once
 //!   from the sender's node (or [`HTTP_RANGES`] range requests on core's link, `url`), each written where it goes
 //!   in `<inbox>/.pointman/<sha256>.part`. The chunks that have landed are listed beside it (`<sha256>.json`, once
-//!   their bytes are synced), so a drop, a restarted node, or the relay after a direct try, carries on from there.
+//!   their bytes are synced), so a drop, a restarted node, or the board after a direct try, carries on from there.
 //!   A fetch that ends with none of it here leaves neither, and ones untouched for [`STALE`] are swept. It's hashed
 //!   in order as it comes, checked against the sha256 once it's all in, and put in `<inbox>/<into>/<name>`, never
 //!   over another file. A sender it can't reach directly within [`DIRECT_WITHIN`] (no direct path, or no way to it
 //!   at all) is left to the board, which brings it in seconds.
-//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a channel): the file up to core as
+//! - **`file.upload`** (the sender's, by the board, or a file an agent shares into a channel): the file up to core as
 //!   push sends it (files.rs), from the same folders as an offer.
 //!
-//! A failed fetch says whether the relay could still bring it: `result.relay` is false when it's this node that
-//! can't take it (no room, a name or folder it won't write), and core sends it no other way.
+//! A failed fetch says whether the board could still bring it: `result.board` is false when it's this node that
+//! can't take it (no room, a name or folder it won't write), and core sends it no other way. One that gave up on
+//! the direct path says what iroh tried, address by address (PFE-48), so a miss can be told apart from a firewall.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -32,7 +33,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::compat::fs::FileExt;
 use crate::config;
@@ -62,7 +63,7 @@ pub const CHUNK: u64 = 8 << 20;
 /// Connections to the sender's node at once, and streams (a chunk each) on each.
 pub const LANES: usize = 4;
 pub const EACH: usize = 4;
-/// Range requests on core's link at once (the relay): 16 filled mac-m4's line from the bucket (26 MiB/s, 19 Oct).
+/// Range requests on core's link at once (the board): 16 filled mac-m4's line from the bucket (26 MiB/s, 19 Oct).
 pub const HTTP_RANGES: usize = 16;
 /// How long a fetch over iroh waits for a direct path. Through a relay alone it's slower than the board: nixos →
 /// mac-m4 on two networks went at 0.2–1 MB/s through n0's, and through our own in Singapore at 0.45 MB/s on average
@@ -113,21 +114,21 @@ impl Default for Tuning {
     }
 }
 
-/// Why a job failed, and whether the relay could still bring the file.
+/// Why a job failed, and whether the board could still bring the file.
 #[derive(Debug, PartialEq)]
 pub struct Failure {
     pub message: String,
-    pub relay: bool,
+    pub board: bool,
 }
 
 /// This node can't take it: no other way will help.
 fn here(message: impl Into<String>) -> Failure {
-    Failure { message: message.into(), relay: false }
+    Failure { message: message.into(), board: false }
 }
 
-/// The way it came failed: the relay may bring it.
+/// The way it came failed: the board may bring it.
 fn there(message: impl Into<String>) -> Failure {
-    Failure { message: message.into(), relay: true }
+    Failure { message: message.into(), board: true }
 }
 
 /// A delivery job's params, read through its kind's message: one of the wrong shape can't be taken any way.
@@ -135,12 +136,12 @@ fn read<T: DeserializeOwned + MessageName>(params: &Value) -> Result<T, Failure>
     jobparams::params(params).map_err(here)
 }
 
-/// What a job that failed for good says: not by the relay either (`{"relay": false}`), as its kind's result.
+/// What a job that failed for good says: not by the board either (`{"board": false}`), as its kind's result.
 fn refused(kind: &str) -> Value {
     match kind {
-        OFFER => jobparams::value(&FileOfferResult { relay: Some(false), ..Default::default() }),
-        UPLOAD => jobparams::value(&FileUploadResult { relay: Some(false), ..Default::default() }),
-        _ => jobparams::value(&FileFetchResult { relay: Some(false), ..Default::default() }),
+        OFFER => jobparams::value(&FileOfferResult { board: Some(false), ..Default::default() }),
+        UPLOAD => jobparams::value(&FileUploadResult { board: Some(false), ..Default::default() }),
+        _ => jobparams::value(&FileFetchResult { board: Some(false), ..Default::default() }),
     }
 }
 
@@ -220,7 +221,7 @@ fn sendable_from(
     Err(here(format!("{} is outside the folders this machine sends from{whose}: {}", given.display(), may.join(", "))))
 }
 
-/// The way a fetch came (direct, local, relay, already), as FileFetchResult's word.
+/// The way a fetch came (direct, local, board, already), as FileFetchResult's word.
 fn via(word: &str) -> Option<buffa::EnumValue<Via>> {
     Via::from_proto_name(&format!("VIA_{}", word.to_uppercase())).map(Into::into)
 }
@@ -233,6 +234,8 @@ pub struct Options {
     pub stream: Arc<Stream>,
     pub terminals: Arc<Terminals>,
     pub offers: Arc<Offers>,
+    /// Fetches waiting for the node offering their file to dial them back.
+    pub backs: Arc<Backs>,
     pub files: Arc<Files>,
     /// Core's base URL, for its signed links.
     pub server: String,
@@ -265,7 +268,7 @@ impl Deliveries {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
             Err(f) => {
                 warn!("{}: {}", cmd.kind, f.message);
-                Outcome { status: "failed", message: f.message, result: (!f.relay).then(|| refused(&cmd.kind)) }
+                Outcome { status: "failed", message: f.message, result: (!f.board).then(|| refused(&cmd.kind)) }
             }
         }
     }
@@ -379,7 +382,7 @@ impl Deliveries {
         let (source, way) = match p.url.as_deref().filter(|u| !u.is_empty()) {
             Some(url) => {
                 let url = if url.starts_with('/') { format!("{}{url}", self.opts.server) } else { url.to_string() };
-                (Source::Http { client: self.http.clone(), url }, "relay")
+                (Source::Http { client: self.http.clone(), url }, "board")
             }
             None => {
                 // the offer as the sending node wrote it (fileoffer::offer_of)
@@ -397,7 +400,8 @@ impl Deliveries {
                     let o = self.opts.offers.get(&sha, key).ok_or_else(|| there("it's not on offer here"))?;
                     (Source::Local(o), "local")
                 } else {
-                    (Source::Iroh { endpoint, offer, key: key.to_string() }, "direct")
+                    let backs = Some(self.opts.backs.clone());
+                    (Source::Iroh { endpoint, offer: offer.clone(), key: key.to_string(), backs }, "direct")
                 }
             }
         };
@@ -420,7 +424,7 @@ impl Deliveries {
         .await?;
         let landed = land(&fetched.part, &folder, &name)?;
         let _ = std::fs::remove_file(record_of(&work, &sha));
-        if let Source::Iroh { endpoint, offer, key } = &*source {
+        if let Source::Iroh { endpoint, offer, key, .. } = &*source {
             // it's here: offered no more
             match fileoffer::dial(endpoint, offer).await {
                 Ok(conn) => {
@@ -494,11 +498,12 @@ impl Saying {
 
 /// Where a fetch's ranges come from.
 pub enum Source {
-    /// The sender's node over iroh: its offer, `{iroh, relay, addrs, key}`.
-    Iroh { endpoint: iroh::Endpoint, offer: Value, key: String },
+    /// The sender's node over iroh: its offer, `{iroh, relay, addrs, key}`, and where it can dial this node back
+    /// (none: it isn't asked to).
+    Iroh { endpoint: iroh::Endpoint, offer: Value, key: String, backs: Option<Arc<Backs>> },
     /// This node's own offer: a delivery from one agent to another on this machine.
     Local(Offered),
-    /// Core's signed link (the relay).
+    /// Core's signed link (the board).
     Http { client: reqwest::Client, url: String },
 }
 
@@ -833,7 +838,7 @@ async fn rounds(run: &Arc<Run>, source: &Arc<Source>) -> Result<u32, Failure> {
 /// One round: its ways made, and workers on each taking chunks until there are none or their way fails.
 async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     let (lanes, each) = match &**source {
-        Source::Iroh { endpoint, offer, .. } => {
+        Source::Iroh { endpoint, offer, key, backs } => {
             // Its first contact waits no longer than a direct path would take: an offer of addresses on another
             // network, with no relay to punch through, never answers (MB-908: 8 dials of 30 s each, then the
             // board's in 1-4 s). Once it's been reached, a drop is dialled again as before.
@@ -857,16 +862,33 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
                 });
             }
             run.reached.store(true, Ordering::Relaxed);
-            if let (Some(within), Lane::Iroh(first)) = (run.tuning.direct_within, &lanes[0]) {
-                if !direct_soon(first, within).await {
-                    for lane in &lanes {
-                        if let Lane::Iroh(c) = lane {
-                            c.close(iroh::endpoint::VarInt::from_u32(0), b"no direct path");
-                        }
+            let verdict = match (run.tuning.direct_within, &lanes[0]) {
+                (Some(within), Lane::Iroh(first)) => {
+                    let ask = Ask { first, endpoint, backs: backs.as_ref(), sha256: &run.sha256, key, lanes: run.tuning.lanes };
+                    Some((within, direct_or_back(ask, within).await))
+                }
+                _ => None,
+            };
+            let close = |lanes: &[Lane]| {
+                for lane in lanes {
+                    if let Lane::Iroh(c) = lane {
+                        c.close(iroh::endpoint::VarInt::from_u32(0), b"no direct path");
                     }
+                }
+            };
+            match verdict {
+                None | Some((_, Ok(None))) => {}
+                Some((_, Ok(Some(back)))) => {
+                    // dialled back from there: those are the lanes
+                    close(&lanes);
+                    lanes = back.into_iter().map(Lane::Iroh).collect();
+                }
+                Some((within, Err((seen, back)))) => {
+                    close(&lanes);
                     let secs = within.as_secs_f64();
+                    let tried = tried(offer, endpoint, &seen);
                     return Err(RangeError::Indirect(format!(
-                        "no direct path to it in {secs:.0} s, only a relay (slower than the board)"
+                        "no direct path to it in {secs:.0} s, only a relay (slower than the board): {tried}{back}"
                     )));
                 }
             }
@@ -923,19 +945,230 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     }
 }
 
-/// Whether the connection's bytes go a direct way (an IP path, not a relay) within `within`: iroh finds one by
-/// the addresses it was given, or punches through, in a second or two when it can.
-async fn direct_soon(conn: &iroh::endpoint::Connection, within: Duration) -> bool {
-    let until = Instant::now() + within;
-    loop {
-        if conn.paths().iter().any(|p| p.is_selected() && p.is_ip()) {
-            return true;
-        }
-        if Instant::now() >= until {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+/// Whether a connection has a direct way now: iroh says it chose an IP path, or one is open and no slower than its
+/// relay, which is the way iroh chooses. iroh records its choice on each connection, but on a fetch's other lanes to
+/// the same peer it can go unrecorded (PFE-48, thread 15638 [16058]: four lanes, each opened over the LAN at its
+/// handshake, the choice on one), and a fetch that looked only for the record gave the LAN up after 10 s.
+fn direct_now(conn: &iroh::endpoint::Connection) -> bool {
+    let paths = conn.paths();
+    if paths.iter().any(|p| p.is_selected() && p.is_ip()) {
+        return true;
     }
+    let relay = paths.iter().filter(|p| p.is_relay()).map(|p| p.rtt()).min();
+    paths.iter().filter(|p| p.is_ip()).any(|p| relay.is_none_or(|r| p.rtt() <= r))
+}
+
+/// What a round waiting for a direct way has to go on.
+struct Ask<'a> {
+    first: &'a iroh::endpoint::Connection,
+    endpoint: &'a iroh::Endpoint,
+    backs: Option<&'a Arc<Backs>>,
+    sha256: &'a str,
+    key: &'a str,
+    lanes: usize,
+}
+
+/// A direct way for a round within `within`: the lanes it dialled, once theirs is direct (None), or connections the
+/// sender dialled back (Some). When the first lane's handshake went by a relay, the sender's asked at once to
+/// dial back (PFE-48, thread 15638: a firewall there, NixOS's, lets in only what it sent for, so this node's dial
+/// gets through only if hole punching does, which missed 13 times in 13 on James's Wi-Fi; dialled out, it went
+/// direct at 54 MB/s). When neither comes, what iroh tried, and how the dial-back went.
+async fn direct_or_back(ask: Ask<'_>, within: Duration) -> Result<Option<Vec<iroh::endpoint::Connection>>, (Vec<Seen>, String)> {
+    use futures_util::StreamExt;
+    use iroh::endpoint::PathEvent;
+    let conn = ask.first;
+    let mut events = conn.path_events();
+    let mut seen: Vec<Seen> = Vec::new();
+    for p in conn.paths().iter().filter(|p| p.is_ip()) {
+        Seen::opened(&mut seen, p.remote_addr(), p.local_addr());
+    }
+    if direct_now(conn) {
+        return Ok(None);
+    }
+    let until = tokio::time::Instant::now() + within;
+    // dialled back: asked for at once, its connections kept as they come
+    let (mut back, mut said) = (None, String::new());
+    if let Some(backs) = ask.backs {
+        let (waiting, rx) = backs.wait(ask.sha256, ask.key, conn.remote_id());
+        let here = fileoffer::here_of(ask.endpoint);
+        match tokio::time::timeout(within, fileoffer::ask_back(conn, ask.sha256, ask.key, &here, ask.lanes)).await {
+            Ok(Ok(())) => back = Some((waiting, rx)),
+            Ok(Err(e)) => said = format!("; asked to dial back, it said {e}"),
+            Err(_) => said = "; asked to dial back, no answer".to_string(),
+        }
+    }
+    let mut came: Vec<iroh::endpoint::Connection> = Vec::new();
+    let mut direct_since: Option<tokio::time::Instant> = None;
+    loop {
+        if direct_now(conn) {
+            return Ok(None);
+        }
+        let now = tokio::time::Instant::now();
+        if came.iter().any(direct_now) {
+            // a moment for the rest of them, then go
+            let since = *direct_since.get_or_insert(now);
+            if came.len() >= ask.lanes || now - since >= BACK_GRACE || now >= until {
+                return Ok(Some(came.into_iter().filter(direct_now).collect()));
+            }
+        }
+        if now >= until {
+            if back.is_some() {
+                said = match came.len() {
+                    0 => "; asked to dial back, none came".to_string(),
+                    n => format!("; dialled back {n} times, none of them direct"),
+                };
+            }
+            return Err((seen, said));
+        }
+        let tick = tokio::time::sleep(Duration::from_millis(50).min(until - now));
+        let next = async {
+            match back.as_mut() {
+                Some((_, rx)) => rx.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            Some(event) = events.next() => match event {
+                PathEvent::Opened { remote_addr, local_addr, .. } if remote_addr.is_ip() => {
+                    Seen::opened(&mut seen, &remote_addr, &local_addr);
+                }
+                PathEvent::Closed { remote_addr, local_addr, .. } if remote_addr.is_ip() => {
+                    Seen::opened(&mut seen, &remote_addr, &local_addr).closed = true
+                }
+                _ => {}
+            },
+            Some(c) = next => came.push(c),
+            _ = tick => {}
+        }
+    }
+}
+
+/// How long a round that has one direct dialled-back connection waits for the rest it asked for.
+const BACK_GRACE: Duration = Duration::from_millis(500);
+
+/// Fetches waiting for the node offering their file to dial them back (fileoffer.rs `back`), by the offer's key:
+/// its sha256, the node it's asked of, and where its connections go.
+#[derive(Default)]
+pub struct Backs {
+    waiting: Mutex<HashMap<String, Waited>>,
+}
+
+/// What a waiting fetch takes a dial-back from: its file's sha256, from the node asked.
+struct Waited {
+    sha256: String,
+    from: iroh::EndpointId,
+    to: tokio::sync::mpsc::UnboundedSender<iroh::endpoint::Connection>,
+}
+
+/// A fetch's place in [`Backs`], given up when it's dropped.
+struct Waiting {
+    backs: Arc<Backs>,
+    key: String,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.backs.waiting.lock().unwrap().remove(&self.key);
+    }
+}
+
+impl Backs {
+    pub fn new() -> Arc<Backs> {
+        Arc::default()
+    }
+
+    /// The dialled-back protocol on this node's endpoint: a connection whose first stream names a fetch that's
+    /// waiting goes to it; any other is closed.
+    pub fn also(self: &Arc<Self>) -> crate::irohpaths::Also {
+        let me = self.clone();
+        (fileoffer::BACK_ALPN, Arc::new(move |conn| Box::pin(me.clone().take(conn))))
+    }
+
+    fn wait(
+        self: &Arc<Self>,
+        sha256: &str,
+        key: &str,
+        from: iroh::EndpointId,
+    ) -> (Waiting, tokio::sync::mpsc::UnboundedReceiver<iroh::endpoint::Connection>) {
+        let (to, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.waiting.lock().unwrap().insert(key.to_string(), Waited { sha256: sha256.to_string(), from, to });
+        (Waiting { backs: self.clone(), key: key.to_string() }, rx)
+    }
+
+    async fn take(self: Arc<Self>, conn: iroh::endpoint::Connection) {
+        use tokio::io::AsyncBufReadExt;
+        let peer = conn.remote_id().fmt_short().to_string();
+        let hello = async {
+            let (_send, recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
+            let mut line = String::new();
+            let mut r = tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(recv, fileoffer::ASK_MOST));
+            r.read_line(&mut line).await.map_err(|e| e.to_string())?;
+            serde_json::from_str::<Value>(line.trim()).map_err(|_| "not a hello".to_string())
+        };
+        let v = match tokio::time::timeout(IDLE, hello).await {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => return debug!("files: a dial-back from {peer}: {e}"),
+            Err(_) => return debug!("files: a dial-back from {peer}: no hello in {} s", IDLE.as_secs()),
+        };
+        let (sha, key) = (v["sha256"].as_str().unwrap_or_default(), v["key"].as_str().unwrap_or_default());
+        // the offer's key and sha256, from the node it was asked of (shipwright, 15638 [16119]): anyone else's goes
+        let from = conn.remote_id();
+        let to = self.waiting.lock().unwrap().get(key).filter(|w| w.sha256 == sha && w.from == from).map(|w| w.to.clone());
+        match to {
+            Some(tx) => {
+                fileoffer::widen(&conn);
+                let _ = tx.send(conn);
+            }
+            None => {
+                debug!("files: a dial-back from {peer} for no fetch waiting here; closed");
+                conn.close(iroh::endpoint::VarInt::from_u32(1), b"not waited for");
+            }
+        }
+    }
+}
+
+/// A direct path iroh opened while a fetch waited for one: to where, from where, and whether it closed again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seen {
+    pub to: String,
+    pub from: String,
+    pub closed: bool,
+}
+
+impl Seen {
+    fn opened<'a>(seen: &'a mut Vec<Seen>, to: &iroh::TransportAddr, from: &iroh::endpoint::LocalTransportAddr) -> &'a mut Seen {
+        let to = match to {
+            iroh::TransportAddr::Ip(addr) => addr.to_string(),
+            other => other.to_string(),
+        };
+        let from = match from {
+            iroh::endpoint::LocalTransportAddr::Ip(Some(ip)) => ip.to_string(),
+            _ => "?".to_string(),
+        };
+        let at = match seen.iter().position(|s| s.to == to && s.from == from) {
+            Some(at) => at,
+            None => {
+                seen.push(Seen { to, from, closed: false });
+                seen.len() - 1
+            }
+        };
+        &mut seen[at]
+    }
+}
+
+/// What iroh tried before a fetch gave up on a direct path (PFE-48, thread 15638): the addresses the sender offered,
+/// this node's own, and each direct path that opened, so a miss on a LAN says whether anything answered at all.
+fn tried(offer: &Value, endpoint: &iroh::Endpoint, seen: &[Seen]) -> String {
+    let list = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+    let offered = offer["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from);
+    let here = endpoint.addr().ip_addrs().map(|a| a.to_string()).collect();
+    let paths = if seen.is_empty() {
+        "no direct path opened".to_string()
+    } else {
+        let each = seen.iter().map(|s| format!("{} from {}{}", s.to, s.from, if s.closed { ", closed" } else { "" }));
+        format!("direct paths opened: {}", list(each.collect()))
+    };
+    format!("it offered {}; here {}; {paths}", list(offered.collect()), list(here))
 }
 
 /// A worker: chunks one after another on its way, until there are none, or its way fails (the chunk it had
@@ -1261,10 +1494,16 @@ pub async fn bench(
         Arc::new(|_, _, _, _| {});
     let state = std::env::temp_dir().join(format!("pointman-xfer-bench-{}", std::process::id()));
     let offers = Offers::new(Offers::file_in(&state));
-    let also = if what == "offer" { vec![offers.also()] } else { vec![] };
+    let backs = Backs::new();
+    let also = if what == "offer" { vec![offers.also()] } else { vec![backs.also()] };
     let iroh = crate::irohpaths::Iroh::start(&mode, secret, Arc::default(), on, Arc::new(|| {}), also)
         .await
         .map_err(anyhow::Error::msg)?;
+    let ep = iroh.endpoint.clone();
+    offers.dial_from(Arc::new(move || {
+        let ep = ep.clone();
+        Box::pin(async move { Some(ep) })
+    }));
     if what == "offer" {
         let path = config::expand(Path::new(given)).canonicalize().with_context(|| format!("{given}: no such file"))?;
         let meta = std::fs::metadata(&path)?;
@@ -1285,7 +1524,12 @@ pub async fn bench(
     let v: Value = serde_json::from_str(given).context("fetch takes the JSON line offer printed")?;
     let (Some(sha), Some(size)) = (v["sha256"].as_str(), v["size"].as_u64()) else { bail!("no sha256 and size in it") };
     let key = v["offer"]["key"].as_str().unwrap_or_default().to_string();
-    let source = Arc::new(Source::Iroh { endpoint: iroh.endpoint.clone(), offer: v["offer"].clone(), key: key.clone() });
+    let source = Arc::new(Source::Iroh {
+        endpoint: iroh.endpoint.clone(),
+        offer: v["offer"].clone(),
+        key: key.clone(),
+        backs: Some(backs.clone()),
+    });
     std::fs::create_dir_all(into)?;
     let work = into.join(WORK);
     std::fs::create_dir_all(&work)?;
@@ -1357,16 +1601,16 @@ mod tests {
         want.as_object_mut().unwrap().remove("delivered"); // core's, once it's posted
         want["mb_s"] = json!(28.5);
         assert_eq!(jobparams::value(&got), want);
-        for (word, way) in [("direct", Via::VIA_DIRECT), ("local", Via::VIA_LOCAL), ("relay", Via::VIA_RELAY)] {
+        for (word, way) in [("direct", Via::VIA_DIRECT), ("local", Via::VIA_LOCAL), ("board", Via::VIA_BOARD)] {
             assert_eq!(super::via(word), Some(way.into()));
         }
         for kind in KINDS {
-            assert_eq!(refused(kind), json!({"relay": false}), "{kind}");
+            assert_eq!(refused(kind), json!({"board": false}), "{kind}");
         }
         // no size is none (a 0 is an empty file's), so the fetch says so
         assert_eq!(read::<FileFetchParams>(&json!({"sha256": "ab", "name": "a"})).unwrap().size, None);
         let bad = read::<FileFetchParams>(&json!({"sha256": "ab", "size": "big"})).unwrap_err();
-        assert!(bad.message.starts_with("FileFetchParams: ") && !bad.relay, "{bad:?}");
+        assert!(bad.message.starts_with("FileFetchParams: ") && !bad.board, "{bad:?}");
     }
     use crate::irohpaths::{Iroh, Mode};
     use std::net::SocketAddr;
@@ -1475,7 +1719,7 @@ mod tests {
 
     /// The source a `file.fetch` makes of an offer, on the receiver's endpoint.
     fn via(offered: &(Value, String), d: &Iroh) -> Arc<Source> {
-        Arc::new(Source::Iroh { endpoint: d.endpoint.clone(), offer: offered.0.clone(), key: offered.1.clone() })
+        Arc::new(Source::Iroh { endpoint: d.endpoint.clone(), offer: offered.0.clone(), key: offered.1.clone(), backs: None })
     }
 
     /// thread 13661: a file from one node to another on this machine, its chunks on 2 connections × 4 streams
@@ -1512,7 +1756,7 @@ mod tests {
         fileoffer::done(&conn, &sha, &key).await.unwrap();
         assert!(s.offers.get(&sha, &key).is_none());
         let again = fetch(source, &sha, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
-        assert!(again.relay && again.message.contains("not on offer"), "{again:?}");
+        assert!(again.board && again.message.contains("not on offer"), "{again:?}");
         s.iroh.close().await;
         de.close().await;
     }
@@ -1604,7 +1848,7 @@ mod tests {
     }
 
     /// Bytes that aren't the sha256 asked for (offered under another's, as a file changed underneath would be):
-    /// the partial goes, and the failure is one the relay may still mend.
+    /// the partial goes, and the failure is one the board may still mend.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_bad_checksum_throws_the_partial_away() {
         let s = Sender::new(6 << 20).await;
@@ -1614,7 +1858,7 @@ mod tests {
         let e = fetch(via(&offered, &de), &wrong, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {})
             .await
             .unwrap_err();
-        assert!(e.relay && e.message.starts_with("its sha256 is "), "{e:?}");
+        assert!(e.board && e.message.starts_with("its sha256 is "), "{e:?}");
         assert!(e.message.contains(&sha_of(&s.bytes)[..12]), "{e:?}");
         assert!(!part_of(&d.0, &wrong).exists() && !record_of(&d.0, &wrong).exists(), "nothing of it kept");
         s.iroh.close().await;
@@ -1622,7 +1866,7 @@ mod tests {
     }
 
     /// Only what's on offer is sent: another key, and a file changed since it was hashed, are refused at once
-    /// (no tries again); a receiver with no room says so, as one the relay can't mend.
+    /// (no tries again); a receiver with no room says so, as one the board can't mend.
     #[tokio::test(flavor = "multi_thread")]
     async fn what_isnt_on_offer_isnt_sent() {
         let s = Sender::new(4 << 20).await;
@@ -1633,14 +1877,14 @@ mod tests {
         let size = s.bytes.len() as u64;
         let mut other = offered.0.clone();
         other["key"] = json!("00".repeat(32));
-        let wrong = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer: other, key: "00".repeat(32) });
+        let wrong = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer: other, key: "00".repeat(32), backs: None });
         let t = Instant::now();
         let e = fetch(wrong, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
-        assert!(e.relay && e.message.contains("not on offer"), "{e:?}");
+        assert!(e.board && e.message.contains("not on offer"), "{e:?}");
         assert!(t.elapsed() < Duration::from_secs(5), "refused at once, not tried again");
 
         let e = fetch(via(&offered, &de), &sha, size, &d.0, 1e9, tuning(), |_, _| {}).await.unwrap_err();
-        assert!(!e.relay && e.message.starts_with("no room here"), "{e:?}");
+        assert!(!e.board && e.message.starts_with("no room here"), "{e:?}");
         // MB-908: neither refusal leaves a partial file of zeros behind
         assert!(!part_of(&d.0, &sha).exists() && !record_of(&d.0, &sha).exists(), "nothing of it kept");
 
@@ -1648,13 +1892,13 @@ mod tests {
         let later = std::time::SystemTime::now() + Duration::from_secs(5);
         std::fs::File::options().write(true).open(&s.file).unwrap().set_modified(later).unwrap();
         let e = fetch(via(&offered, &de), &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
-        assert!(e.relay && e.message.contains("changed since it was offered"), "{e:?}");
+        assert!(e.board && e.message.contains("changed since it was offered"), "{e:?}");
         assert!(s.offers.get(&sha, &key).is_some(), "still offered: its file may be put back");
         s.iroh.close().await;
         de.close().await;
     }
 
-    /// The board's link to `bytes`, as the relay hands it to a fetch: 206s for each range asked, and how many were.
+    /// The board's link to `bytes`, as core hands it to a fetch: 206s for each range asked, and how many were.
     async fn board(bytes: Arc<Vec<u8>>) -> (Arc<Source>, Arc<AtomicU64>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind(localhost()).await.unwrap();
@@ -1696,7 +1940,7 @@ mod tests {
         (Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") }), asked)
     }
 
-    /// The relay: ranges on core's link, 206s, 4 at once, as from the sender's node.
+    /// The board: ranges on core's link, 206s, 4 at once, as from the sender's node.
     #[tokio::test(flavor = "multi_thread")]
     async fn ranges_come_from_core_over_http() {
         let bytes = Arc::new(noise((5 << 20) + 123));
@@ -1735,6 +1979,121 @@ mod tests {
         ep
     }
 
+    /// An endpoint on the relay and on 127.0.0.1 both, serving each of `also` by its ALPN.
+    async fn relayed(map: iroh::RelayMap, also: Vec<crate::irohpaths::Also>) -> iroh::Endpoint {
+        use iroh::endpoint::{presets, PortmapperConfig};
+        let alpns = also.iter().map(|(a, _)| a.to_vec()).collect();
+        let ep = iroh::Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Custom(map))
+            .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+            .portmapper_config(PortmapperConfig::Disabled)
+            .clear_ip_transports()
+            .bind_addr(localhost())
+            .unwrap()
+            .alpns(alpns)
+            .bind()
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(10), ep.online()).await;
+        let e = ep.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = e.accept().await {
+                if let Ok(conn) = incoming.await {
+                    if let Some((_, serve)) = also.iter().find(|(a, _)| conn.alpn() == *a) {
+                        tokio::spawn(serve(conn));
+                    }
+                }
+            }
+        });
+        ep
+    }
+
+    /// PFE-48 (thread 15638): a sender behind a firewall that lets in only what it sent for is dialled back. Asked
+    /// on the fetcher's own connection, it dials the fetcher under BACK_ALPN, says which fetch on its first stream,
+    /// and the ranges come on that connection. A `back` for another key is refused; a dial-back for a fetch no
+    /// longer waiting is closed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_behind_a_firewall_dials_back() {
+        let s = Sender::new(3 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let ep = s.iroh.endpoint.clone();
+        s.offers.dial_from(Arc::new(move || {
+            let ep = ep.clone();
+            Box::pin(async move { Some(ep) })
+        }));
+        let (offer, key) = s.offered(&sha);
+        let backs = Backs::new();
+        let d = endpoint(localhost(), iroh::SecretKey::generate(), vec![backs.also()]).await;
+        let conn = fileoffer::dial(&d.endpoint, &offer).await.unwrap();
+        let here = fileoffer::here_of(&d.endpoint);
+        let e = fileoffer::ask_back(&conn, &sha, &"00".repeat(32), &here, 2).await.unwrap_err();
+        assert_eq!(e, RangeError::Refused("not on offer".into()));
+
+        let (waiting, mut rx) = backs.wait(&sha, &key, s.iroh.endpoint.id());
+        // a dial-back from another node, with the right hello, isn't taken
+        let stranger = endpoint(localhost(), iroh::SecretKey::generate(), vec![]).await;
+        let c = stranger.endpoint.connect(d.endpoint.addr(), fileoffer::BACK_ALPN).await.unwrap();
+        let (mut hello, _r) = c.open_bi().await.unwrap();
+        hello.write_all(format!("{}\n", json!({"sha256": sha, "key": key})).as_bytes()).await.unwrap();
+        hello.finish().unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(2), c.closed()).await.is_ok(), "closed");
+        assert!(rx.try_recv().is_err(), "not given to the fetch");
+        stranger.close().await;
+        fileoffer::ask_back(&conn, &sha, &key, &here, 2).await.unwrap();
+        let mut came = Vec::new();
+        for _ in 0..2 {
+            let c = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+            assert_eq!(c.remote_id(), s.iroh.endpoint.id(), "the sender's");
+            came.push(c);
+        }
+        let mut got = Vec::new();
+        fileoffer::range(&came[1], &sha, &key, 0, 1 << 20, |_, b| {
+            got.extend_from_slice(&b);
+            async { Ok::<(), String>(()) }
+        })
+        .await
+        .unwrap();
+        assert!(got == s.bytes[..1 << 20], "a range on a dialled-back connection");
+        drop(waiting);
+        assert!(backs.waiting.lock().unwrap().is_empty(), "given up when the fetch is");
+        s.iroh.close().await;
+        d.close().await;
+    }
+
+    /// PFE-48: a fetch whose handshake goes by the relay (the offer names none of the sender's addresses) asks the
+    /// sender at once to dial it back, and comes direct either way: by the dial-back, or by iroh punching through.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_relayed_handshake_asks_to_be_dialled_back_and_comes_direct() {
+        let (map, _url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        let dir = Scratch::new("back");
+        let file = dir.0.join("C0030 hall.mov");
+        let bytes = noise(3 << 20);
+        std::fs::write(&file, &bytes).unwrap();
+        let sha = sha_of(&bytes);
+        let offers = Offers::new(Offers::file_in(&dir.0));
+        let s = relayed(map.clone(), vec![offers.also()]).await;
+        let ep = s.clone();
+        offers.dial_from(Arc::new(move || {
+            let ep = ep.clone();
+            Box::pin(async move { Some(ep) })
+        }));
+        let key = offers.offer(&sha, &file, &std::fs::metadata(&file).unwrap());
+        let mut offer = fileoffer::offer_of(&s, &key);
+        offer["addrs"] = json!([]);
+        let backs = Backs::new();
+        let d = relayed(map, vec![backs.also()]).await;
+        let source = Arc::new(Source::Iroh { endpoint: d.clone(), offer, key, backs: Some(backs.clone()) });
+        let work = dir.0.join("in");
+        std::fs::create_dir_all(&work).unwrap();
+        let within = Tuning { direct_within: Some(Duration::from_secs(10)), ..tuning() };
+        let got = fetch(source, &sha, bytes.len() as u64, &work, 0.0, within, |_, _| {}).await.unwrap();
+        assert!(std::fs::read(&got.part).unwrap() == bytes, "the same bytes");
+        assert!(got.way.as_deref().is_some_and(|w| w.starts_with("ip")), "direct: {:?}", got.way);
+        assert!(backs.waiting.lock().unwrap().is_empty(), "nothing left waiting");
+        s.close().await;
+        d.close().await;
+    }
+
     /// thread 13661: nixos → mac-m4, on two networks, found no direct path, and n0's relay alone went at 0.2–1
     /// MB/s against 26 MiB/s down from the board. A fetch with only a relay to go through gives up on it within
     /// `direct_within`, as a failure the board may mend; with any path allowed (xfer-bench --any-path) it comes.
@@ -1752,14 +2111,16 @@ mod tests {
         let offer = fileoffer::offer_of(&s, &key);
         assert!(offer["relay"].is_string() && offer["addrs"].as_array().unwrap().is_empty(), "{offer}");
         let d = relay_only(map, None).await;
-        let source = Arc::new(Source::Iroh { endpoint: d.clone(), offer, key });
+        let source = Arc::new(Source::Iroh { endpoint: d.clone(), offer, key, backs: None });
         let size = bytes.len() as u64;
 
         let work = dir.0.join("in");
         std::fs::create_dir_all(&work).unwrap();
         let quick = Tuning { direct_within: Some(Duration::from_millis(500)), ..tuning() };
         let e = fetch(source.clone(), &sha, size, &work, 0.0, quick, |_, _| {}).await.unwrap_err();
-        assert!(e.relay && e.message.starts_with("no direct path to it"), "{e:?}");
+        assert!(e.board && e.message.starts_with("no direct path to it"), "{e:?}");
+        // PFE-48: it says what iroh had to go on, and that nothing direct opened
+        assert!(e.message.ends_with(": it offered none; here none; no direct path opened"), "{e:?}");
 
         let any = Tuning { direct_within: None, ..tuning() };
         let got = fetch(source, &sha, size, &work, 0.0, any, |_, _| {}).await.unwrap();
@@ -1784,14 +2145,14 @@ mod tests {
         let s = endpoint(localhost(), iroh::SecretKey::generate(), vec![dumb]).await;
         let (d, de) = receiver().await;
         let offer = fileoffer::offer_of(&s.endpoint, &"aa".repeat(32));
-        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32) });
+        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32), backs: None });
         let quick = Tuning { tries: 2, ..tuning() };
         let t = Instant::now();
         let got = tokio::time::timeout(Duration::from_secs(60), fetch(source, &sha_of(b"x"), 3 << 20, &d.0, 0.0, quick, |_, _| {}))
             .await
             .expect("the fetch ends on its own");
         let e = got.unwrap_err();
-        assert!(e.relay && e.message.contains("stopped coming"), "{e:?}");
+        assert!(e.board && e.message.contains("stopped coming"), "{e:?}");
         assert!(t.elapsed() < Duration::from_secs(30), "within a few IDLEs: {:?}", t.elapsed());
         s.close().await;
         de.close().await;
@@ -1809,20 +2170,20 @@ mod tests {
         let offer = json!({"iroh": iroh::SecretKey::generate().public().to_string(), "relay": null,
                            "addrs": [silent.local_addr().unwrap().to_string()], "key": "aa".repeat(32)});
         let (d, de) = receiver().await;
-        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32) });
+        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32), backs: None });
         let bytes = Arc::new(noise((3 << 20) + 5));
         let (sha, size) = (sha_of(&bytes), bytes.len() as u64);
 
         let t = Instant::now();
         let e = fetch(source.clone(), &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
         let took = t.elapsed();
-        assert!(e.relay && e.message.starts_with("couldn't reach it directly (no way to it within 2 s)"), "{e:?}");
+        assert!(e.board && e.message.starts_with("couldn't reach it directly (no way to it within 2 s)"), "{e:?}");
         assert!(took < Duration::from_secs(4), "one dial of direct_within (2 s), not 8 tries: {took:?}");
         assert!(!part_of(&d.0, &sha).exists() && !record_of(&d.0, &sha).exists(), "nothing of it kept");
 
         // the board's way, as core chains it after that failure: all of it, checked
-        let (relay, asked) = board(bytes.clone()).await;
-        let got = fetch(relay, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        let (by_board, asked) = board(bytes.clone()).await;
+        let got = fetch(by_board, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
         assert_eq!((got.fetched, asked.load(Ordering::Relaxed)), (size, 4));
         assert!(std::fs::read(&got.part).unwrap() == *bytes, "through the board, the same bytes");
 
@@ -1871,7 +2232,7 @@ mod tests {
         }
         s.iroh.close().await;
         let e = tokio::time::timeout(Duration::from_secs(60), fetching).await.unwrap().unwrap().unwrap_err();
-        assert!(e.relay && e.message.contains("stopped coming"), "{e:?}");
+        assert!(e.board && e.message.contains("stopped coming"), "{e:?}");
         let listed: u64 = serde_json::from_slice::<Record>(&std::fs::read(record_of(&d.0, &sha)).unwrap())
             .unwrap()
             .done
@@ -1880,8 +2241,8 @@ mod tests {
             .sum();
         assert!((8..48).contains(&listed), "the chunks that landed kept, listed: {listed}");
 
-        let (relay, asked) = board(Arc::new(s.bytes.clone())).await;
-        let got = fetch(relay, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        let (by_board, asked) = board(Arc::new(s.bytes.clone())).await;
+        let got = fetch(by_board, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
         assert_eq!((got.fetched, asked.load(Ordering::Relaxed)), (size - (listed << 20), 48 - listed), "only the rest");
         assert!(std::fs::read(&got.part).unwrap() == s.bytes, "the same bytes, finished by the board");
         de.close().await;
@@ -1925,6 +2286,43 @@ mod tests {
         .collect();
         assert_eq!(left, want);
         assert_eq!(sweep(&d.0.join("none"), STALE, &[]), 0, "no work folder yet");
+    }
+
+    /// PFE-48 (thread 15638): a fetch that gave up on the direct path says, address by address, what the sender
+    /// offered, what this node had, and which direct paths opened and closed again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_miss_says_what_iroh_tried() {
+        let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .clear_ip_transports()
+            .bind_addr(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let here: Vec<String> = ep.addr().ip_addrs().map(|a| a.to_string()).collect();
+        let here = if here.is_empty() { "none".to_string() } else { here.join(", ") };
+        let offer = json!({"addrs": ["192.168.101.155:57437", "192.168.101.235:57437"]});
+        let seen = vec![
+            Seen { to: "192.168.101.155:57437".into(), from: "192.168.101.9".into(), closed: true },
+            Seen { to: "192.168.101.235:57437".into(), from: "?".into(), closed: false },
+        ];
+        assert_eq!(
+            tried(&offer, &ep, &seen),
+            format!(
+                "it offered 192.168.101.155:57437, 192.168.101.235:57437; here {here}; direct paths opened: \
+                 192.168.101.155:57437 from 192.168.101.9, closed, 192.168.101.235:57437 from ?"
+            )
+        );
+        assert_eq!(tried(&json!({}), &ep, &[]), format!("it offered none; here {here}; no direct path opened"));
+        // the same path opened twice is one; its closing is said on it
+        let mut again = seen.clone();
+        let (to, from) = (iroh::TransportAddr::Ip("192.168.101.235:57437".parse().unwrap()),
+                          iroh::endpoint::LocalTransportAddr::Ip(None));
+        Seen::opened(&mut again, &to, &from).closed = true;
+        assert_eq!(again.len(), 2);
+        assert!(again[1].closed);
+        ep.close().await;
     }
 
     #[cfg(unix)]
@@ -2011,7 +2409,7 @@ mod tests {
         assert_eq!(from(&private.join("notes.md"), Some("sheepglm")).unwrap(), private.join("notes.md"));
         for by in [None, Some("scene")] {
             let no = from(&page, by).unwrap_err();
-            assert!(no.message.contains(" is outside the folders this machine sends from") && !no.relay, "{no:?}");
+            assert!(no.message.contains(" is outside the folders this machine sends from") && !no.board, "{no:?}");
         }
         // but nothing hidden below them: its .env, its git config, the token in its private home's .config
         for f in [repo.join(".env"), repo.join(".git/config"), private.join(".config/opencode/opencode.json")] {
@@ -2031,7 +2429,7 @@ mod tests {
             machine.join("notes.txt").display(),
             root.display()
         );
-        assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
+        assert_eq!((no.message.as_str(), no.board), (want.as_str(), false));
         assert!(from(&page, Some("wide")).is_err() && from(&root.join("cut.mov"), Some("wide")).is_ok());
         // outside both: refused, naming every folder it may send from in full
         let no = from(&elsewhere.join("key.txt"), Some("sheepglm")).unwrap_err();
@@ -2042,7 +2440,7 @@ mod tests {
             repo.display(),
             root.display()
         );
-        assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
+        assert_eq!((no.message.as_str(), no.board), (want.as_str(), false));
         assert!(!no.message.contains('~'));
         // a link in its folder that leads out, and a `..`, are followed first
         std::os::unix::fs::symlink(elsewhere.join("key.txt"), repo.join("out/link.txt")).unwrap();

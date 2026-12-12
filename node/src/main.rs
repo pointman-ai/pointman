@@ -1670,6 +1670,16 @@ async fn run(a: RunArgs) -> Result<()> {
     // agents' words in calls across machines, direct between the two nodes on it (callrelay.rs, VOICE-28)
     call_relay.set_direct(callrelay::iroh::IrohDirect::new(terminals.clone()));
     terminals.add_also(callrelay::iroh::also(std::sync::Arc::downgrade(&call_relay)));
+    // and fetches here the node offering a file dials back, when it's the one behind a firewall (PFE-48)
+    let file_backs = deliveries::Backs::new();
+    terminals.add_also(file_backs.also());
+    {
+        let t = terminals.clone();
+        file_offers.dial_from(std::sync::Arc::new(move || {
+            let t = t.clone();
+            Box::pin(async move { t.iroh_endpoint().await })
+        }));
+    }
     terminals.start();
     // video panes' frames go on terminals' direct paths (docs/dev/video.md)
     if let Some(x) = &extensions {
@@ -1778,6 +1788,7 @@ async fn run(a: RunArgs) -> Result<()> {
         stream: stream.clone(),
         terminals: terminals.clone(),
         offers: file_offers,
+        backs: file_backs,
         files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
         server: server.clone(),
         config: deliveries_config,

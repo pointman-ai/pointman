@@ -223,7 +223,7 @@ POST /api/uploads/dead4391…/complete
 | POST | `/v1/workspaces/{ws}/relays` | app (a device's) | `{endpoint_id}`: the app's iroh endpoint ID | The same list, the endpoint registered for the token's device and passed up. `403` a token that isn't a paired device's, `502` (`upstream`) the cloud didn't take it |
 
 A delivery ([deliveries.md](deliveries.md)) is a chain of jobs core makes as each ends (deliveries.py): `file.offer`
-on S, then `file.fetch` on the receiver; that failing (unless its result says `relay: false`), or the offer null (iroh
+on S, then `file.fetch` on the receiver; that failing (unless its result says `board: false`), or the offer null (iroh
 off on S), `file.upload` on S and `file.fetch` from core's signed link. Each job's result gets `next: "job_<id>"`. The
 last fetch done makes an asset version and the post; a failure posts one line, with no mention. Listings never show an
 offer's `key`: only the receiving node gets it, in its job's command.

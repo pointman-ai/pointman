@@ -1,13 +1,13 @@
 """Deliveries: one file sent as it is from the machine it's on (S) into another's inbox (D), for an agent there or for
 the machine itself (docs/dev/deliveries.md; PFE-18, thread 13661). The bytes go node to node over iroh when the two
-can reach each other, and through core (the relay) when they can't; either way core keeps the record.
+can reach each other, and through core (the board) when they can't; either way core keeps the record.
 
 A delivery is a chain of jobs, each a `requests` row for one machine, made in the transaction that takes the last
 one's end (`ended`), as moves are (agent_moves.py):
 
 1. **`file.offer` on S** (`start`): params `{path, delivery}`. S hashes the file and offers it on its iroh endpoint.
 2. **`file.fetch` on D,** once job 1 is done: `{sha256, size, name, into, from: S, offer, delivery}`. D fetches it
-   from S into its inbox. Failed with `result.relay == false` (D can't take it): the delivery fails.
+   from S into its inbox. Failed with `result.board == false` (D can't take it): the delivery fails.
 3. **`file.upload` on S,** job 2 failed otherwise (S unreachable, the offer gone, a bad checksum), or job 1 done with
    `offer: null` (iroh is off on S): `{path, sha256, delivery}`. S uploads the file to core, as push does.
 4. **`file.fetch` on D again,** with `url` (core's signed /media link) in place of `from` and `offer`.
@@ -52,7 +52,7 @@ FOLLOW_LEASE = 15.0
 HEX64 = re.compile(r"[0-9a-f]{64}")       # a sha256, an iroh ID, an offer's key
 MAX_INTO = 8                              # parts of `into`, a folder under D's inbox
 MAX_HELD = 8                              # places a held blob's row remembers
-VIAS = ("direct", "local", "relay", "already")      # how a fetch got the bytes (file.fetch's result)
+VIAS = ("direct", "local", "board", "already")      # how a fetch got the bytes (file.fetch's result)
 
 
 class Refused(Exception):
@@ -195,7 +195,7 @@ def ended(conn, job_id: int, ctx) -> None:
             return _fail(conn, job, delivery, bad, params.get("path"))
         delivery = {**delivery, "id": job["id"], "file": file}
         if result.get("offer") is None:
-            # iroh is off on S: no direct fetch can work, so straight to the relay
+            # iroh is off on S: no direct fetch can work, so straight to the board
             _queue(conn, job, UPLOAD, job["machine"], {"path": _sent(delivery), "sha256": file["sha256"],
                                                        "delivery": delivery}, result)
         else:
@@ -203,10 +203,10 @@ def ended(conn, job_id: int, ctx) -> None:
                    "into": delivery.get("into"), "from": job["machine"], "offer": result["offer"], "delivery": delivery}
             _queue(conn, job, FETCH, delivery.get("to_machine"), nxt, result)
     elif job["kind"] == FETCH:
-        relayed = "url" in params
+        by_board = "url" in params
         if done:
             return _landed(conn, job, params, delivery, result, ctx)
-        if relayed or job["status"] == "cancelled" or result.get("relay") is False:
+        if by_board or job["status"] == "cancelled" or result.get("board") is False:
             return _failed(conn, job, delivery, why)
         first = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE id = ?",
                              (delivery.get("id"),)).fetchone()
@@ -368,15 +368,15 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
     got = result.get("sha256")
     if got is not None and got != sha:
         return _fail(conn, job, delivery, f"its sha256 is {str(got)[:12]}…, not {str(sha)[:12]}…")
-    # direct, local (S is D), relay, or already (those bytes were at that path: nothing fetched)
-    relayed = "url" in params
-    via = result.get("via") if result.get("via") in VIAS else "relay" if relayed else "direct"
+    # direct, local (S is D), board, or already (those bytes were at that path: nothing fetched)
+    by_board = "url" in params
+    via = result.get("via") if result.get("via") in VIAS else "board" if by_board else "direct"
     dest, path = job["machine"], result.get("path") if isinstance(result.get("path"), str) else None
     size = file.get("size") if isinstance(file.get("size"), int) else params.get("size")
     first = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE id = ?",
                          (delivery.get("id"),)).fetchone()
     source = first["machine"] if first else None
-    if not relayed:         # the board never had the bytes: they're on D, and still on S
+    if not by_board:        # the board never had the bytes: they're on D, and still on S
         hold(conn, sha, size, file.get("mime"), [{"machine": dest, "path": path},
                                                  {"machine": source, "path": _sent(delivery)}])
     name = file.get("name") or params.get("name") or "file"
@@ -437,7 +437,7 @@ def hold(conn, sha: str, size: int | None, mime: str | None, places: list[dict])
     has already stay as they are."""
     row = conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
     if row is not None and row["held_on"] is None:
-        return                                   # stored: an upload (a push, a relay) got here first
+        return                                   # stored: an upload (a push, the board's way) got here first
     was = row["held_on"] if row is not None and isinstance(row["held_on"], list) else []
     held, seen = [], set()
     for p in [*places, *was]:

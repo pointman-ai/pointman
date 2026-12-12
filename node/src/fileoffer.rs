@@ -13,6 +13,11 @@
 //! - **An offer lasts** until the fetcher says it has it (a last stream, `{"sha256", "key", "done": true}`), or
 //!   [`KEPT`] passes with nothing asked of it. A file that's changed since it was hashed (its size or modified
 //!   time) isn't served.
+//! - **Dialled back** (PFE-48, thread 15638): a fetch with only a relay to this node (a firewall here that lets
+//!   in only what this node sent for, as NixOS's does) asks on that connection, `{"sha256", "key", "back":
+//!   {iroh, relay, addrs}, "lanes"}`, and this node dials the fetching node under [`BACK_ALPN`], outward through its
+//!   own firewall, up to [`BACK_LANES`] times. Each connection's first stream, opened from here, says which fetch
+//!   it's for (`{"sha256", "key"}`); then ranges are asked for on it as on any other.
 //! - **A stranger holds nothing:** at most [`CONNECTIONS`] connections for files at once (each one of the
 //!   endpoint's own as well), the endpoint's 8 streams each, [`IDLE`] for anything to happen at each step, a
 //!   line of at most [`ASK_MOST`] bytes, and only offered `(sha256, key)` pairs answered. QUIC encrypts it end to
@@ -20,13 +25,15 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use iroh::endpoint::{ConnectOptions, Connection, QuicTransportConfig, RecvStream, SendStream, VarInt};
-use iroh::{Endpoint, EndpointAddr, RelayUrl};
+use iroh::{Endpoint, EndpointAddr, RelayUrl, TransportAddr};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,6 +46,12 @@ use crate::direct::Conn;
 use crate::irohpaths;
 
 pub const ALPN: &[u8] = b"pointman/file/1";
+/// The fetching node's, dialled from the node offering the file when it asks for that (`back`).
+pub const BACK_ALPN: &[u8] = b"pointman/file-back/1";
+/// Connections dialled back for one fetch, at most.
+pub const BACK_LANES: usize = 4;
+/// Addresses a fetch may say it's at when it asks to be dialled back, at most.
+const BACK_ADDRS: usize = 8;
 /// Connections for files served at once: a fetch takes a few.
 pub const CONNECTIONS: usize = 8;
 /// How long each step may take with nothing happening: an ask, each piece of an answer, a connection with
@@ -50,8 +63,8 @@ pub const IDLE: Duration = Duration::from_secs(30);
 pub const IDLE: Duration = Duration::from_secs(5);
 /// How long an offer lasts with nothing asked of it.
 pub const KEPT: Duration = Duration::from_secs(24 * 3600);
-/// An ask's line, at most.
-pub const ASK_MOST: u64 = 512;
+/// An ask's line, at most: a `back` carries the fetching node's addresses.
+pub const ASK_MOST: u64 = 2048;
 /// A range, at most: a fetch asks for its chunks one at a time.
 pub const RANGE_MOST: u64 = 64 << 20;
 /// What's read from the file at once.
@@ -95,11 +108,16 @@ impl Offered {
     }
 }
 
+/// Where a dial-back goes out from: the node's iroh endpoint, which terminals start when it's first wanted.
+pub type EndpointOf = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<Endpoint>> + Send>> + Send + Sync>;
+
 /// The files this node offers, by key.
 pub struct Offers {
     file: PathBuf,
     offered: Mutex<HashMap<String, Offered>>,
     live: Arc<AtomicUsize>,
+    /// Where a dial-back goes out from; none, none is made.
+    dial_from: Mutex<Option<EndpointOf>>,
     /// Tests: a wait after each block sent, so a fetch can be caught halfway.
     #[cfg(test)]
     pub pace: std::sync::atomic::AtomicU64,
@@ -123,6 +141,7 @@ impl Offers {
             file,
             offered: Mutex::new(offered),
             live: Arc::default(),
+            dial_from: Mutex::default(),
             #[cfg(test)]
             pace: Default::default(),
         });
@@ -191,44 +210,82 @@ impl Offers {
         }
     }
 
+    /// Where its dial-backs go out from.
+    pub fn dial_from(&self, endpoint: EndpointOf) {
+        *self.dial_from.lock().unwrap() = Some(endpoint);
+    }
+
     /// This protocol on the node's iroh endpoint.
     pub fn also(self: &Arc<Self>) -> irohpaths::Also {
         let me = self.clone();
-        (ALPN, Arc::new(move |conn| Box::pin(me.clone().serve(conn))))
+        (ALPN, Arc::new(move |conn| me.clone().serve(conn)))
     }
 
     /// One connection asking for ranges, a stream each, until it closes or has nothing in flight for [`IDLE`].
-    async fn serve(self: Arc<Self>, conn: Connection) {
-        let peer = format!("iroh {}", conn.remote_id().fmt_short());
-        let Some(_slot) = Conn::take_up_to(&self.live, CONNECTIONS) else {
-            debug!("{peer}: a file's fetch turned away, {CONNECTIONS} served");
-            return conn.close(VarInt::from_u32(1), b"busy");
-        };
-        let mut ranges = JoinSet::new();
-        loop {
-            tokio::select! {
-                s = conn.accept_bi() => match s {
-                    Ok((send, recv)) => {
-                        let (me, peer) = (self.clone(), peer.clone());
-                        ranges.spawn(async move {
-                            if let Err(e) = me.answer(send, recv).await {
-                                debug!("{peer}: {e}");
-                            }
-                        });
+    /// Boxed: an answer can dial back (`back`), which serves the connection it makes here again.
+    fn serve(self: Arc<Self>, conn: Connection) -> irohpaths::BoxFuture {
+        Box::pin(async move {
+            let peer = format!("iroh {}", conn.remote_id().fmt_short());
+            let Some(_slot) = Conn::take_up_to(&self.live, CONNECTIONS) else {
+                debug!("{peer}: a file's fetch turned away, {CONNECTIONS} served");
+                return conn.close(VarInt::from_u32(1), b"busy");
+            };
+            let mut ranges = JoinSet::new();
+            loop {
+                tokio::select! {
+                    s = conn.accept_bi() => match s {
+                        Ok((send, recv)) => {
+                            let (me, peer) = (self.clone(), peer.clone());
+                            ranges.spawn(async move {
+                                if let Err(e) = me.answer(send, recv).await {
+                                    debug!("{peer}: {e}");
+                                }
+                            });
+                        }
+                        Err(e) => return debug!("{peer}: gone ({e})"),
+                    },
+                    Some(_) = ranges.join_next(), if !ranges.is_empty() => {}
+                    _ = tokio::time::sleep(IDLE), if ranges.is_empty() => {
+                        debug!("{peer}: nothing asked in {} s; closed", IDLE.as_secs());
+                        return conn.close(VarInt::from_u32(0), b"idle");
                     }
-                    Err(e) => return debug!("{peer}: gone ({e})"),
-                },
-                Some(_) = ranges.join_next(), if !ranges.is_empty() => {}
-                _ = tokio::time::sleep(IDLE), if ranges.is_empty() => {
-                    debug!("{peer}: nothing asked in {} s; closed", IDLE.as_secs());
-                    return conn.close(VarInt::from_u32(0), b"idle");
                 }
             }
+        })
+    }
+
+    /// The fetching node dialled from here under [`BACK_ALPN`]: which fetch it's for on a first stream, then its
+    /// ranges answered as any connection's.
+    async fn dial_back(self: Arc<Self>, endpoint: &Endpoint, back: EndpointAddr, sha256: &str, key: &str) {
+        let peer = back.id.fmt_short().to_string();
+        // its addresses alone, not its relay: a dial-back is for a direct way, and one raced against the relay
+        // took the relay as soon as it answered first (PFE-48, 20 Oct: four dialled back, all by the relay)
+        let back = EndpointAddr::from_parts(back.id, back.ip_addrs().map(|a| TransportAddr::Ip(*a)).collect::<Vec<_>>());
+        let opts = ConnectOptions::new().with_transport_config(backing());
+        let conn = match tokio::time::timeout(IDLE, endpoint.connect_with_opts(back, BACK_ALPN, opts)).await {
+            Ok(Ok(connecting)) => match tokio::time::timeout(IDLE, connecting).await {
+                Ok(Ok(conn)) => conn,
+                Ok(Err(e)) => return debug!("files: dialling {peer} back: {e}"),
+                Err(_) => return debug!("files: dialling {peer} back: nothing in {} s", IDLE.as_secs()),
+            },
+            Ok(Err(e)) => return debug!("files: dialling {peer} back: {e}"),
+            Err(_) => return debug!("files: dialling {peer} back: nothing in {} s", IDLE.as_secs()),
+        };
+        let hello = async {
+            let (mut send, _recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+            send.write_all(format!("{}\n", json!({"sha256": sha256, "key": key})).as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            send.finish().map_err(|e| e.to_string())
+        };
+        if let Err(e) = tokio::time::timeout(IDLE, hello).await.unwrap_or_else(|_| Err("not taken".into())) {
+            return debug!("files: dialling {peer} back: {e}");
         }
+        self.serve(conn).await
     }
 
     /// One stream: the ask, and the range if it's on offer.
-    async fn answer(&self, mut send: SendStream, recv: RecvStream) -> Result<(), String> {
+    async fn answer(self: Arc<Self>, mut send: SendStream, recv: RecvStream) -> Result<(), String> {
         let within = |what: &'static str| move |_| format!("{what} within {} s", IDLE.as_secs());
         let mut line = String::new();
         let mut ask = tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(recv, ASK_MOST));
@@ -255,6 +312,31 @@ impl Offers {
             }
             send.write_all(b"{\"ok\":true}\n").await.map_err(|e| e.to_string())?;
             return send.finish().map_err(|e| e.to_string());
+        }
+        if v["back"].is_object() {
+            let back = match addr_of(&v["back"]) {
+                Ok(a) if a.ip_addrs().count() <= BACK_ADDRS => a,
+                Ok(_) => return refuse(send, &format!("at most {BACK_ADDRS} addresses to dial back")).await,
+                Err(e) => return refuse(send, &format!("back: {e}")).await,
+            };
+            let from = self.dial_from.lock().unwrap().clone();
+            let Some(endpoint) = (match from {
+                Some(f) => f().await,
+                None => None,
+            }) else {
+                return refuse(send, "no endpoint here to dial back from").await;
+            };
+            send.write_all(b"{\"ok\":true}\n").await.map_err(|e| e.to_string())?;
+            send.finish().map_err(|e| e.to_string())?;
+            let lanes = v["lanes"].as_u64().unwrap_or(1).clamp(1, BACK_LANES as u64);
+            info!("files: {} asked for by {} with no direct path to here; dialling it back ({lanes})",
+                  o.path.display(), back.id.fmt_short());
+            for _ in 0..lanes {
+                let (me, endpoint, back) = (self.clone(), endpoint.clone(), back.clone());
+                let (sha, key) = (o.sha256.clone(), o.key.clone());
+                tokio::spawn(async move { me.dial_back(&endpoint, back, &sha, &key).await });
+            }
+            return Ok(());
         }
         let (Some(offset), Some(length)) = (v["offset"].as_u64(), v["length"].as_u64()) else {
             return refuse(send, "no offset and length").await;
@@ -313,6 +395,49 @@ pub fn offer_of(endpoint: &Endpoint, key: &str) -> Value {
            "addrs": addr.ip_addrs().map(|a| a.to_string()).collect::<Vec<_>>(), "key": key})
 }
 
+/// An endpoint as an offer (or a `back`) says it, `{iroh, relay, addrs}`: a relay or an address that isn't one is
+/// left out.
+pub fn addr_of(at: &Value) -> Result<EndpointAddr, String> {
+    let id = at["iroh"].as_str().and_then(|s| s.parse().ok()).ok_or("no iroh ID")?;
+    let mut addr = EndpointAddr::new(id);
+    if let Some(relay) = at["relay"].as_str() {
+        match relay.parse::<RelayUrl>() {
+            Ok(r) => addr = addr.with_relay_url(r),
+            Err(e) => warn!("files: relay {relay}: {e}; left out"),
+        }
+    }
+    for a in at["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        match a.parse::<SocketAddr>() {
+            Ok(a) => addr = addr.with_ip_addr(a),
+            Err(_) => warn!("files: {a} isn't an address; left out"),
+        }
+    }
+    Ok(addr)
+}
+
+/// Where this node is, `{iroh, relay, addrs}`, for a `back`: its addresses, at most [`BACK_ADDRS`].
+pub fn here_of(endpoint: &Endpoint) -> Value {
+    let addr = endpoint.addr();
+    json!({"iroh": endpoint.id().to_string(), "relay": addr.relay_urls().next().map(|u| u.to_string()),
+           "addrs": addr.ip_addrs().take(BACK_ADDRS).map(|a| a.to_string()).collect::<Vec<_>>()})
+}
+
+/// Asks the node offering it, on a connection that has only its relay, to dial this node back `lanes` times.
+pub async fn ask_back(conn: &Connection, sha256: &str, key: &str, here: &Value, lanes: usize) -> Result<(), RangeError> {
+    let lost = |e: String| RangeError::Lost(e);
+    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| lost(e.to_string()))?;
+    let ask = json!({"sha256": sha256, "key": key, "back": here, "lanes": lanes});
+    send.write_all(format!("{ask}\n").as_bytes()).await.map_err(|e| lost(e.to_string()))?;
+    send.finish().map_err(|e| lost(e.to_string()))?;
+    answered(&mut recv).await
+}
+
+/// A dialled-back connection taken for a fetch: room for as much in flight as a fetch's own (its windows were
+/// this node's, the accepting side's).
+pub fn widen(conn: &Connection) {
+    conn.set_receive_window(VarInt::from_u32(FETCH_WINDOW));
+}
+
 /// Why a range didn't come.
 #[derive(Debug, PartialEq)]
 pub enum RangeError {
@@ -344,20 +469,7 @@ pub async fn dial(endpoint: &Endpoint, offer: &Value) -> Result<Connection, Rang
 /// path (MB-908).
 pub async fn dial_within(endpoint: &Endpoint, offer: &Value, within: Duration) -> Result<Connection, RangeError> {
     let lost = RangeError::Lost;
-    let id = offer["iroh"].as_str().and_then(|s| s.parse().ok()).ok_or(RangeError::Refused("no iroh ID".into()))?;
-    let mut addr = EndpointAddr::new(id);
-    if let Some(relay) = offer["relay"].as_str() {
-        match relay.parse::<RelayUrl>() {
-            Ok(r) => addr = addr.with_relay_url(r),
-            Err(e) => warn!("files: relay {relay}: {e}; left out"),
-        }
-    }
-    for a in offer["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        match a.parse::<SocketAddr>() {
-            Ok(a) => addr = addr.with_ip_addr(a),
-            Err(_) => warn!("files: {a} isn't an address; left out"),
-        }
-    }
+    let addr = addr_of(offer).map_err(RangeError::Refused)?;
     let opts = ConnectOptions::new().with_transport_config(fetching());
     let reaching = async {
         let connecting =
@@ -460,6 +572,15 @@ async fn asked(conn: &Connection, ask: &Value) -> Result<(SendStream, RecvStream
         .map_err(|e| lost(e.to_string()))?;
     send.finish().map_err(|e| lost(e.to_string()))?;
     Ok((send, recv))
+}
+
+/// A dial-back's QUIC, from the node offering the file: the fetching node opens its range streams on it.
+fn backing() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .max_concurrent_bidi_streams(VarInt::from_u32(16))
+        .datagram_receive_buffer_size(None)
+        .build()
 }
 
 /// A fetch's own QUIC: it opens streams and takes none, with room for many MB in flight.

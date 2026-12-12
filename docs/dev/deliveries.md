@@ -2,7 +2,8 @@
 
 A **delivery** is one file sent exactly as it is (`as_is`) from the machine it's on (**S**, the sender's) into the
 inbox of another (**D**, the receiver's), for an agent there or for the machine itself (PFE-18, thread 13661). The bytes
-go node to node over iroh when the two can reach each other, and through the board (today's relay) when they can't.
+go node to node over iroh when the two can reach each other, and through the board when they can't (`via: board`; iroh's
+own relay is never used for a delivery's bytes: slower than the board, PFE-48).
 Either way core keeps the record: an asset version, and a post that names the receiving agent, so it's woken
 (PFE-21).
 
@@ -95,13 +96,21 @@ which nodes pass over.
    `via` is `direct`, `local` (S is D: one agent to another on a machine) or `already` (those bytes were at
    that path; nothing fetched), `fetched` is the bytes fetched this time (less than `size` after a resume), and
    `path` is absolute, as it reads on D. Failed
-   with `result.relay == false` (D can't take it: disk full, inbox not writable, a name it won't write): the
-   delivery fails. Failed otherwise (S unreachable, the offer gone, a bad checksum): job 3.
-3. **`file.upload` on S,** the relay. Params `{path, sha256, delivery}`. S uploads the file to core as push does
+   with `result.board == false` (D can't take it: disk full, inbox not writable, a name it won't write): the
+   delivery fails. Failed otherwise (S unreachable, the offer gone, a bad checksum): job 3. D waits up to 10 s for
+   a direct way, an IP path iroh chose, or one open and no slower than its relay (iroh can leave its choice
+   unrecorded on a fetch's other lanes to the same node: PFE-48); with only a relay it gives up, as the board
+   is faster. When its handshake went by the relay, D asks S at once, on that connection, to dial it back (`back`,
+   fileoffer.rs): S connects outward to D under `pointman/file-back/1`, so a sender behind a firewall that lets
+   in only what it sent for (NixOS's default) still goes direct, with nothing opened. D takes whichever way is
+   direct first. A fetch that gave up on the direct path says what iroh tried: the addresses S offered, D's own, and
+   each direct path that opened (and whether it closed), so a miss on a LAN shows whether anything answered (`… it
+   offered 192.168.101.155:57437; here 192.168.101.9:62717; no direct path opened`).
+3. **`file.upload` on S,** for the board. Params `{path, sha256, delivery}`. S uploads the file to core as push does
    (files.rs `upload`, resumable). Done: `{sha256, size}` (a file that changed since job 1 has a new sha256: the
    record follows what was uploaded). Failed: the delivery fails.
 4. **`file.fetch` on D again,** with `url` (core's signed `/media/<sha>/<name>` link) in place of `from` and
-   `offer`. Done: as job 2, `via: "relay"`. A partial left by job 2 carries on: chunks go by sha256.
+   `offer`. Done: as job 2, `via: "board"`. A partial left by job 2 carries on: chunks go by sha256.
 
 A job's message says how it's going (`4.1 of 12.0 GB, 112 MB/s`) and its progress is a percentage, at most every
 2 s. Job 1's id is the delivery's: `GET /v1/node/deliveries/{id}` follows the chain.
@@ -129,8 +138,8 @@ When the last fetch is done, core (as the job's member, the sender):
   machine: D, path, via, seconds, mb_s}`. A file delivered again at the same path is the asset's next version.
 - **Direct, the bytes aren't on the board:** the blob's row says where they are, `blobs.held_on = [{machine: D,
   path}, {machine: S, path}]`, and `/media` answers 404 with that; get_file's renditions say it as `held_on`
-  (`Rendition.held_on` in files.proto). An upload of the same sha256 later (a push, or a relay) stores it and clears
-  `held_on`. Held blobs don't count as stored bytes.
+  (`Rendition.held_on` in files.proto). An upload of the same sha256 later (a push, or the board's way) stores it
+  and clears `held_on`. Held blobs don't count as stored bytes.
 - posts it, attached, in the thread: `@editor <caption>` and `→ mac-m4:~/Pointman/Inbox/renders/C0028.mov ·
   12.0 GB · direct, 112 MB/s`. The mention is what wakes the agent (PFE-21); nothing else is needed.
 - A delivery that fails posts `couldn't deliver <name> to editor on mac-m4: <why>` in its thread, with no
@@ -151,10 +160,10 @@ S's offers sit on the node's iroh endpoint beside terminals, video and moves (ir
   finishes. S answers one line, `{"ok": true}` or `{"error": "…"}`, then exactly `length` bytes, and finishes. S
   refuses a range past the end, and any range once the file's size or modified time has changed.
 - **Done** is a last stream with `{"sha256", "key", "done": true}`: S withdraws the offer.
-- **A stranger holds nothing:** at most [`CONNECTIONS`] connections for files at once (each one of the
-  endpoint's 16 too), 8 streams each, 30 s for anything to happen at each step, a line of at most 512 bytes, and
-  only offered `(sha256, key)` pairs answered. QUIC encrypts the bytes end to end; the iroh ID D dials is S's, so
-  D knows where they came from, and the sha256 says they're the file.
+- **A stranger holds nothing:** at most [`CONNECTIONS`] connections for files at once (each one of the endpoint's 16
+  too), 8 streams each, 30 s for anything to happen at each step, a line of at most 2048 bytes (a `back` carries D's
+  addresses), and only offered `(sha256, key)` pairs answered. QUIC encrypts the bytes end to end; the iroh ID D
+  dials is S's, so D knows where they came from, and the sha256 says they're the file.
 
 ## Fetching, resuming, checking
 
@@ -169,7 +178,7 @@ listing the 8 MiB chunks that have landed (written after their bytes are synced,
 - **Resuming** after D's node restarts: core sends the running job again, and D carries on from the `.json`.
 - **Checked:** D hashes the chunks in order as they land (one pass, read back from the page cache), and once
   every chunk is in compares it. A sha256 that isn't the offer's deletes the partial and fails the job (`its
-  sha256 is …, not …`), which sends it by the relay.
+  sha256 is …, not …`), which sends it by the board.
 - **Landing:** the partial is renamed to `<inbox>/<into>/<name>`. A file there already with the same sha256 is
   left as it is (done, nothing fetched); a different one is kept, and the new one is `<stem> (2).<ext>`.
 - **Room:** D needs the size plus 10 GB free (`min_free_gb`), checked before the first byte.
