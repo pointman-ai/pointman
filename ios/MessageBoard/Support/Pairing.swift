@@ -77,10 +77,13 @@ enum Pairing {
         case (200, "pending"): return .waiting
         case (200, "allowed"): return .allowed
         case (200, "denied"):
-            return .refused((json["why"] as? String).map { "Your Mac didn't allow this device: \($0)\($0.hasSuffix(".") ? "" : ".")" }
-                            ?? "Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again.")
+            guard let why = json["why"] as? String else {
+                return .refused(AttributedString.ours("Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again."))
+            }
+            // the Mac's own words, never Markdown: a link or code in them is shown as typed
+            return .refused(AttributedString("Your Mac didn't allow this device: \(why)\(why.hasSuffix(".") ? "" : ".")"))
         case (200, "expired"), (404, _):
-            return .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")
+            return .refused(AttributedString.ours("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one."))
         default: throw BoardV1.Failure(status: status, code: "pairing", message: said(json) ?? "The board didn't answer. Try again.")
         }
     }
@@ -143,7 +146,7 @@ struct PairingClaim: Equatable, Sendable {
 
     enum Answer: Equatable {
         case waiting, allowed
-        case refused(String)
+        case refused(AttributedString)
     }
 }
 
@@ -234,7 +237,7 @@ extension View {
 /// A claim the Mac hasn't allowed yet, or why it didn't.
 struct Allowing: Equatable {
     let claim: PairingClaim
-    var refused: String?
+    var refused: AttributedString?
 }
 
 /// A pairing step on the board's own screen: the new-key question, then the Mac's Allow.
@@ -302,7 +305,7 @@ struct AllowOnMacView: View {
             }
             if let why = allowing.refused {
                 Text("Not allowed").font(.title2.bold())
-                Text(LocalizedStringKey(why)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(why).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 #if os(iOS)
                 Button("Pair again") { scanning = true }.inkButton()     // a new code from the Mac: the way forward
                 Button("Close") { model.allowing = nil }.buttonStyle(.bordered)
@@ -334,7 +337,7 @@ struct AllowOnMacView: View {
                 model.allowing = nil
                 Task {
                     do { try await model.pair(link) }
-                    catch { model.allowing = Allowing(claim: allowing.claim, refused: LoadFailure(error).message) }
+                    catch { model.allowing = Allowing(claim: allowing.claim, refused: AttributedString(LoadFailure(error).message)) }
                 }
             }
         }
@@ -429,5 +432,13 @@ struct PairDeviceView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         #endif
+    }
+}
+
+extension AttributedString {
+    /// Our own sentence, its backticks drawn as code. A board's or a Mac's words go in as plain `AttributedString(_:)`. A static
+    /// func, not an init: an unlabelled `AttributedString.init` (as in `.map(AttributedString.init)`) would match it too.
+    static func ours(_ words: String) -> AttributedString {
+        (try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words)
     }
 }
