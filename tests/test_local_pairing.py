@@ -120,6 +120,16 @@ def test_a_403_that_isnt_a_wrong_number_keeps_nothing(core, local, monkeypatch):
     assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 200     # the right number still works
 
 
+def test_a_name_with_control_characters_is_refused_and_the_code_stays_open(core, local):
+    here, wifi = local
+    _, p = opened(core, local)
+    for name in ("\x1b[2Jyour Mac", "iPhone\rAllow", "iPhone\nType 1234"):
+        r = phone_claim(wifi, p["code"], name)
+        assert r.status_code == 400 and "control characters" in r.json()["error"]["message"], r.text
+    assert here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()["state"] == "open"
+    assert phone_claim(wifi, p["code"]).status_code == 201
+
+
 def test_a_second_claim_on_a_code_burns_it(core, local):
     """A copy of the QR used as well: neither gets in, and the first claim says why."""
     here, wifi = local

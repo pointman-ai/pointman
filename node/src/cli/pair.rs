@@ -37,7 +37,7 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
     approve::ready(&config::default_config_path(), &key_path, machine::key)?;
     let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").context("no terminal to ask on")?;
     if c.lan.is_none() {
-        let ip = wifi_address().context("this machine has no network address to open the board's door on")?;
+        let ip = door_address(wifi_address().context("this machine has no network address to open the board's door on")?)?;
         write!(tty, "Open this board to your Wi-Fi, so a phone or machine at home can reach it ({ip})? [y/N] ")?;
         if !matches!(line(&tty)?.as_str(), "y" | "Y" | "yes") {
             bail!("the door stays closed: nothing can pair from the Wi-Fi");
@@ -152,6 +152,15 @@ fn wifi_address() -> Option<std::net::IpAddr> {
     Some(s.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
+/// `ip` when it's on your own network only (private, link-local or unique-local, as `pair::nearby` takes): a door on
+/// a public address would put the board on the internet.
+fn door_address(ip: std::net::IpAddr) -> Result<std::net::IpAddr> {
+    if ip.is_loopback() || !pointman_client::pair::nearby(&format!("https://{}", std::net::SocketAddr::new(ip, 1))) {
+        bail!("{ip} isn't a private address on your network, and a door there would put the board on the internet: it stays closed");
+    }
+    Ok(ip)
+}
+
 fn first_free_on(ip: std::net::IpAddr, from: u16) -> Result<u16> {
     (from..from.saturating_add(100))
         .find(|&port| std::net::TcpListener::bind((ip, port)).is_ok())
@@ -227,24 +236,30 @@ fn wait_for_claim(core: &super::api::Core, id: &str) -> Result<Value> {
 }
 
 fn name_of(claim: &Value) -> String {
-    claim["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("the new device").to_string()
+    Some(shown(claim, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "the new device".into())
+}
+
+/// A claim's field as root's terminal shows it: control characters (escape codes, line breaks) dropped, so a claim
+/// can't redraw the prompt.
+fn shown(claim: &Value, key: &str) -> String {
+    claim[key].as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).collect()
 }
 
 /// What the person reads before typing the number: who asks, from where, and what it'll be able to do.
 pub fn asked(claim: &Value) -> String {
-    let from = claim["address"].as_str().unwrap_or("?");
+    let from = Some(shown(claim, "address")).filter(|a| !a.is_empty()).unwrap_or_else(|| "?".into());
     let mut lines = if claim["kind"] == "node" {
         let mut l = vec![format!("The machine {} asks to join this board, from {from}.", name_of(claim))];
         for (what, key) in [("its key", "machine_key"), ("its vault key", "vault_key")] {
-            if let Some(fp) = claim[key].as_str() {
-                l.push(format!("  {what}: {fp}"));
+            if claim[key].is_string() {
+                l.push(format!("  {what}: {}", shown(claim, key)));
             }
         }
         l.push("  It will run agents here, as you, and open secrets you share with it.".into());
         l
     } else {
         vec![
-            format!("{} asks to pair as you, from {from} (key {}).", name_of(claim), claim["device"].as_str().unwrap_or("?")),
+            format!("{} asks to pair as you, from {from} (key {}).", name_of(claim), shown(claim, "device")),
             "  This phone will be able to approve for you.".into(),
         ]
     };
@@ -329,6 +344,43 @@ mod tests {
         let box2 = json!({"kind": "node", "name": "nixos", "address": "192.168.1.31", "machine_key": "AA", "vault_key": "BB"});
         let said = asked(&box2);
         assert!(said.contains("The machine nixos asks to join") && said.contains("its vault key: BB"), "{said}");
+    }
+
+    #[test]
+    fn a_claims_control_characters_never_reach_the_terminal() {
+        for evil in ["\x1b[2JYour Mac", "iPhone\rAllow", "iPhone\nType 1234"] {
+            let said = asked(&json!({"kind": "device", "name": evil, "address": format!("10.0.0.9{evil}"), "device": evil}));
+            assert!(!said.chars().any(|c| c.is_control() && c != '\n'), "{said:?}");
+            assert_eq!(said.lines().count(), 3, "{said:?}"); // its own three lines, none added
+            let said = asked(&json!({"kind": "node", "name": evil, "address": "10.0.0.9", "machine_key": evil}));
+            assert!(!said.contains('\x1b') && !said.contains('\r') && said.lines().count() == 4, "{said:?}");
+            assert!(!name_of(&json!({"name": evil})).chars().any(char::is_control));
+        }
+    }
+
+    #[test]
+    fn the_door_opens_only_on_a_private_address() {
+        for ok in ["192.168.1.20", "10.0.0.2", "172.16.4.1", "169.254.3.4", "fd12::1", "fe80::1"] {
+            assert!(door_address(ok.parse().unwrap()).is_ok(), "{ok}");
+        }
+        for public in ["203.0.113.7", "8.8.8.8", "2001:db8::1", "2606:4700::1111", "127.0.0.1"] {
+            let e = door_address(public.parse().unwrap()).unwrap_err().to_string();
+            assert!(e.contains("isn't a private address"), "{public}: {e}");
+        }
+    }
+
+    #[test]
+    fn rewriting_core_toml_keeps_its_owner() {
+        // `pair` runs as root: core.toml is rewritten in place (same file, so the same owner), never replaced
+        let p = scratch("owner", "http://127.0.0.1:18787", true);
+        let path = up::core_toml_path(&p);
+        let before = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&path).unwrap());
+        let mut c = this_board(&p).unwrap();
+        c.lan = Some("192.168.1.20:8443".into());
+        up::write_private(&path, &up::core_toml_text(&c).unwrap()).unwrap();
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!(std::os::unix::fs::MetadataExt::ino(&after), before);
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&after.permissions()) & 0o777, 0o600);
     }
 
     #[test]
