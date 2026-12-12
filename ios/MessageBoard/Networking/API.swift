@@ -1298,7 +1298,7 @@ final class Wire: @unchecked Sendable {
         config.waitsForConnectivity = false
         config.urlCache = nil
         configure(config)
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: PinnedTrust.delegate, delegateQueue: nil)   // a board on your Wi-Fi: its own key only
     }
 
     var session: URLSession { lock.withLock { current } }

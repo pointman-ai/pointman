@@ -171,6 +171,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Pairing.swift
         group: Shared
+      # a board on your Wi-Fi: its pinned key, the only one trusted there (MB-1012)
+      - path: ../ios/MessageBoard/Support/PinnedTrust.swift
+        group: Shared
       # Sign in with Pointman: the flow and its screens (thread 9927)
       - path: ../ios/MessageBoard/Support/SignIn.swift
         group: Shared

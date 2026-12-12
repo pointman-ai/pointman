@@ -12,6 +12,14 @@ struct PairingView: View {
     @State private var flow: SignInFlow?
 
     var body: some View {
+        if let allowing = model.allowing {
+            AllowOnMacView(allowing: allowing)            // a board on your Wi-Fi, claimed: its Mac's Allow (MB-1012)
+        } else {
+            signIn
+        }
+    }
+
+    private var signIn: some View {
         NavigationStack {
             Form {
                 Section {
@@ -162,36 +170,45 @@ struct ConfirmPairingView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("Server", value: request.url.absoluteString)
-                    LabeledContent("This phone", value: request.name ?? "iphone")
-                }
-                if model.isPaired {
-                    Section { Text("This replaces the current connection.").foregroundStyle(.secondary) }
-                }
-                if let error { Section { Text(error).foregroundStyle(Tone.needsYou) } }
-            }
-            .navigationTitle("Connect to server?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(busy ? "Connecting…" : "Connect") {
-                        Task {
-                            busy = true
-                            do {
-                                try await model.pair(request)
-                                dismiss()
-                            } catch { self.error = LoadFailure(error).message }
-                            busy = false
-                        }
-                    }
-                    .disabled(busy)
-                }
+            if let allowing = model.allowing {
+                AllowOnMacView(allowing: allowing)
+            } else {
+                confirm
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(model.allowing == nil ? [.medium] : [.large])
+        .interactiveDismissDisabled(model.allowing != nil)    // Cancel or Close clear the claim first
+    }
+
+    private var confirm: some View {
+        Form {
+            Section {
+                LabeledContent("Server", value: request.url.absoluteString)
+                LabeledContent("This phone", value: request.name ?? "iphone")
+            }
+            if model.isPaired {
+                Section { Text("This replaces the current connection.").foregroundStyle(.secondary) }
+            }
+            if let error { Section { Text(error).foregroundStyle(Tone.needsYou) } }
+        }
+        .navigationTitle("Connect to server?")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(busy ? "Connecting…" : "Connect") {
+                    Task {
+                        busy = true
+                        do {
+                            try await model.pair(request)
+                            if model.allowing == nil { dismiss() }    // not allowed: the claim's screen says why
+                        } catch { self.error = LoadFailure(error).message }
+                        busy = false
+                    }
+                }
+                .disabled(busy)
+            }
+        }
     }
 }
 

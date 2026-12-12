@@ -373,7 +373,7 @@ final class TrustedDevicesTests: XCTestCase {
 /// request's method, address, token and JSON body, kept in order, and `answer`'s status and body for it (`{}` unless a
 /// test says). The device calls' tests here, and Pairing's and Timings'.
 final class CoreRoutes: URLProtocol, @unchecked Sendable {
-    struct Asked { let method: String; let url: String; let auth: String?; let body: JSONValue? }
+    struct Asked { let method: String; let url: String; let auth: String?; let body: JSONValue?; var secret: String? = nil }
     static let asked = Locked<[Asked]>([])
     static let answer = Locked<@Sendable (_ method: String, _ path: String) -> (Int, String)>({ _, _ in (200, "{}") })
     /// a client's transport to it
@@ -404,7 +404,8 @@ final class CoreRoutes: URLProtocol, @unchecked Sendable {
         }
         let asked = Asked(method: request.httpMethod ?? "GET", url: request.url?.absoluteString ?? "",
                           auth: request.value(forHTTPHeaderField: "Authorization"),
-                          body: data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) })
+                          body: data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) },
+                          secret: request.value(forHTTPHeaderField: "X-Claim-Secret"))
         Self.asked.withLock { $0.append(asked) }
         let answer = Self.answer.withLock { $0 }
         let (status, body) = answer(asked.method, request.url?.path ?? "")

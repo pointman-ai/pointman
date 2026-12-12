@@ -15,6 +15,8 @@ struct RootView: View {
         Group {
             if !model.keychainLoaded {
                 KeychainWait()                            // the Keychain is read off the main thread first (MB-739)
+            } else if let host = model.keyChanged, model.isPaired {
+                KeyChangedView(host: host)                // never trusted again quietly (MB-1012)
             } else if model.isPaired {
                 MainTabs()
             } else {
@@ -542,5 +544,22 @@ struct SafariView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {
         if controller.view.isUserInteractionEnabled != touches { controller.view.isUserInteractionEnabled = touches }
+    }
+}
+
+/// A board on your Wi-Fi answered with another key than the one this device paired with: nothing more is sent to it.
+/// Pairing again (a new code from the Mac) is the only way to trust a new key.
+struct KeyChangedView: View {
+    @Environment(AppModel.self) private var model
+    let host: String
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Your board's key changed", systemImage: "exclamationmark.lock")
+        } description: {
+            Text("The board at \(host) answered with a key this device didn't pair with, so nothing was sent to it. That's expected if Pointman was set up again on that Mac; otherwise something on this Wi-Fi may be pretending to be it. Run `sudo pointman pair` on the Mac, then pair again.")
+        } actions: {
+            Button("Pair again") { model.unpair() }.inkButton()
+        }
     }
 }
