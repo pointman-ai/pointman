@@ -18,12 +18,16 @@ pub enum Error {
     Gap(String),
     /// Not sent: the client may not write it (guard.rs's [`crate::Writes`]). Nothing left the machine.
     Withheld(String),
+    /// A pinned board ([`crate::Client::pinned`]) answered with another key: nothing was sent, and nothing will be until
+    /// it's paired again. Never a reason to try the system's roots instead.
+    KeyChanged(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Request(m) | Error::Network(m) | Error::Decode(m) | Error::Refused(m) | Error::Stream(m) | Error::Withheld(m) => {
+            Error::Request(m) | Error::Network(m) | Error::Decode(m) | Error::Refused(m) | Error::Stream(m) | Error::Withheld(m)
+            | Error::KeyChanged(m) => {
                 f.write_str(m)
             }
             Error::Status { status, message, .. } => write!(f, "core: {status} {message}"),
