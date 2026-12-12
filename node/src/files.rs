@@ -701,9 +701,14 @@ impl Part {
     }
 }
 
-/// HTTPS on the node's TLS config (the system's roots, aws-lc-rs), HTTP/1.1.
+/// HTTPS on the node's TLS config (the system's roots, aws-lc-rs; core's host on its pin alone, when agent.toml
+/// has one), HTTP/1.1.
 pub(crate) fn http_client(parallel: usize) -> reqwest::Client {
-    let tls = stream::tls_config().unwrap_or_else(|e| {
+    http_client_for(parallel, crate::pinned::Pin::here())
+}
+
+fn http_client_for(parallel: usize, pin: Result<Option<crate::pinned::Pin>>) -> reqwest::Client {
+    let tls = pin.and_then(|pin| stream::tls_config_for(pin.as_ref())).unwrap_or_else(|e| {
         warn!("files: {e:#}; uploads over HTTPS will fail");
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
@@ -830,6 +835,26 @@ fn encode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A board on your Wi-Fi (MB-1012): with agent.toml's pin, files go only to core's key; a pin for a server
+    /// that isn't on your network gets a client that trusts nothing; no pin, the system's roots as before.
+    #[tokio::test]
+    async fn with_a_pin_files_go_to_that_key_alone() {
+        use crate::pinned::tests::{board, KEY_A, KEY_B, OTHER, PIN, PINNED};
+        use crate::pinned::{Pin, KEY_CHANGED};
+        let pin = || Ok(Pin::new("https://127.0.0.1:8443", Some(PIN)).unwrap());
+        let get = |client: reqwest::Client, url: String| async move {
+            client.get(format!("{url}/x")).send().await.map(|r| r.status().as_u16()).map_err(|e| format!("{e:?}"))
+        };
+        assert_eq!(get(http_client_for(1, pin()), board(PINNED, KEY_A)).await, Ok(200));
+        let e = get(http_client_for(1, pin()), board(OTHER, KEY_B)).await.unwrap_err();
+        assert!(e.contains(KEY_CHANGED), "{e}");
+        let e = get(http_client_for(1, Ok(None)), board(PINNED, KEY_A)).await.unwrap_err();
+        assert!(!e.contains(KEY_CHANGED) && e.contains("InvalidCertificate"), "{e}");
+        let off_network = Pin::new("https://acme.pointman.ai", Some(PIN)).map(|_| None);
+        let e = get(http_client_for(1, off_network), board(PINNED, KEY_A)).await.unwrap_err();
+        assert!(!e.contains("200"), "{e}");
+    }
+
     use std::collections::HashMap;
     use std::sync::atomic::AtomicUsize;
     use std::sync::Mutex;

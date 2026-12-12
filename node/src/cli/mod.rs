@@ -35,6 +35,8 @@ pub mod typed; // TYPES-4, TYPES-8: every method's command, read from the .proto
 #[cfg(unix)]
 pub mod pair; // MB-1012: `sudo pointman pair`, a phone or machine pairs with a board `up` made
 #[cfg(unix)]
+pub mod join; // MB-1012: `pointman join`, this machine's node joins a board on your Wi-Fi
+#[cfg(unix)]
 pub mod up; // MB-1011: `pointman up` and `down`, a board on this machine alone
 pub mod vault;
 pub mod view; // PT-4: plain `pm` on a terminal

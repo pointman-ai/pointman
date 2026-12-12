@@ -150,6 +150,11 @@ pub(crate) fn agent(pinned: &Arc<Pinned>, config: ureq::config::Config) -> Resul
     Ok(ureq::Agent::with_parts(config, ().chain(TcpConnector::default()).chain(tls), DefaultResolver::default()))
 }
 
+/// The same for a caller holding only the pin (the node's CLI `Core`, which talks to core's host alone).
+pub fn agent_for(pin: &str, config: ureq::config::Config) -> Result<ureq::Agent, Error> {
+    agent(&Pinned::new(pin), config)
+}
+
 /// TLS over the TCP connection with `0`'s settings (ureq's RustlsConnector, with our verifier).
 struct TlsOnly(Arc<ClientConfig>);
 

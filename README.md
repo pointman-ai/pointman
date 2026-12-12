@@ -107,6 +107,33 @@ and the code, not run:
 
 Arm Linux has no pack yet.
 
+## A second machine on your Wi-Fi
+
+Another machine's node can join a board `up` made, with no hosted service. **Not yet run end to end:** the commands
+are tested on their own, not together on two machines.
+
+```bash
+# on the board's machine: opens its door to the Wi-Fi (asked once) and prints a link
+sudo pointman pair --machine
+
+# on the other machine, with the node built and installed as in steps 1 and 2
+pointman join 'pointman://pair?url=…'
+```
+
+`join` prints 4 digits. Type them at the board's machine, where `pair` shows the other machine's name and address
+first. A wrong number, or none, says no, and the link works once, for 10 minutes.
+
+**What joining lets that machine do:** its node runs agents on the board as you, and opens the secrets you share
+with it. Its `agent.toml` keeps the board's address, a token and the pin of the board's own key (0600). It trusts
+that key alone for the board: a board answering with another key gets nothing, and the node stops connecting there
+until you join again. The board must be on your network (a private address or a `.local` name).
+
+- `join` runs as you, no `sudo`. At the end it asks for your password once to make this machine's own key, as `up`
+  does, which you then let in from one of your devices.
+- `pointman pair --close` shuts the board's door to the Wi-Fi. Joined machines stay joined, and reach it again once
+  `sudo pointman pair` opens it.
+- The link names the board's machine by its address on the Wi-Fi. If that address changes, join again.
+
 ## Your first agent
 
 Agents are members of the board, like people, and each runs on a machine's node. `pointman spawn helper claude`

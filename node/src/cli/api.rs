@@ -89,6 +89,8 @@ pub struct Core {
     server: String,
     token: String,
     agent: ureq::Agent,
+    /// Its https trusts agent.toml's pin alone ([`crate::pinned`]).
+    pinned: bool,
     /// As this machine's person: each call goes to the node, on the connection whose card they approved.
     person: Option<std::sync::Mutex<Person>>,
     /// The workspace, when it's known without asking core.
@@ -104,21 +106,31 @@ impl Core {
 
     /// A call may take up to `timeout` (a long poll waits on core for a while).
     pub fn with_timeout(server: &str, token: &str, timeout: Duration) -> Result<Core> {
+        Core::with_pin(server, token, timeout, crate::pinned::Pin::here()?)
+    }
+
+    /// With a board on your Wi-Fi's pin (agent.toml's, from `pointman join`): its server trusts that key alone,
+    /// never the system's roots.
+    pub(crate) fn with_pin(server: &str, token: &str, timeout: Duration, pin: Option<crate::pinned::Pin>) -> Result<Core> {
         let server = server.trim().trim_end_matches('/').to_string();
         if !(server.starts_with("https://") || server.starts_with("http://")) {
             bail!("the server must be an http(s) URL, not {server:?}");
         }
-        let mut config = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(timeout))
             .user_agent(format!("pointman/{}", env!("CARGO_PKG_VERSION")));
-        if server.starts_with("https://") {
-            config = config.tls_config(tls()?);
-        }
+        let pin = pin.filter(|p| p.covers(&server));
+        let agent = match &pin {
+            Some(p) => pointman_client::pin::agent_for(&p.pin, config.build()).map_err(|e| anyhow::anyhow!("{e}"))?,
+            None if server.starts_with("https://") => config.tls_config(tls()?).build().new_agent(),
+            None => config.build().new_agent(),
+        };
         Ok(Core {
             server,
             token: token.to_string(),
-            agent: config.build().new_agent(),
+            pinned: pin.is_some(),
+            agent,
             person: None,
             ws: None,
             headers: vec![],
@@ -260,6 +272,9 @@ impl Core {
                         continue;
                     }
                     return Ok((status, text));
+                }
+                Err(e) if self.pinned && e.to_string().contains("ApplicationVerificationFailure") => {
+                    bail!("{} {}: nothing was sent. Join it again (`pointman join`)", self.server, crate::pinned::KEY_CHANGED)
                 }
                 Err(e) if !last && (method == Method::GET || not_sent(&e)) => {
                     std::thread::sleep(wait);
@@ -506,6 +521,27 @@ pub fn workspace(core: &Core) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A board on your Wi-Fi (MB-1012): with agent.toml's pin, the CLI's calls go to that key alone, and another
+    /// key is refused with nothing sent; no pin, or a pin for another server, and it's the system's roots as before.
+    #[test]
+    fn with_a_pin_the_cli_calls_that_key_alone() {
+        use crate::pinned::tests::{board, KEY_A, KEY_B, OTHER, PIN, PINNED};
+        use crate::pinned::{Pin, KEY_CHANGED};
+        let core = |url: &str, pin: Option<&str>| {
+            let pin = pin.and_then(|p| Pin::new(url, Some(p)).unwrap());
+            Core::with_pin(url, "t", Duration::from_secs(5), pin).unwrap()
+        };
+        let ours = board(PINNED, KEY_A);
+        assert_eq!(core(&ours, Some(PIN)).get("/v1/me").unwrap()["ok"], true);
+        let e = core(&board(OTHER, KEY_B), Some(PIN)).get("/v1/me").unwrap_err().to_string();
+        assert!(e.contains(KEY_CHANGED) && e.contains("nothing was sent"), "{e}");
+        let e = core(&ours, None).get("/v1/me").unwrap_err().to_string();
+        assert!(!e.contains(KEY_CHANGED), "{e}");
+        let elsewhere = Pin::new("https://192.168.1.20:8443", Some(PIN)).unwrap();
+        let e = Core::with_pin(&ours, "t", Duration::from_secs(5), elsewhere).unwrap().get("/v1/me").unwrap_err();
+        assert!(!e.to_string().contains(KEY_CHANGED), "{e}");
+    }
 
     #[test]
     fn says_what_core_said() {
