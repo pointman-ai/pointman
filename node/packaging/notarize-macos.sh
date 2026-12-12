@@ -24,5 +24,5 @@ codesign --force --options runtime --timestamp --sign "$identity" --identifier a
 codesign --verify --strict --verbose=1 "$tmp/pointman"
 ditto -c -k "$tmp/pointman" "$tmp/pointman.zip"
 xcrun notarytool submit "$tmp/pointman.zip" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
-tar -czf "$tarball" -C "$tmp" pointman
+tar -czf "$tarball" -C "$tmp" pointman LICENSE NOTICE
 echo "signed and notarised $tarball: run release-files.sh on its folder again"
