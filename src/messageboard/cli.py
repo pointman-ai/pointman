@@ -204,13 +204,25 @@ def cmd_serve(args) -> None:
     if args.keep_awake:
         # the phone can only reach a local server while the Mac is awake (on power: -s)
         subprocess.Popen(["caffeinate", "-s", "-w", str(os.getpid())])
+    lan = None
+    if args.lan:
+        from .server import door
+
+        try:
+            lan = door.address(args.lan, args.host)
+        except door.Refused as e:
+            sys.exit(str(e))
     app = create_app(_data_dir(args))
     # whose X-Forwarded-For is the client's: uvicorn's FORWARDED_ALLOW_IPS where it's set (compose: Caddy's and board-rs's
     # pinned addresses), else anyone's
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True,
-                forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS") or "*", timeout_keep_alive=30,
-                ws_max_size=1 << 20,     # the stream's frames: refused on arrival past 1 MiB (stream.py)
-                **stream.keepalive())    # and a node that stops answering its pings dropped (MB-577)
+    plain = dict(host=args.host, port=args.port, log_level="info", proxy_headers=True,
+                 forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS") or "*", timeout_keep_alive=30,
+                 ws_max_size=1 << 20,     # the stream's frames: refused on arrival past 1 MiB (stream.py)
+                 **stream.keepalive())    # and a node that stops answering its pings dropped (MB-577)
+    if lan is None:
+        uvicorn.run(app, **plain)
+    else:
+        door.serve(app, plain, lan, _data_dir(args))
 
 
 def cmd_move(args) -> None:
@@ -617,6 +629,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", DEFAULT_PORT)))
     s.add_argument("--data", help="data folder (default ~/Library/Application Support/message-board/server or $MB_DATA)")
     s.add_argument("--keep-awake", action="store_true", help="stop the Mac idle-sleeping while on power")
+    s.add_argument("--lan", metavar="HOST:PORT", help="a local board's door to the Wi-Fi, over TLS with core's own "
+                                                      "certificate (MB_LOCAL_BOARD only; server/door.py)")
     s.set_defaults(func=cmd_serve)
 
     t = cosub.add_parser("token", help="access tokens: create, list, revoke, device (where core's data is); keep, "

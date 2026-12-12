@@ -145,7 +145,7 @@ def allow_pairing(aid: str, body: PairingSigned, request: Request, p=Depends(cal
         try:
             row = local_pairing.allow(c, row, data["match"], body.signed, key["fingerprint"], online)
         except local_pairing.Refused as e:
-            if e.status != 403:
+            if not e.wrong_number:
                 raise _refused(e) from None       # nothing kept (a token made before a refusal goes with it)
             denied = _refused(e)                  # a wrong number's denial is kept: raised once it's committed
     if denied is not None:
