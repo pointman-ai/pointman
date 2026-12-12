@@ -55,6 +55,17 @@ def test_the_certificate_is_made_once_its_key_0600_and_its_pin_the_keys(tmp_path
     assert door.certificate(tmp_path) == (cert, key, pin) and key.read_bytes() == made      # kept across restarts
 
 
+def test_a_lost_certificate_is_made_again_on_the_same_key_so_the_pin_and_every_pairing_stay(tmp_path):
+    cert, key, pin = door.certificate(tmp_path)
+    made = key.read_bytes()
+    for broken in (None, b"not a certificate"):
+        cert.unlink() if broken is None else cert.write_bytes(broken)
+        assert door.certificate(tmp_path) == (cert, key, pin) and key.read_bytes() == made
+        assert door.pin_of(x509.load_pem_x509_certificate(cert.read_bytes())) == pin
+    key.unlink()                                       # only a lost key is a new key: a new pin
+    assert door.certificate(tmp_path)[2] != pin
+
+
 def test_the_door_doesnt_open_without_mb_local_board(tmp_path, monkeypatch):
     monkeypatch.delenv("MB_LOCAL_BOARD", raising=False)
     with pytest.raises(SystemExit, match="MB_LOCAL_BOARD"):
