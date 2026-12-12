@@ -57,10 +57,13 @@ pub enum Answer {
 
 /// Whether `url`'s host is on your own network: a private, link-local or loopback IP, or a `.local` name. Only such a
 /// board is trusted by its key alone, so a link can't take a public board (hosted Pointman) off the system's roots.
+/// A URL with `@` or `\` in it is refused outright: parsers disagree on where its host is (`https://evil.com\@10.0.0.5`).
 pub fn nearby(url: &str) -> bool {
+    if url.contains(['@', '\\']) {
+        return false;
+    }
     let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default(),
         None => authority.split(':').next().unwrap_or_default(),

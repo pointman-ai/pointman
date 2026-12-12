@@ -84,13 +84,18 @@ fn exited(child: Child) -> Output {
 }
 
 #[test]
-fn once_starts_the_rust_core_with_the_node_token_and_stops_it() {
+fn once_starts_the_rust_core_with_the_node_token_and_its_key_for_secrets_and_stops_it() {
     let home = scratch("once");
     let out = pointman(&home, &["core", "run", "--once"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // the node's key for secrets, made where the node opens it, goes with its token to be approved
+    let state = if cfg!(target_os = "macos") { "Library/Application Support" } else { ".local/state" };
+    let key_file = home.join(state).join("message-board/agent/secret.key");
+    assert_eq!(std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777, 0o600);
+    let key = pointman_vault::MachineKey::load(&key_file).unwrap().public_key();
     let args = read(&home, "rust.args");
     let want = format!(
-        "--data {0}/board --listen 127.0.0.1:18788 --themes {0}/bundle/themes --node-token box1",
+        "--data {0}/board --listen 127.0.0.1:18788 --themes {0}/bundle/themes --node-token box1 --vault-key {key}",
         home.display()
     );
     assert_eq!(args.trim(), want);

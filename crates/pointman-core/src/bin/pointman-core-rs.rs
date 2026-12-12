@@ -2,7 +2,8 @@
 //! MB_DATABASE_URL and MB_RUST_LISTEN; the built-in themes and their schema.toml are ./themes unless given). With
 //! `--schema` it applies the board's schema first and seeds a fresh board (init.rs), owned by MB_OWNER, else $USER.
 //! `--data <folder>` is a board on this machine alone (local.rs): its own Postgres, a child stopped with it, `--schema`,
-//! listening on a loopback address only; `--node-token <machine>` with it makes its node's token on its first start.
+//! listening on a loopback address only; `--node-token <machine>` with it makes its node's token on its first start,
+//! and `--vault-key <key>` with that approves the node's key for secrets in the same step.
 //! Its first line on stdout is the address it listens on (`listening http://127.0.0.1:8788`), for
 //! the tests that start it on port 0. It stops on SIGTERM or Ctrl-C.
 
@@ -18,6 +19,7 @@ async fn main() -> anyhow::Result<()> {
     let mut schema = false;
     let mut data = None;
     let mut node_token = None;
+    let mut vault_key = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--database-url" => url = args.next(),
@@ -27,8 +29,9 @@ async fn main() -> anyhow::Result<()> {
             "--schema" => schema = true,
             "--data" => data = args.next().map(std::path::PathBuf::from),
             "--node-token" => node_token = args.next(),
+            "--vault-key" => vault_key = args.next(),
             _ => anyhow::bail!(
-                "usage: pointman-core-rs --database-url <url> --listen <host:port> [--pool <n>] [--themes <dir>] [--schema] [--data <folder> [--node-token <machine>]]"
+                "usage: pointman-core-rs --database-url <url> --listen <host:port> [--pool <n>] [--themes <dir>] [--schema] [--data <folder> [--node-token <machine> [--vault-key <key>]]]"
             ),
         }
     }
@@ -39,6 +42,9 @@ async fn main() -> anyhow::Result<()> {
         anyhow::ensure!(loopback, "--data listens on this machine only: --listen 127.0.0.1:<port>, not {listen}");
     }
     anyhow::ensure!(node_token.is_none() || data.is_some(), "--node-token goes with --data");
+    anyhow::ensure!(vault_key.is_none() || node_token.is_some(), "--vault-key goes with --node-token");
+    let key_ok = vault_key.as_deref().is_none_or(pointman_core::local::is_vault_key);
+    anyhow::ensure!(key_ok, "--vault-key: base64 of an X25519 public key's 32 bytes");
     let postgres = match &data {
         Some(d) => {
             let mut pg = pointman_core::local::start(d)?;
@@ -56,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
         let owner = std::env::var("MB_OWNER").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "me".into());
         pointman_core::init::own_schema(&mut db, &owner.trim_start_matches('@').to_lowercase()).await?;
         if let (Some(d), Some(machine)) = (&data, &node_token) {
-            pointman_core::local::node_token(&mut db, d, machine).await?;
+            pointman_core::local::node_token(&mut db, d, machine, vault_key.as_deref()).await?;
         }
     }
     let core = pointman_core::Core::connect(&url, pool, &themes).await?;
