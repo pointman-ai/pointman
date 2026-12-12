@@ -2,7 +2,7 @@
 //! behind each this core keeps one to Python's core, its leg, opened with the client's own request. Every frame is
 //! passed on as it came, either way, so Python's stream (server/stream.py) serves it whole, in its own memory, and
 //! its relays stay in one process. A kind of frame moves here when this core stops passing it on, and says so to
-//! Python in `X-MB-Stream-Serves`: deploy/caddy/rust-stream names the kinds, and `calls` is the first ([`Stream::call`]).
+//! Python in `X-MB-Stream-Serves`: the rust-stream file names the kinds, and `calls` is the first ([`Stream::call`]).
 //!
 //! The leg is dialled before the client's handshake is answered: what Python refuses (a token that isn't a node's or
 //! an app's, a ninth stream, a board that moved) is refused here with Python's status, body and `X-MB-Moved-To`. When
@@ -65,7 +65,7 @@ fn hold() -> Duration {
     Duration::from_secs_f64(said.unwrap_or(15.0))
 }
 
-/// A file of lines read again when it changes (deploy/caddy's rust-calls and rust-stream): what `read` makes of its
+/// A file of lines read again when it changes (the hosted edge's rust-calls and rust-stream): what `read` makes of its
 /// text, and of nothing while there's no file.
 pub struct Lines<T> {
     path: Option<PathBuf>,

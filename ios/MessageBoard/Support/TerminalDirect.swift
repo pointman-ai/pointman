@@ -10,7 +10,7 @@ import OSLog
 // holds the terminal's key before anything flows, so a stranger on the network can't attach, and the
 // frames are the same sealed ones whichever way they go. Away from home it's iroh (phase 2): a QUIC
 // stream to the node by its iroh ID, direct when the two networks allow and through our relay when they
-// don't (docs/dev/relays.md). Shared with the Mac; TerminalSession uses it, and so does a video pane
+// don't (core's relays.py). Shared with the Mac; TerminalSession uses it, and so does a video pane
 // (Panes/PaneVideo.swift; docs/dev/video.md), whose frames go on the same paths under names of its own
 // (DirectKind).
 
@@ -377,7 +377,7 @@ enum DirectNetwork {
 }
 
 /// iroh (docs/dev/terminals.md, "iroh"): one endpoint for the app, made the first time a terminal's node
-/// names its iroh ID, on our relays only (docs/dev/relays.md; PFE-34: n0's are gone, with no fallback to
+/// names its iroh ID, on our relays only (core's relays.py; PFE-34: n0's are gone, with no fallback to
 /// them, and no address lookup); a stream per terminal to the node by that ID, ALPN `pointman/term/1` (a
 /// video pane's `pointman/video/1`).
 enum IrohPaths {
@@ -420,7 +420,7 @@ enum IrohPaths {
     }
 }
 
-/// A relay from core's list (docs/dev/relays.md, "The list").
+/// A relay from core's list (core's relays.py).
 struct IrohRelay: Equatable, Sendable {
     let url: String
     /// its QUIC address discovery's UDP port; nil when it has none
@@ -450,7 +450,7 @@ protocol IrohUser: AnyObject {
     var isOpen: Bool { get }
 }
 
-/// The app's iroh endpoint over its life (docs/dev/relays.md, "Who may relay"). Its key is made first and
+/// The app's iroh endpoint over its life (core's relays.py). Its key is made first and
 /// its ID registered as this device, and only then is it bound, on the relays core answered with: a relay
 /// refuses an ID core doesn't have, so nothing dials before that. Registered again every 6 h while it's
 /// bound. A list that changed is taken up at the next bind, once no stream is on the endpoint (never

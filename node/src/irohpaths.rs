@@ -1,7 +1,7 @@
 //! Terminals' frames over iroh (docs/dev/terminals.md, "Direct paths", 3): an app that can't reach the node
 //! itself (a MacBook away from home, a phone on mobile data) dials the node's iroh endpoint by its ID, and
 //! gets a QUIC connection that's direct when the two networks allow and goes through a relay when they don't:
-//! ours, from core's list (relays.rs, docs/dev/relays.md), never n0's. The relay sees only sealed bytes, and the
+//! ours, from core's list (relays.rs), never n0's. The relay sees only sealed bytes, and the
 //! attach is the listener's (direct.rs).
 //!
 //! - **The endpoint** comes up with the node when node-allow.toml lets it take terminals (else with the

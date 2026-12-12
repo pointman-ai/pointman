@@ -1,8 +1,7 @@
-# Core's image, with the Linux node in it, the search service's (deploy/search: Qdrant's API and the
-# embedding model) and the edge's (deploy/caddy-build: Caddy with the Cloudflare DNS module), built here and pushed to GHCR: the server only pulls them (James, thread 5922: its own
-# Rust build ran it out of memory on 9 Oct). It runs on every push (FLOW-54) and sets pointman/core-image on the
-# commit, so a release only looks that up; the hosted deploy script and release.suite still start it by hand for a commit it lacks.
-# A commit built once isn't built again.
+# Core's image, with the Linux node in it, built here and pushed to GHCR: the server only pulls it (James, thread 5922:
+# its own Rust build ran it out of memory on 9 Oct). It runs on every push (FLOW-54) and sets pointman/core-image on the
+# commit, so a release only looks that up; the hosted deploy script and release.suite still start it by hand for a commit
+# it lacks. A commit built once isn't built again. The hosted server's other images are built apart.
 name: core image
 run-name: core image ${{ inputs.sha || github.sha }}
 
@@ -54,29 +53,6 @@ jobs:
           push: true
           tags: ghcr.io/pointman-ai/pointman-core:${{ env.SHA }}
           # the Rust stage is reused while node/, crates/, themes/, keys/, settings/ and the extensions' SDK don't change
-      # the search service: its model stage (the model fetched and quantised, ~2.6 GB) is reused while
-      # deploy/search/model.py doesn't change
-      - uses: useblacksmith/build-push-action@v2
-        with:
-          context: deploy/search
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/pointman-ai/pointman-search:${{ env.SHA }}
-      # the edge: Caddy with the Cloudflare DNS module, for the one *.pointman.network certificate (MB-515), and the
-      # console (console.pointman.ai) built into it
-      - uses: useblacksmith/build-push-action@v2
-        with:
-          context: .
-          file: deploy/caddy-build/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }}
-      # the deploy's Caddyfile parses and provisions with that Caddy, so a mistake fails here, not on the server; the
-      # Cloudflare module checks a token's shape as it provisions, so a stand-in has a real one's (40 characters)
-      - run: |
-          docker run --rm -e MB_DOMAIN=board.example.com -e CLOUDFLARE_API_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-            -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }} \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   # the local core's bundles for Linux and NixOS (MB-1074): the image's static pointman-core-rs with Postgres 16 (none
   # for NixOS) and the themes, each unpacked, initdb'd and started on a socket; kept as this run's artifacts. Its own

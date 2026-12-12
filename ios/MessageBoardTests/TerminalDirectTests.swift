@@ -755,7 +755,7 @@ final class TerminalDirectTests: XCTestCase {
         try? await app.close()
     }
 
-    // MARK: - our relays (docs/dev/relays.md; PFE-34)
+    // MARK: - our relays (core's relays.py; PFE-34)
 
     /// Core's list becomes the URLs iroh binds with: https ones, each once. A QUIC port that isn't iroh's own
     /// 7842 is logged (the app can't ask on another), and none or 7842 aren't.

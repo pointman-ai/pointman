@@ -1,5 +1,5 @@
 # The extensions marketplace's verified publishers and its block list (docs/dev/marketplace.md). Changed by pull
-# request; api.pointman.ai's crawler reads it from main (src/messageboard/cloud/marketplace.py).
+# request; api.pointman.ai's crawler reads it from main.
 #
 # [publishers.<GitHub login>]: we've checked who they are and reviewed their extensions, so every one of theirs
 # shows ✓ Verified. Each says why and who added it; `name` is shown for them instead of GitHub's, if given.

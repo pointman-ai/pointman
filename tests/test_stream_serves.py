@@ -5,7 +5,6 @@ stream alone. No header (Caddy's way straight here, Rust down) is a plain stream
 import hashlib
 import hmac
 import time
-from pathlib import Path
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -45,7 +44,6 @@ def test_a_header_that_doesnt_check_is_refused_and_none_is_a_plain_stream(core):
     for headers in (core["mac"], marked(core, "mac", ""), marked(core, "mac", "later,terms")):  # a kind it doesn't know
         with stream(c, headers, HELLO):
             pass
-    assert "request_header -X-MB-Stream-Serves" in (Path(__file__).parent.parent / "deploy/caddy/Caddyfile").read_text()
 
 
 def test_jobs_rust_serves_are_neither_claimed_nor_sent_again_but_panes_are(core):  # noqa: F811

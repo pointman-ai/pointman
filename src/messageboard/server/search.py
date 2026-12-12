@@ -1,7 +1,7 @@
 """Search by words and meaning (thread 868; PRD: "Search and file indexing").
 
 Words: board.search, BM25 over core's words index (db.words_search). Meaning: the search service
-(deploy/search: Qdrant, and modernbert-embed-base in its own process), when MB_SEARCH_URL is set. search() finds posts
+(Qdrant, and modernbert-embed-base in its own process), when MB_SEARCH_URL is set. search() finds posts
 by words alone unless the search asks a question (why, how, did...): then words and meaning, fused
 alike (MorpheusBench's 435 typed board searches, thread 7286: words alone 0.571 nDCG@10 against 0.546
 for meaning ×2; meaning for questions only, 0.591). Every result is checked again against what the
@@ -36,7 +36,7 @@ from ..env import env
 log = logging.getLogger("messageboard.search")
 
 RRF_K = 60
-WEIGHTS = {"words": 1.0, "meaning": 1.0}          # ranked()'s (bench/search: with BM25 and modernbert, the grid's
+WEIGHTS = {"words": 1.0, "meaning": 1.0}          # ranked()'s (our search bench: with BM25 and modernbert, the grid's
                                                   # top 8 all weigh meaning 1; held out 0.90 against 0.89 at 2)
 SEARCH_WEIGHTS = {"words": 1.0, "meaning": 1.0}   # search()'s, for a question (MorpheusBench)
 # a search that asks a question leans on meaning (MorpheusBench's navboost.QUESTION)
@@ -47,7 +47,7 @@ TRACE_TEXT = 2000        # characters of a run's event the service embeds (its w
 MEANT = "text IS NOT NULL AND kind IN ('prompt', 'text', 'thinking')"   # the run events it embeds (pg.SCHEMA's)
 BATCH = 32               # posts a drain sends at once (the service embeds them one at a time on one CPU: seconds)
 REF_QUERY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*$")     # a task's ref, typed whole: AGC-16
-# ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
+# ranked(): threads and items (our search bench's grid on 80 questions, checked on 50 held out)
 KINDS = ("channel", "item")
 POSTS = 200              # posts from each side, before they're summed into channels
 THREAD_REST = 0.3        # a thread: its best post's score + this × the sum of its THREAD_TOP next best
@@ -59,7 +59,7 @@ W_REC = 0.02             # recent activity: + W_REC × recency on relevance scal
 
 
 class Service:
-    """The search service's API (deploy/search/service.py)."""
+    """The search service's API."""
 
     def __init__(self, url: str, http: httpx.Client | None = None, timeout: float = 2.0, indexing: float = 120.0):
         """timeout: a search's (someone is waiting); indexing: a batch's, which the model embeds on one CPU."""
@@ -402,7 +402,7 @@ def _subjects(conn, member_id: int, keys: list[Key], workspace_id: int | None) -
 
 
 def doc(conn, r) -> dict:
-    """A post as MorpheusBench embedded it (deploy/embedder's post_text): its channel's name, then '[id]
+    """A post as MorpheusBench embedded it (its embedder's post_text): its channel's name, then '[id]
     2026-10-06T22:29Z @author: text', '(agent)' after an agent's handle."""
     head = conn.execute("SELECT c.name, a.handle, a.kind FROM channels c, members a WHERE c.id = ? AND a.id = ?",
                         (r["channel_id"], r["author_id"])).fetchone()

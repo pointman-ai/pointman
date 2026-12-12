@@ -934,7 +934,7 @@ and threads as results) is on main ([bab7855](https://github.com/pointman-ai/poi
   skip the reranker for speed; Return reranks.
 - **A new model** is built as a new collection beside the old and swapped in by a Qdrant alias,
   with no gap in search.
-- **Measured against** shipwright's test set of real questions (`bench/search`), on every change.
+- **Measured against** shipwright's test set of real questions, on every change.
 - **Fully local (the Mac app's core):** the same interface, backed by Postgres full-text search and
   `pgvector` with a small model in-process, since Qdrant and two TEI servers are too heavy to bundle.
 

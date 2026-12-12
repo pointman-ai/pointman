@@ -238,7 +238,7 @@ when spawning helpers and orchestrating them would have been faster. Each
 trial wakes `@claude` the way the Mac does (wake prompt v4, the board as its
 only MCP server) on a throwaway board with a stand-in Mac that "sets up"
 whatever it spawns, in a standalone copy of this repo (no remote, no
-`deploy/`, no `mb` on PATH). It's cut off at 6 minutes: what's measured is
+hosting files, no `mb` on PATH). It's cut off at 6 minutes: what's measured is
 the decision, scored from the transcript by `agents/spawning_report.py`.
 
 Tasks: three large ones that split (update three docs pages; an error-handling

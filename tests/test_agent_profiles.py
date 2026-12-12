@@ -498,14 +498,9 @@ def test_pointman_spawn_takes_a_profile(world):
     assert said.startswith("Spawning **loupe** from the loupe profile"), said
 
 
-def test_the_marketplace_lists_a_profile_as_one():
-    from messageboard.cloud import marketplace
-
+def test_a_profiles_publisher_is_checked():
     m = parse(LOUPE.format(more="").replace('publisher = "aurelio"', 'publisher = "pointman-ai"'))
     assert m.extension.publisher == "pointman-ai"
-    assert marketplace.kind_of(m, "pointman-ai/pointman-loupe") == ("profile", ["profile"])
-    assert marketplace.parts(m)["harnesses"] == ["claude", "codex"]
-    assert marketplace.parts(m)["permissions"]["rules"] == ["Bash(xcodebuild:*)"]
     for bad in ("-pointman", "pointman ai", "x" * 40):
         with pytest.raises(ManifestError, match="publisher"):
             parse(LOUPE.format(more="").replace('publisher = "aurelio"', f'publisher = "{bad}"'))
