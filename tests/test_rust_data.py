@@ -1,11 +1,12 @@
 """`pointman-core-rs --data <folder>` (local.rs): a board on one machine, its Postgres a child of the Rust core on a
 socket in the folder. With its own HOME: the folder is made 0700 with its secret, a Python core beside it shares the
 board (the database-url it writes, the stream and waking switched on), a killed core's Postgres is stopped by the next
-one, and a stopped core stops its Postgres. Its node's token is made once, on the first start (`--node-token`), and it
-listens on this machine only. Runs with MB_TEST_CORE=rust (MB_CORE_RS_BIN)."""
+one, and a stopped core stops its Postgres. Its node's token is made once, on the first start (`--node-token`), with
+its key for secrets approved (`--vault-key`), and it listens on this machine only. Runs with MB_TEST_CORE=rust (MB_CORE_RS_BIN)."""
 
 from __future__ import annotations
 
+import base64
 import os
 import signal
 import socket
@@ -61,9 +62,12 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
     env.pop("MB_SECRET", None)
     env.pop("MB_DATABASE_URL", None)
 
-    def start(machine: str = "box1") -> tuple[subprocess.Popen, str]:
+    vault_key = base64.b64encode(bytes(range(32))).decode()
+
+    def start(machine: str = "box1", key: str = vault_key) -> tuple[subprocess.Popen, str]:
         p = subprocess.Popen([os.environ["MB_CORE_RS_BIN"], "--data", str(data), "--listen", "127.0.0.1:0",
-                              "--node-token", machine], stdout=subprocess.PIPE, text=True, env=env, cwd=Path(__file__).parent.parent)
+                              "--node-token", machine, "--vault-key", key], stdout=subprocess.PIPE, text=True, env=env,
+                             cwd=Path(__file__).parent.parent)
         line = p.stdout.readline()
         assert line.startswith("listening "), (line, p.wait(10))
         return p, line.split()[1]
@@ -92,6 +96,11 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
                    JOIN owned_machines om ON om.token_id = t.id AND om.node_id = m.id AND om.machine_id = mc.id
                    JOIN members o ON o.id = om.member_id""", (node,))] == [
                 ("box1", "daemon", "node", True, "robot", "agent", "box1", "ada")]
+            # its key for secrets, approved with it: the node keeps ada's settings, and secrets are sealed to it
+            assert [tuple(r) for r in c.execute(
+                """SELECT mc.name, k.public_key, k.token_name, k.approved_key, k.approved_token_name, k.approved_by
+                   FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id""")] == [
+                ("box1", vault_key, "box1", vault_key, "box1", "the board's first start")]
         finally:
             c.close()
         pg.close_pools()
@@ -116,6 +125,9 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             wait(lambda: _answers(f"http://127.0.0.1:{python_port}/api/health"), "Python's core didn't start", 60)
+            for path in ("/v1/node/config", "/v1/node/themes"):     # its owner's, with no device paired to approve
+                r = httpx.get(f"http://127.0.0.1:{python_port}{path}", headers={"Authorization": f"Bearer {node}"})
+                assert r.status_code == 200, (path, r.text)
         finally:
             python.terminate()
             python.wait(10)
@@ -169,12 +181,16 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
 
 def test_a_local_board_listens_on_this_machine_only():
     """A board with --data has no sign-in in front of it: an address other machines reach is refused before anything
-    starts, and --node-token is only for such a board."""
+    starts, --node-token is only for such a board, and --vault-key only with it and a real key."""
     home = Path(tempfile.mkdtemp(prefix="mbrs", dir="/tmp"))
     for args, said in ((["--data", str(home / "board"), "--listen", "0.0.0.0:0"], "this machine only"),
                        (["--data", str(home / "board"), "--listen", "[::]:0"], "this machine only"),
                        (["--data", str(home / "board"), "--listen", "localhost:0"], "this machine only"),
-                       (["--database-url", "host=/nowhere", "--node-token", "box1"], "goes with --data")):
+                       (["--database-url", "host=/nowhere", "--node-token", "box1"], "goes with --data"),
+                       (["--data", str(home / "board"), "--listen", "127.0.0.1:0", "--vault-key", "A" * 43 + "="],
+                        "goes with --node-token"),
+                       (["--data", str(home / "board"), "--listen", "127.0.0.1:0", "--node-token", "box1",
+                         "--vault-key", "c2hvcnQ="], "an X25519 public key")):
         out = subprocess.run([os.environ["MB_CORE_RS_BIN"], *args], capture_output=True, text=True, timeout=30)
         assert out.returncode != 0 and said in out.stderr, (args, out)
     assert not (home / "board").exists()

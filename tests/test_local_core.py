@@ -1,6 +1,7 @@
 """A core on its own Postgres, beside its node, works with nothing set (MB-1010): it serves the nodes' stream and
-wakes agents itself, a machine nobody has approved keeps its owner's settings and themes, and its Postgres stops
-when core does. A core given MB_DATABASE_URL (a hosted one) is as it was."""
+wakes agents itself, and its Postgres stops when core does. Its node's key for secrets is approved on the board's
+first start (the Rust core's --vault-key), so the node keeps its owner's settings and themes from then on. A core
+given MB_DATABASE_URL (a hosted one) is as it was."""
 
 import subprocess
 import sys
@@ -62,15 +63,20 @@ def test_a_node_takes_the_stream_and_core_wakes_an_agent_with_nothing_set(local)
         assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "scene", wakes.queue(local, cmd)
 
 
-def test_a_machine_nobody_approved_keeps_its_owners_settings_and_themes_on_a_local_core(env, monkeypatch):  # noqa: F811
+def test_a_machine_keeps_its_owners_settings_and_themes_once_its_key_is_approved_on_a_local_core_too(env, monkeypatch):  # noqa: F811
     c, mac = env["client"], env["mac"]
     conn = db.connect(env["data"] / "board.db")
     token_id = conn.execute("SELECT id FROM tokens WHERE name = 'mac'").fetchone()[0]
+    studio = names.machine_number(conn, "studio")
     conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)",
-                 (token_id, names.machine_number(conn, "studio"), time.time()))
-    for path in ("/v1/node/config", "/v1/node/themes"):     # hosted: a person approves the machine's key first
-        assert c.get(path, headers=mac).status_code == 404
+                 (token_id, studio, time.time()))
     monkeypatch.setattr(db, "embedded", lambda: True)
+    for path in ("/v1/node/config", "/v1/node/themes"):     # nobody has approved its key: nobody's settings
+        assert c.get(path, headers=mac).status_code == 404
+    key = "A" * 43 + "="                                     # as the board's first start approves it (local.rs)
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key,
+                    approved_token_name, approved_at, approved_by) VALUES (?, ?, 'mac', ?, ?, 'mac', ?, ?)""",
+                 (studio, key, time.time(), key, time.time(), "the board's first start"))
     for path in ("/v1/node/config", "/v1/node/themes"):
         r = c.get(path, headers=mac)
         assert r.status_code == 200, r.text
