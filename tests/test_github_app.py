@@ -468,3 +468,56 @@ post = { channel = "GENERAL", text = "Pushed {{ event.sha }}" }
     r = c.post("/v1/workspaces/ws_1/workflows/odd:save", headers=env["james"],
                json={"text": checks.replace("github.push", "github.fork")})
     assert r.status_code == 422 and "github.push" in r.text, r.text
+
+
+FORK = {"full_name": "someone/message-board"}
+
+
+def pr_runs(made, *deliveries) -> list[dict]:
+    """The runs a workflow on github.pull_request and one on github.workflow_run start for these deliveries."""
+    c, env = made["client"], made["env"]
+    connect(made)
+    general = channel_id(c, env["james"], "general")
+    for event in ("pull_request", "workflow_run"):
+        flow = f'''name = "On {event}"
+on = true
+[trigger]
+kind = "event"
+event = "github.{event}"
+where = [{{ field = "event.repo", is = "pointman-ai/message-board" }}]
+[[step]]
+post = {{ channel = "ch_{general}", text = "Saw {{{{ event.head_sha }}}}" }}
+'''
+        r = c.post(f"/v1/workspaces/ws_1/workflows/on-{event.replace('_', '-')}:save", headers=env["james"],
+                   json={"text": flow})
+        assert r.status_code == 200 and r.json()["workflow"]["on"], r.text
+    for event, payload in deliveries:
+        assert signed(c, event, {**payload, "installation": {"id": 77}}).status_code == 202
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return [json.loads(r[0]) for r in conn.execute("SELECT event FROM workflow_runs ORDER BY id").fetchall()]
+    finally:
+        conn.close()
+
+
+def test_a_forks_pull_request_starts_no_workflow(made):
+    """A fork's pull request is code from outside the repo, and a workflow can call a machine's command: neither the
+    PR nor an Actions run of it starts one, and a deleted fork (no head repo) counts as a fork."""
+    head = {"ref": "patch-1", "sha": "f" * 40}
+    runs = pr_runs(made,
+                   ("pull_request", {"action": "opened", "pull_request": {**PR, "head": {**head, "repo": FORK}}}),
+                   ("pull_request", {"action": "synchronize", "pull_request": {**PR, "head": {**head, "repo": None}}}),
+                   ("workflow_run", {"action": "completed", "workflow_run": {
+                       "name": "core suite", "head_sha": "f" * 40, "head_branch": "patch-1", "head_repository": FORK}}))
+    assert runs == []
+
+
+def test_a_pull_request_from_a_branch_here_starts_its_workflow(made):
+    """The same pull request and run from a branch of the repo itself start their workflows as before."""
+    head = {"ref": "feature", "sha": "e" * 40, "repo": REPO}
+    runs = pr_runs(made,
+                   ("pull_request", {"action": "opened", "pull_request": {**PR, "head": head}}),
+                   ("workflow_run", {"action": "completed", "workflow_run": {
+                       "name": "core suite", "head_sha": "e" * 40, "head_branch": "feature", "head_repository": REPO}}))
+    assert [(r["type"], r["head_sha"]) for r in runs] == [("github.pull_request", "e" * 40),
+                                                          ("github.workflow_run", "e" * 40)]
