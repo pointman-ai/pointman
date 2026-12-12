@@ -2,7 +2,8 @@
 # Per platform, the board's bundle first (scripts/local-bundle.sh), then the node with each bundle's sha256 built in
 # (POINTMAN_BUNDLE_SHA256: `pointman up` fetches only a bundle with it), then install.sh and the Homebrew formula with
 # each node build's sha256 (node/packaging/release-files.sh). Then the one line on a fresh Linux and a fresh Mac runner,
-# from this run's files served on localhost: the board starts, and the machine posts in #general.
+# from this run's files served on localhost (or a published release's, with `releases`): the board starts, and the
+# machine posts in #general.
 # Started by hand only: the Mac jobs are Blacksmith's macos-15 runners, as node-tests.yml uses.
 name: local release
 run-name: local release ${{ github.sha }}
@@ -14,6 +15,10 @@ on:
         description: the clean runs spawn an agent too (needs `pointman approve`, pull request 466)
         type: boolean
         default: false
+      releases:
+        description: the clean runs install from this published release (its download URL) instead of this run's files
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -114,6 +119,7 @@ jobs:
           name: pointman-release
           path: ${{ runner.temp }}/release
       - name: serve the release on localhost
+        if: ${{ !inputs.releases }}
         run: (cd "$RUNNER_TEMP/release" && python3 -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &)
       # a person's login session on Linux, whose systemd user units the board and the node are
       - if: runner.os == 'Linux'
@@ -121,7 +127,9 @@ jobs:
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: the one line
-        run: curl -fsSL http://127.0.0.1:8765/install.sh | POINTMAN_RELEASES=http://127.0.0.1:8765 sh
+        env:
+          RELEASES: ${{ inputs.releases || 'http://127.0.0.1:8765' }}
+        run: curl -fsSL "$RELEASES/install.sh" | POINTMAN_RELEASES="$RELEASES" sh
       - name: a post in #general
         run: |
           pointman=$HOME/.local/bin/pointman
