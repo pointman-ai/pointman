@@ -225,7 +225,7 @@ fn the_claim_sends_only_the_fields_it_has() {
 /// before anything is sent, so a link can't take hosted Pointman off the system's roots.
 #[test]
 fn a_public_host_with_a_pin_is_refused() {
-    for url in ["https://pointman.ai", "https://8.8.8.8", "https://172.32.0.1", "https://192.169.1.1", "https://[2001:db8::1]:8443", "https://local", "https://mac.local.evil.com", "https://10.0.0.5.nip.io"] {
+    for url in ["https://pointman.ai", "https://8.8.8.8", "https://172.32.0.1", "https://192.169.1.1", "https://[2001:db8::1]:8443", "https://local", "https://mac.local.evil.com", "https://10.0.0.5.nip.io", "https://evil.com\\@10.0.0.5", "https://evil.com@10.0.0.5", "https://user@192.168.1.20:8443", "https://10.0.0.5\\evil.com"] {
         assert!(!pair::nearby(url), "{url}");
         let body = ClaimBody { code: "abcd".into(), name: "n".into(), ..Default::default() };
         assert!(matches!(pair::claim(url, PIN, &body), Err(Error::Request(_))), "{url}");
