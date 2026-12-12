@@ -68,6 +68,8 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/node/approvals/{id}"),
     ("POST", "/v1/node/approvals/{id}/calls"),
     ("POST", "/v1/node/approvals/{id}/done"),
+    // MB-1107: `sudo pointman approve`, the owner approving a card at the machine itself on a board `up` made
+    ("POST", "/v1/node/approvals/{id}/approve"),
 ];
 
 /// The header a node's GET carries to read as its machine's owner, where core lets it: their Needs you and what

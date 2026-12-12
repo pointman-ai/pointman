@@ -32,24 +32,37 @@ pub fn run(approval: &str, agent_toml: Option<&Path>) -> Result<String> {
     let (sk, _) = super::machine::sign_key(&path, false)?;
     let machine = config::load(&config::Overrides::default())?.machine;
     let core = super::board()?.core(None)?;
+    send(&core, approval, &machine, &sk, |card| {
+        let mut tty =
+            std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").context("no terminal to ask on")?;
+        write!(tty, "{}\nApprove it as you? [y/N] ", shown(card))?;
+        let mut said = String::new();
+        BufReader::new(&tty).read_line(&mut said)?;
+        Ok(matches!(said.trim(), "y" | "Y" | "yes"))
+    })
+}
+
+/// Its calls to core: the card and the workspace, the person's yes from `ask`, then the signed approve.
+fn send(
+    core: &super::api::Core,
+    approval: &str,
+    machine: &str,
+    sk: &SigningKey,
+    ask: impl FnOnce(&Value) -> Result<bool>,
+) -> Result<String> {
     let card = core.get(&format!("/v1/node/approvals/{approval}?machine={machine}"))?;
     let ws = core.get("/v1/node/devices")?["ws"].as_str().unwrap_or_default().to_string();
     if card["state"] != "pending" {
         bail!("{approval} is {}: nothing to approve", card["state"].as_str().unwrap_or("gone"));
     }
-    let mut tty =
-        std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").context("no terminal to ask on")?;
-    write!(tty, "{}\nApprove it as you? [y/N] ", shown(&card))?;
-    let mut said = String::new();
-    BufReader::new(&tty).read_line(&mut said)?;
-    if !matches!(said.trim(), "y" | "Y" | "yes") {
+    if !ask(&card)? {
         bail!("not approved: it waits for one of your devices, or for 10 minutes");
     }
     let mut nonce = [0u8; 16];
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
     let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0);
-    let body = signed_approval(&sk, &card, &ws, &machine, ts, &nonce)?;
+    let body = signed_approval(sk, &card, &ws, machine, ts, &nonce)?;
     let (status, answer) = core.request("POST", &format!("/v1/node/approvals/{approval}/approve"), Some(&body), &[])?;
     match status {
         s if s < 400 => Ok(format!("Approved on {machine}: {}", card["command"].as_str().unwrap_or(approval))),
@@ -161,6 +174,68 @@ mod tests {
         );
         assert!(signed_approval(&sk, &json!({"id": "apr_3"}), "ws_1", "studio", 1, "n").is_err());
         assert!(signed_approval(&sk, &card, "", "studio", 1, "n").is_err());
+    }
+
+    /// Through the CLI's real calls to a stand-in core, so a route missing from api::PATHS fails here (a debug
+    /// build asserts each call is listed), not on a person's machine.
+    #[test]
+    fn approving_calls_core_on_listed_routes_only() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let heard = std::thread::spawn(move || {
+            let mut got = vec![];
+            for answer in [
+                json!({"id": "apr_3", "state": "pending", "request_sha256": "ab", "command": "pointman spawn trial"}),
+                json!({"ws": "ws_1"}),
+                json!({"ok": true}),
+            ] {
+                let (mut c, _) = listener.accept().unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    let n = c.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.to_lowercase().strip_prefix("content-length: ").map(|v| v.parse().unwrap()))
+                        .unwrap_or(0);
+                    if body.len() >= len {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&req).to_string();
+                got.push((text.lines().next().unwrap().to_string(), text.split_once("\r\n\r\n").unwrap().1.to_string()));
+                let body = answer.to_string();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                c.write_all(format!("{head}{body}").as_bytes()).unwrap();
+            }
+            got
+        });
+        let sk = SigningKey::random(&mut rand_core::OsRng);
+        let core = super::super::api::Core::new(&server, "t").unwrap();
+        let said = send(&core, "apr_3", "studio", &sk, |card| Ok(card["id"] == "apr_3")).unwrap();
+        assert_eq!(said, "Approved on studio: pointman spawn trial");
+        let got = heard.join().unwrap();
+        let lines: Vec<&str> = got.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /v1/node/approvals/apr_3?machine=studio HTTP/1.1",
+                "GET /v1/node/devices HTTP/1.1",
+                "POST /v1/node/approvals/apr_3/approve HTTP/1.1"
+            ]
+        );
+        let sent: Value = serde_json::from_str(&got[2].1).unwrap();
+        assert!(sent["signed"]["payload"].as_str().unwrap().contains(r#""id":"apr_3""#), "{sent}");
     }
 
     #[test]
