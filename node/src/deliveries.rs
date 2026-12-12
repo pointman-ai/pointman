@@ -2060,6 +2060,33 @@ mod tests {
         d.close().await;
     }
 
+    /// PFE-97: dial-backs in flight are capped. Asks for a fetch that never answers (a socket that takes nothing)
+    /// hold their dials; past BACK_DIALS, lanes are cut to what's left, then an ask is refused, busy.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dial_backs_past_the_cap_are_turned_away() {
+        let s = Sender::new(1 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let ep = s.iroh.endpoint.clone();
+        s.offers.dial_from(Arc::new(move || {
+            let ep = ep.clone();
+            Box::pin(async move { Some(ep) })
+        }));
+        let (offer, key) = s.offered(&sha);
+        let d = endpoint(localhost(), iroh::SecretKey::generate(), vec![]).await;
+        let conn = fileoffer::dial(&d.endpoint, &offer).await.unwrap();
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let here = json!({"iroh": iroh::SecretKey::generate().public().to_string(), "relay": null,
+                          "addrs": [silent.local_addr().unwrap().to_string()]});
+        let lanes = fileoffer::BACK_LANES - 1;
+        for _ in 0..fileoffer::BACK_DIALS.div_ceil(lanes) {
+            fileoffer::ask_back(&conn, &sha, &key, &here, lanes).await.unwrap();
+        }
+        let e = fileoffer::ask_back(&conn, &sha, &key, &here, lanes).await.unwrap_err();
+        assert_eq!(e, RangeError::Refused(format!("busy: {} dial-backs in flight", fileoffer::BACK_DIALS)));
+        s.iroh.close().await;
+        d.close().await;
+    }
+
     /// PFE-48: a fetch whose handshake goes by the relay (the offer names none of the sender's addresses) asks the
     /// sender at once to dial it back, and comes direct either way: by the dial-back, or by iroh punching through.
     #[tokio::test(flavor = "multi_thread")]

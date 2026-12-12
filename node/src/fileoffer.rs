@@ -16,8 +16,9 @@
 //! - **Dialled back** (PFE-48, thread 15638): a fetch with only a relay to this node (a firewall here that lets
 //!   in only what this node sent for, as NixOS's does) asks on that connection, `{"sha256", "key", "back":
 //!   {iroh, relay, addrs}, "lanes"}`, and this node dials the fetching node under [`BACK_ALPN`], outward through its
-//!   own firewall, up to [`BACK_LANES`] times. Each connection's first stream, opened from here, says which fetch
-//!   it's for (`{"sha256", "key"}`); then ranges are asked for on it as on any other.
+//!   own firewall, up to [`BACK_LANES`] times, and [`BACK_DIALS`] for all fetches at once. Each connection's
+//!   first stream, opened from here, says which fetch it's for (`{"sha256", "key"}`); then ranges are asked for
+//!   on it as on any other.
 //! - **A stranger holds nothing:** at most [`CONNECTIONS`] connections for files at once (each one of the
 //!   endpoint's own as well), the endpoint's 8 streams each, [`IDLE`] for anything to happen at each step, a
 //!   line of at most [`ASK_MOST`] bytes, and only offered `(sha256, key)` pairs answered. QUIC encrypts it end to
@@ -50,6 +51,9 @@ pub const ALPN: &[u8] = b"pointman/file/1";
 pub const BACK_ALPN: &[u8] = b"pointman/file-back/1";
 /// Connections dialled back for one fetch, at most.
 pub const BACK_LANES: usize = 4;
+/// Dial-backs in flight at once, at most, each from its dial until its connection's served: a key holder
+/// asking again and again is turned away past it.
+pub const BACK_DIALS: usize = 2 * BACK_LANES;
 /// Addresses a fetch may say it's at when it asks to be dialled back, at most.
 const BACK_ADDRS: usize = 8;
 /// Connections for files served at once: a fetch takes a few.
@@ -116,6 +120,8 @@ pub struct Offers {
     file: PathBuf,
     offered: Mutex<HashMap<String, Offered>>,
     live: Arc<AtomicUsize>,
+    /// Dial-backs in flight, at most [`BACK_DIALS`].
+    dialling: Arc<AtomicUsize>,
     /// Where a dial-back goes out from; none, none is made.
     dial_from: Mutex<Option<EndpointOf>>,
     /// Tests: a wait after each block sent, so a fetch can be caught halfway.
@@ -141,6 +147,7 @@ impl Offers {
             file,
             offered: Mutex::new(offered),
             live: Arc::default(),
+            dialling: Arc::default(),
             dial_from: Mutex::default(),
             #[cfg(test)]
             pace: Default::default(),
@@ -326,15 +333,22 @@ impl Offers {
             }) else {
                 return refuse(send, "no endpoint here to dial back from").await;
             };
+            let lanes = v["lanes"].as_u64().unwrap_or(1).clamp(1, BACK_LANES as u64);
+            let slots: Vec<Conn> = (0..lanes).map_while(|_| Conn::take_up_to(&self.dialling, BACK_DIALS)).collect();
+            if slots.is_empty() {
+                return refuse(send, &format!("busy: {BACK_DIALS} dial-backs in flight")).await;
+            }
             send.write_all(b"{\"ok\":true}\n").await.map_err(|e| e.to_string())?;
             send.finish().map_err(|e| e.to_string())?;
-            let lanes = v["lanes"].as_u64().unwrap_or(1).clamp(1, BACK_LANES as u64);
-            info!("files: {} asked for by {} with no direct path to here; dialling it back ({lanes})",
-                  o.path.display(), back.id.fmt_short());
-            for _ in 0..lanes {
+            info!("files: {} asked for by {} with no direct path to here; dialling it back ({} of {lanes})",
+                  o.path.display(), back.id.fmt_short(), slots.len());
+            for slot in slots {
                 let (me, endpoint, back) = (self.clone(), endpoint.clone(), back.clone());
                 let (sha, key) = (o.sha256.clone(), o.key.clone());
-                tokio::spawn(async move { me.dial_back(&endpoint, back, &sha, &key).await });
+                tokio::spawn(async move {
+                    me.dial_back(&endpoint, back, &sha, &key).await;
+                    drop(slot);
+                });
             }
             return Ok(());
         }
