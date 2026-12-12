@@ -77,7 +77,7 @@ enum Pairing {
         case (200, "pending"): return .waiting
         case (200, "allowed"): return .allowed
         case (200, "denied"):
-            return .refused((json["why"] as? String).map { "Your Mac didn't allow this device: \($0)" }
+            return .refused((json["why"] as? String).map { "Your Mac didn't allow this device: \($0)\($0.hasSuffix(".") ? "" : ".")" }
                             ?? "Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again.")
         case (200, "expired"), (404, _):
             return .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")
@@ -291,12 +291,15 @@ struct AllowOnMacView: View {
     @Environment(AppModel.self) private var model
     let allowing: Allowing
     @State private var scanning = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: Space.l) {
             Spacer()
-            Image(systemName: allowing.refused == nil ? "desktopcomputer" : "xmark.shield")
-                .font(.system(size: 52)).foregroundStyle(allowing.refused == nil ? Color.secondary : Tone.needsYou)
+            if !typeSize.isAccessibilitySize {                     // the largest sizes: the title and digits first
+                Image(systemName: allowing.refused == nil ? "desktopcomputer" : "xmark.shield")
+                    .font(.system(size: 52)).foregroundStyle(allowing.refused == nil ? Color.secondary : Tone.needsYou)
+            }
             if let why = allowing.refused {
                 Text("Not allowed").font(.title2.bold())
                 Text(LocalizedStringKey(why)).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -308,8 +311,7 @@ struct AllowOnMacView: View {
                 #endif
             } else {
                 Text("Allow on your Mac").font(.title2.bold())
-                Text("Type this number on your Mac, where `sudo\u{00A0}pointman\u{00A0}pair` is asking. This device will then be able to approve for you.")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                // the number first, at every size: it's all the person needs
                 Text(allowing.claim.match.map(String.init).joined(separator: " "))
                     .font(.system(size: 56, weight: .semibold, design: .monospaced))
                     .accessibilityLabel("The number to type: \(allowing.claim.match.map(String.init).joined(separator: " "))")
@@ -317,6 +319,8 @@ struct AllowOnMacView: View {
                     ProgressView()
                     Text("Waiting for your Mac…").font(.footnote).foregroundStyle(.secondary)
                 }
+                Text("Type this number on your Mac, where `sudo\u{00A0}pointman\u{00A0}pair` is asking. This device will then be able to approve for you.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Cancel") { model.allowing = nil }.buttonStyle(.bordered)
             }
             Spacer()

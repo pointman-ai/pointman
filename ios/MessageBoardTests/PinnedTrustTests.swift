@@ -84,7 +84,7 @@ final class PinnedTrustTests: XCTestCase {
 
         let answers: [(Int, String, PairingClaim.Answer)] = [
             (200, #"{"state": "allowed", "token": "mb_s", "handle": "james"}"#, .allowed),
-            (200, #"{"state": "denied", "why": "the wrong number was typed"}"#, .refused("Your Mac didn't allow this device: the wrong number was typed")),
+            (200, #"{"state": "denied", "why": "the wrong number was typed"}"#, .refused("Your Mac didn't allow this device: the wrong number was typed.")),
             (200, #"{"state": "expired"}"#, .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")),
             (404, #"{"error": {"code": "not_found", "message": "No such claim."}}"#, .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")),
         ]
@@ -328,7 +328,7 @@ final class PinnedTrustTests: XCTestCase {
             }
         }
         try await shoot("allow-waiting", AllowOnMacView(allowing: Allowing(claim: claim)))
-        try await shoot("allow-refused", AllowOnMacView(allowing: Allowing(claim: claim, refused: "Your Mac didn't allow this device: the wrong number was typed")))
+        try await shoot("allow-refused", AllowOnMacView(allowing: Allowing(claim: claim, refused: "Your Mac didn't allow this device: the wrong number was typed.")))
         try await shoot("key-changed", KeyChangedView(host: "192.168.1.20"))
         try await shoot("new-key", NewKeyView(link: PairingLink(url: claim.url, token: nil, code: "abcd", name: nil, pin: Self.pin)))
         try await shoot("allow-waiting-ax5", AllowOnMacView(allowing: Allowing(claim: claim)).dynamicTypeSize(.accessibility5))
