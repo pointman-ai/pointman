@@ -3,6 +3,7 @@ name = "next-terminal"
 description = "The terminal pane: Ghostty's own view (libghostty, GhosttyKit) hosted in a GPUI element, with its header and actions."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 build = "build.rs"
 

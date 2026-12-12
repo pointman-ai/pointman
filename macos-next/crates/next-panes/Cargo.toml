@@ -3,6 +3,7 @@ name = "next-panes"
 description = "The pane area beside a thread: the tile tree, open/close/move, and the panes an extension describes."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

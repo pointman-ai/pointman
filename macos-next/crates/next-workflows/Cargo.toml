@@ -3,6 +3,7 @@ name = "next-workflows"
 description = "The workflows screens: the list, a workflow's steps and graph, its runs and what its trigger saw."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

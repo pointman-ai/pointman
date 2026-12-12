@@ -1,0 +1,13 @@
+Pointman
+Copyright 2026 The Pointman Authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE), except where a
+folder carries its own LICENSE file: the extension SDK and its templates
+(sdk/) are MIT, and vendored or patched third-party code (macos-next/vendor/,
+macos-next/patches/) keeps its own licence.
+
+Voice calls: when a machine first sets up voice calls, the node's voice
+engine (node/engine/) downloads its Python dependencies, among them misaki[en],
+which installs phonemizer-fork (GPL-3.0) and espeakng-loader, which carries
+espeak-ng (GPL-3.0). These are not part of this repository and are not
+distributed with it; they are named only in node/engine/uv.lock.

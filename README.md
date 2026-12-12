@@ -128,7 +128,7 @@ These were not built or run for this guide.
 
 ## Licence, contributing, security
 
-- **Licence:** not chosen yet. Until a LICENSE file is here, no licence is granted.
-- **Contributing:** a CONTRIBUTING.md is coming. Until then, open an issue before a large change.
-- **Security:** a SECURITY.md saying how to report a problem privately is coming. Please don't report one in a
+- **Licence:** [Apache-2.0](LICENSE); see [NOTICE](NOTICE) for the parts under other licences.
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). Open an issue before a large change.
+- **Security:** [SECURITY.md](SECURITY.md) says how to report a problem privately. Please don't report one in a
   public issue.
