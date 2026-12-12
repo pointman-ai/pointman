@@ -1279,15 +1279,18 @@ final class Wire: @unchecked Sendable {
     let reads: TimeInterval?
     /// changes to each session's configuration (tests: a stub network)
     private let configure: @Sendable (URLSessionConfiguration) -> Void
+    /// a pairing claim's Wire: its open claim's key is trusted too (PinnedTrust.claiming)
+    private let claims: Bool
     private let lock = NSLock()
     private var current: URLSession!
     /// long polls under way and the session each is on: one that's retired stops them too
     private var polls: [(session: URLSession, task: TaskCatcher)] = []
 
-    init(timeout: TimeInterval = 20, reads: TimeInterval? = Wire.readTimeout,
+    init(timeout: TimeInterval = 20, reads: TimeInterval? = Wire.readTimeout, claims: Bool = false,
          configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
         self.timeout = timeout
         self.reads = reads
+        self.claims = claims
         self.configure = configure
         current = makeSession()
     }
@@ -1298,7 +1301,8 @@ final class Wire: @unchecked Sendable {
         config.waitsForConnectivity = false
         config.urlCache = nil
         configure(config)
-        return URLSession(configuration: config, delegate: PinnedTrust.delegate, delegateQueue: nil)   // a board on your Wi-Fi: its own key only
+        // a board on your Wi-Fi: its own key only
+        return URLSession(configuration: config, delegate: claims ? PinnedTrust.claimDelegate : PinnedTrust.delegate, delegateQueue: nil)
     }
 
     var session: URLSession { lock.withLock { current } }

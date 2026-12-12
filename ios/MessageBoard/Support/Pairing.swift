@@ -54,8 +54,8 @@ enum Pairing {
 
     /// How often a claim asks whether the Mac has allowed it.
     nonisolated(unsafe) static var askEvery: Duration = .seconds(2)
-    /// what a claim's requests go on (tests: a stand-in core)
-    nonisolated(unsafe) static var wire: Wire = .shared
+    /// what a claim's requests go on, the only Wire that trusts its key (tests: a stand-in core)
+    nonisolated(unsafe) static var wire = Wire(claims: true)
 
     /// Claims `code` on a board on your Wi-Fi (its key pinned first: PinnedTrust): core answers with the claim, its
     /// secret and the 4 digits to type on the Mac. The secret becomes this device's token once the Mac allows it.
@@ -65,7 +65,7 @@ enum Pairing {
         let (status, json) = try await ask(server, "v1/pair/claim", body: body)
         guard status == 201, let id = json["claim"] as? String, let secret = json["secret"] as? String,
               let match = json["match"] as? String, !secret.isEmpty else {
-            throw BoardV1.Failure(status: status, code: "pairing", message: said(json) ?? "The board didn't take that code. Run `sudo pointman pair` again for a new one.")
+            throw BoardV1.Failure(status: status, code: "pairing", message: said(json) ?? "The board didn't take that code. Run `sudo\u{00A0}pointman\u{00A0}pair` again for a new one.")
         }
         return PairingClaim(url: server, id: id, secret: secret, match: match)
     }
@@ -77,10 +77,10 @@ enum Pairing {
         case (200, "pending"): return .waiting
         case (200, "allowed"): return .allowed
         case (200, "denied"):
-            return .refused((json["why"] as? String).map { "Your Mac didn't allow this device: \($0)" }
-                            ?? "Your Mac didn't allow this device. Run `sudo pointman pair` there to try again.")
+            return .refused((json["why"] as? String).map { "Your Mac didn't allow this device: \($0)\($0.hasSuffix(".") ? "" : ".")" }
+                            ?? "Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again.")
         case (200, "expired"), (404, _):
-            return .refused("The code ran out before your Mac allowed it. Run `sudo pointman pair` there for a new one.")
+            return .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")
         default: throw BoardV1.Failure(status: status, code: "pairing", message: said(json) ?? "The board didn't answer. Try again.")
         }
     }
@@ -106,7 +106,7 @@ enum Pairing {
             let (data, answer) = try await wire.data(for: req)
             return ((answer as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
         } catch let e as URLError where e.code == .cancelled || e.code == .serverCertificateUntrusted {
-            throw BoardV1.Failure(status: 0, code: "key_changed", message: "That board's key isn't the one in the code you scanned, so nothing was sent. Run `sudo pointman pair` on your Mac again.")
+            throw BoardV1.Failure(status: 0, code: "key_changed", message: "That board's key isn't the one in the code you scanned, so nothing was sent. Run `sudo\u{00A0}pointman\u{00A0}pair` on your Mac again.")
         }
     }
 
@@ -219,6 +219,18 @@ extension AppModel {
     }
 }
 
+extension View {
+    /// The pairing screens' frame: centred, at most 440 wide, buttons 44 pt to tap, and scrolling once the largest text
+    /// sizes don't fit (the words were cut short at AX5).
+    func pairingScreen() -> some View {
+        let framed = controlSize(.large).padding(Space.xl).frame(maxWidth: 440)
+        return ViewThatFits(in: .vertical) {
+            framed.frame(maxWidth: .infinity, maxHeight: .infinity)
+            ScrollView { framed.frame(maxWidth: .infinity) }
+        }
+    }
+}
+
 /// A claim the Mac hasn't allowed yet, or why it didn't.
 struct Allowing: Equatable {
     let claim: PairingClaim
@@ -252,7 +264,7 @@ struct NewKeyView: View {
             Spacer()
             Image(systemName: "exclamationmark.shield").font(.system(size: 52)).foregroundStyle(Tone.needsYou)
             Text("This board has a new key").font(.title2.bold())
-            Text("\(link.url.host(percentEncoded: false) ?? "This board") was paired with another key. Only trust this one if you've just run `sudo pointman pair` on that Mac.")
+            Text("\(link.url.host(percentEncoded: false) ?? "This board") was paired with another key. Only trust this one if you've just run `sudo\u{00A0}pointman\u{00A0}pair` on that Mac.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             if let error { Text(error).foregroundStyle(Tone.needsYou).multilineTextAlignment(.center) }
             Button(busy ? "Connecting…" : "Trust the new key") {
@@ -269,9 +281,7 @@ struct NewKeyView: View {
             Button("Cancel") { model.newKey = nil }.buttonStyle(.bordered)
             Spacer()
         }
-        .padding(Space.xl)
-        .frame(maxWidth: 440)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .pairingScreen()
     }
 }
 
@@ -280,20 +290,28 @@ struct NewKeyView: View {
 struct AllowOnMacView: View {
     @Environment(AppModel.self) private var model
     let allowing: Allowing
+    @State private var scanning = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: Space.l) {
             Spacer()
-            Image(systemName: allowing.refused == nil ? "desktopcomputer" : "xmark.shield")
-                .font(.system(size: 52)).foregroundStyle(allowing.refused == nil ? Color.secondary : Tone.needsYou)
+            if !typeSize.isAccessibilitySize {                     // the largest sizes: the title and digits first
+                Image(systemName: allowing.refused == nil ? "desktopcomputer" : "xmark.shield")
+                    .font(.system(size: 52)).foregroundStyle(allowing.refused == nil ? Color.secondary : Tone.needsYou)
+            }
             if let why = allowing.refused {
                 Text("Not allowed").font(.title2.bold())
-                Text(why).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(LocalizedStringKey(why)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                #if os(iOS)
+                Button("Pair again") { scanning = true }.inkButton()     // a new code from the Mac: the way forward
+                Button("Close") { model.allowing = nil }.buttonStyle(.bordered)
+                #else
                 Button("Close") { model.allowing = nil }.inkButton()
+                #endif
             } else {
                 Text("Allow on your Mac").font(.title2.bold())
-                Text("Type this number on your Mac, where `sudo pointman pair` is asking. This device will then be able to approve for you.")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                // the number first, at every size: it's all the person needs
                 Text(allowing.claim.match.map(String.init).joined(separator: " "))
                     .font(.system(size: 56, weight: .semibold, design: .monospaced))
                     .accessibilityLabel("The number to type: \(allowing.claim.match.map(String.init).joined(separator: " "))")
@@ -301,13 +319,26 @@ struct AllowOnMacView: View {
                     ProgressView()
                     Text("Waiting for your Mac…").font(.footnote).foregroundStyle(.secondary)
                 }
+                Text("Type this number on your Mac, where `sudo\u{00A0}pointman\u{00A0}pair` is asking. This device will then be able to approve for you.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Cancel") { model.allowing = nil }.buttonStyle(.bordered)
             }
             Spacer()
         }
-        .padding(Space.xl)
-        .frame(maxWidth: 440)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .pairingScreen()
+        #if os(iOS)
+        .sheet(isPresented: $scanning) {
+            QRScannerSheet { text in
+                scanning = false
+                guard let link = AppModel.parsePairing(text) else { return }
+                model.allowing = nil
+                Task {
+                    do { try await model.pair(link) }
+                    catch { model.allowing = Allowing(claim: allowing.claim, refused: LoadFailure(error).message) }
+                }
+            }
+        }
+        #endif
     }
 }
 

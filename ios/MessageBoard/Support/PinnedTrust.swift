@@ -40,17 +40,21 @@ enum PinnedTrust {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var claiming: [String: String] = [:]
 
-    /// Trusts `pin` at `url`'s address for one claim only, over any pin kept there; nil ends it. Nothing is kept.
+    /// Trusts `pin` at `url`'s address for one claim only, on the claim's own sessions (`Wire(claims: true)`), over any
+    /// pin kept there; nil ends it. Nothing is kept. The app's other requests there carry the old token, so they stay
+    /// held to the kept pin: a board answering with the claim's key refuses them until the Mac allows it.
     static func claiming(_ pin: String?, at url: URL) {
         guard let place = place(url), pin == nil || isNearby(url) else { return }
         lock.withLock { claiming[place] = pin }
-        _ = Wire.shared.retire(Wire.shared.session)
+        for wire in [Wire.shared, Pairing.wire] { _ = wire.retire(wire.session) }
     }
 
-    /// The pin a TLS challenge at `place` is held to: a claim's, else the one kept.
-    static func trusted(at place: String) -> String? {
-        lock.withLock { claiming[place] } ?? pin(at: place)
+    /// The pin a TLS challenge at `place` is held to: on a claim's session its claim's, else the one kept.
+    static func trusted(at place: String, claim: Bool = false) -> String? {
+        (claim ? lock.withLock { claiming[place] } : nil) ?? pin(at: place)
     }
+
+    static func claimOpen(at place: String) -> Bool { lock.withLock { claiming[place] != nil } }
 
     /// Whether `url` is on your own network: a private, link-local or loopback IP, or a `.local` name. Only such an
     /// address can be pinned, so a link can't move a public board (hosted Pointman) off the system's roots.
@@ -82,25 +86,30 @@ enum PinnedTrust {
 
     /// A TLS challenge's answer: a pinned address's own key is trusted, any other there refused (and said); an address
     /// with no pin is the system's to judge, as before.
-    static func answer(_ challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        let space = challenge.protectionSpace
+    static func answer(_ challenge: URLAuthenticationChallenge, claim: Bool = false) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace, at = place(space.host, space.port)
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-              let pin = trusted(at: place(space.host, space.port)) else { return (.performDefaultHandling, nil) }
+              let pin = trusted(at: at, claim: claim) else { return (.performDefaultHandling, nil) }
         if matches(trust, pin: pin) { return (.useCredential, URLCredential(trust: trust)) }
-        NotificationCenter.default.post(name: .boardKeyChanged, object: nil, userInfo: ["host": space.host])
+        // a claim there has its own screen, which says how it went: the app's other requests just wait for it
+        if !claimOpen(at: at) { NotificationCenter.default.post(name: .boardKeyChanged, object: nil, userInfo: ["host": space.host]) }
         return (.cancelAuthenticationChallenge, nil)
     }
 
-    /// The Wire's sessions' delegate, and `session`'s: every request to core is checked by `answer`.
+    /// The Wire's sessions' delegate, and `session`'s: every request to core is checked by `answer`. `claim`: a
+    /// claim's own sessions, which alone trust its key.
     final class Delegate: NSObject, URLSessionDelegate {
+        let claim: Bool
+        init(claim: Bool) { self.claim = claim }
+
         func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-            let (disposition, credential) = PinnedTrust.answer(challenge)
+            let (disposition, credential) = PinnedTrust.answer(challenge, claim: claim)
             completionHandler(disposition, credential)
         }
     }
 
-    static let delegate = Delegate()
+    static let delegate = Delegate(claim: false), claimDelegate = Delegate(claim: true)
     /// For a WebSocket to core (the stream), which isn't on the Wire.
     static let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
 
