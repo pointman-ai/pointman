@@ -78,7 +78,7 @@ SETTINGS: tuple[Setting, ...] = (
       "postgres service.", "database",
       default_doc="an embedded Postgres in the data folder (needs the `local` extra)"),
     S("DATABASE_LISTEN_URL", "secret", None, "Where the change feed LISTENs, when `DATABASE_URL` goes through a "
-      "transaction pooler (PgBouncer: a hosted workspace's core, deploy/cells): the same database, direct.", "database",
+      "transaction pooler (PgBouncer: a hosted workspace's core): the same database, direct.", "database",
       default_doc="`DATABASE_URL`"),
     S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
     S("RUST_URL", "url", None, "The Rust core, for agents' tool calls that `RUST_CALLS` names (typed/rust.py): "
@@ -235,7 +235,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("APNS_TOPICS", "list", "ai.pointman.ios", "Other bundle ids a device may register with, comma-separated; "
       "each device's pushes go to the one it registered with.", "integrations"),
     S("CLOUD_URL", "url", "https://api.pointman.ai", "api.pointman.ai, where core passes up each iroh endpoint that "
-      "registers with it, so our relays let it through, and gets the relay list (docs/dev/relays.md).", "integrations"),
+      "registers with it, so our relays let it through, and gets the relay list.", "integrations"),
     S("CLOUD_TOKEN", "secret", None, "This core's token for api.pointman.ai's relays' registry: its workspace's name "
       "and a MAC of it, which the cells' provisioner writes (`<name>.<48 hex>`). Unset, this core isn't on our relays: "
       "its nodes and apps get none and go direct.", "integrations"),

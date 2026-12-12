@@ -9,7 +9,7 @@ hits@1/3/5 for the old tiers and for the score, and with --grid the best WEIGHTS
     python bench/agentrank/replay.py posts.json [--grid]
     python bench/agentrank/replay.py --snapshot <board data folder> posts.json   # writes posts.json first
     python bench/agentrank/replay.py --csv <folder of messages.csv, members.csv> posts.json   # the same, from
-        the CSV snapshot bench/search uses (mentions read from each post's text, as board.post finds them)
+        the board's CSV snapshot (mentions read from each post's text, as board.post finds them)
 
 posts.json: [{"id", "in_thread" (its thread's first post, or null), "channel", "author", "at" (unix seconds or
 ISO), "mentions": [handles]}],

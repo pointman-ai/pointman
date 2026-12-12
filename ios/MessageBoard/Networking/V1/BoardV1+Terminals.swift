@@ -50,7 +50,7 @@ extension BoardV1 {
     }
 
     /// Registers this app's iroh endpoint for our relays as this device, and answers their list
-    /// (docs/dev/relays.md): a relay lets through only the IDs core has. A token that isn't a paired
+    /// (core's relays.py): a relay lets through only the IDs core has. A token that isn't a paired
     /// device's is refused (403), with core's reason.
     func relays(endpoint: String, in ws: String) async throws -> [IrohRelay] {
         switch try await client.registerRelays(path: .init(workspace_id: ws), body: .json(.init(endpointId: endpoint))) {

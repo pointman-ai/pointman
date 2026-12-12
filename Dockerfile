@@ -94,9 +94,9 @@ RUN sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt$|!&|' -e 's|^mozilla/Comod
         /etc/ca-certificates.conf \
     && update-ca-certificates --fresh >/dev/null \
     && ! ls /etc/ssl/certs | grep -q -e emSign_ECC_Root_CA_-_G3 -e Comodo_AAA_Services_root
-# not root (Pod Security `restricted` in the cluster, deploy/cluster): uid and gid 10001 own /data, so a new volume or
+# not root (Pod Security `restricted` in the hosted cluster): uid and gid 10001 own /data, so a new volume or
 # emptyDir starts writable. The board and the cloud service on the server keep their root-owned volumes, so compose
-# runs them as `user: "0:0"`; the cells (deploy/cells) have no volume and run as 10001.
+# runs them as `user: "0:0"`; the hosted workspaces' cores have no volume and run as 10001.
 RUN groupadd -g 10001 core && useradd -u 10001 -g 10001 -M -d /tmp -s /usr/sbin/nologin core \
     && mkdir -p /data && chown 10001:10001 /data
 USER 10001:10001

@@ -34,7 +34,7 @@ the benchmarks behind each of those choices.
 | Lookups, spawn requests | `agent/daemon.py` (`lookups_loop`, `handle_spawn`) | The Mac's side of identity and spawning |
 | Benchmarks | `bench/agents/` | Real `claude -p` runs against a throwaway board |
 
-All paths are under `src/messageboard/` unless they start with `bench/`, `tests/` or `deploy/`.
+All paths are under `src/messageboard/` unless they start with `bench/` or `tests/`.
 
 ---
 

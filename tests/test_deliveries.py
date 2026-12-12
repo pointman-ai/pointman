@@ -204,10 +204,10 @@ def test_the_offers_key_is_only_for_its_jobs_own_node(core):
 
 
 @pytest.mark.both_cores
-def test_a_fetch_that_fails_goes_by_the_relay_and_the_upload_clears_held_on(core):
+def test_a_fetch_that_fails_goes_by_the_board_and_the_upload_clears_held_on(core):
     """Job 2 failed (studio unreachable): job 3, file.upload on studio, sends it to core as push does, which stores the
     bytes and clears held_on (an earlier direct delivery left them held); then job 4 fetches it on mac-m4 from core's
-    signed link, and the record says relay."""
+    signed link, and the record says board (PFE-48: not relay, which is iroh's)."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     data = b"a short render, sent twice" * 100
     sha = hashlib.sha256(data).hexdigest()
@@ -233,26 +233,26 @@ def test_a_fetch_that_fails_goes_by_the_relay_and_the_upload_clears_held_on(core
         assert upload(c, studio, data, "video/quicktime") == sha                   # files.rs upload, as push does
         assert conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (sha,)).fetchone()[0] is None
         finish(c, studio, upload_job["id"], sha256=sha, size=len(data))
-        relay = jobs(conn)[-1]
-        assert (relay["kind"], relay["machine"]) == ("file.fetch", "mac-m4")
-        p = relay["params"]
+        again = jobs(conn)[-1]
+        assert (again["kind"], again["machine"]) == ("file.fetch", "mac-m4")
+        p = again["params"]
         assert (p["sha256"], p["size"], p["name"], p["into"]) == (sha, len(data), "short.mov", "again")
         assert "from" not in p and "offer" not in p and p["url"].startswith(f"/media/{sha}/short.mov?e=")
         got = c.get(p["url"])                                                      # D's ranges come from here
         assert got.status_code == 200 and got.content == data
-        finish(c, mac, relay["id"], path="/Users/j/Pointman/Inbox/again/short.mov", sha256=sha, via="relay",
+        finish(c, mac, again["id"], path="/Users/j/Pointman/Inbox/again/short.mov", sha256=sha, via="board",
                seconds=0.5, mb_s=4.2)
 
     done = c.get(f"/api/deliveries/{two}", headers=james).json()
-    assert (done["status"], done["delivered"]["via"], done["jobs"]) == ("done", "relay", 4)
+    assert (done["status"], done["delivered"]["via"], done["jobs"]) == ("done", "board", 4)
     post = message(c, james, done["delivered"]["message_id"])
-    assert post["body"] == "@editor again\n→ mac-m4:/Users/j/Pointman/Inbox/again/short.mov · 2.6 KB · relay, 4.2 MB/s"
+    assert post["body"] == "@editor again\n→ mac-m4:/Users/j/Pointman/Inbox/again/short.mov · 2.6 KB · board, 4.2 MB/s"
     assert conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (sha,)).fetchone()[0] is None
     assert c.get("/api/status", headers=james).json()["counts"]["stored_bytes"] == len(data)
 
 
-def relayed(c, conn, studio, mac, tid, data: bytes) -> tuple[int, dict, dict]:
-    """A small file by the relay, to its post: the offer, a fetch that fails, the upload, the fetch from core. Job 1's
+def by_board(c, conn, studio, mac, tid, data: bytes) -> tuple[int, dict, dict]:
+    """A small file by the board, to its post: the offer, a fetch that fails, the upload, the fetch from core. Job 1's
     id, the upload and the last fetch."""
     sha = hashlib.sha256(data).hexdigest()
     one = deliver(c, studio, in_thread=tid).json()["id"]
@@ -263,7 +263,7 @@ def relayed(c, conn, studio, mac, tid, data: bytes) -> tuple[int, dict, dict]:
     finish(c, studio, up["id"], sha256=sha, size=len(data))
     fetch = jobs(conn)[-1]
     assert (fetch["kind"], fetch["machine"]) == ("file.fetch", "mac-m4")
-    finish(c, mac, fetch["id"], path="/Users/j/Pointman/Inbox/pt14.txt", sha256=sha, via="relay")
+    finish(c, mac, fetch["id"], path="/Users/j/Pointman/Inbox/pt14.txt", sha256=sha, via="board")
     return one, jobs(conn)[-2], jobs(conn)[-1]
 
 
@@ -284,7 +284,7 @@ def test_a_report_after_an_uploads_end_neither_opens_it_again_nor_posts_twice(co
     after a job's end changes nothing: no second fetch, no second post."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
-        one, up, fetch = relayed(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
+        one, up, fetch = by_board(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
         assert up["status"] == "done" and up["result"]["next"] == f"job_{fetch['id']}"
         before = jobs(conn)
         # the last progress, late; then the node, restarted, runs it again: running, and done
@@ -304,7 +304,7 @@ def test_a_delivery_posts_once_though_a_job_of_it_ends_again(core):
     post it made already: nobody is named, nor woken, a second time."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
-        one, up, fetch = relayed(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
+        one, up, fetch = by_board(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
         [first] = posted(core)
         conn.execute("UPDATE requests SET status = 'running', result = NULL WHERE id = ?", (up["id"],))
         finish(c, studio, up["id"], sha256=up["result"]["sha256"], size=up["result"]["size"])
@@ -316,15 +316,15 @@ def test_a_delivery_posts_once_though_a_job_of_it_ends_again(core):
     assert jobs(conn)[-1]["result"]["delivered"]["message_id"] == fetch["result"]["delivered"]["message_id"]
 
 
-def test_no_relay_when_the_receiver_says_so_and_a_failure_wakes_nobody(core):
-    """file.fetch failed with relay: false (D's disk is full, say): no upload, the delivery fails, and one line says
+def test_no_board_when_the_receiver_says_so_and_a_failure_wakes_nobody(core):
+    """file.fetch failed with board: false (D's disk is full, say): no upload, the delivery fails, and one line says
     so in its thread with no mention. A failed offer posts the same way."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
         one = deliver(c, studio, in_thread=tid).json()["id"]
         finish(c, studio, one, **offered())
         fetch = jobs(conn)[-1]
-        finish(c, mac, fetch["id"], "failed", "needs 22.0 GB free in ~/Pointman/Inbox, has 9.1 GB", relay=False)
+        finish(c, mac, fetch["id"], "failed", "needs 22.0 GB free in ~/Pointman/Inbox, has 9.1 GB", board=False)
         assert [j["kind"] for j in jobs(conn)] == ["file.offer", "file.fetch"]
         assert c.get(f"/api/deliveries/{one}", headers=james).json()["status"] == "failed"
 
@@ -368,7 +368,7 @@ def test_a_failure_share_file_is_waiting_on_is_said_by_the_tool_not_posted(core)
                      "couldn't deliver C0028.mov to editor on mac-m4: studio went to sleep"]
 
 
-def test_an_offer_with_iroh_off_goes_straight_to_the_relay(core):
+def test_an_offer_with_iroh_off_goes_straight_to_the_board(core):
     """file.offer done with `offer: null` (iroh is off on studio): no direct fetch can work, so job 2 is the upload."""
     c, conn, studio, mac = (core[k] for k in ("c", "conn", "studio", "mac"))
     with node(c, studio, STUDIO), node(c, mac, MAC):

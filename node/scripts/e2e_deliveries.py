@@ -5,7 +5,7 @@ relay). `pointman push <file> --to …` on S, followed to the end by the command
 1. **Direct** (`--to @editor --into renders`, editor registered on D1): the file lands in D1's inbox byte for byte,
    the version's blob is held on D1 and S (blobs.held_on) and never stored, /media answers 404 saying where, and the
    post in editor's DM with S names @editor.
-2. **The relay** (`--to d2`, a node with iroh off): D2's fetch fails, S uploads the file to core, D2 fetches it from
+2. **By the board** (`--to d2`, a node with iroh off): D2's fetch fails, S uploads the file to core, D2 fetches it from
    core's link in ranges; the blob is stored, nothing's held, and /media serves it.
 
 Never touches the production core or any real token.
@@ -148,17 +148,17 @@ def main() -> None:
               f"{d['job']['message']}")
         print(f"    held on {machines}, /media 404, post [{post['id']}]: {text!r}")
 
-        # 2. the relay: d2 has iroh off, so its fetch fails, s uploads, and d2 fetches from core
+        # 2. by the board: d2 has iroh off, so its fetch fails, s uploads, and d2 fetches from core
         out, secs = push("--to", "d2")
         landed = d2 / "inbox" / src.name
         assert landed.is_file() and sha_of(landed) == want, f"not landed whole: {out}"
-        assert "(relay)" in out, out
+        assert "(board)" in out, out
         d = last_delivery()
-        assert d["status"] == "done" and d["delivered"]["via"] == "relay" and d["jobs"] == 4, d
+        assert d["status"] == "done" and d["delivered"]["via"] == "board" and d["jobs"] == 4, d
         assert held_on(want) is None, held_on(want)
         media = httpx.get(url + f["url"] if f["url"].startswith("/") else f["url"], timeout=60)
         assert media.status_code == 200 and hashlib.sha256(media.content).hexdigest() == want, media.status_code
-        print(f"ok  relay: s → core → d2 in {secs:.1f} s, 4 jobs; the blob stored, nothing held, /media serves it")
+        print(f"ok  board: s → core → d2 in {secs:.1f} s, 4 jobs; the blob stored, nothing held, /media serves it")
         print("all deliveries checks passed")
     finally:
         for p in procs:

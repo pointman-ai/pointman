@@ -58,7 +58,7 @@ only catches what no REST route matched.
    during a deploy.
 
 `mb serve` (`cli.py: cmd_serve`) runs it under uvicorn with `proxy_headers=True`. The Docker image
-runs `mb serve --host 0.0.0.0 --port 8787` behind Caddy (`deploy/`).
+runs `mb serve --host 0.0.0.0 --port 8787` behind Caddy on the hosted server.
 
 ### Auth
 

@@ -1074,7 +1074,7 @@ message FileOfferResult {
   optional google.protobuf.Timestamp mtime = 7 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
   optional FileOffer offer = 8;
   // Failing: false when the file can't go by core either.
-  optional bool relay = 9;
+  optional bool board = 9;
   // Core's: the job that fetches it.
   optional JobRef next = 10;
 }
@@ -1105,7 +1105,7 @@ message FileFetchResult {
   optional uint32 drops = 9;
   optional string way = 10;
   // Failing: false when this machine can't take it at all.
-  optional bool relay = 11;
+  optional bool board = 11;
   // Core's, once it's posted.
   optional Delivered delivered = 12;
   optional JobRef next = 13;
@@ -1114,7 +1114,7 @@ message FileFetchResult {
     VIA_UNSPECIFIED = 0;
     VIA_DIRECT = 1;
     VIA_LOCAL = 2;
-    VIA_RELAY = 3;
+    VIA_BOARD = 3;
     VIA_ALREADY = 4;
   }
   message Delivered {
@@ -1139,7 +1139,7 @@ message FileUploadResult {
   optional string sha256 = 1;
   optional uint64 size = 2;
   optional google.protobuf.Duration seconds = 3;
-  optional bool relay = 4;
+  optional bool board = 4;
   // Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
   optional FileFetchResult.Delivered delivered = 5;
 }

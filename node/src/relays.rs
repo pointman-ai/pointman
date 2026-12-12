@@ -1,4 +1,4 @@
-//! Our iroh relays (docs/dev/relays.md; PFE-33, thread 13661 [14107]): the only relays the node's iroh endpoint uses
+//! Our iroh relays (PFE-33, thread 13661 [14107]): the only relays the node's iroh endpoint uses
 //! (deliveries, terminals, moves), from core's list; n0's are gone, and so is its address lookup.
 //!
 //! - **Registered as it asks:** the node sends core its endpoint's ID (iroh.key's) with `POST /v1/node/relays` and

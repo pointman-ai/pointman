@@ -1,4 +1,4 @@
-//! What core pushes a node on its stream when deploy/caddy/rust-stream says `node pushes` (stream.py's `push_vault`,
+//! What core pushes a node on its stream when the rust-stream file says `node pushes` (stream.py's `push_vault`,
 //! `push_changes` and `watch_settings`, which leave such a stream alone): a `vault` frame when its workspace's vault
 //! changes, `notes` when a note on a file in one of its workspaces does (or it joins one), `syncs` when the syncs do,
 //! and `config` or `themes` when the settings or themes of the person whose machine it is change. Each is woken by

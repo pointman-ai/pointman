@@ -461,7 +461,7 @@ def core() -> list[dict]:
                             + reads.get(s.name, []), default=s.default if s.default not in (None, "") else None,
                             default_doc=s.default_doc or ("off" if s.type == "bool" else ""), values=values))
         out.append(group(f"core-{gid}", CORE, "🖥️", f"Environment: {title}",
-                         "core's environment: the server's `.env` (deploy/.env), or compose's",
+                         "core's environment: the server's `.env`, or compose's",
                          "Set it and restart core", keys,
                          "Each `POINTMAN_<NAME>` can also be given as `MB_<NAME>` or `DAILIES_<NAME>`; the OTEL_* names "
                          "are OpenTelemetry's own." if gid == "process" else ""))

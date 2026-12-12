@@ -534,7 +534,7 @@ standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Ser
 - **Resource:** `service.name` (`pointman-core`, or `OTEL_SERVICE_NAME`) and `service.version`, the
   deployed commit.
 - **Where it goes:** Grafana Cloud, stack https://pointman.grafana.net (eu-west-2 OTLP gateway). The
-  settings are in the server's `deploy/.env`, written from the vault.
+  settings are in the server's `.env`, written from the vault.
 - **Nodes' telemetry:** a node sends its log lines (`node/src/logs.rs`) and its Claude Code sessions'
   own (`node/src/otlp.rs`, thread 15619) to `POST /v1/node/otlp/v1/{signal}`. Core passes them on with
   its own credentials (`otel.forward`), so no node or session holds the Grafana key. Each Claude Code

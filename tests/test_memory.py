@@ -20,7 +20,7 @@ def a_post(c, who, words: str) -> str:
 
 
 class FakeService:
-    """The search service, as core sees it (deploy/search): posts by meaning in a fixed order (search), fixed
+    """The search service, as core sees it: posts by meaning in a fixed order (search), fixed
     (kind, id, cosine) hits for other kinds (hits), and what it's sent."""
 
     def __init__(self, ranking=(), hits=(), fail=False, count=1):

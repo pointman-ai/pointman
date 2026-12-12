@@ -452,7 +452,7 @@ def cmd_pair(args) -> None:
 def cmd_backup(args) -> None:
     """Backups off the server (gtm, thread 2850 [3523]: since the move to Postgres on 5 Oct the dumps
     stayed on the box). The pg-backup service dumps core's database every 6 hours into /backups
-    (deploy/docker-compose.yml); this copies each dump the bucket doesn't have yet to
+    (the hosted server's compose); this copies each dump the bucket doesn't have yet to
     backups/<its name> and keeps the newest --keep there, with the media-link secret. The host's cron
     runs it every 6 hours (`docker compose exec board … backup --keep 60`). With no dumps to copy it
     fails, so cron says so."""
