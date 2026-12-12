@@ -32,13 +32,23 @@ CUT = [                      # gone from every commit: a folder ends in /, glob:
     "glob:docs/dev/security-review-2026-10-0*.md",   # attack paths
     "bench/results/transcripts/",                    # session logs naming a home folder
     "node/target-main/",                             # build output committed once (266 MB)
-    # the hosted service's operations: the local install reads none of them
-    "deploy/cluster/", "deploy/cells/", "deploy/relay/", "deploy/host/", "deploy/grafana/", "deploy/push.sh",
-    "deploy/README.md",                              # the hosted setup's runbook
-    "tests/test_cells.py", "tests/test_hosted_ops.py", ".github/workflows/cluster-images.yml",   # test or build only those
+    # the hosted service: its servers, its own code (api.pointman.ai, console.pointman.ai) and what tests or builds
+    # only them. The local install reads none of them; tests that need them are named test_hosted_*
+    "deploy/", "src/messageboard/cloud/", "console/", "bench/search/", "docs/dev/hosted-import.md",
+    "docs/dev/relays.md", "glob:tests/test_hosted_*.py", ".github/workflows/cluster-images.yml",
+    ".github/workflows/hosted-images.yml",
+    *(f"tests/test_{t}.py" for t in ("cells", "cells_import", "cells_storage", "cloud", "cloud_billing",   # the names
+                                     "cloud_relays", "github_shared", "google_shared", "marketplace",      # they had
+                                     "search_service", "typed_relays")),                                   # before
 ]
+NAMES = [   # what names cut code without its path, as extended regexps: an import, a package, a workflow, a test
+    r"messageboard[.]cloud([^A-Za-z0-9_]|$)", r"from messageboard import (.*[^A-Za-z0-9_])?cloud([^A-Za-z0-9_]|$)",
+    r"pointman-console", r"hosted[- ]images", r"(^|[^A-Za-z0-9_])test_hosted_",
+]   # (git grep -E is POSIX's: no \b)
 ALLOWED = {   # (tip file, text on its line): why it may name a cut path
     (".gitignore", "bench/results/transcripts/"): "the bench writes transcripts there at runtime: kept out of git",
+    ("ios/MessageBoardTests/RenderTests.swift", "unless deploy/router changed"): "a post's text in a fixture",
+    ("macos/MessageBoardMacTests/MacAppTests.swift", "unless deploy/router changed"): "a post's text in a fixture",
     ("bench/agents/harness.py", "bench/results/transcripts/"): "where it writes its transcripts at runtime",
     ("bench/agents/spawning.py", "bench/results/transcripts/"): "where it writes its transcripts at runtime",
     ("src/messageboard/server/github_evidence.py", '"title": "deploy/push.sh"'):
@@ -194,14 +204,22 @@ def check(src, out, sections):
     say("cut files' contents under any other path", len(cut_blobs & set(new)), not cut_blobs & set(new))
     say("cut blobs in any commit", len(set(CUT_BLOBS) & set(new)), not set(CUT_BLOBS) & set(new))
 
-    # a tip file that names a cut path: code and config break without it; docs (.md) only link to it
+    # a tip file that names a path the cut took (or a folder that held one), or what NAMES says: code and config break
+    # without it; docs (.md) only link to it. A word that only looks like one (deploy/creds, a record's id) isn't
+    was_cut = {p for ps in old.values() for p in ps if cut(p)}
+    looks = [(c, c[5:].split("*")[0] if c.startswith("glob:") else c, False) for c in CUT]
+    looks += [(n, n, True) for n in NAMES]
     names, allowed = {}, []
-    for c in CUT:
-        p = c[5:].split("*")[0] if c.startswith("glob:") else c
-        r = subprocess.run(["git", "-C", out, "grep", "--no-color", "-n", "-I", "-F", "-e", p, KEEP, "--",
+    for c, p, named in looks:
+        r = subprocess.run(["git", "-C", out, "grep", "--no-color", "-n", "-I", "-E", "-e",
+                            p if named else "(^|[^A-Za-z0-9_./-])" + p.replace(".", "[.]"), KEEP, "--",
                             ":!scripts/public_history.py"], capture_output=True, text=True, check=False)
         for hit in r.stdout.splitlines():
             path, _, text = hit.partition(":")[2].partition(":")
+            words = re.findall(r"(?<![\w./-])" + re.escape(p) + r"[\w./-]*", text)
+            if not named and not any(w.rstrip(".") in was_cut or any(g.startswith(w.rstrip("/.") + "/")
+                                                                     for g in was_cut) for w in words):
+                continue
             why = next((w for (f, n), w in ALLOWED.items() if f == path and n in text.partition(":")[2]), None)
             if why:
                 allowed.append(f"{path}  {why}")
@@ -217,6 +235,22 @@ def check(src, out, sections):
         print(f"    {a}")
     print("--- tip: docs naming a cut path (not a failure): " +
           (", ".join(f"{c} {n}" for c, fs in names.items() if (n := sum(f.endswith(".md") for f in fs))) or "none"))
+
+    if shutil.which("uv"):   # the tip's core tests all import: none needs a cut file
+        with tempfile.TemporaryDirectory() as d:
+            git(".", "clone", "--quiet", out, f"{d}/tip")
+            r = subprocess.run(["nice", "-n", "10", "uv", "run", "--quiet", "--frozen", "pytest", "--collect-only",
+                                "-q", "-p", "no:cacheprovider"], cwd=f"{d}/tip", capture_output=True, text=True,
+                               check=False,
+                               env={**{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
+                                    "MB_TEST_PGDATA": f"{d}/pg"})
+        said = r.stdout.strip().splitlines() or [r.stderr.strip() or "no output"]
+        say("tip: core pytest collects with no error", said[-1], r.returncode == 0)
+        for line in said:
+            if line.startswith("ERROR"):
+                print(f"    {line}")
+    else:
+        print("--- uv not on the PATH: the tip's pytest collection not run")
 
     commits = git(out, "rev-list", KEEP).split()
     kinds = [(g, rx) for g, ls in sections.items() if g.startswith("replace") for rx, _ in rules(ls)]
