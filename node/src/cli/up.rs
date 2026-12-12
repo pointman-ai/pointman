@@ -421,12 +421,13 @@ fn stop(child: &mut Child, wait: Duration) {
 }
 
 /// The Rust core on the board's folder, once it says it listens.
-fn start_rust(c: &CoreToml, once: bool) -> Result<Child> {
+/// `vault`: a first start (`--once`), which makes the node's token and approves its key for secrets.
+fn start_rust(c: &CoreToml, vault: Option<&str>) -> Result<Child> {
     let mut cmd = Command::new(c.bundle.join("pointman-core-rs"));
     cmd.arg("--data").arg(&c.data).arg("--listen").arg(format!("127.0.0.1:{}", c.rust_port));
     cmd.arg("--themes").arg(c.bundle.join("themes")).current_dir(&c.bundle);
-    if once {
-        cmd.args(["--node-token", &c.machine]);
+    if let Some(key) = vault {
+        cmd.args(["--node-token", &c.machine, "--vault-key", key]);
     }
     cmd.env("MB_OWNER", &c.owner).env("MB_PYTHON_URL", format!("http://127.0.0.1:{}", c.python_port));
     if let Some(bin) = &c.postgres_bin {
@@ -479,7 +480,12 @@ pub fn core_run(p: &Places, once: bool) -> Result<()> {
         libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
     }
-    let mut rust = start_rust(&c, once)?;
+    // the board's first start approves the node's key for secrets with its token: the node opens the same file
+    let vault = once
+        .then(|| pointman_vault::MachineKey::load(&crate::secrets::default_key_file()).map(|k| k.public_key()))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!("this machine's key for secrets: {e}"))?;
+    let mut rust = start_rust(&c, vault.as_deref())?;
     if once {
         stop(&mut rust, Duration::from_secs(30));
         return Ok(());

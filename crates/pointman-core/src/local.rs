@@ -1,7 +1,8 @@
 //! `--data <folder>`: a board on this machine alone. The folder (0700) holds its signing secret, its Postgres (a child
 //! of this core, initdb'd with C collation, on a socket in the folder and no port) and its files (blobs/, as Python's
 //! LocalStorage). `database-url` there names the board's database, for a Python core beside it. `node-token` there
-//! (0600, `--node-token <machine>`) is the token its node signs in with, made once on the board's first start.
+//! (0600, `--node-token <machine>`) is the token its node signs in with, made once on the board's first start, with the
+//! node's key for secrets approved beside it (`--vault-key`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -107,12 +108,26 @@ fn secret(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `--vault-key`'s: base64 of an X25519 public key's 32 bytes, as vault.py's fingerprint takes one.
+pub fn is_vault_key(key: &str) -> bool {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(key).is_ok_and(|b| b.len() == 32)
+}
+
 /// `--node-token <machine>`: the node's machine and its token, made as machines.add makes them (POST /v1/me/nodes):
 /// the machine's own robot member, an agent in workspace 1, a daemon token bound to the machine from the start, the
 /// machine its owner's. The token goes into `node-token` (0600), and only its hash into the board. Made once: with
 /// the board knowing the file's token, or a machine, member or token of that name on the board, nothing changes.
 /// A file whose token the board doesn't know (a first start stopped between the file and the commit) is made again.
-pub async fn node_token(db: &mut tokio_postgres::Client, data: &Path, machine: &str) -> anyhow::Result<()> {
+/// `vault_key`, the node's key for secrets (base64 of an X25519 key's 32 bytes), is approved with it, as a person
+/// approving it would (vault.approve): whoever makes the board is its owner, on this machine, and no device of theirs
+/// is paired yet to approve it. Only on the first start: a key sent later waits for a person, as on any board.
+pub async fn node_token(
+    db: &mut tokio_postgres::Client,
+    data: &Path,
+    machine: &str,
+    vault_key: Option<&str>,
+) -> anyhow::Result<()> {
     use base64::Engine;
     let name_ok = (1..=32).contains(&machine.len())
         && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -148,11 +163,14 @@ pub async fn node_token(db: &mut tokio_postgres::Client, data: &Path, machine: &
              t AS (INSERT INTO tokens (name, role, token_hash, member_id, created_at, kind) \
              SELECT $1, 'daemon', $2, id, mb_now(), 'node' FROM n RETURNING id), \
              m AS (INSERT INTO machines (name, created_at) VALUES ($1, mb_now()) RETURNING id), \
-             b AS (INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, m.id, mb_now() FROM t, m) \
+             b AS (INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, m.id, mb_now() FROM t, m), \
+             k AS (INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key, \
+             approved_token_name, approved_at, approved_by) \
+             SELECT m.id, $3::text, $1, mb_now(), $3::text, $1, mb_now(), 'the board''s first start' FROM m WHERE $3::text IS NOT NULL) \
              INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, token_id, created_at) \
              SELECT m.id, 1, o.member_id, n.id, t.id, mb_now() FROM m, n, t, \
              (SELECT member_id FROM workspace_members WHERE workspace_id = 1 AND role = 'owner' LIMIT 1) o",
-            &[&machine, &crate::auth::hash_token(&token)],
+            &[&machine, &crate::auth::hash_token(&token), &vault_key],
         )
         .await?;
     anyhow::ensure!(made == 1, "--node-token: the board has no owner to own {machine}");
