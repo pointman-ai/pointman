@@ -406,10 +406,11 @@ struct InitArgs {
 // MB-1011: `pointman up`'s arguments (cli/up.rs)
 #[derive(Args)]
 struct UpArgs {
-    /// The local core's bundle (pointman-local-<platform>-<sha>.tar.gz), its .sha256 beside it [default: the one unpacked]
+    /// The local core's bundle (pointman-local-<platform>-<sha>.tar.gz), its .sha256 beside it [default: the one
+    /// unpacked, else this version's, fetched and checked against the sha256 this build pins]
     #[arg(long)]
     bundle: Option<PathBuf>,
-    /// A checkout of Pointman: Python's core runs from it beside the Rust core
+    /// A checkout of Pointman: Python's core runs from it beside the Rust core [default: the bundle's]
     #[arg(long)]
     python: Option<PathBuf>,
     /// The board owner's handle [default: the first word of your account's full name]
@@ -993,6 +994,8 @@ fn main() -> Result<()> {
             node: a.node.as_deref(),
             root: a.root.as_deref(),
             port: a.port,
+            releases: cli::up::releases(),
+            pin: cli::up::PIN,
         }),
         #[cfg(unix)]
         Cmd::Down => cli::up::down_here(),

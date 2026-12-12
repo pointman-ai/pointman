@@ -2,8 +2,9 @@
 # The local core's bundle for one platform (MB-1074): pointman-core-rs, Postgres 16 from pgserver's wheel (one pinned
 # URL + sha256 a platform, below; its tools unpatched: they find libpq by a relative path, so the wheel's tree is kept
 # and postgres/bin points into it), themes/ and the licences, as a .tar.gz with its sha256 beside it. NixOS can't run a
-# glibc build: its bundle has no postgres/, the node uses nixpkgs' postgresql_16.
-#   scripts/local-bundle.sh macos-arm64|linux-x86_64|nixos-x86_64 <pointman-core-rs> <out folder> [sha]
+# glibc build: its bundle has no postgres/, the node uses nixpkgs' postgresql_16. python/ is Python's core, which runs
+# beside the Rust one with the node's uv (MB-1117): its sources, uv.lock and the files it reads from the repo's root.
+#   scripts/local-bundle.sh macos-arm64|linux-x86_64|nixos-x86_64 <pointman-core-rs> <out folder> [sha or version]
 #   scripts/local-bundle.sh check <tarball>: its sha256, then unpacked in a scratch folder: initdb (C collation) and
 #   Postgres started on a socket only, then stopped
 set -eu
@@ -13,6 +14,7 @@ if [ "$1" = check ]; then
     (cd "$(dirname "$2")" && shasum -a 256 -c "$(basename "$2").sha256")
     tar -xzf "$2" -C "$tmp"
     grep -q 'usage: pointman-core-rs' "$tmp/pointman-core-rs" && [ -d "$tmp/themes" ]
+    [ -f "$tmp/python/pyproject.toml" ] && [ -f "$tmp/python/src/messageboard/server/schema.sql" ]
     [ -d "$tmp/postgres" ] || { echo "no postgres/ (nixos): core and themes only"; exit 0; }
     pg=$tmp/postgres/bin
     "$pg/initdb" -D "$tmp/data" -U postgres --locale=C -E UTF8 -A trust >/dev/null
@@ -39,6 +41,9 @@ b=$tmp/bundle
 mkdir -p "$b/licenses" "$out"
 cp "$core" "$b/pointman-core-rs"
 cp -R "$root/themes" "$b/themes"
+mkdir "$b/python"
+git -C "$root" archive HEAD pyproject.toml uv.lock src extensions settings docs/dev/commands.json | tar -x -C "$b/python"
+ln -s ../themes "$b/python/themes"
 if [ -n "$pg_url" ]; then
     mkdir -p "$b/postgres/pgserver"
     curl -fsSL "$pg_url" -o "$tmp/pg.whl"
