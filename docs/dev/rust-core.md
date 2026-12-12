@@ -36,6 +36,9 @@ the board's first start, as `POST /v1/me/nodes` makes one (the machine's own rob
 machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
 whether or not the file is still there. A file whose token the board doesn't know (a first start stopped between the file
 and its commit) is made again; `pointman up` has the core check it this way until its node is on the board.
+`--vault-key <key>` with it (base64 of the node's X25519 key for secrets, which `pointman core run --once` sends) is
+written approved in the same transaction, so the node keeps its owner's settings and secrets can be sealed to it with no
+device paired to approve it; a key sent later waits for a person, as on any board.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
