@@ -82,6 +82,9 @@ COPY extensions ./extensions
 COPY themes ./themes
 # every app.* setting, which a manifest's [settings_page] names (manifest.py)
 COPY settings ./settings
+# the calls and stream frames the Rust core answers (rust-calls, rust-stream): a hosted deploy copies them out of the
+# image for its edge and cores, so they ship with the core they describe
+COPY crates/pointman-core/rust-calls crates/pointman-core/rust-stream ./rust-routes/
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 COPY --from=pointman /core/pointman-core-rs /usr/local/bin/pointman-core-rs
