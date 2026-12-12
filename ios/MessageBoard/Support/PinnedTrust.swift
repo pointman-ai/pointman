@@ -27,13 +27,44 @@ enum PinnedTrust {
         (UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String])?[place]
     }
 
-    /// Trusts `pin`'s key, and only it, at `url`'s address from now on (a pairing link's). Connections already open go.
+    /// Trusts `pin`'s key, and only it, at `url`'s address from now on: once its Mac has allowed this device. Connections
+    /// already open go. An address that isn't on your network (`isNearby`) is never pinned.
     static func keep(_ pin: String, for url: URL) {
-        guard let place = place(url) else { return }
+        guard let place = place(url), isNearby(url) else { return }
         var pins = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String] ?? [:]
         pins[place] = pin
         UserDefaults.standard.set(pins, forKey: defaultsKey)
         _ = Wire.shared.retire(Wire.shared.session)
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var claiming: [String: String] = [:]
+
+    /// Trusts `pin` at `url`'s address for one claim only, over any pin kept there; nil ends it. Nothing is kept.
+    static func claiming(_ pin: String?, at url: URL) {
+        guard let place = place(url), pin == nil || isNearby(url) else { return }
+        lock.withLock { claiming[place] = pin }
+        _ = Wire.shared.retire(Wire.shared.session)
+    }
+
+    /// The pin a TLS challenge at `place` is held to: a claim's, else the one kept.
+    static func trusted(at place: String) -> String? {
+        lock.withLock { claiming[place] } ?? pin(at: place)
+    }
+
+    /// Whether `url` is on your own network: a private, link-local or loopback IP, or a `.local` name. Only such an
+    /// address can be pinned, so a link can't move a public board (hosted Pointman) off the system's roots.
+    static func isNearby(_ url: URL) -> Bool {
+        guard let host = url.host(percentEncoded: false)?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")) else { return false }
+        if host.hasSuffix(".local") { return true }
+        var v4 = in_addr(), v6 = in6_addr()
+        if inet_pton(AF_INET, host, &v4) == 1 {
+            let b = withUnsafeBytes(of: v4) { Array($0) }
+            return b[0] == 10 || b[0] == 127 || (b[0] == 172 && (16...31).contains(b[1])) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
+        }
+        guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+        let b = withUnsafeBytes(of: v6) { Array($0) }
+        return b[0] & 0xfe == 0xfc || (b[0] == 0xfe && b[1] & 0xc0 == 0x80) || b == [UInt8](repeating: 0, count: 15) + [1]
     }
 
     /// "sha256/<base64>" of a certificate's key; nil if its DER can't be read.
@@ -54,7 +85,7 @@ enum PinnedTrust {
     static func answer(_ challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-              let pin = pin(at: place(space.host, space.port)) else { return (.performDefaultHandling, nil) }
+              let pin = trusted(at: place(space.host, space.port)) else { return (.performDefaultHandling, nil) }
         if matches(trust, pin: pin) { return (.useCredential, URLCredential(trust: trust)) }
         NotificationCenter.default.post(name: .boardKeyChanged, object: nil, userInfo: ["host": space.host])
         return (.cancelAuthenticationChallenge, nil)

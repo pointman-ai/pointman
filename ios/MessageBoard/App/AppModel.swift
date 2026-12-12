@@ -367,6 +367,10 @@ final class AppModel {
     var notice: String?
     /// a board on your Wi-Fi claimed, waiting for the Mac's Allow (Pairing.swift, MB-1012)
     var allowing: Allowing?
+    /// a pairing link with another key for a board paired already: asked before anything is sent to it (NewKeyView)
+    var newKey: PairingLink?
+    /// a pairing step on the board's own screen (NearbyView)
+    var nearby: Bool { allowing != nil || newKey != nil }
     /// this board's address answered with another key than the one it was paired with: requests stop until it's paired again
     var keyChanged: String?
     /// why a sign-in link didn't open or finish here (MB-820, MB-832): shown with one Close
@@ -825,7 +829,9 @@ final class AppModel {
         guard token != nil || code != nil else { return nil }
         // a board on your Wi-Fi (MB-1012): its key's pin, over https only; `kind=node` is `pointman join`'s, not an app's
         let pin = q["pin"].flatMap { $0.isEmpty ? nil : $0 }
-        guard q["kind"] != "node", pin == nil || (url.scheme == "https" && pin?.hasPrefix("sha256/") == true && code != nil) else { return nil }
+        // and only for an address on your network, so a link can't re-key a public board
+        guard q["kind"] != "node", pin == nil || (url.scheme == "https" && pin?.hasPrefix("sha256/") == true && code != nil
+                                                  && PinnedTrust.isNearby(url)) else { return nil }
         return PairingLink(url: url, token: token, code: code, name: q["name"], pin: pin)
     }
 

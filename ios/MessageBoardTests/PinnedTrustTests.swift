@@ -102,12 +102,12 @@ final class PinnedTrustTests: XCTestCase {
         }
     }
 
-    /// A pinned link: the pin's kept before anything's sent, the 4 digits show until the Mac answers, and a refusal
-    /// stays on screen saying why; an Allow signs in with the claim's secret as the token; Cancel stops waiting.
+    /// A pinned link: its key is trusted for the claim, the 4 digits show until the Mac answers, and a refusal stays on
+    /// screen saying why; an Allow signs in with the claim's secret as the token; Cancel stops waiting.
     func testAPinnedLinkWaitsForTheMacsAllow() async throws {
         Pairing.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [CoreRoutes.self] }
         Pairing.askEvery = .milliseconds(10)
-        let core = URL(string: "https://core.test")!
+        let core = URL(string: "https://192.168.1.20:8443")!
         let link = PairingLink(url: core, token: nil, code: "abcd", name: "Test iPhone", pin: Self.pin)
         let model = AppModel()
         let polls = Locked(0)
@@ -118,7 +118,8 @@ final class PinnedTrustTests: XCTestCase {
         let waiting = Task { try await model.pair(link) }
         for _ in 0..<200 where model.allowing == nil { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(model.allowing?.claim.match, "4821")
-        XCTAssertEqual(PinnedTrust.pin(at: "core.test:443"), Self.pin)
+        XCTAssertEqual(PinnedTrust.trusted(at: "192.168.1.20:8443"), Self.pin, "the claim is held to the link's key")
+        XCTAssertNil(PinnedTrust.pin(at: "192.168.1.20:8443"), "and it isn't kept before the Mac allows it")
         try await waiting.value
         XCTAssertEqual(model.allowing?.refused, "Your Mac didn't allow this device. Run `sudo pointman pair` there to try again.")
         XCTAssertFalse(model.isPaired)
@@ -150,6 +151,90 @@ final class PinnedTrustTests: XCTestCase {
         model.allowing = nil
         try await cancelled.value
         XCTAssertFalse(model.isPaired)
+    }
+
+    /// Only an address on your network can be pinned: a link with a key for a public host is refused, and nothing is
+    /// kept or sent for it.
+    func testAPublicHostWithAPinIsRefused() async throws {
+        let escaped = Self.pin.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        for host in ["delta.pointman.network", "8.8.8.8", "172.32.0.1", "192.169.1.1", "[2001:db8::1]", "local", "mac.local.evil.com"] {
+            XCTAssertNil(AppModel.parsePairing("pointman://pair?url=\("https://\(host)".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&code=c&pin=\(escaped)"), host)
+        }
+        for host in ["10.0.0.5", "172.16.0.1", "172.31.255.1", "192.168.1.20:8443", "169.254.10.1", "127.0.0.1:18443", "[fe80::1]", "[fd12::1]", "[::1]", "Mac.local"] {
+            XCTAssertNotNil(AppModel.parsePairing("pointman://pair?url=\("https://\(host)".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&code=c&pin=\(escaped)"), host)
+        }
+        let hosted = URL(string: "https://delta.pointman.network")!
+        PinnedTrust.keep(Self.pin, for: hosted)
+        PinnedTrust.claiming(Self.pin, at: hosted)
+        XCTAssertNil(PinnedTrust.trusted(at: "delta.pointman.network:443"), "the system's roots stay its judge")
+
+        Pairing.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [CoreRoutes.self] }
+        CoreRoutes.start()
+        let model = AppModel()
+        do {
+            try await model.pair(PairingLink(url: URL(string: "https://core.test")!, token: nil, code: "abcd", name: nil, pin: Self.pin))
+            XCTFail("a public host")
+        } catch {}
+        XCTAssertTrue(CoreRoutes.asked.withLock { $0 }.isEmpty, "nothing sent")
+        XCTAssertNil(model.allowing)
+    }
+
+    /// The link's key is kept only once the Mac allows this device: denied, run out or cancelled, it's gone.
+    func testAPinIsntKeptWhenTheClaimIsDeniedExpiresOrIsCancelled() async throws {
+        Pairing.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [CoreRoutes.self] }
+        Pairing.askEvery = .milliseconds(10)
+        let board = URL(string: "https://192.168.1.20:8443")!
+        let link = PairingLink(url: board, token: nil, code: "abcd", name: nil, pin: Self.pin)
+        let model = AppModel()
+        for state in ["denied", "expired"] {
+            CoreRoutes.start { method, _ in
+                method == "POST" ? (201, #"{"claim": "pair_1", "secret": "mb_s", "match": "4821"}"#) : (200, #"{"state": "\#(state)"}"#)
+            }
+            try await model.pair(link)
+            XCTAssertNotNil(model.allowing?.refused, state)
+            XCTAssertNil(PinnedTrust.trusted(at: "192.168.1.20:8443"), state)
+            model.allowing = nil
+        }
+        CoreRoutes.start { method, _ in
+            method == "POST" ? (201, #"{"claim": "pair_2", "secret": "mb_s", "match": "4821"}"#) : (200, #"{"state": "pending"}"#)
+        }
+        let waiting = Task { try await model.pair(link) }
+        for _ in 0..<200 where model.allowing == nil { try await Task.sleep(for: .milliseconds(5)) }
+        model.allowing = nil
+        try await waiting.value
+        XCTAssertNil(PinnedTrust.trusted(at: "192.168.1.20:8443"), "cancelled")
+        XCTAssertNil(UserDefaults.standard.dictionary(forKey: PinnedTrust.defaultsKey)?["192.168.1.20:8443"])
+    }
+
+    /// A link with another key for an address paired already asks first, sending nothing; only "Trust the new key"
+    /// claims with it, and only the Mac's Allow keeps it.
+    func testASecondPinForAPairedAddressAsksFirst() async throws {
+        Pairing.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [CoreRoutes.self] }
+        Pairing.askEvery = .milliseconds(10)
+        let board = URL(string: "https://192.168.1.20:8443")!
+        let kept = "sha256/AXoeRdRb2hv2Kn5XEgclsOcB9U3NJ5Kc66LdxYiGT0c="
+        PinnedTrust.keep(kept, for: board)
+        let link = PairingLink(url: board, token: nil, code: "abcd", name: nil, pin: Self.pin)
+        let model = AppModel()
+        CoreRoutes.start { method, _ in
+            method == "POST" ? (201, #"{"claim": "pair_1", "secret": "mb_s", "match": "4821"}"#) : (200, #"{"state": "denied"}"#)
+        }
+        try await model.pair(link)
+        XCTAssertEqual(model.newKey, link, "asked")
+        XCTAssertNil(model.allowing)
+        XCTAssertTrue(CoreRoutes.asked.withLock { $0 }.isEmpty, "nothing sent before the answer")
+        XCTAssertEqual(PinnedTrust.pin(at: "192.168.1.20:8443"), kept)
+
+        let same = PairingLink(url: board, token: nil, code: "abcd", name: nil, pin: kept)
+        model.newKey = nil
+        try await model.pair(same)
+        XCTAssertNil(model.newKey, "the key it was paired with: no question")
+        model.allowing = nil
+
+        try await model.pair(link, newKey: true)
+        XCTAssertNil(model.newKey)
+        XCTAssertNotNil(model.allowing?.refused, "claimed with the new key, and the Mac said no")
+        XCTAssertEqual(PinnedTrust.pin(at: "192.168.1.20:8443"), kept, "so the old key stays")
     }
 
     /// Against a real TLS listener on this Mac (the simulator shares its network): TEST_RUNNER_PIN_SERVER (https://127.0.0.1:<port>)
@@ -202,6 +287,7 @@ final class PinnedTrustTests: XCTestCase {
         try await shoot("allow-waiting", AllowOnMacView(allowing: Allowing(claim: claim)))
         try await shoot("allow-refused", AllowOnMacView(allowing: Allowing(claim: claim, refused: "Your Mac didn't allow this device: the wrong number was typed")))
         try await shoot("key-changed", KeyChangedView(host: "192.168.1.20"))
+        try await shoot("new-key", NewKeyView(link: PairingLink(url: claim.url, token: nil, code: "abcd", name: nil, pin: Self.pin)))
     }
 
     private func cert(_ b64: String) throws -> SecCertificate {

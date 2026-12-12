@@ -385,7 +385,8 @@ final class CoreRoutes: URLProtocol, @unchecked Sendable {
         self.answer.withLock { $0 = answer }
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "core.test" }
+    /// core.test, and a board on your Wi-Fi's address (PinnedTrustTests)
+    override class func canInit(with request: URLRequest) -> Bool { ["core.test", "192.168.1.20"].contains(request.url?.host) }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 

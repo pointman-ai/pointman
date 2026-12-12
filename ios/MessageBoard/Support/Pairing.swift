@@ -168,21 +168,33 @@ extension BoardV1 {
 
 extension AppModel {
     /// Signs this device in with a pairing link: a code is traded for its own token first.
-    func pair(_ link: PairingLink) async throws {
+    func pair(_ link: PairingLink, newKey: Bool = false) async throws {
         if let token = link.token { return try await pair(url: link.url, token: token, name: link.name) }
         guard let code = link.code else { return }
         let name = link.name ?? Pairing.deviceName
-        if let pin = link.pin { return try await pairNearby(link.url, code: code, pin: pin, name: name) }
+        if let pin = link.pin {
+            // another key for an address paired already: asked first (`newKey`), never swapped in silently
+            if !newKey, let kept = PinnedTrust.place(link.url).flatMap(PinnedTrust.pin(at:)), kept != pin {
+                self.newKey = link
+                return
+            }
+            return try await pairNearby(link.url, code: code, pin: pin, name: name)
+        }
         let token = try await Pairing.redeem(code: code, name: name, at: link.url)
         try await pair(url: link.url, token: token, name: name)
     }
 
-    /// A board on your Wi-Fi: its key alone is trusted there, the code is claimed, and `allowing` shows the 4 digits
-    /// until the Mac allows this device (then signed in with the claim's secret) or doesn't (`allowing` says why).
-    /// Cancelled (`allowing` cleared): returns, signed in to nothing.
+    /// A board on your Wi-Fi: its key alone is trusted there for the claim, and `allowing` shows the 4 digits until the
+    /// Mac allows this device (then the key is kept and it signs in with the claim's secret) or doesn't (`allowing` says
+    /// why). Cancelled (`allowing` cleared): returns, signed in to nothing. Not allowed, the key isn't kept.
     private func pairNearby(_ url: URL, code: String, pin: String, name: String) async throws {
-        PinnedTrust.keep(pin, for: url)
+        guard PinnedTrust.isNearby(url) else {
+            throw BoardV1.Failure(status: 0, code: "pairing", message: "A link with a key is only for a board on your Wi-Fi, and this one's address isn't, so nothing was sent.")
+        }
+        PinnedTrust.claiming(pin, at: url)
+        defer { PinnedTrust.claiming(nil, at: url) }
         let claim = try await Pairing.claim(code: code, name: name, deviceKey: try? DeviceKey.publicKey(), at: url)
+        newKey = nil
         allowing = Allowing(claim: claim)
         do {
             while true {
@@ -191,6 +203,7 @@ extension AppModel {
                 switch try await Pairing.answer(to: claim) {
                 case .waiting: continue
                 case .allowed:
+                    PinnedTrust.keep(pin, for: url)
                     try await pair(url: url, token: claim.secret, name: name)
                     allowing = nil
                     return
@@ -210,6 +223,56 @@ extension AppModel {
 struct Allowing: Equatable {
     let claim: PairingClaim
     var refused: String?
+}
+
+/// A pairing step on the board's own screen: the new-key question, then the Mac's Allow.
+struct NearbyView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let allowing = model.allowing {
+            AllowOnMacView(allowing: allowing)
+        } else if let link = model.newKey {
+            NewKeyView(link: link)
+        }
+    }
+}
+
+/// A link with another key for an address paired already: trusted only when you say so, since a board's key changes
+/// only when it's set up again. Nothing is sent to it before.
+struct NewKeyView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let link: PairingLink
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: Space.l) {
+            Spacer()
+            Image(systemName: "exclamationmark.shield").font(.system(size: 52)).foregroundStyle(Tone.needsYou)
+            Text("This board has a new key").font(.title2.bold())
+            Text("\(link.url.host(percentEncoded: false) ?? "This board") was paired with another key. Only trust this one if you've just run `sudo pointman pair` on that Mac.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if let error { Text(error).foregroundStyle(Tone.needsYou).multilineTextAlignment(.center) }
+            Button(busy ? "Connecting…" : "Trust the new key") {
+                Task {
+                    busy = true
+                    do {
+                        try await model.pair(link, newKey: true)
+                        if model.allowing == nil { dismiss() }
+                    } catch { self.error = LoadFailure(error).message }
+                    busy = false
+                }
+            }
+            .inkButton().disabled(busy)
+            Button("Cancel") { model.newKey = nil }.buttonStyle(.bordered)
+            Spacer()
+        }
+        .padding(Space.xl)
+        .frame(maxWidth: 440)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 /// "Allow on your Mac": the 4 digits to type where `sudo pointman pair` asks, while the claim waits; why not, if it

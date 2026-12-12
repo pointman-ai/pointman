@@ -12,8 +12,8 @@ struct PairingView: View {
     @State private var flow: SignInFlow?
 
     var body: some View {
-        if let allowing = model.allowing {
-            AllowOnMacView(allowing: allowing)            // a board on your Wi-Fi, claimed: its Mac's Allow (MB-1012)
+        if model.nearby {
+            NearbyView()                                  // a board on your Wi-Fi: a new key's question, its Mac's Allow (MB-1012)
         } else {
             signIn
         }
@@ -108,7 +108,7 @@ struct PairingView: View {
             do {
                 try await model.pair(pairing)
                 error = nil
-                dismiss()
+                if !model.nearby { dismiss() }
             } catch {
                 self.error = LoadFailure.line("Couldn't connect", error)
             }
@@ -170,14 +170,14 @@ struct ConfirmPairingView: View {
 
     var body: some View {
         NavigationStack {
-            if let allowing = model.allowing {
-                AllowOnMacView(allowing: allowing)
+            if model.nearby {
+                NearbyView()
             } else {
                 confirm
             }
         }
-        .presentationDetents(model.allowing == nil ? [.medium] : [.large])
-        .interactiveDismissDisabled(model.allowing != nil)    // Cancel or Close clear the claim first
+        .presentationDetents(model.nearby ? [.large] : [.medium])
+        .interactiveDismissDisabled(model.nearby)    // Cancel or Close clear the claim first
     }
 
     private var confirm: some View {
@@ -201,7 +201,7 @@ struct ConfirmPairingView: View {
                         busy = true
                         do {
                             try await model.pair(request)
-                            if model.allowing == nil { dismiss() }    // not allowed: the claim's screen says why
+                            if !model.nearby { dismiss() }    // not allowed, or a new key: the board's screen says so
                         } catch { self.error = LoadFailure(error).message }
                         busy = false
                     }
