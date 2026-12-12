@@ -15,7 +15,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.routing import APIRoute
 
 from ...env import env
-from . import agents, approvals, commands, config, conversations, docs, engage, events, extensions, extfiles, extposts, files, github, health, integrations, items, jobs, launch, mcp_servers, memories, needs, oauth_clients, panes, people, permissions, pins, project_files, relays, secrets, syncs, terminals, themes, today, usage, workflows
+from . import agents, approvals, commands, config, conversations, docs, engage, events, extensions, extfiles, extposts, files, github, health, integrations, items, jobs, launch, mcp_servers, memories, needs, oauth_clients, pairs, panes, people, permissions, pins, project_files, relays, secrets, syncs, terminals, themes, today, usage, workflows
 from . import common
 from .common import install_errors
 
@@ -24,11 +24,12 @@ API_VERSION = "2.0.0"      # the .proto's standard JSON, from the switch (TYPES-
 MODULES = (people, conversations, commands, files, events, agents, secrets, extfiles, extposts, jobs, items, health,
            project_files, workflows, syncs, usage, extensions, github, docs, integrations, terminals, permissions, panes,
            config, themes, today, launch, needs, engage, memories, pins, mcp_servers, approvals, relays,
-           oauth_clients)
+           oauth_clients, pairs)
 # the routes that stay plain at /v1 (paths under it), beside every route under these
 PLAIN = {("GET", "/health"), ("PUT", "/me/avatar"), ("GET", "/extensions/{ext}/package"),
          ("PUT", "/workspaces/{ws}/uploads/{upl}"), ("POST", "/hooks/github"), ("POST", "/hooks/w/{wid}/{secret}"),
-         ("GET", "/github/app/new"), ("GET", "/github/app/created"), ("GET", "/github/installed")}
+         ("GET", "/github/app/new"), ("GET", "/github/app/created"), ("GET", "/github/installed"),
+         ("POST", "/pair/claim"), ("GET", "/pair/claim/{claim}")}
 PLAIN_UNDER = ("/node/", "/auth/")
 
 

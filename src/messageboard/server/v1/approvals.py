@@ -9,7 +9,6 @@ for `pm`'s view: GET routes only, as the person, for `lasts` seconds (12 h at mo
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import json
 import sqlite3
 
@@ -18,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import approvals, audit, board, devices, node_binding, sessions, settings, spawning, upgrades
 from .. import db as core_db
-from .common import ApiError, Workspace, caller, conn, decode, encode, iso, person, workspace
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, on_this_machine, person, workspace
 from .models import ApprovalAsk, ApprovalCallIn, ApprovalOut, ApprovalSigned, ApprovalsPage
 
 router = APIRouter()
@@ -161,11 +160,7 @@ async def machine_approves(aid: str, body: ApprovalSigned, request: Request, p=D
     with `on_machine` and the key's fingerprint."""
     if not settings.on("LOCAL_BOARD"):
         raise ApiError(404, "not_found", "Not Found")
-    try:
-        loopback = ipaddress.ip_address(request.client.host).is_loopback if request.client else False
-    except ValueError:
-        loopback = False
-    if not loopback:
+    if not on_this_machine(request):
         raise ApiError(403, "forbidden", "only from this machine")
     db_path = request.app.state.ctx.db_path
 

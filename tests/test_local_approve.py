@@ -66,7 +66,7 @@ def test_off_anywhere_but_a_local_board_and_only_from_the_machine(core, local, m
 def test_only_this_nodes_machine_key_that_is_in_for_this_machines_owner(core, local):
     c, james, studio = core["c"], core["james"], core["mac"]
     key = register_machine(c, studio, "studio")
-    phone = register(c, james, "James's iPhone")
+    phone = register(local, james, "James's iPhone")      # paired on the machine (MB-1012)
     nixos = second_machine(core)
     there = register_machine(c, nixos, "nixos")          # registered while the phone is in: waiting
     assert join(c, james, there, phone).status_code == 200
@@ -99,7 +99,7 @@ def test_a_machine_key_taken_out_approves_nothing_until_a_device_lets_a_key_in(c
     """No next-oldest key: once the machine's key is out, a new one waits for a device's Let in."""
     c, james, studio = core["c"], core["james"], core["mac"]
     key = register_machine(c, studio, "studio")
-    phone = register(c, james, "James's iPhone")
+    phone = register(local, james, "James's iPhone")      # paired on the machine (MB-1012)
     assert leave(c, james, key, phone).status_code == 200
     a = ask(c, studio)
     assert approve(local, studio, a, key).status_code == 403

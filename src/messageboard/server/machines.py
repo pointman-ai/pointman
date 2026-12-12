@@ -72,9 +72,10 @@ def taken(conn, name: str, online: set[str], again: dict | None = None) -> bool:
 
 
 def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, online: set[str],
-        about: str) -> tuple[str, dict]:
+        about: str, token_hash: str | None = None) -> tuple[str | None, dict]:
     """A new machine of this person's, `name`, and its node token: (the token, the machine's row). `about`: who
-    added it from where, its member's description. Inside a transaction."""
+    added it from where, its member's description. With `token_hash`, the token is one its new node holds already
+    (a local pairing's secret, local_pairing.py), so there's none to give back. Inside a transaction."""
     if not NAME.fullmatch(name) or name.lower() == ALL:
         raise Refused("invalid_request", "name: letters, digits, - and _ (up to 32), and not `all`")
     mine = conn.execute("SELECT COUNT(*) FROM owned_machines WHERE member_id = ? AND token_id IS NOT NULL",
@@ -96,10 +97,10 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
                                (name.lower(), name, about, t)).fetchone()[0]
     conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (?, ?, 'agent', ?)
                     ON CONFLICT DO NOTHING""", (workspace_id, node_id, t))
-    token = f"mb_{secrets.token_urlsafe(24)}"
+    token = None if token_hash else f"mb_{secrets.token_urlsafe(24)}"
     token_id = conn.execute("""INSERT INTO tokens (name, role, token_hash, member_id, created_at, kind)
                                VALUES (?, 'daemon', ?, ?, ?, 'node') RETURNING id""",
-                            (name, hash_token(token), node_id, t)).fetchone()[0]
+                            (name, token_hash or hash_token(token), node_id, t)).fetchone()[0]
     n = names.machine_number(conn, name, make=True)
     conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)", (token_id, n, t))
     out = conn.execute("""INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, token_id, asked_by,
