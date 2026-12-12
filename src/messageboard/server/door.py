@@ -1,0 +1,100 @@
+"""A local board's door to the Wi-Fi (MB-1012): `pointman core serve --lan <host:port>` serves the same app a second
+time, over TLS, for the phones and machines paired with it (local_pairing.py), beside the plain listener on 127.0.0.1.
+
+- **Its certificate is core's own,** made once in `<data>/tls/` (a P-256 key, 0600) and kept across restarts. The
+  apps pin its key, not a CA: the QR carries `pin`, `sha256/` and base64 of SHA-256 over the key's
+  SubjectPublicKeyInfo (also in `tls/pin`), so a new certificate on the same key keeps every pairing.
+- **The client's address is the connection's:** the door never reads X-Forwarded-For (`proxy_headers` off), so
+  nothing on the Wi-Fi can pass for this machine in the loopback checks (on_this_machine).
+- **Only on a local board** (MB_LOCAL_BOARD, which a hosted core can't set) with the plain listener on loopback.
+- **Everything a device uses goes through it:** the API, the stream (a websocket) and files. Its app lifespan is the
+  plain listener's: the door runs none of its own.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import datetime
+import hashlib
+import ipaddress
+import os
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from . import settings
+
+
+class Refused(Exception):
+    pass
+
+
+def pin_of(cert: x509.Certificate) -> str:
+    spki = cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return "sha256/" + base64.b64encode(hashlib.sha256(spki).digest()).decode()
+
+
+def certificate(data: Path) -> tuple[Path, Path, str]:
+    """Core's certificate and key (made the first time) and its pin: (cert, key, pin)."""
+    folder = Path(data) / "tls"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cert_path, key_path = folder / "cert.pem", folder / "key.pem"
+    if not (cert_path.exists() and key_path.exists()):
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Pointman local board")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=3650))
+                .sign(key, hashes.SHA256()))
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption()))
+        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    pin = pin_of(x509.load_pem_x509_certificate(cert_path.read_bytes()))
+    (folder / "pin").write_text(pin + "\n")
+    return cert_path, key_path, pin
+
+
+def address(lan: str, host: str) -> tuple[str, int]:
+    """`--lan`'s host and port, when this core may open a door: else Refused, saying why."""
+    if not settings.on("LOCAL_BOARD"):
+        raise Refused("--lan is a local board's door (MB_LOCAL_BOARD), never a hosted core's")
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host == "localhost"
+    if not loopback:
+        raise Refused(f"--lan keeps the plain listener on this machine: --host 127.0.0.1, not {host}")
+    there, _, port = lan.rpartition(":")
+    if not there or not port.isdigit():
+        raise Refused(f"--lan <host:port>, not {lan}")
+    return there.strip("[]"), int(port)
+
+
+def serve(app, plain: dict, lan: tuple[str, int], data: Path) -> None:
+    """The plain listener (`plain`: uvicorn's settings as `serve` has them) and the door, until either stops."""
+    import uvicorn
+
+    cert, key, pin = certificate(data)
+    door = {k: v for k, v in plain.items() if k not in ("host", "port", "proxy_headers", "forwarded_allow_ips")}
+    servers = [uvicorn.Server(uvicorn.Config(app, **plain)),
+               uvicorn.Server(uvicorn.Config(app, host=lan[0], port=lan[1], proxy_headers=False, lifespan="off",
+                                             ssl_certfile=str(cert), ssl_keyfile=str(key), **door))]
+    print(f"door https://{lan[0]}:{lan[1]} pin {pin}", flush=True)
+
+    async def run(s, other):
+        try:
+            await s.serve()
+        finally:
+            other.should_exit = True
+
+    async def both():
+        await asyncio.gather(run(servers[0], servers[1]), run(servers[1], servers[0]))
+
+    asyncio.run(both())
