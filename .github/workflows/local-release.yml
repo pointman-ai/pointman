@@ -45,7 +45,8 @@ jobs:
             'cd node && cargo zigbuild --release --locked --target "$(cat /target)" && cp "target/$(cat /target)/release/pointman" /o/'
           for p in $pins; do grep -q "${p#*=}" out/pointman || { echo "the node doesn't pin $p" >&2; exit 1; }; done
           out/pointman --version
-          tar -czf "dist/pointman-$VERSION-linux-x86_64.tar.gz" -C out pointman
+          cp LICENSE NOTICE out/
+          tar -czf "dist/pointman-$VERSION-linux-x86_64.tar.gz" -C out pointman LICENSE NOTICE
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -74,7 +75,8 @@ jobs:
           (cd node && POINTMAN_BUNDLE_SHA256="macos-arm64=$sum" cargo build --release --locked)
           grep -q "$sum" node/target/release/pointman || { echo "the node doesn't pin $sum" >&2; exit 1; }
           node/target/release/pointman --version
-          tar -czf "dist/pointman-$VERSION-macos-arm64.tar.gz" -C node/target/release pointman
+          cp LICENSE NOTICE node/target/release/
+          tar -czf "dist/pointman-$VERSION-macos-arm64.tar.gz" -C node/target/release pointman LICENSE NOTICE
       - uses: actions/upload-artifact@v4
         with:
           name: mac

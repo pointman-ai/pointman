@@ -90,7 +90,8 @@ fn platform() -> Result<&'static str> {
 }
 
 /// This version's bundle from `releases`, unpacked only when its sha256 is `pin`: a hash fetched from beside it would
-/// prove nothing. https only, but for http:// on this machine and file:// (tests).
+/// prove nothing. https only, but for http:// on this machine and file:// (tests); never with an `@`, whose
+/// `http://127.0.0.1:80@example.com` is another host.
 fn fetch(p: &Places, releases: &str, pin: Option<&str>) -> Result<PathBuf> {
     let platform = platform()?;
     let Some(pin) =
@@ -99,11 +100,12 @@ fn fetch(p: &Places, releases: &str, pin: Option<&str>) -> Result<PathBuf> {
         bail!("this build pins no {platform} bundle (a build of your own?): pass --bundle <pointman-local-….tar.gz>, with its .sha256 beside it")
     };
     let here = releases.strip_prefix("http://").and_then(|r| r.split(['/', ':']).next());
-    if !(releases.starts_with("https://")
-        || releases.starts_with("file://")
-        || matches!(here, Some("127.0.0.1" | "localhost")))
+    if releases.contains('@')
+        || !(releases.starts_with("https://")
+            || releases.starts_with("file://")
+            || matches!(here, Some("127.0.0.1" | "localhost")))
     {
-        bail!("$POINTMAN_RELEASES is {releases}: it must be https://, or http:// on this machine");
+        bail!("$POINTMAN_RELEASES is {releases}: it must be https://, or http:// on this machine, with no @");
     }
     let url = format!("{releases}/pointman-local-{platform}-{VERSION}.tar.gz");
     let bytes = crate::fetch::get_checked(&url, pin, crate::fetch::WAIT).map_err(anyhow::Error::msg)?;
@@ -786,7 +788,12 @@ mod tests {
         assert!(e.contains(&format!("sha-256 is {sum}")) && e.contains("not used"), "{e}");
         let right = format!("{platform}={sum}");
         a.pin = Some(&right);
-        for elsewhere in ["http://example.com/r", "http://127.0.0.1.example.com/r", "ftp://127.0.0.1/r"] {
+        for elsewhere in [
+            "http://example.com/r",
+            "http://127.0.0.1.example.com/r",
+            "ftp://127.0.0.1/r",
+            "http://127.0.0.1:80@example.com/r",
+        ] {
             a.releases = elsewhere.into();
             let e = up_with(&home, &mut m, &a).unwrap_err().to_string();
             assert!(e.contains("must be https://"), "{elsewhere}: {e}");
