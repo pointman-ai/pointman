@@ -59,8 +59,10 @@ zune-jpeg = "0.5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }
 # the CLI's calls to core's /v1: blocking, on the node's rustls (aws-lc-rs) and the system's root certificates
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "json"] }
-# P3 (cli/board.rs): `pointman pair`'s QR code in the terminal, and the page references `push` bundles
+# the page references `push` bundles
 regex = "1"
+# MB-1012 (cli/pair.rs): `sudo pointman pair`'s QR code in the terminal, as Next draws its own
+qrcodegen = "=1.8.0"
 # terminals.rs: a shell's screen as a terminal draws it, for an agent driving it to read (Panel Control)
 vt100 = "0.16"
 # fetch.rs: the node's own uv, harnesses' standalone builds and its own Node.js, unpacked from their .tar.gz with no

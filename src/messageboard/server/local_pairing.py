@@ -82,6 +82,8 @@ def claim(conn, code: str, name: str, address: str, *, device_key: str | None = 
         raise Refused("that pairing code was claimed already, so it's burnt: make a new one on the machine", 409,
                       "conflict")
     name = (name or "").strip()[:64]
+    if not name.isprintable():          # it's shown at the machine, in root's terminal: no escape codes, no new lines
+        raise Refused("a name is letters, digits, spaces and marks: no control characters")
     if row["kind"] == "device":
         if not device_key or device_kind not in devices.KINDS or machine_key or vault_key:
             raise Refused("a device's claim: device_key and device_kind (mobile or desktop)")

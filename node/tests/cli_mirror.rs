@@ -196,8 +196,9 @@ fn a_command_or_verb_on_one_side_only_is_found() {
             "`teleport` is local, but pointman has no such command",
         ]
     );
-    // grant and revoke are gone from both (thread 7431 [13773]); token and pair are the apps' alone ([13870])
-    for gone in ["grant", "revoke", "token", "pair", "member add", "member remove"] {
+    // grant and revoke are gone from both (thread 7431 [13773]); token is the apps' alone ([13870]), and so is pair
+    // but on a board `up` made, where core is this machine (MB-1012)
+    for gone in ["grant", "revoke", "token", "member add", "member remove"] {
         assert!(!clap.contains_key(gone), "{gone}");
     }
 }

@@ -272,9 +272,9 @@ fn what_makes_a_token_isnt_a_command_here() {
     let out = pointman(&dir, &["token", "create", "ci"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("no command `token`"), "{}", text(&out.stderr));
-    // pair, as ever: where core is
+    // pair makes no token here: it's a board's `up` made, with sudo, and takes no name (MB-1012)
     let out = pointman(&dir, &["pair", "iPad"]);
-    assert!(text(&out.stderr).contains("`pointman pair` runs where core is"), "{}", text(&out.stderr));
+    assert!(!out.status.success() && text(&out.stderr).contains("unexpected argument"), "{}", text(&out.stderr));
     for args in [&["member", "add", "scene"][..], &["member", "remove", "scene"]] {
         let out = pointman(&dir, args);
         assert!(!out.status.success() && text(&out.stderr).contains("unrecognized subcommand"), "{args:?}");

@@ -410,7 +410,8 @@ fn old_names_and_cores_commands_never_reach_python() {
         &["token", "keep"],
         &["run", "--takeover"],
         &["post", "#general", "hi", "--thread", "5"],
-        // a token, a phone's too, is only made where core is (thread 10562 [11241]), or /pair in the apps
+        // a token, a phone's too, is only made where core is (thread 10562 [11241]), or /pair in the apps; `pointman
+        // pair` pairs with a board `up` made, with sudo (MB-1012)
         &["pair", "--data", "/x"],
         &["pair"],
         // `agent <handle> add|remove` took their place (thread 7431 [13773])
@@ -423,7 +424,7 @@ fn old_names_and_cores_commands_never_reach_python() {
     // here, or where core is (tests/cli_core.rs)
     let (ok, said) = run(&["core", "ext", "list"]);
     assert!(!ok && !said.contains("PYTHON") && said.contains("no agent config"), "{said}");
-    for own in [&["core", "serve"][..], &["core", "token", "list"], &["pair"]] {
+    for own in [&["core", "serve"][..], &["core", "token", "list"]] {
         let (ok, said) = run(own);
         assert!(!ok && !said.contains("PYTHON") && said.contains("runs where core is"), "{own:?}: {said}");
     }

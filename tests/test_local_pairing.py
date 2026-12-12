@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from starlette.testclient import TestClient
 
-from messageboard.server import db
+from messageboard.server import db, devices
 from tests.test_device_network import register, register_machine
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, sign  # noqa: F401  (core: a fixture)
@@ -96,6 +96,38 @@ def test_a_wrong_number_denies_the_claim_and_burns_the_code(core, local):
     assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 409
     assert phone_claim(wifi, p["code"]).status_code == 400
     assert wifi.get("/v1/me", headers=bearer(claim["secret"])).status_code == 401
+
+
+def test_a_403_that_isnt_a_wrong_number_keeps_nothing(core, local, monkeypatch):
+    """Only a wrong number's denial is kept: any other refusal of the Allow, a 403 too, rolls back the token it made."""
+    here, wifi = local
+    key, p = opened(core, local)
+    claim = phone_claim(wifi, p["code"]).json()
+
+    def refuses(*a, **k):
+        raise devices.Refused("refused after the token was made", 403)
+
+    real = devices.add
+    monkeypatch.setattr(devices, "add", refuses)
+    r = decide(here, core["mac"], key, p["id"], match=claim["match"])
+    assert r.status_code == 403 and "refused after the token" in r.text, r.text
+    assert poll(wifi, claim).json() == {"state": "pending"}                 # not denied: still waiting
+    cx = db.connect(core["data"] / "board.db")
+    assert cx.execute("SELECT count(*) FROM tokens WHERE name = ?", ("James's iPhone",)).fetchone()[0] == 0
+    cx.close()
+    assert wifi.get("/v1/me", headers=bearer(claim["secret"])).status_code == 401
+    monkeypatch.setattr(devices, "add", real)
+    assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 200     # the right number still works
+
+
+def test_a_name_with_control_characters_is_refused_and_the_code_stays_open(core, local):
+    here, wifi = local
+    _, p = opened(core, local)
+    for name in ("\x1b[2Jyour Mac", "iPhone\rAllow", "iPhone\nType 1234"):
+        r = phone_claim(wifi, p["code"], name)
+        assert r.status_code == 400 and "control characters" in r.json()["error"]["message"], r.text
+    assert here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()["state"] == "open"
+    assert phone_claim(wifi, p["code"]).status_code == 201
 
 
 def test_a_second_claim_on_a_code_burns_it(core, local):

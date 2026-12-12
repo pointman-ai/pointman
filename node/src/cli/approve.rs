@@ -58,10 +58,7 @@ fn send(
     if !ask(&card)? {
         bail!("not approved: it waits for one of your devices, or for 10 minutes");
     }
-    let mut nonce = [0u8; 16];
-    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
-    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0);
+    let (ts, nonce) = fresh();
     let body = signed_approval(sk, &card, &ws, machine, ts, &nonce)?;
     let (status, answer) = core.request("POST", &format!("/v1/node/approvals/{approval}/approve"), Some(&body), &[])?;
     match status {
@@ -73,7 +70,7 @@ fn send(
 
 /// Checked before this machine's key is made or registered: the config's server must be a core on this machine
 /// (`http://127.0.0.1:<port>` or `localhost`), whatever any file says, so no other server ever gets the key.
-fn ready(config: &Path, key: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+pub(crate) fn ready(config: &Path, key: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let text = std::fs::read_to_string(config).with_context(|| format!("no agent config at {}", config.display()))?;
     let server = super::board_from(&text)?.server;
     let on_here = server.strip_prefix("http://").and_then(|a| a.split_once(':')).is_some_and(|(host, port)| {
@@ -122,10 +119,23 @@ pub fn signed_approval(sk: &SigningKey, card: &Value, ws: &str, machine: &str, t
         ("ts", json!(ts)),
         ("ws", json!(ws)),
     ]);
-    let text = serde_json::to_string(&payload)?;
+    signed_body(sk, &payload)
+}
+
+/// `{signed: {device, payload, signature}}`: `payload` signed with the machine's key as the apps sign theirs.
+pub fn signed_body(sk: &SigningKey, payload: &BTreeMap<&str, Value>) -> Result<Value> {
+    let text = serde_json::to_string(payload)?;
     let sig: Signature = sk.sign(format!("{}{text}", signed::PREFIX).as_bytes());
     let device = signed::fingerprint(&super::machine::public_key(sk)).map_err(anyhow::Error::msg)?;
     Ok(json!({"signed": {"device": device, "payload": text, "signature": B64.encode(sig.to_bytes())}}))
+}
+
+/// A signature's `ts` (now, unix seconds) and `nonce` (32 hex).
+pub fn fresh() -> (i64, String) {
+    let mut nonce = [0u8; 16];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0);
+    (ts, nonce.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The binary `sudo` would run, as an absolute path, when only root or `uid` can change it or its folder; else why

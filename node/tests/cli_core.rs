@@ -208,7 +208,6 @@ fn cores_own_commands_say_where_they_run() {
         (&["core", "token", "device", "iPhone"], "core token"),
         (&["core", "token", "keep"], "core token"),
         (&["core", "move", "to", "loft"], "core move"),
-        (&["pair", "--name", "phone"], "pair"),
     ] {
         let out = pointman(&dir, args, "");
         let err = text(&out.stderr);
@@ -233,6 +232,7 @@ fn cores_own_commands_say_where_they_run() {
     assert!(!help.lines().any(|l| l.trim_start().starts_with("token")), "no token command:\n{help}");
     assert!(help.contains("run where core is"), "{help}");
     let top = text(&pointman(&dir, &["--help"], "").stdout);
-    assert!(!top.lines().any(|l| l.trim_start().starts_with("pair")), "no pair command:\n{top}");
+    // pair is a board's `up` made, where core is this machine (MB-1012)
+    assert!(top.lines().any(|l| l.trim_start().starts_with("pair") && l.contains("`pointman up` made")), "{top}");
     assert!(!dir.join("PYTHON-RAN").exists() && core.calls().is_empty() && node.cards().is_empty());
 }
