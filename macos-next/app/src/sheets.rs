@@ -1524,6 +1524,8 @@ impl Root {
         // Sign In's keys, said under its field: Swift's sheets say theirs in their buttons alone
         let hint = match s.kind {
             Kind::SignIn if self.sign_in_note() == Some(SIGNED_IN) => "esc close",
+            // a new key asked about: Return trusts it, as the button says
+            Kind::SignIn if s.sign_in.as_ref().is_some_and(|i| i.new_key.is_some()) => "\u{2318}V paste \u{b7} \u{21B5} trust \u{b7} esc later",
             Kind::SignIn => "\u{2318}V paste \u{b7} \u{21B5} sign in \u{b7} esc later",
             _ => "",
         };

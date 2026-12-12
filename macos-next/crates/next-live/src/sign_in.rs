@@ -37,7 +37,7 @@ const NOT_TAKEN: &str = "The board didn't take that code. Ask for a new one.";
 pub const PIN_SERVICE: &str = "ai.aurelio.pointman.next.board-pin";
 
 /// Over the 4 digits while a claim waits for the Mac.
-pub const ALLOW: &str = "Type this number on your Mac, where `sudo pointman pair` is asking. Next will then be able to approve for you.";
+pub const ALLOW: &str = "Type this number on your Mac, where sudo\u{a0}pointman\u{a0}pair is asking. Next will then be able to approve for you.";
 
 /// How often a claim asks whether the Mac has allowed it.
 pub const ASK_EVERY: Duration = Duration::from_secs(2);
@@ -48,8 +48,8 @@ pub const NOT_NEARBY: &str = "A link with a key is only for a board on your Wi-F
 /// A link with another key than the one this board was paired with: asked before anything is sent (the sheet's Trust
 /// the new key)
 pub const NEW_KEY: &str =
-    "This board was paired with another key. Only trust this one if you've just run `sudo pointman pair` on that Mac.";
-pub const EXPIRED: &str = "The code ran out before your Mac allowed it. Run `sudo pointman pair` there for a new one.";
+    "This board was paired with another key. Only trust this one if you've just run sudo\u{a0}pointman\u{a0}pair on that Mac.";
+pub const EXPIRED: &str = "The code ran out before your Mac allowed it. Run sudo\u{a0}pointman\u{a0}pair there for a new one.";
 
 /// A pairing link Next can sign in with: a one-time code for the board.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,7 +256,7 @@ pub fn wait(
                 here.set_password(PIN_SERVICE, &account, pin)?;
                 return here.set_password(TOKEN_SERVICE, &account, &token);
             }
-            Answer::Denied(why) => return Err(format!("Your Mac didn't allow Next: {why}. Run `sudo pointman pair` there to try again.")),
+            Answer::Denied(why) => return Err(format!("Your Mac didn't allow Next: {why}. Run sudo\u{a0}pointman\u{a0}pair there to try again.")),
             Answer::Expired => return Err(EXPIRED.into()),
         }
     }
@@ -271,7 +271,7 @@ pub fn poll(claim: &pair::Claim) -> Result<Answer, pointman_client::Error> {
 fn words(e: pointman_client::Error) -> String {
     match e {
         pointman_client::Error::KeyChanged(_) => {
-            "That board's key isn't the one in the link, so nothing was sent. Run `sudo pointman pair` on your Mac again.".into()
+            "That board's key isn't the one in the link, so nothing was sent. Run sudo\u{a0}pointman\u{a0}pair on your Mac again.".into()
         }
         pointman_client::Error::Status { message, .. } if !message.trim().is_empty() => message,
         pointman_client::Error::Status { .. } => NOT_TAKEN.into(),
@@ -399,9 +399,9 @@ mod tests {
         let l = Link { url: LAN.into(), code: CODE.into(), pin: Some(PIN.into()) };
         let never = || false;
         let cases: [(Result<Answer, pointman_client::Error>, &str); 3] = [
-            (Ok(Answer::Denied("the number typed wasn't the one the device showed".into())), "Your Mac didn't allow Next: the number typed wasn't the one the device showed. Run `sudo pointman pair` there to try again."),
+            (Ok(Answer::Denied("the number typed wasn't the one the device showed".into())), "Your Mac didn't allow Next: the number typed wasn't the one the device showed. Run sudo\u{a0}pointman\u{a0}pair there to try again."),
             (Ok(Answer::Expired), EXPIRED),
-            (Err(pointman_client::Error::KeyChanged("x".into())), "That board's key isn't the one in the link, so nothing was sent. Run `sudo pointman pair` on your Mac again."),
+            (Err(pointman_client::Error::KeyChanged("x".into())), "That board's key isn't the one in the link, so nothing was sent. Run sudo\u{a0}pointman\u{a0}pair on your Mac again."),
         ];
         for (answer, said) in cases {
             let here = Pairing::default();

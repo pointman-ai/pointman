@@ -211,7 +211,14 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         root.open_sign_in("https://192.168.1.20:8443".into(), std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
         match action {
             SIGN_IN_ALLOW => root.sign_in_allow("4821".into(), cx),
-            SIGN_IN_NEW_KEY => root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), cx),
+            SIGN_IN_NEW_KEY => {
+                // the link stays in the field, as after a real Sign in: Trust the new key takes it
+                let link = "pointman://pair?url=https%3A%2F%2F192.168.1.20%3A8443&code=abcd1234efgh&pin=sha256%2FA%2F1i%2FG4sEI8ar4XIx3iXR3qf0DXfS5A%2FGQ93TotPNfI%3D";
+                if let Some(f) = root.sheet.as_ref().map(|s| s.fields[0].clone()) {
+                    f.update(cx, |f, cx| f.set_text(link, cx));
+                }
+                root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), cx)
+            }
             _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), cx),
         }
         return true;
@@ -392,8 +399,9 @@ mod open_tests {
         root.read_with(cx, |r, _| {
             let s = r.sheet.as_ref().expect("Sign in");
             assert_eq!(s.error.as_deref(), Some(next_live::sign_in::NEW_KEY));
-            assert_eq!(s.sign_in.as_ref().and_then(|i| i.new_key.as_deref()), Some(""), "Sign in with that link trusts it");
+            assert!(s.sign_in.as_ref().and_then(|i| i.new_key.as_deref()).is_some_and(|l| l.contains("pin=")), "the link asked about");
         });
+        root.read_with(cx, |r, cx| assert!(r.sheet_can_go(cx), "Trust the new key can be pressed"));
     }
 
     /// Jump To is the ⌘K bar's (VEL-75 b): "jump" puts the keys in it, with nothing over the window
