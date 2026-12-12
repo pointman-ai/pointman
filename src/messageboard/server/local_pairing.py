@@ -30,9 +30,10 @@ OPEN, PENDING, ALLOWED, DENIED, EXPIRED = "open", "pending", "allowed", "denied"
 
 
 class Refused(Exception):
-    def __init__(self, message: str, status: int = 400, code: str = "invalid_request"):
+    def __init__(self, message: str, status: int = 400, code: str = "invalid_request", wrong_number: bool = False):
         super().__init__(message)
         self.message, self.status, self.code = message, status, code
+        self.wrong_number = wrong_number        # denied and burnt: kept, unlike every other refusal
 
 
 def _hash(code: str) -> str:
@@ -131,7 +132,8 @@ def allow(conn, row: dict, match: str, signed, signer: str, online: set[str]) ->
         raise Refused(f"this pairing is {state(row)}, not waiting for an Allow", 409, "conflict")
     if not secrets.compare_digest(row["match"], match or ""):
         deny(conn, row, "the number typed wasn't the one the device showed", signer)
-        raise Refused("that isn't the number the device shows: it's denied, and the code is burnt", 403, "forbidden")
+        raise Refused("that isn't the number the device shows: it's denied, and the code is burnt", 403, "forbidden",
+                      wrong_number=True)
     kept = json.dumps(signed.model_dump(), separators=(",", ":"))
     member = row["member_id"]
     if row["kind"] == "device":
