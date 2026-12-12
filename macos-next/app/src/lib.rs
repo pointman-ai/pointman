@@ -114,6 +114,11 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "settings-mcp-header" => SETTINGS_MCP_HEADER,
         // VEL-179: the sidebar with the keys, J pressed from its first row to its last: the sidebar scrolled to keep it in view
         "sidebar-end" => SIDEBAR_END,
+        // MB-1012: Sign in on a board on your Wi-Fi, its pinned link claimed: waiting for the Mac's Allow, and the code run out
+        "sign-in-allow" => SIGN_IN_ALLOW,
+        "sign-in-refused" => SIGN_IN_REFUSED,
+        // and a link with another key for a board paired already, asked before it's trusted
+        "sign-in-new-key" => SIGN_IN_NEW_KEY,
         _ => return None,
     })
 }
@@ -138,6 +143,10 @@ const SETTINGS_TERMINALS: &str = "settings.open.terminals";
 const SETTINGS_MCP_HEADER: &str = "settings.open.mcp_header";
 /// VEL-179: `sidebar-end`
 const SIDEBAR_END: &str = "sidebar.end.staged";
+/// MB-1012: `sign-in-allow`, `sign-in-refused`, `sign-in-new-key`
+const SIGN_IN_ALLOW: &str = "sign_in.allow.staged";
+const SIGN_IN_REFUSED: &str = "sign_in.refused.staged";
+const SIGN_IN_NEW_KEY: &str = "sign_in.new_key.staged";
 /// VEL-105: `profile-agent`, `profile-agent-edit`, `profile-me`
 const PROFILE_AGENT: &str = "profile.agent.staged";
 const PROFILE_AGENT_EDIT: &str = "profile.agent_edit.staged";
@@ -196,6 +205,22 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
             }
         }
         cx.notify();
+        return true;
+    }
+    if matches!(action, SIGN_IN_ALLOW | SIGN_IN_REFUSED | SIGN_IN_NEW_KEY) {
+        root.open_sign_in("https://192.168.1.20:8443".into(), std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
+        match action {
+            SIGN_IN_ALLOW => root.sign_in_allow("4821".into(), cx),
+            SIGN_IN_NEW_KEY => {
+                // the link stays in the field, as after a real Sign in: Trust the new key takes it
+                let link = "pointman://pair?url=https%3A%2F%2F192.168.1.20%3A8443&code=abcd1234efgh&pin=sha256%2FA%2F1i%2FG4sEI8ar4XIx3iXR3qf0DXfS5A%2FGQ93TotPNfI%3D";
+                if let Some(f) = root.sheet.as_ref().map(|s| s.fields[0].clone()) {
+                    f.update(cx, |f, cx| f.set_text(link, cx));
+                }
+                root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), cx)
+            }
+            _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), cx),
+        }
         return true;
     }
     if action == NEEDS_YOU_CARD {
@@ -345,6 +370,38 @@ mod open_tests {
             assert_eq!(r.cursor, crate::sidebar::last(&r.rows), "the last row");
             assert_eq!(r.area, crate::root::Area::Sidebar, "the sidebar has the keys");
         });
+    }
+
+    /// MB-1012: "sign-in-allow" is Sign in waiting for the Mac's Allow, its 4 digits shown; "sign-in-refused" the code
+    /// run out, said under the field
+    #[gpui::test]
+    fn sign_in_allow_shows_the_number_to_type_on_the_mac(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "sign-in-allow");
+        root.read_with(cx, |r, _| {
+            let s = r.sheet.as_ref().filter(|s| s.kind == Kind::SignIn).expect("Sign in");
+            assert_eq!(s.sign_in.as_ref().and_then(|i| i.allow.as_deref()), Some("4821"));
+        });
+    }
+
+    #[gpui::test]
+    fn sign_in_refused_says_why_with_no_number(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "sign-in-refused");
+        root.read_with(cx, |r, _| {
+            let s = r.sheet.as_ref().expect("Sign in");
+            assert_eq!(s.error.as_deref(), Some(next_live::sign_in::EXPIRED));
+            assert_eq!(s.sign_in.as_ref().and_then(|i| i.allow.as_deref()), None, "no number once refused");
+        });
+    }
+
+    #[gpui::test]
+    fn sign_in_new_key_asks_before_trusting_it(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "sign-in-new-key");
+        root.read_with(cx, |r, _| {
+            let s = r.sheet.as_ref().expect("Sign in");
+            assert_eq!(s.error.as_deref(), Some(next_live::sign_in::NEW_KEY));
+            assert!(s.sign_in.as_ref().and_then(|i| i.new_key.as_deref()).is_some_and(|l| l.contains("pin=")), "the link asked about");
+        });
+        root.read_with(cx, |r, cx| assert!(r.sheet_can_go(cx), "Trust the new key can be pressed"));
     }
 
     /// Jump To is the ⌘K bar's (VEL-75 b): "jump" puts the keys in it, with nothing over the window

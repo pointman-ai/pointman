@@ -11,6 +11,8 @@ mod error;
 mod events;
 mod guard;
 mod http;
+pub mod pair;
+pub mod pin;
 pub mod route;
 mod upload;
 
@@ -46,6 +48,8 @@ pub(crate) struct Inner {
     /// what it may write (guard.rs); the process's lock holds it too
     pub(crate) writes: Arc<Mutex<Writes>>,
     pub(crate) agent: OnceLock<Result<ureq::Agent, Error>>,
+    /// a board on your Wi-Fi: the one key it trusts there ([`Client::pinned`])
+    pub(crate) pin: Option<Arc<pin::Pinned>>,
     pub(crate) rt: tokio::runtime::Runtime,
 }
 
@@ -74,9 +78,19 @@ impl Client {
                 workspace: Mutex::new(None),
                 writes: Arc::new(Mutex::new(Writes::All)),
                 agent: OnceLock::new(),
+                pin: None,
                 rt,
             }),
         }
+    }
+
+    /// [`Client::new`] for a board on your Wi-Fi: its https trusts only the key `pin` names (`sha256/<base64 SPKI hash>`,
+    /// as its pairing link gives it), its stream too; never the system's roots or the address's name. Another key is
+    /// [`Error::KeyChanged`], with nothing sent.
+    pub fn pinned(base_url: &str, token: &str, pin: &str) -> Client {
+        let mut c = Client::new(base_url, token);
+        Arc::get_mut(&mut c.inner).expect("a client of its own").pin = Some(pin::Pinned::new(pin));
+        c
     }
 
     /// The workspace calls that act in one use, where its request says none (the token's person's first, else).

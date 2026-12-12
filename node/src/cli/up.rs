@@ -165,13 +165,20 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
         (None, Some(c)) => c.bundle.clone(),
         (None, None) => bail!("pass --bundle <pointman-local-….tar.gz>, with its .sha256 beside it"),
     };
-    let Some(python) = a.python.map(Path::to_path_buf).or_else(|| have.as_ref().map(|c| c.python.clone())) else {
+    // core.toml, agent.toml and the services keep absolute paths: launchd and systemd start them in `/`
+    let python = a.python.map(absolute).transpose()?;
+    let postgres_bin = a.postgres_bin.map(absolute).transpose()?;
+    let root = match a.root {
+        Some(r) if !r.starts_with('~') => Some(std::path::absolute(r)?.to_string_lossy().into_owned()), // init checks it
+        r => r.map(str::to_string),
+    };
+    let Some(python) = python.or_else(|| have.as_ref().map(|c| c.python.clone())) else {
         bail!("pass --python <a checkout of Pointman>: Python's core runs from it beside the Rust core")
     };
     if !python.join("pyproject.toml").is_file() {
         bail!("{} isn't a checkout of Pointman (no pyproject.toml)", python.display());
     }
-    let postgres_bin = a.postgres_bin.map(Path::to_path_buf).or_else(|| have.as_ref()?.postgres_bin.clone());
+    let postgres_bin = postgres_bin.or_else(|| have.as_ref()?.postgres_bin.clone());
     if postgres_bin.is_none() && !bundle.join("postgres/bin/postgres").is_file() {
         bail!("this bundle has no Postgres (NixOS's): pass --postgres-bin <postgresql_16's bin folder>");
     }
@@ -226,6 +233,7 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
     let exe = std::env::current_exe().ok();
     writeln!(out, "{}", crate::uv::place(&p.uv, &p.home, exe.as_deref()).unwrap_or_else(|line| line))?;
     install(p, m, &c, out)?;
+    wait_for_board(p, m, &c, out)?;
     if node.is_some() {
         writeln!(out, "this machine's node is on this board already ({})", p.agent_toml.display())?;
     } else {
@@ -242,7 +250,7 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
             node: Some(&c.machine),
             server: Some(&c.server),
             token: Some(token.trim()),
-            root: a.root,
+            root: root.as_deref(),
             force: false,
             no_service: false,
             trust_device: &[],
@@ -253,6 +261,31 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
     }
     writeln!(out, "the board: {} (its data: {}); `pointman down` stops it", c.server, c.data.display())?;
     Ok(())
+}
+
+/// A path as given, made absolute from where `up` runs (`.` and `..` resolved).
+fn absolute(path: &Path) -> Result<PathBuf> {
+    path.canonicalize().with_context(|| format!("no {}", path.display()))
+}
+
+/// How long `up` waits for a new board to answer: its first start installs Python's packages (about 45 s on an M4).
+const BOARD_WAIT: u32 = 300;
+
+/// Back once the board answers (its `/v1/health`), or an error with its log after [`BOARD_WAIT`] seconds.
+fn wait_for_board(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn Write) -> Result<()> {
+    let health = format!("{}/v1/health", c.server);
+    for waited in 0..BOARD_WAIT {
+        if m.answers(&health) {
+            return Ok(());
+        }
+        if waited == 2 {
+            writeln!(out, "waiting for the board (its first start installs Python's packages: about a minute)")?;
+            out.flush()?;
+        }
+        m.sleep(Duration::from_secs(1));
+    }
+    let log = if p.mac { core_log(p).display().to_string() } else { format!("journalctl --user -u {UNIT}") };
+    bail!("the board didn't answer on {} in {BOARD_WAIT} s; its log: {log}", c.server)
 }
 
 fn core_toml_text(c: &CoreToml) -> Result<String> {
@@ -535,6 +568,8 @@ mod tests {
         data: PathBuf,
         /// whether `launchctl print` and `systemctl is-active` find core's job
         loaded: bool,
+        /// how many times the board's health goes unanswered before it answers (u32::MAX: never)
+        quiet: u32,
     }
 
     impl Machine for Fake {
@@ -555,6 +590,16 @@ mod tests {
             None
         }
         fn sleep(&mut self, _: Duration) {}
+        fn answers(&mut self, url: &str) -> bool {
+            self.ran.push(vec!["GET".into(), url.into()]);
+            if self.quiet == 0 {
+                return true;
+            }
+            if self.quiet != u32::MAX {
+                self.quiet -= 1;
+            }
+            false
+        }
     }
 
     /// A bundle and its .sha256, as scripts/local-bundle.sh makes them.
@@ -598,7 +643,7 @@ mod tests {
         let tarball = bundle(&home, true);
         let root = home.to_string_lossy().into_owned();
         let data = home.join(".local/share/message-board/board");
-        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false };
+        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false, quiet: 0 };
         let said = up_with(&home, &mut m, &args(&home, Some(&tarball), &root)).unwrap();
 
         let current = home.join(".local/share/message-board/core/current");
@@ -636,7 +681,7 @@ mod tests {
 
         // again, with nothing missing: the same ports and file, no second start, agent.toml as it was, and core's
         // job left running (Loaded: `launchctl print` finds it)
-        let mut again = Fake { ran: vec![], data, loaded: true };
+        let mut again = Fake { ran: vec![], data, loaded: true, quiet: 0 };
         up_with(&home, &mut again, &args(&home, None, &root)).unwrap();
         assert_eq!(read_core_toml(&places(&home, true)).unwrap().unwrap(), c);
         assert!(!again.ran.iter().any(|a| a[1..] == ["core", "run", "--once"]));
@@ -649,11 +694,11 @@ mod tests {
         let home = scratch("orphan");
         let tarball = bundle(&home, true);
         let data = home.join(".local/share/message-board/board");
-        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false };
+        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false, quiet: 0 };
         // the node isn't set up (no such folder to publish), and the token file holds one the board never kept
         up_with(&home, &mut m, &args(&home, Some(&tarball), "/nowhere")).unwrap_err();
         std::fs::write(data.join("node-token"), "mb_orphan\n").unwrap();
-        let mut again = Fake { ran: vec![], data, loaded: false };
+        let mut again = Fake { ran: vec![], data, loaded: false, quiet: 0 };
         let root = home.to_string_lossy().into_owned();
         up_with(&home, &mut again, &args(&home, None, &root)).unwrap();
         // core's service stopped, the core checked the token (and made it again), core's service back, the node on it
@@ -673,7 +718,7 @@ mod tests {
         std::fs::create_dir_all(toml.parent().unwrap()).unwrap();
         let theirs = "server = \"https://delta.pointman.network\"\ntoken = \"mb_hosted\"\n";
         std::fs::write(&toml, theirs).unwrap();
-        let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false };
+        let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false, quiet: 0 };
         let e = up_with(&home, &mut m, &args(&home, Some(&tarball), &root)).unwrap_err().to_string();
         assert!(e.contains("https://delta.pointman.network") && e.contains("pointman connect"), "{e}");
         assert_eq!(std::fs::read_to_string(&toml).unwrap(), theirs);
@@ -687,7 +732,7 @@ mod tests {
         let tarball = bundle(&home, true);
         std::fs::write(format!("{}.sha256", tarball.display()), format!("{}  x\n", "0".repeat(64))).unwrap();
         let root = home.to_string_lossy().into_owned();
-        let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false };
+        let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false, quiet: 0 };
         let e = up_with(&home, &mut m, &args(&home, Some(&tarball), &root)).unwrap_err().to_string();
         assert!(e.contains("isn't the bundle"), "{e}");
 
@@ -705,11 +750,11 @@ mod tests {
         let data = home.join(".local/share/message-board/board");
         up_with(
             &home,
-            &mut Fake { ran: vec![], data: data.clone(), loaded: false },
+            &mut Fake { ran: vec![], data: data.clone(), loaded: false, quiet: 0 },
             &args(&home, Some(&tarball), &root),
         )
         .unwrap();
-        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false };
+        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false, quiet: 0 };
         let mut out = Vec::new();
         down(&places(&home, true), &mut m, &mut out).unwrap();
         assert!(m.ran.iter().any(|a| a[..2] == ["launchctl", "bootout"] && a[2] == "gui/501/ai.pointman.core"));
@@ -736,7 +781,7 @@ mod tests {
             machine: "box1".into(),
             postgres_bin: Some("/run/current-system/sw/bin".into()),
         };
-        let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false };
+        let mut m = Fake { ran: vec![], data: home.join("board"), loaded: false, quiet: 0 };
         install(&p, &mut m, &c, &mut Vec::new()).unwrap();
         let unit = std::fs::read_to_string(home.join(".config/systemd/user/pointman-core.service")).unwrap();
         let exe = home.join(".local/bin/pointman-node");
@@ -751,6 +796,54 @@ mod tests {
             ]
         );
         down(&p, &mut m, &mut Vec::new()).unwrap_err(); // no core.toml: nothing to stop
+    }
+
+    #[test]
+    fn up_keeps_every_path_it_is_given_as_an_absolute_one() {
+        // as README's `--python .`: cargo runs this in node/, so `..` is the checkout (Python's `.` was kept as given,
+        // and launchd started it in `/`). launchd and systemd start the board and the node in `/`
+        let home = scratch("relative");
+        let tarball = bundle(&home, true);
+        let data = home.join(".local/share/message-board/board");
+        let mut m = Fake { ran: vec![], data, loaded: false, quiet: 0 };
+        let a = Up {
+            python: Some(Path::new("..")),
+            postgres_bin: Some(Path::new("./src")),
+            root: Some("."),
+            ..args(&home, Some(&tarball), "")
+        };
+        up_with(&home, &mut m, &a).unwrap();
+        let c = read_core_toml(&places(&home, true)).unwrap().unwrap();
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(c.python, here.parent().unwrap());
+        assert_eq!(c.postgres_bin, Some(here.join("src")));
+        let agent = std::fs::read_to_string(home.join(".config/pointman/agent.toml")).unwrap();
+        assert!(agent.contains(&format!("root = \"{}\"", std::env::current_dir().unwrap().display())), "{agent}");
+    }
+
+    #[test]
+    fn up_waits_for_the_board_to_answer_and_gives_up_with_its_log() {
+        let home = scratch("wait");
+        let tarball = bundle(&home, true);
+        let root = home.to_string_lossy().into_owned();
+        let data = home.join(".local/share/message-board/board");
+        // its first start: Python's packages install, so the board answers on the 4th look, before the node goes on
+        let mut m = Fake { ran: vec![], data: data.clone(), loaded: false, quiet: 3 };
+        let said = up_with(&home, &mut m, &args(&home, Some(&tarball), &root)).unwrap();
+        let c = read_core_toml(&places(&home, true)).unwrap().unwrap();
+        let looks: Vec<usize> = (0..m.ran.len()).filter(|i| m.ran[*i][0] == "GET").collect();
+        assert_eq!(looks.len(), 4);
+        assert_eq!(m.ran[looks[0]][1], format!("{}/v1/health", c.server));
+        let node_job = m.ran.iter().position(|a| a.iter().any(|w| w.ends_with("messageboard.node.plist"))).unwrap();
+        assert!(looks[3] < node_job, "{:?}", m.ran);
+        assert!(said.contains("waiting for the board (its first start"), "{said}");
+
+        // a board that never answers: up stops after BOARD_WAIT looks, with where its log is
+        let mut never = Fake { ran: vec![], data, loaded: true, quiet: u32::MAX };
+        let e = up_with(&home, &mut never, &args(&home, None, &root)).unwrap_err().to_string();
+        assert_eq!(never.ran.iter().filter(|a| a[0] == "GET").count(), BOARD_WAIT as usize);
+        let log = home.join("Library/Logs/pointman-core.log");
+        assert!(e.contains(&c.server) && e.contains(&log.display().to_string()), "{e}");
     }
 
     #[test]
