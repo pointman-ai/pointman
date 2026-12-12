@@ -574,20 +574,22 @@ class SocketExtWaitAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., data: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., timeout: _Optional[bool] = ...) -> None: ...
 
 class SocketPersonAskRequest(_message.Message):
-    __slots__ = ("command", "summary", "routes", "limit", "kind", "lasts")
+    __slots__ = ("command", "summary", "routes", "limit", "kind", "lasts", "tell_pending")
     COMMAND_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
     ROUTES_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     LASTS_FIELD_NUMBER: _ClassVar[int]
+    TELL_PENDING_FIELD_NUMBER: _ClassVar[int]
     command: str
     summary: str
     routes: _containers.RepeatedCompositeFieldContainer[SocketRoute]
     limit: int
     kind: str
     lasts: int
-    def __init__(self, command: _Optional[str] = ..., summary: _Optional[str] = ..., routes: _Optional[_Iterable[_Union[SocketRoute, _Mapping]]] = ..., limit: _Optional[int] = ..., kind: _Optional[str] = ..., lasts: _Optional[int] = ...) -> None: ...
+    tell_pending: bool
+    def __init__(self, command: _Optional[str] = ..., summary: _Optional[str] = ..., routes: _Optional[_Iterable[_Union[SocketRoute, _Mapping]]] = ..., limit: _Optional[int] = ..., kind: _Optional[str] = ..., lasts: _Optional[int] = ..., tell_pending: _Optional[bool] = ...) -> None: ...
 
 class SocketRoute(_message.Message):
     __slots__ = ("method", "path")

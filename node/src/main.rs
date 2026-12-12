@@ -280,6 +280,14 @@ enum Cmd {
     },
     /// Same as /despawn: no more sessions; its posts stay
     Despawn { name: String },
+    /// On a board `pointman up` made: approve a card that acts as you here, with sudo (this machine's own key signs
+    /// it). The waiting command offers it; a phone is still the strong way
+    Approve {
+        approval: String,
+        /// The agent.toml to read (sudo drops POINTMAN_AGENT_CONFIG); its server must be on this machine
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
     /// Same as /agent: what an agent has, or add|remove an extension or MCP server (or a claude.ai connector), set
     /// its notes, or the profile it's from (as you)
     Agent {
@@ -1030,6 +1038,9 @@ fn main() -> Result<()> {
             channel: channel.as_deref(),
         }),
         Cmd::Despawn { name } => cli::setup::despawn_here(&name),
+        Cmd::Approve { approval, config } => {
+            cli::approve::run(&approval, config.as_deref()).map(|said| println!("{said}"))
+        }
         // (end of P2)
         // P3 (MB-332)
         Cmd::Permissions(a) => cli::permissions::run(a),

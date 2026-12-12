@@ -68,6 +68,8 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/node/approvals/{id}"),
     ("POST", "/v1/node/approvals/{id}/calls"),
     ("POST", "/v1/node/approvals/{id}/done"),
+    // MB-1107: `sudo pointman approve`, the owner approving a card at the machine itself on a board `up` made
+    ("POST", "/v1/node/approvals/{id}/approve"),
 ];
 
 /// The header a node's GET carries to read as its machine's owner, where core lets it: their Needs you and what
@@ -145,6 +147,7 @@ impl Core {
             .iter()
             .map(|(m, p)| SocketRoute { method: m.to_string(), path: p.to_string(), ..Default::default() })
             .collect();
+        let here = approve_here(server);
         let ask = socketwire::request(
             Some("person.ask"),
             Some(&json!(0)),
@@ -153,13 +156,18 @@ impl Core {
                 summary: card.summary.to_string(),
                 routes,
                 limit: Some(card.limit as i32),
+                tell_pending: here.then_some(true),
                 ..Default::default()
             },
         )
         .to_value();
         let mut person = Person { conn: BufReader::new(conn), card, n: 0 };
         eprintln!("This acts as you: approve it on your device (waiting up to 10 minutes)");
-        let got = person.line(&ask).context("this acts as you: asking this machine's node")?;
+        let mut got = person.line(&ask).context("this acts as you: asking this machine's node")?;
+        if here && got["state"] == "pending" {
+            offer_here(got["approval"].as_str().unwrap_or_default());
+            got = person.read().context("this acts as you: waiting on this machine's node")?;
+        }
         match got["error"].as_str() {
             None => {}
             Some("denied") => bail!("this acts as you, and it was denied on your device"),
@@ -328,6 +336,46 @@ impl std::fmt::Display for CardOver {
 impl std::error::Error for CardOver {}
 
 /// One connection to this machine's node, the one whose card the person approved.
+/// Whether a card here may be approved at the machine (MB-1107): a board `pointman up` made, and a person at a
+/// terminal to type the password.
+#[cfg(unix)]
+fn approve_here(server: &str) -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && super::up::is_local_board(server)
+}
+
+#[cfg(not(unix))]
+fn approve_here(_server: &str) -> bool {
+    false
+}
+
+/// Offers to approve card `id` here: `sudo -k <this binary> approve <id>`, so the password is asked every time and
+/// a warm sudo is never enough, and only for a binary that only root or you can change (approve.rs). Whatever it
+/// says, the wait goes on: a device may still approve, deny, or let it expire.
+#[cfg(unix)]
+fn offer_here(id: &str) {
+    // SAFETY: getuid has no preconditions
+    let uid = unsafe { libc::getuid() };
+    let exe = std::env::current_exe().map_err(|e| e.to_string());
+    let exe = match exe.and_then(|e| super::approve::sudo_binary(&e, uid)) {
+        Ok(exe) => exe,
+        Err(why) => return eprintln!("Not offering to approve it here ({why}): approve it on your device"),
+    };
+    // sudo drops POINTMAN_AGENT_CONFIG and XDG_CONFIG_HOME, so this command's own config goes with it
+    let config = crate::config::default_config_path();
+    let line = format!("/usr/bin/sudo -k {} approve {id} --config {}", exe.display(), config.display());
+    eprintln!("Or approve it here with your password. Runs: {line}");
+    let _ = std::process::Command::new("/usr/bin/sudo")
+        .arg("-k")
+        .arg(&exe)
+        .args(["approve", id, "--config"])
+        .arg(&config)
+        .status();
+}
+
+#[cfg(not(unix))]
+fn offer_here(_id: &str) {}
+
 struct Person {
     conn: BufReader<UnixStream>,
     card: Card,
@@ -337,6 +385,11 @@ struct Person {
 impl Person {
     fn line(&mut self, v: &Value) -> Result<Value> {
         writeln!(self.conn.get_mut(), "{v}")?;
+        self.read()
+    }
+
+    /// The node's next line.
+    fn read(&mut self) -> Result<Value> {
         let mut got = String::new();
         self.conn.read_line(&mut got)?;
         if got.is_empty() {

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::asker::Asker;
 use crate::socketwire::{self, Line};
@@ -45,6 +45,8 @@ pub struct Conn {
     reading: Arc<AtomicBool>,
     /// Whether a read card may go to `peer`, and what to say asked (asker.rs).
     asker: fn(Option<i32>) -> Result<Asker, String>,
+    /// The connection's own lines out, for a `pending` line before the answer (`tell_pending`, MB-1107).
+    tell: Option<mpsc::UnboundedSender<String>>,
 }
 
 /// Every connection's view of this machine's read card.
@@ -83,7 +85,13 @@ impl Conn {
             peer: None,
             reading: Arc::new(AtomicBool::new(false)),
             asker: crate::asker::for_read_card,
+            tell: None,
         }
+    }
+
+    /// Lines it writes on the connection before an answer (a card's `pending`) go to `tx`.
+    pub fn telling(self, tx: mpsc::UnboundedSender<String>) -> Self {
+        Conn { tell: Some(tx), ..self }
     }
 
     /// A socket line's answer if it's a `person.*` op, `{id, …}` or `{id, error}`; None for any other line.
@@ -92,7 +100,7 @@ impl Conn {
         let op = v["op"].as_str().filter(|op| OPS.contains(op))?;
         let out = match op {
             "person.ask" => match socketwire::read::<SocketPersonAskRequest>(line) {
-                Ok(req) => self.ask(&req, stream, machine).await,
+                Ok(req) => self.ask(&req, &v["id"], stream, machine).await,
                 Err(e) => Err(format!("not a person.ask: {e}")),
             },
             _ => match socketwire::read::<SocketPersonCallRequest>(line) {
@@ -107,7 +115,13 @@ impl Conn {
     /// `{op: "person.ask", command, summary, routes: [{method, path}], limit}`, or a read card's
     /// `{…, kind: "read", lasts?}` and no limit: waits for the person's device, then `{approval, state: "approved",
     /// ends_at}`; `denied` or `expired` as the error, or why it couldn't ask.
-    async fn ask(&self, v: &SocketPersonAskRequest, stream: &Stream, machine: &str) -> Result<Line, String> {
+    async fn ask(
+        &self,
+        v: &SocketPersonAskRequest,
+        id: &Value,
+        stream: &Stream,
+        machine: &str,
+    ) -> Result<Line, String> {
         {
             let mut card = self.card.lock().unwrap();
             if card.asked {
@@ -145,18 +159,30 @@ impl Conn {
             }
             other => return Err(format!("no kind of card called {other:?}: command or read")),
         }
-        let asked = self.wait_for(&body, stream, machine).await;
+        let tell = (v.tell_pending == Some(true)).then_some(id);
+        let asked = self.wait_for(&body, tell, stream, machine).await;
         if asked.is_err() {
             self.let_go();
         }
         asked
     }
 
-    /// Core takes the card, and the person's device decides it.
-    async fn wait_for(&self, body: &Value, stream: &Stream, machine: &str) -> Result<Line, String> {
+    /// Core takes the card (told on the connection first, as `pending` with the request's id `tell`, when asked),
+    /// and the person's device decides it.
+    async fn wait_for(
+        &self,
+        body: &Value,
+        tell: Option<&Value>,
+        stream: &Stream,
+        machine: &str,
+    ) -> Result<Line, String> {
         let made = core(stream, "POST", "/v1/node/approvals", None, Some(body)).await?;
         let id = made["id"].as_str().filter(|i| !i.is_empty()).ok_or("core gave the card no id")?.to_string();
         self.card.lock().unwrap().id = Some(id.clone());
+        if let (Some(rid), Some(tx)) = (tell, &self.tell) {
+            let pending = SocketPersonAskAnswer { approval: id.clone(), state: "pending".into(), ..Default::default() };
+            let _ = tx.send(socketwire::answer(&pending, &[]).with_id(rid.clone()).to_json() + "\n");
+        }
         let path = format!("/v1/node/approvals/{id}");
         let mut closed = self.closed.subscribe();
         let started = Instant::now();
@@ -444,6 +470,31 @@ mod tests {
             said(c.answer(CALL, &stream, "studio").await)["error"],
             "not_on_card: DELETE /v1/workspaces/ws_1/secrets/GH isn't on the card"
         );
+    }
+
+    /// `tell_pending` (MB-1107): the card's id on the connection as soon as core has it, then the answer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_card_asked_to_tell_says_pending_first() {
+        let stream = Stream::new(crate::proto::Offer::default());
+        let _calls = scripted_core(
+            &stream,
+            vec![
+                (201, json!({"id": "apr_7", "state": "pending"})),
+                (200, json!({"id": "apr_7", "state": "approved", "ends_at": "z"})),
+            ],
+        );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let c = conn().telling(tx);
+        let ask = ASK.replace(r#""limit": 1}"#, r#""limit": 1, "tell_pending": true}"#);
+        let got = said(c.answer(&ask, &stream, "studio").await);
+        assert_eq!(got["state"], "approved");
+        let pending: Value = serde_json::from_str(rx.try_recv().unwrap().trim_end()).unwrap();
+        assert_eq!(pending, json!({"approval": "apr_7", "state": "pending", "id": 1}));
+        // not asked: nothing before the answer
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let _calls = scripted_core(&stream, vec![(201, json!({"id": "apr_8", "state": "approved", "ends_at": "z"}))]);
+        assert_eq!(said(conn().telling(tx).answer(ASK, &stream, "studio").await)["state"], "approved");
+        assert!(rx.try_recv().is_err());
     }
 
     /// A command stopped while its card waits (^C): the wait ends at once and core hears it's done.

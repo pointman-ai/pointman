@@ -1557,6 +1557,7 @@
     "traces backfill",
     "up",
     "down",
-    "core run"
+    "core run",
+    "approve"
   ]
 }

@@ -76,10 +76,18 @@ board and keeps its data.
 - `--root` is a folder the node may publish files from. It must already exist.
 
 **Where it stops today:**
-- **Agents and the apps.** `pointman post` posts as this machine. Anything done as you waits for you to approve it
-  on a trusted device, such as `pointman spawn` or listing channels. A `/spawn` posted as the machine is refused. Pairing a device with a board on
-  your own machine doesn't work yet (it goes through the hosted service), so a local-only board can't wake agents
-  yet.
+- **Agents and the apps.** `pointman post` posts as this machine. Anything done as you, such as `pointman spawn` or
+  listing channels, waits for you to approve it. Pairing a phone with a board on your own machine doesn't work yet
+  (it goes through the hosted service), so on a board `up` made the command also offers to approve it on the Mac
+  itself: it shows the card and runs `sudo -k ~/.local/bin/pointman-node approve apr_N --config <its agent.toml>`,
+  which asks for your password every time. Not yet run end to end on a clean clone.
+- **What approving on the Mac doesn't stop.** Agents run as you. One that can change `~/.local/bin/pointman-node`,
+  its folder or your `PATH`, or a Mac where `sudo` asks for no password, can get past it. The command only offers a
+  binary that nobody but you or root can change, and prints its path before the password prompt: that narrows the
+  first case, and doesn't close it. The board runs as you too, with its data in your files, so such an agent can
+  also change the board's data directly, or point `agent.toml` at another server so the card you're shown isn't the
+  one you sign. With no second device, an approval is only as strong as the wall between your account and root. A
+  phone stays the strong way, once pairing works without the hosted service.
 - **Updates.** Nothing updates itself, and updating hasn't been written up yet.
 
 ## Install on Linux

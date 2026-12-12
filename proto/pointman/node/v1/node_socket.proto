@@ -517,6 +517,9 @@ message SocketPersonAskRequest {
   optional string kind = 5;
   // A read card: how long it reads for, in seconds.
   optional int32 lasts = 6;
+  // Answer `{approval, state: "pending"}` as soon as core has the card, then the answer: on a board `pointman up`
+  // made, the command offers `sudo pointman approve <approval>` for it (MB-1107).
+  optional bool tell_pending = 7;
 }
 
 message SocketRoute {
@@ -527,7 +530,7 @@ message SocketRoute {
 message SocketPersonAskAnswer {
   // Core's id for the card.
   string approval = 1;
-  // `approved`: anything else is the error.
+  // `approved`, or `pending` first when it was asked to tell: anything else is the error.
   string state = 2;
   // Until when its calls run (null for a read card without one).
   optional string ends_at = 3;
