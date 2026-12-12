@@ -3,6 +3,7 @@ name = "next-example"
 description = "The template for a screen crate: one view, a demo that opens it alone, an accessibility tree."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

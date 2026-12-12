@@ -3,7 +3,7 @@ name = "pointman-types"
 version = "0.1.0"
 edition = "2021"
 description = "Core's API as Rust types: buffa's code for proto/pointman/v1, protobuf JSON through serde, with reflection (TYPES-4, docs/dev/types.md)"
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 build = "build.rs"
 

@@ -3,6 +3,7 @@ name = "next-trace"
 description = "Traces and telemetry: the trace navigator, a thread's trace, the telemetry board."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

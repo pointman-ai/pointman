@@ -3,6 +3,7 @@ name = "next-keys-smoke"
 description = "The SwiftUI app's keys-smoke, scenario by scenario, as GPUI tests: real keystrokes into the app's Root over fixtures."
 version.workspace = true
 edition.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 # The app's window is its library (app/src/lib.rs): these tests drive that code over the fixture board.
