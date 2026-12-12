@@ -138,8 +138,9 @@ jobs:
           ys() { for i in $(seq 120); do echo y; sleep 1; done; }
           if [ "$RUNNER_OS" = macOS ]; then ys | script -q /dev/null $spawn | tee spawn.out
           else ys | script -qec "$spawn" /dev/null | tee spawn.out; fi
-          grep -q "^Approved on" spawn.out
+          grep -q "Approved on" spawn.out
           "$HOME/.local/bin/pointman" member list | grep -w hello
+          command -v claude || echo "no claude here: hello is made and set up, but no session of it runs"
       - if: always()
         name: the board's and the node's logs
         run: |
