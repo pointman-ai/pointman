@@ -417,6 +417,9 @@ struct Shared {
     stream_gone: AtomicBool,
     /// the stream broke and hasn't heard core since (it's reconnecting): the footer's "live updates unavailable"
     stream_down: AtomicBool,
+    /// a board on your Wi-Fi answered with another key than the one it was paired with (MB-1012): signed out until
+    /// it's paired again, and never trusted quietly
+    key_changed: AtomicBool,
     /// this Mac's node as it says itself (local.rs), while the app is attached to it
     local: Mutex<Option<next_board::machines::LocalFacts>>,
     /// the session with it, once the workspace is known
@@ -559,6 +562,7 @@ impl LiveBoard {
             inputs: Mutex::default(),
             stream_gone: AtomicBool::new(false),
             stream_down: AtomicBool::new(false),
+            key_changed: AtomicBool::new(false),
             local: Mutex::new(None),
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
@@ -1494,6 +1498,13 @@ fn follow(
             // signed out (pointman-client's auth.rs): the stream waits for a token, and goes on with it, no relaunch
             Err(pointman_client::Error::Refused(m)) => {
                 shared.state.lock().unwrap().error = Some(m);
+                shared.stream_gone.store(true, Ordering::Relaxed);
+                shared.changed();
+            }
+            // another key (MB-1012): the stream has stopped for good, and the app asks to pair again
+            Err(pointman_client::Error::KeyChanged(m)) => {
+                shared.state.lock().unwrap().error = Some(m);
+                shared.key_changed.store(true, Ordering::Relaxed);
                 shared.stream_gone.store(true, Ordering::Relaxed);
                 shared.changed();
             }
@@ -2611,7 +2622,9 @@ impl Board for LiveBoard {
     /// Core refused its token and the Keychain had no other (pointman-client's auth.rs, VEL-87).
     fn signed_out(&self) -> bool {
         // VEL-105: or signed out of this Mac in Settings › Account (approvals.rs)
-        self.client.signed_out() || self.shared.state.lock().unwrap().approvals.signed_out_here
+        self.client.signed_out()
+            || self.shared.state.lock().unwrap().approvals.signed_out_here
+            || self.shared.key_changed.load(Ordering::Relaxed)
     }
 
     fn sign_outs(&self) -> u64 {
@@ -2620,6 +2633,10 @@ impl Board for LiveBoard {
 
     /// The Keychain read again after a pairing: a new token goes on at once (the stream connects, everything reloads).
     fn sign_in_again(&mut self) -> bool {
+        // paired again after the key changed: its client trusts the old key, so the new pairing opens at the next launch
+        if self.shared.key_changed.load(Ordering::Relaxed) {
+            return false;
+        }
         let renewed = self.client.refresh_now();
         if renewed {
             self.shared.want(Want::Everything);

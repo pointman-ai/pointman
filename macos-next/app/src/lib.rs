@@ -114,6 +114,9 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "settings-mcp-header" => SETTINGS_MCP_HEADER,
         // VEL-179: the sidebar with the keys, J pressed from its first row to its last: the sidebar scrolled to keep it in view
         "sidebar-end" => SIDEBAR_END,
+        // MB-1012: Sign in on a board on your Wi-Fi, its pinned link claimed: waiting for the Mac's Allow, and the code run out
+        "sign-in-allow" => SIGN_IN_ALLOW,
+        "sign-in-refused" => SIGN_IN_REFUSED,
         _ => return None,
     })
 }
@@ -138,6 +141,9 @@ const SETTINGS_TERMINALS: &str = "settings.open.terminals";
 const SETTINGS_MCP_HEADER: &str = "settings.open.mcp_header";
 /// VEL-179: `sidebar-end`
 const SIDEBAR_END: &str = "sidebar.end.staged";
+/// MB-1012: `sign-in-allow`, `sign-in-refused`
+const SIGN_IN_ALLOW: &str = "sign_in.allow.staged";
+const SIGN_IN_REFUSED: &str = "sign_in.refused.staged";
 /// VEL-105: `profile-agent`, `profile-agent-edit`, `profile-me`
 const PROFILE_AGENT: &str = "profile.agent.staged";
 const PROFILE_AGENT_EDIT: &str = "profile.agent_edit.staged";
@@ -196,6 +202,14 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
             }
         }
         cx.notify();
+        return true;
+    }
+    if matches!(action, SIGN_IN_ALLOW | SIGN_IN_REFUSED) {
+        root.open_sign_in("https://192.168.1.20:8443".into(), std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
+        match action {
+            SIGN_IN_ALLOW => root.sign_in_allow("4821".into(), cx),
+            _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), cx),
+        }
         return true;
     }
     if action == NEEDS_YOU_CARD {
@@ -344,6 +358,27 @@ mod open_tests {
         root.read_with(cx, |r, _| {
             assert_eq!(r.cursor, crate::sidebar::last(&r.rows), "the last row");
             assert_eq!(r.area, crate::root::Area::Sidebar, "the sidebar has the keys");
+        });
+    }
+
+    /// MB-1012: "sign-in-allow" is Sign in waiting for the Mac's Allow, its 4 digits shown; "sign-in-refused" the code
+    /// run out, said under the field
+    #[gpui::test]
+    fn sign_in_allow_shows_the_number_to_type_on_the_mac(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "sign-in-allow");
+        root.read_with(cx, |r, _| {
+            let s = r.sheet.as_ref().filter(|s| s.kind == Kind::SignIn).expect("Sign in");
+            assert_eq!(s.sign_in.as_ref().and_then(|i| i.allow.as_deref()), Some("4821"));
+        });
+    }
+
+    #[gpui::test]
+    fn sign_in_refused_says_why_with_no_number(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "sign-in-refused");
+        root.read_with(cx, |r, _| {
+            let s = r.sheet.as_ref().expect("Sign in");
+            assert_eq!(s.error.as_deref(), Some(next_live::sign_in::EXPIRED));
+            assert_eq!(s.sign_in.as_ref().and_then(|i| i.allow.as_deref()), None, "no number once refused");
         });
     }
 
