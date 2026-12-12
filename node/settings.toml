@@ -713,6 +713,12 @@ type = "string"
 doc = "Set by sudo: whose agent.toml and token `sudo pointman machine key` and `sudo pointman devices add` use, from their home folder."
 source = "node/src/cli/machine.rs"
 
+[[group.setting]]
+key = "SUDO_UID"
+type = "string"
+doc = "Set by sudo: whose service `sudo pointman pair` restarts the board's core as, when it opens the Wi-Fi door."
+source = "node/src/cli/up.rs"
+
 # ------------------------------------------------------------------------------------------- pointman run
 
 [[group]]
