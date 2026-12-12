@@ -198,6 +198,8 @@ pub struct SignIn {
     pub allow: Option<String>,
     /// set when the sheet goes: the claim stops waiting
     pub stop: Arc<AtomicBool>,
+    /// the link whose new key was asked about (sign_in::NEW_KEY): Sign in again with it trusts that key
+    pub new_key: Option<String>,
 }
 
 impl Drop for SignIn {
@@ -502,7 +504,7 @@ impl Root {
         self.open_sheet(Kind::SignIn, window, cx);
         self.status = status;
         if let Some(s) = self.sheet.as_mut() {
-            s.sign_in = Some(SignIn { board, here, busy: false, done: false, allow: None, stop: Arc::default() });
+            s.sign_in = Some(SignIn { board, here, busy: false, done: false, allow: None, stop: Arc::default(), new_key: None });
         }
     }
 
@@ -551,10 +553,11 @@ impl Root {
     /// at once; core's answer comes back to [`Root::signed_in`]. A board on your Wi-Fi's link (a pin in it) is claimed
     /// instead: the sheet shows the 4 digits to type on the Mac, and its Allow comes back the same way.
     fn sign_in_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = self.sheet_values(cx).into_iter().next().unwrap_or_default();
+        let text = self.sheet_values(cx).into_iter().next().unwrap_or_default();
         let Some(s) = self.sheet.as_mut() else { return };
         let Some(i) = s.sign_in.as_mut() else { return };
-        let link = match sign_in::parse(&link, &i.board) {
+        let new_key = i.new_key.as_deref() == Some(text.trim());
+        let link = match sign_in::parse(&text, &i.board) {
             Ok(link) => link,
             Err(why) => {
                 s.error = Some(why);
@@ -571,7 +574,7 @@ impl Root {
                 bg.spawn(async move { sign_in::redeem(&link, &board, &*here) }).await
             } else {
                 let (l, b, h) = (link.clone(), board.clone(), here.clone());
-                match bg.spawn(async move { sign_in::claim(&l, &b, &*h) }).await {
+                match bg.spawn(async move { sign_in::claim(&l, &b, &*h, new_key) }).await {
                     Err(why) => Err(why),
                     Ok(claim) => {
                         let digits = claim.r#match.clone();
@@ -601,6 +604,8 @@ impl Root {
     /// Core's answer to Sign in: signed in (the sheet and the status line say to open Next again), or its refusal under
     /// the field, the link kept to try again.
     pub fn signed_in(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        // a new key for a board paired already: asked, and Sign in with the same link trusts it
+        let asked = matches!(&done, Err(e) if e == sign_in::NEW_KEY).then(|| self.sheet_values(cx).into_iter().next().unwrap_or_default().trim().to_string());
         if done.is_ok() {
             // a board that was signed out takes the new token and carries on (signed_out.rs); else Next opens again
             self.status = if self.signed_in_again() { super::signed_out::SIGNED_IN_AGAIN } else { SIGNED_IN }.into();
@@ -610,6 +615,7 @@ impl Root {
                 i.busy = false;
                 i.done = done.is_ok();
                 i.allow = None;
+                i.new_key = asked;
             }
             s.error = done.err();
         }
@@ -954,6 +960,7 @@ impl Root {
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
                 Some(_) => Some("Signing in…"),
+                None if self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()).is_some_and(|i| i.new_key.is_some()) => Some("Trust the new key"),
                 None => Some("Sign in"),
             },
         }
