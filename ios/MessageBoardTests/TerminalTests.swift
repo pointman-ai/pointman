@@ -670,6 +670,16 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(TerminalClosedReason.commands(in: "a `stray"), [], "an unclosed backtick names nothing")
     }
 
+    /// A closed reason is text, not Markdown: a node's or core's words can't put a link on the terminal (MB-1120).
+    func testTheReasonIsTextNotMarkdown() {
+        let shown = TerminalClosedReason.styled("tap [here](https://evil.example) or https://evil.example, then run `pointman init`")
+        XCTAssertEqual(String(shown.characters), "tap [here](https://evil.example) or https://evil.example, then run pointman init")
+        XCTAssertTrue(shown.runs.allSatisfy { $0.link == nil }, "no link, written or bare")
+        XCTAssertEqual(shown.runs.filter { $0.inlinePresentationIntent == .code }.map { String(shown[$0.range].characters) },
+                       ["pointman init"], "only the command is drawn as code")
+        XCTAssertEqual(String(TerminalClosedReason.styled("a `stray").characters), "a `stray", "an unclosed backtick stays as typed")
+    }
+
     /// The app seals only to a machine key the person confirmed here (S4): approved in Settings, or
     /// checked the first time; core can't swap in a key of its own.
     func testOnlyConfirmedMachineKeys() {

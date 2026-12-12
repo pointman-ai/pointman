@@ -86,6 +86,12 @@ pub(crate) fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
                 // a connection kept for each of the app's calls at once (6 channels' threads, posts, Today): ureq keeps
                 // 3 a host, and a fourth call opens a new TLS connection, about 0.6 s more to a board far away
                 .max_idle_connections_per_host(IDLE_PER_HOST);
+            if let Some(pinned) = &inner.pin {
+                if !inner.base.starts_with("https://") || !crate::pair::nearby(&inner.base) {
+                    return Err(crate::pair::not_nearby(&inner.base));
+                }
+                return crate::pin::agent(pinned, config.build());
+            }
             if inner.base.starts_with("https://") {
                 config = config.tls_config(tls()?);
             }
@@ -142,6 +148,9 @@ fn send_as(inner: &Inner, token: &str, method: &str, path: &str, body: Option<&V
                     continue;
                 }
                 return Ok((status, text));
+            }
+            Err(_) if inner.pin.as_ref().is_some_and(|p| p.changed(&inner.base).is_some()) => {
+                return Err(inner.pin.as_ref().and_then(|p| p.changed(&inner.base)).expect("checked"));
             }
             Err(e) if !last && (verb == Method::GET || not_sent(&e)) => {
                 std::thread::sleep(wait);

@@ -379,7 +379,7 @@ final class StreamSocket: CoreSocket {
         var req = URLRequest(url: url)
         req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = 20
-        let socket = StreamSocket(task: URLSession.shared.webSocketTask(with: req))
+        let socket = StreamSocket(task: PinnedTrust.session.webSocketTask(with: req))   // a pinned board's key, as the Wire checks it
         socket.task.maximumMessageSize = 1 << 20                    // core's frame limit (stream.md)
         socket.task.resume()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -1642,9 +1642,23 @@ struct TerminalClosedReason: View {
             .filter { $0.hasPrefix("pointman ") }
     }
 
+    /// The reason as typed, never Markdown, so a link in a node's or core's words stays text: only its backticked
+    /// parts are drawn as code. An unclosed backtick stays as typed.
+    static func styled(_ why: String) -> AttributedString {
+        let parts = why.components(separatedBy: "`")
+        var shown = AttributedString()
+        for (i, part) in parts.enumerated() {
+            let quoted = i % 2 == 1, closed = i < parts.count - 1
+            var piece = AttributedString(quoted && !closed ? "`" + part : part)
+            if quoted && closed { piece.inlinePresentationIntent = .code }
+            shown += piece
+        }
+        return shown
+    }
+
     var body: some View {
         VStack(spacing: Space.m) {
-            Text(LocalizedStringKey(why))                  // the backticks drawn as code
+            Text(Self.styled(why))
                 .foregroundStyle(.white).multilineTextAlignment(.center)
                 .textSelection(.enabled)
             ForEach(Self.commands(in: why), id: \.self) { command in

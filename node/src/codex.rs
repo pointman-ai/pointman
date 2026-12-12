@@ -198,13 +198,28 @@ pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<R
         argv.extend(["--add-dir".into(), path.to_string_lossy().into_owned()]);
     }
     if let Some(model) = &wake.model {
-        argv.extend(["-m".into(), model.clone()]);
+        argv.extend(["-m".into(), full_model(&source, model)]);
     }
     argv.push("-".into());
     Ok((
         argv,
         vec![("CODEX_HOME".into(), home.to_string_lossy().into_owned()), (SESSION.into(), wake.session_id.clone())],
     ))
+}
+
+/// A model family's short name (`astra`) as Codex's first listed model of that family for this sign-in
+/// (`gpt-6.3-astra`), in the order of its own model picker (`models_cache.json`): `codex exec -m` takes only full
+/// ids. A full id, a name no listed model ends with, or no list: as it is.
+#[cfg(unix)]
+fn full_model(codex_home: &Path, model: &str) -> String {
+    let list = std::fs::read_to_string(codex_home.join("models_cache.json")).ok();
+    let list: Value = list.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let family = format!("-{model}");
+    let listed = list["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list");
+    let found = listed
+        .filter(|m| !model.contains('-') && m["slug"].as_str().is_some_and(|s| s.ends_with(&family)))
+        .min_by_key(|m| m["priority"].as_i64().unwrap_or(i64::MAX));
+    found.and_then(|m| m["slug"].as_str()).unwrap_or(model).to_string()
 }
 
 /// Windows: an agent's Codex home is owner-only, which isn't there yet (MB-361).
@@ -426,6 +441,28 @@ fn run_turns(_logs: &Path, _run: i64, _argv: &[String]) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `codex:astra` runs the newest Astra this sign-in lists, as Codex's picker orders them (AGC-103).
+    #[cfg(unix)]
+    #[test]
+    fn a_short_model_name_as_its_newest_listed_id() {
+        let home = std::env::temp_dir().join(format!("pointman-node-codex-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let full = |m: &str| full_model(&home, m);
+        assert_eq!(full("astra"), "astra", "no list: as it is");
+        let models = json!({"models": [
+            {"slug": "gpt-6.2-astra", "priority": 3, "visibility": "list"},
+            {"slug": "gpt-6.3-astra", "priority": 2, "visibility": "list"},
+            {"slug": "gpt-7-astra", "priority": 1, "visibility": "hide"},
+            {"slug": "gpt-6.2-sol", "priority": 1, "visibility": "list"},
+        ]});
+        std::fs::write(home.join("models_cache.json"), models.to_string()).unwrap();
+        assert_eq!(full("astra"), "gpt-6.3-astra");
+        assert_eq!(full("sol"), "gpt-6.2-sol");
+        assert_eq!(full("gpt-6.2-astra"), "gpt-6.2-astra", "a full id as it is");
+        assert_eq!(full("o3"), "o3", "a name no listed model ends with");
+    }
 
     #[test]
     fn its_stream_as_events() {

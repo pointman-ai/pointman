@@ -12,6 +12,14 @@ struct PairingView: View {
     @State private var flow: SignInFlow?
 
     var body: some View {
+        if model.nearby {
+            NearbyView()                                  // a board on your Wi-Fi: a new key's question, its Mac's Allow (MB-1012)
+        } else {
+            signIn
+        }
+    }
+
+    private var signIn: some View {
         NavigationStack {
             Form {
                 Section {
@@ -100,7 +108,7 @@ struct PairingView: View {
             do {
                 try await model.pair(pairing)
                 error = nil
-                dismiss()
+                if !model.nearby { dismiss() }
             } catch {
                 self.error = LoadFailure.line("Couldn't connect", error)
             }
@@ -162,36 +170,45 @@ struct ConfirmPairingView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("Server", value: request.url.absoluteString)
-                    LabeledContent("This phone", value: request.name ?? "iphone")
-                }
-                if model.isPaired {
-                    Section { Text("This replaces the current connection.").foregroundStyle(.secondary) }
-                }
-                if let error { Section { Text(error).foregroundStyle(Tone.needsYou) } }
-            }
-            .navigationTitle("Connect to server?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(busy ? "Connecting…" : "Connect") {
-                        Task {
-                            busy = true
-                            do {
-                                try await model.pair(request)
-                                dismiss()
-                            } catch { self.error = LoadFailure(error).message }
-                            busy = false
-                        }
-                    }
-                    .disabled(busy)
-                }
+            if model.nearby {
+                NearbyView()
+            } else {
+                confirm
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(model.nearby ? [.large] : [.medium])
+        .interactiveDismissDisabled(model.nearby)    // Cancel or Close clear the claim first
+    }
+
+    private var confirm: some View {
+        Form {
+            Section {
+                LabeledContent("Server", value: request.url.absoluteString)
+                LabeledContent("This phone", value: request.name ?? "iphone")
+            }
+            if model.isPaired {
+                Section { Text("This replaces the current connection.").foregroundStyle(.secondary) }
+            }
+            if let error { Section { Text(error).foregroundStyle(Tone.needsYou) } }
+        }
+        .navigationTitle("Connect to server?")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(busy ? "Connecting…" : "Connect") {
+                    Task {
+                        busy = true
+                        do {
+                            try await model.pair(request)
+                            if !model.nearby { dismiss() }    // not allowed, or a new key: the board's screen says so
+                        } catch { self.error = LoadFailure(error).message }
+                        busy = false
+                    }
+                }
+                .disabled(busy)
+            }
+        }
     }
 }
 

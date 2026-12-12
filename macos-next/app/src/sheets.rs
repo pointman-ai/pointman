@@ -26,7 +26,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, Window, div, prelude::*, rems};
 use next_reply::looks;
@@ -78,7 +78,7 @@ mod field_ids {
     /// below the chips'; each reads back as its field, and the sheet's own ids as none.
     #[test]
     fn fields_take_none_of_the_sheets_own_ids() {
-        let own = [A_SHEET, A_SHEET_WHERE, A_SHEET_NOTE, A_SHEET_ERROR, A_SHEET_CANCEL, A_SHEET_GO, A_SHEET_ROBOTS];
+        let own = [A_SHEET, A_SHEET_WHERE, A_SHEET_NOTE, A_SHEET_ERROR, A_SHEET_CANCEL, A_SHEET_GO, A_SHEET_ROBOTS, A_SHEET_MATCH];
         let ids: Vec<u64> = (0..12).map(field_node).collect();
         assert_eq!((ids[0], ids[1], ids[2]), (A_SHEET_FIELD0, A_SHEET_FIELD0 + 1, A_SHEET_FIELD2), "the first two kept theirs");
         let mut once = ids.clone();
@@ -105,6 +105,8 @@ pub const A_SHEET_CANCEL: u64 = 68_006;
 pub const A_SHEET_GO: u64 = 68_007;
 /// New DM's Robots heading
 pub const A_SHEET_ROBOTS: u64 = 68_008;
+/// Sign in's 4 digits to type on the Mac, while a claim waits (MB-1012)
+pub const A_SHEET_MATCH: u64 = 68_009;
 /// New Thread's files: A_SHEET_CHIP0 + the chip's place, its × A_SHEET_CHIP_CLEAR0 + the place
 pub const A_SHEET_CHIP0: u64 = 68_020;
 pub const A_SHEET_CHIP_CLEAR0: u64 = 68_060;
@@ -179,6 +181,8 @@ impl Kind {
 
 /// What the sign-in sheet says once the token is kept: the board opens at the next launch.
 pub const SIGNED_IN: &str = "Signed in: quit and open Next again";
+/// ... and while a claim on a board on your Wi-Fi waits for the Mac's Allow (MB-1012)
+pub const WAITING: &str = "Waiting for your Mac\u{2026}";
 
 /// Signing in to `[board] url` while the sheet is [`Kind::SignIn`].
 pub struct SignIn {
@@ -190,6 +194,18 @@ pub struct SignIn {
     pub busy: bool,
     /// signed in: Next's token is kept
     pub done: bool,
+    /// a board on your Wi-Fi: the 4 digits to type on the Mac while its claim waits (MB-1012)
+    pub allow: Option<String>,
+    /// set when the sheet goes: the claim stops waiting
+    pub stop: Arc<AtomicBool>,
+    /// the link whose new key was asked about (sign_in::NEW_KEY): Sign in again with it trusts that key
+    pub new_key: Option<String>,
+}
+
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A click from the accessibility tree, done on the next frame: it moves the keys, so it waits for the window.
@@ -488,7 +504,7 @@ impl Root {
         self.open_sheet(Kind::SignIn, window, cx);
         self.status = status;
         if let Some(s) = self.sheet.as_mut() {
-            s.sign_in = Some(SignIn { board, here, busy: false, done: false });
+            s.sign_in = Some(SignIn { board, here, busy: false, done: false, allow: None, stop: Arc::default(), new_key: None });
         }
     }
 
@@ -524,6 +540,8 @@ impl Root {
         let i = self.sheet.as_ref()?.sign_in.as_ref()?;
         if i.done {
             Some(SIGNED_IN)
+        } else if i.allow.is_some() {
+            Some(WAITING)
         } else if i.busy {
             Some("Signing in…")
         } else {
@@ -532,12 +550,14 @@ impl Root {
     }
 
     /// Sign in: reads the link, then trades its code for Next's token off the main thread. A link it won't take is said
-    /// at once; core's answer comes back to [`Root::signed_in`].
+    /// at once; core's answer comes back to [`Root::signed_in`]. A board on your Wi-Fi's link (a pin in it) is claimed
+    /// instead: the sheet shows the 4 digits to type on the Mac, and its Allow comes back the same way.
     fn sign_in_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = self.sheet_values(cx).into_iter().next().unwrap_or_default();
+        let text = self.sheet_values(cx).into_iter().next().unwrap_or_default();
         let Some(s) = self.sheet.as_mut() else { return };
         let Some(i) = s.sign_in.as_mut() else { return };
-        let link = match sign_in::parse(&link, &i.board) {
+        let new_key = i.new_key.as_deref() == Some(text.trim());
+        let link = match sign_in::parse(&text, &i.board) {
             Ok(link) => link,
             Err(why) => {
                 s.error = Some(why);
@@ -547,18 +567,45 @@ impl Root {
         };
         i.busy = true;
         s.error = None;
-        let (board, here) = (i.board.clone(), i.here.clone());
+        let (board, here, stop) = (i.board.clone(), i.here.clone(), i.stop.clone());
         cx.spawn_in(window, async move |this, cx| {
-            let done = cx.background_executor().spawn(async move { sign_in::redeem(&link, &board, &*here) }).await;
+            let bg = cx.background_executor().clone();
+            let done = if link.pin.is_none() {
+                bg.spawn(async move { sign_in::redeem(&link, &board, &*here) }).await
+            } else {
+                let (l, b, h) = (link.clone(), board.clone(), here.clone());
+                match bg.spawn(async move { sign_in::claim(&l, &b, &*h, new_key) }).await {
+                    Err(why) => Err(why),
+                    Ok(claim) => {
+                        let digits = claim.r#match.clone();
+                        let _ = this.update_in(cx, |r, _, cx| r.sign_in_allow(digits, cx));
+                        bg.spawn(async move {
+                            let stopped = || stop.load(Ordering::Relaxed);
+                            sign_in::wait(&link, &board, &*here, || sign_in::poll(&claim), sign_in::ASK_EVERY, &stopped)
+                        })
+                        .await
+                    }
+                }
+            };
             let _ = this.update_in(cx, |r, _, cx| r.signed_in(done, cx));
         })
         .detach();
         cx.notify();
     }
 
+    /// A claim is waiting for the Mac: the sheet shows the digits to type there.
+    pub(crate) fn sign_in_allow(&mut self, digits: String, cx: &mut Context<Self>) {
+        if let Some(i) = self.sheet.as_mut().and_then(|s| s.sign_in.as_mut()) {
+            (i.allow, i.busy) = (Some(digits), true);
+        }
+        cx.notify();
+    }
+
     /// Core's answer to Sign in: signed in (the sheet and the status line say to open Next again), or its refusal under
     /// the field, the link kept to try again.
     pub fn signed_in(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        // a new key for a board paired already: asked, and Sign in with the same link trusts it
+        let asked = matches!(&done, Err(e) if e == sign_in::NEW_KEY).then(|| self.sheet_values(cx).into_iter().next().unwrap_or_default().trim().to_string());
         if done.is_ok() {
             // a board that was signed out takes the new token and carries on (signed_out.rs); else Next opens again
             self.status = if self.signed_in_again() { super::signed_out::SIGNED_IN_AGAIN } else { SIGNED_IN }.into();
@@ -567,6 +614,8 @@ impl Root {
             if let Some(i) = s.sign_in.as_mut() {
                 i.busy = false;
                 i.done = done.is_ok();
+                i.allow = None;
+                i.new_key = asked;
             }
             s.error = done.err();
         }
@@ -911,6 +960,7 @@ impl Root {
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
                 Some(_) => Some("Signing in…"),
+                None if self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()).is_some_and(|i| i.new_key.is_some()) => Some("Trust the new key"),
                 None => Some("Sign in"),
             },
         }
@@ -1426,6 +1476,17 @@ impl Root {
                 body = body
                     .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::WHERE))))
                     .child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
+                if let Some(digits) = s.sign_in.as_ref().and_then(|i| i.allow.as_ref()) {
+                    body = body.child(caption(sign_in::ALLOW.into())).child(
+                        div()
+                            .relative()
+                            .text_size(rems(2.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(track(&self.rects, A_SHEET_MATCH))
+                            .child(digits.chars().map(String::from).collect::<Vec<_>>().join(" ")),
+                    );
+                }
                 if let Some(note) = self.sign_in_note() {
                     let done = note == SIGNED_IN;
                     body = body.child(
@@ -1455,13 +1516,16 @@ impl Root {
                     .text_color(p.alert)
                     .child(track(&self.rects, A_SHEET_ERROR))
                     .child(next_reply::icons::symbol("exclamationmark.triangle.fill", TypeStyle::Callout.size(), p.alert))
-                    .child(e.clone()),
+                    // a long refusal wraps inside the sheet
+                    .child(div().flex_1().min_w_0().child(e.clone())),
             );
         }
         let go = self.sheet_go_label();
         // Sign In's keys, said under its field: Swift's sheets say theirs in their buttons alone
         let hint = match s.kind {
             Kind::SignIn if self.sign_in_note() == Some(SIGNED_IN) => "esc close",
+            // a new key asked about: Return trusts it, as the button says
+            Kind::SignIn if s.sign_in.as_ref().is_some_and(|i| i.new_key.is_some()) => "\u{2318}V paste \u{b7} \u{21B5} trust \u{b7} esc later",
             Kind::SignIn => "\u{2318}V paste \u{b7} \u{21B5} sign in \u{b7} esc later",
             _ => "",
         };
@@ -1607,6 +1671,11 @@ impl Root {
             let mut n = Node::new(Role::Label);
             n.set_label(note);
             add(A_SHEET_NOTE, n, nodes);
+        }
+        if let Some(digits) = s.sign_in.as_ref().and_then(|i| i.allow.as_ref()) {
+            let mut n = Node::new(Role::Label);
+            n.set_label(format!("{} {digits}", sign_in::ALLOW));
+            add(A_SHEET_MATCH, n, nodes);
         }
         // VEL-105 step 6: a words sheet's footer, with its count (profile_sheets.rs)
         if s.kind == Kind::Words {

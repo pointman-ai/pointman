@@ -11,6 +11,7 @@
 [unlisted]
 serverURL = "the board it's paired with (Settings › Sign out clears it)"
 deviceName = "this device's name, given when it pairs"
+boardPins = "the key each board on your Wi-Fi was paired with, by its address: the only one trusted there (MB-1012)"
 machinesSeenAt = "when Machines was last opened, for its dot"
 projectKeys = "the project keys the board has, for linking MB-123 in posts"
 lastNotifiedMessage = "the newest post a notification was shown for"

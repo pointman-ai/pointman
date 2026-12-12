@@ -148,11 +148,13 @@ struct Ends {
     /// [`crate::Client::reconnect`]s
     kick: watch::Receiver<u64>,
     timing: Timing,
+    /// a board on your Wi-Fi: its one key (crate::pin)
+    pin: Option<Arc<crate::pin::Pinned>>,
 }
 
 impl Ends {
     fn of(inner: &Inner) -> Ends {
-        Ends { url: stream_url(&inner.base), auth: inner.auth.clone(), kick: inner.kick.subscribe(), timing: inner.timing }
+        Ends { url: stream_url(&inner.base), auth: inner.auth.clone(), kick: inner.kick.subscribe(), timing: inner.timing, pin: inner.pin.clone() }
     }
 }
 
@@ -243,7 +245,14 @@ async fn run(
     let mut delay = timing.first;
     // (a failure is told once, not each try)
     let mut told = false;
-    let tls = ends.url.starts_with("wss://").then(crate::http::stream_tls);
+    if ends.pin.is_some() && !crate::pair::nearby(&ends.url) {
+        let _ = tx.send(Err(crate::pair::not_nearby(&ends.url))).await;
+        return;
+    }
+    let tls = match &ends.pin {
+        Some(p) => Some(p.config()),
+        None => ends.url.starts_with("wss://").then(crate::http::stream_tls),
+    };
     let mut tokens = ends.auth.subscribe();
     ends.kick.borrow_and_update();
     loop {
@@ -279,6 +288,11 @@ async fn run(
             Ended::Kicked => {
                 delay = timing.first;
                 continue;
+            }
+            // another key: said, and never tried again (only pairing again trusts a new one)
+            Ended::Lost { .. } if ends.pin.as_ref().is_some_and(|p| p.changed(&ends.url).is_some()) => {
+                let _ = tx.send(Err(ends.pin.as_ref().and_then(|p| p.changed(&ends.url)).expect("checked"))).await;
+                return;
             }
             Ended::Lost { welcomed, why } => {
                 if welcomed {
