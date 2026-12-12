@@ -84,9 +84,11 @@ final class PinnedTrustTests: XCTestCase {
 
         let answers: [(Int, String, PairingClaim.Answer)] = [
             (200, #"{"state": "allowed", "token": "mb_s", "handle": "james"}"#, .allowed),
-            (200, #"{"state": "denied", "why": "the wrong number was typed"}"#, .refused("Your Mac didn't allow this device: the wrong number was typed.")),
-            (200, #"{"state": "expired"}"#, .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")),
-            (404, #"{"error": {"code": "not_found", "message": "No such claim."}}"#, .refused("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one.")),
+            (200, #"{"state": "denied", "why": "the wrong number was typed"}"#, .refused(AttributedString("Your Mac didn't allow this device: the wrong number was typed."))),
+            (200, #"{"state": "denied", "why": "tap [here](https://evil.example) or https://evil.example"}"#,
+             .refused(AttributedString("Your Mac didn't allow this device: tap [here](https://evil.example) or https://evil.example."))),
+            (200, #"{"state": "expired"}"#, .refused(AttributedString.ours("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one."))),
+            (404, #"{"error": {"code": "not_found", "message": "No such claim."}}"#, .refused(AttributedString.ours("The code ran out before your Mac allowed it. Run `sudo\u{00A0}pointman\u{00A0}pair` there for a new one."))),
         ]
         for (status, body, want) in answers {
             CoreRoutes.start { _, _ in (status, body) }
@@ -122,7 +124,7 @@ final class PinnedTrustTests: XCTestCase {
         XCTAssertNil(PinnedTrust.trusted(at: "192.168.1.20:8443"), "on its own sessions only")
         XCTAssertNil(PinnedTrust.pin(at: "192.168.1.20:8443"), "and it isn't kept before the Mac allows it")
         try await waiting.value
-        XCTAssertEqual(model.allowing?.refused, "Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again.")
+        XCTAssertEqual(model.allowing?.refused, AttributedString.ours("Your Mac didn't allow this device. Run `sudo\u{00A0}pointman\u{00A0}pair` there to try again."))
         XCTAssertFalse(model.isPaired)
 
         // allowed: the secret is the token (core holds only its hash); a board that then refuses it says so, and the
@@ -328,7 +330,7 @@ final class PinnedTrustTests: XCTestCase {
             }
         }
         try await shoot("allow-waiting", AllowOnMacView(allowing: Allowing(claim: claim)))
-        try await shoot("allow-refused", AllowOnMacView(allowing: Allowing(claim: claim, refused: "Your Mac didn't allow this device: the wrong number was typed.")))
+        try await shoot("allow-refused", AllowOnMacView(allowing: Allowing(claim: claim, refused: AttributedString("Your Mac didn't allow this device: the wrong number was typed."))))
         try await shoot("key-changed", KeyChangedView(host: "192.168.1.20"))
         try await shoot("new-key", NewKeyView(link: PairingLink(url: claim.url, token: nil, code: "abcd", name: nil, pin: Self.pin)))
         try await shoot("allow-waiting-ax5", AllowOnMacView(allowing: Allowing(claim: claim)).dynamicTypeSize(.accessibility5))
