@@ -292,7 +292,7 @@ struct AllowOnMacView: View {
                 Button("Close") { model.allowing = nil }.inkButton()
             } else {
                 Text("Allow on your Mac").font(.title2.bold())
-                Text("Type this number on your Mac, where `pointman pair` is asking. This device will then be able to approve for you.")
+                Text("Type this number on your Mac, where `sudo pointman pair` is asking. This device will then be able to approve for you.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Text(allowing.claim.match.map(String.init).joined(separator: " "))
                     .font(.system(size: 56, weight: .semibold, design: .monospaced))
