@@ -1,7 +1,10 @@
 //! `pointman up`, `pointman down` and `pointman core run` (MB-1011): a board on this machine alone, beside its node.
 //!
 //! - **`up`** unpacks the local core's bundle (checked against its .sha256) into
-//!   `~/.local/share/message-board/core/<sha12>/` (`current` links to it), picks two free ports, writes core.toml,
+//!   `~/.local/share/message-board/core/<sha12>/` (`current` links to it). With no `--bundle` and none unpacked, it
+//!   fetches this version's from the release ([`releases`]), used only when its sha256 is the one this build pins
+//!   ([`PIN`], MB-1117). Python's core runs from the bundle's `python/` unless `--python` names a checkout. It picks
+//!   two free ports, writes core.toml,
 //!   starts the board once (`core run --once`: it seeds the board and makes the node's token), sets this machine's
 //!   node up on it (`init`), and installs core's own service, which starts at login and again if it stops. Run again,
 //!   it does what's missing: the board is seeded and the token made only once (the Rust core's `--node-token`).
@@ -60,6 +63,57 @@ pub struct Up<'a> {
     pub root: Option<&'a str>,
     /// the first port tried for Python's core (8787); Rust's is the first free after it
     pub port: u16,
+    /// where this version's bundle is fetched from, with no `--bundle`: [`releases`]
+    pub releases: String,
+    /// the sha256 a fetched bundle must have, a platform: [`PIN`]
+    pub pin: Option<&'a str>,
+}
+
+/// The sha256 of each bundle this build is released with, `<platform>=<sha256>` and a space between (Linux's binary
+/// runs on NixOS too, whose bundle is another): the release workflow builds the bundles first, then the node with it
+/// set (MB-1117). A build of your own pins none, and takes `--bundle`.
+pub const PIN: Option<&str> = option_env!("POINTMAN_BUNDLE_SHA256");
+
+/// Where this version's bundle is fetched from: `$POINTMAN_RELEASES` (a release's downloads), else
+/// pointman-releases' release of this version.
+pub fn releases() -> String {
+    let default = || format!("https://github.com/pointman-ai/pointman-releases/releases/download/pointman-{VERSION}");
+    config::env("RELEASES").map_or_else(default, |r| r.to_string_lossy().trim_end_matches('/').to_string())
+}
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The bundles' names for this machine, as scripts/local-bundle.sh makes them.
+fn platform() -> Result<&'static str> {
+    Ok(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "macos-arm64",
+        ("linux", "x86_64") if Path::new("/etc/NIXOS").exists() => "nixos-x86_64",
+        ("linux", "x86_64") => "linux-x86_64",
+        (os, arch) => bail!("there's no local board for {os} on {arch} yet: macOS on Apple silicon and Linux x86_64"),
+    })
+}
+
+/// This version's bundle from `releases`, unpacked only when its sha256 is `pin`: a hash fetched from beside it would
+/// prove nothing. https only, but for http:// on this machine and file:// (tests); never with an `@`, whose
+/// `http://127.0.0.1:80@example.com` is another host.
+fn fetch(p: &Places, releases: &str, pin: Option<&str>) -> Result<PathBuf> {
+    let platform = platform()?;
+    let Some(pin) =
+        pin.into_iter().flat_map(str::split_whitespace).find_map(|p| p.strip_prefix(platform)?.strip_prefix('='))
+    else {
+        bail!("this build pins no {platform} bundle (a build of your own?): pass --bundle <pointman-local-….tar.gz>, with its .sha256 beside it")
+    };
+    let here = releases.strip_prefix("http://").and_then(|r| r.split(['/', ':']).next());
+    if releases.contains('@')
+        || !(releases.starts_with("https://")
+            || releases.starts_with("file://")
+            || matches!(here, Some("127.0.0.1" | "localhost")))
+    {
+        bail!("$POINTMAN_RELEASES is {releases}: it must be https://, or http:// on this machine, with no @");
+    }
+    let url = format!("{releases}/pointman-local-{platform}-{VERSION}.tar.gz");
+    let bytes = crate::fetch::get_checked(&url, pin, crate::fetch::WAIT).map_err(anyhow::Error::msg)?;
+    place(p, &bytes, &crate::fetch::sha256_hex(&bytes))
 }
 
 fn share(p: &Places) -> PathBuf {
@@ -134,12 +188,17 @@ fn unpack(p: &Places, tarball: &Path) -> Result<PathBuf> {
     if want.split_whitespace().next() != Some(got.as_str()) {
         bail!("{} isn't the bundle {} names (its sha256 is {got})", tarball.display(), sums.display());
     }
+    place(p, &bytes, &got)
+}
+
+/// A checked bundle unpacked once into core/<sha12>, `current` pointed at it.
+fn place(p: &Places, bytes: &[u8], got: &str) -> Result<PathBuf> {
     let core = share(p).join("core");
     let dir = core.join(&got[..12]);
     if !dir.join("pointman-core-rs").is_file() {
         let part = core.join(format!(".{}.part", &got[..12]));
         let _ = std::fs::remove_dir_all(&part);
-        crate::fetch::unpack_all(&bytes, &part, 0).map_err(anyhow::Error::msg)?;
+        crate::fetch::unpack_all(bytes, &part, 0).map_err(anyhow::Error::msg)?;
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::rename(&part, &dir)?;
     }
@@ -167,7 +226,7 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
     let bundle = match (a.bundle, &have) {
         (Some(t), _) => unpack(p, t)?,
         (None, Some(c)) => c.bundle.clone(),
-        (None, None) => bail!("pass --bundle <pointman-local-….tar.gz>, with its .sha256 beside it"),
+        (None, None) => fetch(p, &a.releases, a.pin)?,
     };
     // core.toml, agent.toml and the services keep absolute paths: launchd and systemd start them in `/`
     let python = a.python.map(absolute).transpose()?;
@@ -176,11 +235,10 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
         Some(r) if !r.starts_with('~') => Some(std::path::absolute(r)?.to_string_lossy().into_owned()), // init checks it
         r => r.map(str::to_string),
     };
-    let Some(python) = python.or_else(|| have.as_ref().map(|c| c.python.clone())) else {
-        bail!("pass --python <a checkout of Pointman>: Python's core runs from it beside the Rust core")
-    };
+    let python = python.or_else(|| have.as_ref().map(|c| c.python.clone()));
+    let python = python.unwrap_or_else(|| bundle.join("python"));
     if !python.join("pyproject.toml").is_file() {
-        bail!("{} isn't a checkout of Pointman (no pyproject.toml)", python.display());
+        bail!("{} has no Python core (no pyproject.toml): pass --python <a checkout of Pointman>", python.display());
     }
     let postgres_bin = postgres_bin.or_else(|| have.as_ref()?.postgres_bin.clone());
     if postgres_bin.is_none() && !bundle.join("postgres/bin/postgres").is_file() {
@@ -219,6 +277,14 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
     if have.as_ref() != Some(&c) {
         write_private(&core_toml_path(p), &core_toml_text(&c)?)?;
         writeln!(out, "wrote {}", core_toml_path(p).display())?;
+    }
+    // the node's program, where its services run it: a copy of this one when it isn't there (Homebrew's)
+    let bin = setup::node_bin(p);
+    if bin.symlink_metadata().is_err() {
+        std::fs::create_dir_all(bin.parent().unwrap_or(&p.home))?;
+        std::fs::copy(std::env::current_exe()?, &bin)
+            .with_context(|| format!("copying this program to {}", bin.display()))?;
+        writeln!(out, "copied this program to {}", bin.display())?;
     }
     // the node's token: made on the board's first start, and until the node is on the board, checked again (the
     // core makes it again when the board doesn't know it: a first start cut short). `--once` needs core's service off.
@@ -634,7 +700,8 @@ mod tests {
 
     /// A bundle and its .sha256, as scripts/local-bundle.sh makes them.
     fn bundle(home: &Path, postgres: bool) -> PathBuf {
-        let mut files: Vec<(&str, &[u8], u32)> = vec![("./pointman-core-rs", b"#!/bin/sh\n", 0o755)];
+        let mut files: Vec<(&str, &[u8], u32)> =
+            vec![("./pointman-core-rs", b"#!/bin/sh\n", 0o755), ("./python/pyproject.toml", b"", 0o644)];
         if postgres {
             files.push(("./postgres/pgserver/pginstall/bin/postgres", b"", 0o755));
         }
@@ -664,6 +731,8 @@ mod tests {
             node: Some("box1"),
             root: Some(root),
             port: 18787,
+            releases: "https://example.invalid".into(),
+            pin: None,
         }
     }
 
@@ -770,6 +839,53 @@ mod tests {
         let e = up_with(&home, &mut m, &args(&home, Some(&nixos), &root)).unwrap_err().to_string();
         assert!(e.contains("--postgres-bin"), "{e}");
         assert!(m.ran.is_empty());
+    }
+
+    #[test]
+    fn up_fetches_this_versions_bundle_only_when_its_sha256_is_the_one_this_build_pins() {
+        let home = scratch("fetch");
+        let release = home.join("release");
+        std::fs::create_dir_all(&release).unwrap();
+        let tarball = release.join(format!("pointman-local-{}-{VERSION}.tar.gz", platform().unwrap()));
+        std::fs::rename(bundle(&home, true), &tarball).unwrap();
+        let sum = crate::fetch::sha256_hex(&std::fs::read(&tarball).unwrap());
+        let root = home.to_string_lossy().into_owned();
+        let data = home.join(".local/share/message-board/board");
+        let mut m = Fake { ran: vec![], data, loaded: false, quiet: 0 };
+        let mut a = args(&home, None, &root);
+        a.python = None;
+        a.releases = format!("file://{}", release.display());
+        let current = home.join(".local/share/message-board/core/current");
+
+        let e = up_with(&home, &mut m, &a).unwrap_err().to_string();
+        assert!(e.contains("pins no ") && e.contains("--bundle"), "{e}");
+        let (platform, other) = (platform().unwrap(), "plan9-x86_64=".to_string() + &sum);
+        a.pin = Some(&other);
+        let e = up_with(&home, &mut m, &a).unwrap_err().to_string();
+        assert!(e.contains(&format!("pins no {platform} bundle")), "{e}");
+        let wrong = format!("{other} {platform}={}", "0".repeat(64));
+        a.pin = Some(&wrong);
+        let e = up_with(&home, &mut m, &a).unwrap_err().to_string();
+        assert!(e.contains(&format!("sha-256 is {sum}")) && e.contains("not used"), "{e}");
+        let right = format!("{platform}={sum}");
+        a.pin = Some(&right);
+        for elsewhere in [
+            "http://example.com/r",
+            "http://127.0.0.1.example.com/r",
+            "ftp://127.0.0.1/r",
+            "http://127.0.0.1:80@example.com/r",
+        ] {
+            a.releases = elsewhere.into();
+            let e = up_with(&home, &mut m, &a).unwrap_err().to_string();
+            assert!(e.contains("must be https://"), "{elsewhere}: {e}");
+        }
+        assert!(!current.exists() && m.ran.is_empty(), "nothing unpacked or run before the bundle checks out");
+
+        a.releases = format!("file://{}", release.display());
+        up_with(&home, &mut m, &a).unwrap();
+        assert!(current.join("pointman-core-rs").is_file());
+        let c = read_core_toml(&places(&home, true)).unwrap().unwrap();
+        assert_eq!((c.bundle.clone(), c.python), (current.clone(), current.join("python")));
     }
 
     #[test]

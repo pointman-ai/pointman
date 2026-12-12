@@ -1,0 +1,148 @@
+# A local Pointman's release files (MB-1117), built and tried here, kept as this run's artifacts: nothing is published.
+# Per platform, the board's bundle first (scripts/local-bundle.sh), then the node with each bundle's sha256 built in
+# (POINTMAN_BUNDLE_SHA256: `pointman up` fetches only a bundle with it), then install.sh and the Homebrew formula with
+# each node build's sha256 (node/packaging/release-files.sh). Then the one line on a fresh Linux and a fresh Mac runner,
+# from this run's files served on localhost: the board starts, and the machine posts in #general.
+# Started by hand only: the Mac jobs are Blacksmith's macos-15 runners, as node-tests.yml uses.
+name: local release
+run-name: local release ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      spawn:
+        description: the clean runs spawn an agent too (needs `pointman approve`, pull request 466)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  # the Linux node (static, musl: it runs on NixOS too) and the Linux and NixOS bundles, from the core image's Rust
+  # stage (Dockerfile: `pointman`), whose dependencies the core image's runs have built already
+  linux:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 60
+    steps:
+      - uses: useblacksmith/checkout@v1
+      - run: echo "VERSION=$(sed -n 's/^version = "\(.*\)".*/\1/p' node/Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - uses: useblacksmith/setup-docker-builder@v1
+      - run: docker buildx build --target pointman --load -t pointman-build .
+      - name: bundles
+        run: |
+          docker run --rm -v "$PWD/core:/o" pointman-build cp /core/pointman-core-rs /o/
+          for p in linux-x86_64 nixos-x86_64; do scripts/local-bundle.sh $p core/pointman-core-rs dist "$VERSION"; done
+          for t in dist/*.tar.gz; do scripts/local-bundle.sh check "$t"; done
+      - name: the node, with the bundles' sha256 built in
+        run: |
+          pin() { echo "$1=$(cut -d' ' -f1 "dist/pointman-local-$1-$VERSION.tar.gz.sha256")"; }
+          pins="$(pin linux-x86_64) $(pin nixos-x86_64)"
+          docker run --rm -e POINTMAN_BUNDLE_SHA256="$pins" -v "$PWD/out:/o" pointman-build sh -c \
+            'cd node && cargo zigbuild --release --locked --target "$(cat /target)" && cp "target/$(cat /target)/release/pointman" /o/'
+          for p in $pins; do grep -q "${p#*=}" out/pointman || { echo "the node doesn't pin $p" >&2; exit 1; }; done
+          out/pointman --version
+          tar -czf "dist/pointman-$VERSION-linux-x86_64.tar.gz" -C out pointman -C .. LICENSE NOTICE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/
+          compression-level: 0
+
+  mac:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: useblacksmith/checkout@v1
+      - run: echo "VERSION=$(sed -n 's/^version = "\(.*\)".*/\1/p' node/Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/pointman-core -> target
+            node -> target
+      - name: bundle
+        run: |
+          (cd crates/pointman-core && cargo build --release --locked --bin pointman-core-rs)
+          scripts/local-bundle.sh macos-arm64 crates/pointman-core/target/release/pointman-core-rs dist "$VERSION"
+          scripts/local-bundle.sh check "dist/pointman-local-macos-arm64-$VERSION.tar.gz"
+      - name: the node, with the bundle's sha256 built in
+        run: |
+          sum=$(cut -d' ' -f1 "dist/pointman-local-macos-arm64-$VERSION.tar.gz.sha256")
+          (cd node && POINTMAN_BUNDLE_SHA256="macos-arm64=$sum" cargo build --release --locked)
+          grep -q "$sum" node/target/release/pointman || { echo "the node doesn't pin $sum" >&2; exit 1; }
+          node/target/release/pointman --version
+          tar -czf "dist/pointman-$VERSION-macos-arm64.tar.gz" -C node/target/release pointman -C ../../.. LICENSE NOTICE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: dist/
+          compression-level: 0
+
+  release:
+    needs: [linux, mac]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: useblacksmith/checkout@v1
+      - run: echo "VERSION=$(sed -n 's/^version = "\(.*\)".*/\1/p' node/Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: node/packaging/release-files.sh dist "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pointman-release
+          path: dist/
+          compression-level: 0
+          retention-days: 30
+
+  # the one line on a machine that has never had Pointman: no checkout, only this run's files on localhost
+  clean:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-6vcpu-macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pointman-release
+          path: ${{ runner.temp }}/release
+      - name: serve the release on localhost
+        run: (cd "$RUNNER_TEMP/release" && python3 -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &)
+      # a person's login session on Linux, whose systemd user units the board and the node are
+      - if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: the one line
+        run: curl -fsSL http://127.0.0.1:8765/install.sh | POINTMAN_RELEASES=http://127.0.0.1:8765 sh
+      - name: a post in #general
+        run: |
+          pointman=$HOME/.local/bin/pointman
+          for i in $(seq 1 60); do "$pointman" status && break; sleep 5; done
+          "$pointman" post ch_1 "Hello from a clean ${{ runner.os }} machine, installed with one line"
+      # `pointman spawn` acts as the person: on a board `up` made, `pointman approve` signs it at the machine with sudo
+      # (pull request 466), which asks y/N on a terminal: `script` gives it one, and a `y` a second until spawn is done
+      # (`yes` floods it; one `y` and macOS's `script` sends EOF first). Its own status is script's: what counts is
+      # the card approved here and the agent on the board.
+      - name: an agent spawned
+        if: inputs.spawn
+        run: |
+          spawn="$HOME/.local/bin/pointman spawn hello claude --channel ch_1 --no-open"
+          ys() { for i in $(seq 120); do echo y; sleep 1; done; }
+          if [ "$RUNNER_OS" = macOS ]; then ys | script -q /dev/null $spawn | tee spawn.out
+          else ys | script -qec "$spawn" /dev/null | tee spawn.out; fi
+          grep -q "Approved on" spawn.out
+          "$HOME/.local/bin/pointman" member list | grep -w hello
+          command -v claude || echo "no claude here: hello is made and set up, but no session of it runs"
+      - if: always()
+        name: the board's and the node's logs
+        run: |
+          tail -n 80 ~/Library/Logs/pointman-core.log ~/Library/Logs/message-board-node.log 2>/dev/null \
+            || journalctl --user -n 120 --no-pager -u pointman-core -u pointman-rust-node 2>/dev/null || true
