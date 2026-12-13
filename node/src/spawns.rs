@@ -152,6 +152,9 @@ impl Spawns {
             Ok(f) => f,
             Err(e) => return failed(e),
         };
+        if let Err(why) = off_runtime(|| self.signed_in(kind)) {
+            return failed(why);
+        }
         let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/token")).await {
             Ok(r) => r,
             Err(e) => return failed(e),
@@ -173,6 +176,25 @@ impl Spawns {
         info!("spawn: @{handle}, {} in {}{from}", label(kind), folder.display());
         // core's `ready` has closed the job, saying so
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
+    }
+
+    /// Err, saying how to sign it in, when its harness says it isn't signed in on this machine (AGC-72: Codex's
+    /// runs died with "exited 1" instead). Claude is left to its runs: Rota can sign them in with accounts of its own.
+    fn signed_in(&self, kind: &str) -> Result<(), String> {
+        let spec = crate::harnessspec::runnable(kind)?;
+        let s = spec.sign_in();
+        if matches!(s.check, crate::harnessspec::Check::ClaudeAuth) {
+            return Ok(());
+        }
+        let (name, m) = (spec.harness().name, &self.opts.machine);
+        let Some(bin) = self.opts.harnesses.find(name) else { return Ok(()) };
+        match s.signed_in(&bin, &self.opts.harnesses.home) {
+            Some(false) => Err(format!(
+                "{} isn't signed in on {m}: /{name} add {m} in the app, or pointman {name} add on {m}",
+                spec.harness().label
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The agent's folder, made, once the node can run its kind here: its harness installed, by the node first when
@@ -468,6 +490,50 @@ mod tests {
             std::fs::read_dir(&mcp).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["other.json", "scout-x.json", "scouts.json"]);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// AGC-72: a spawn on a machine whose Codex isn't signed in fails before it starts, saying how to sign it in,
+    /// rather than its first run dying with "Codex exited 1".
+    #[cfg(unix)]
+    #[test]
+    fn a_harness_not_signed_in_here_fails_the_spawn_saying_how_to_sign_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("signin");
+        let bin = d.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let codex = bin.join("codex");
+        let fake = |code: u8| {
+            std::fs::write(&codex, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let search = harnesses::Search {
+            path: vec![bin.clone()],
+            usual: vec![],
+            home: d.clone(),
+            claude: None,
+            dir: d.join("ours"),
+            ..harnesses::Search::here(None)
+        };
+        let s = Spawns::new(
+            Options {
+                harnesses: search,
+                machine: "nixos".into(),
+                agents_dir: d.join("agents"),
+                mcp_dir: d.join("mcp"),
+                extensions_dir: d.join("extensions"),
+                extension_state: d.join("state"),
+            },
+            Stream::with_wait(std::time::Duration::from_millis(10), Default::default()),
+            None,
+        );
+        fake(1);
+        assert_eq!(
+            s.signed_in("codex").unwrap_err(),
+            "Codex CLI isn't signed in on nixos: /codex add nixos in the app, or pointman codex add on nixos"
+        );
+        fake(0);
+        assert_eq!(s.signed_in("codex"), Ok(()));
         std::fs::remove_dir_all(&d).ok();
     }
 

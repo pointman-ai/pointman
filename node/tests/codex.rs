@@ -15,6 +15,8 @@ const CLI: &str = r#"#!/usr/bin/python3
 import os, sys, json, pathlib, time
 base = pathlib.Path(__file__).parent
 args = sys.argv[1:]
+if args == ['login', 'status']:  # signed in, as a spawn asks first
+    sys.exit(0)
 prompt = sys.stdin.read()
 with (base / 'calls').open('a') as f:
     f.write(json.dumps({'args': args, 'prompt': prompt, 'env': dict(os.environ)}) + '\n')
