@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.4"    # A harness's own [[commands]] run its program: harness.command (`/claude update`, AGC-99)
+version = "0.6.5"    # [harness.sign_in] device: /<harness> add by a device code in the channel (AGC-104)
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.91"

@@ -525,6 +525,10 @@ class HarnessSignIn(_Strict):
     args: list[str] | None = Field(default=None, max_length=8, description="what `pointman <harness> add` runs after "
                                    "its program, in a terminal on the machine, to sign it in: [] is the program alone. "
                                    "None: it can't be signed in from one")
+    device: list[str] | None = Field(default=None, max_length=8, description="what `/<harness> add` runs after its "
+                                     "program on the machine instead, when it signs in by a device code: what it "
+                                     "prints (a link and a one-time code) shows on the command's post, no terminal "
+                                     "(AGC-104). None: a terminal there, running `args`")
     again: str | None = Field(default=None, min_length=1, max_length=80, description="what to do in it to sign in "
                               "again, when it's signed in already: type /logout, then /login")
 

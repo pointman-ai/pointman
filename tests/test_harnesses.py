@@ -259,7 +259,7 @@ def test_the_catalogue_s_three_harnesses_are_v2():
         ("@openai/codex", ["codex"], "codex-exec", "CODEX_HOME", ["OPENAI_API_KEY", "CODEX_API_KEY"])
     assert (codex.install.from_, codex.install.repo, codex.install.asset) == \
         ("release", "openai/codex", "codex-{triple}.tar.gz")
-    assert (codex.sign_in.how, codex.sign_in.check) == ("codex login", ["login", "status"])
+    assert (codex.sign_in.how, codex.sign_in.check) == ("codex login --device-auth", ["login", "status"])
     assert (codex.mcp.via, codex.mcp.file, codex.mcp.key, codex.mcp.rename, codex.mcp.drop) == \
         ("config-file", "config.toml", "mcp_servers", {"headers": "http_headers"}, ["type"])
     assert (gemini.npm, gemini.binaries, gemini.protocol, gemini.home_env) == \

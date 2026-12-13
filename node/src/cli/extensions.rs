@@ -1829,7 +1829,7 @@ pub fn sign_in_here(name: &str, rest: &[String]) -> Option<Result<()>> {
         use std::io::IsTerminal;
         let m = super::board()?.name;
         if !std::io::stdin().is_terminal() {
-            bail!("pointman {name} add signs in in a terminal on {m}: /{name} add in the app opens one")
+            bail!("pointman {name} add signs in in a terminal on {m}: or /{name} add {m} in the app")
         }
         let (search, label) = (crate::harnesses::Search::here(None), crate::harnesses::label(name));
         let Some(bin) = search.find(name) else {

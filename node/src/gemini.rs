@@ -22,7 +22,7 @@ impl HarnessSpec for Gemini {
     }
 
     fn sign_in(&self) -> SignIn {
-        SignIn { how: "gemini", check: Check::None, args: Some(&[]), again: None }
+        SignIn { how: "gemini", check: Check::None, args: Some(&[]), device: None, again: None }
     }
 
     fn not_inherited(&self) -> &'static [&'static str] {

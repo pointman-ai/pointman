@@ -143,6 +143,9 @@ pub struct SignIn {
     /// What `pointman <harness> add` runs after its program, in a terminal on the machine, to sign it in (AGC-65):
     /// `["login"]`; None: it can't be signed in from one.
     pub args: Option<&'static [&'static str]>,
+    /// What `/<harness> add` runs after its program on the machine instead, when it signs in by a device code: what it
+    /// prints (a link and a one-time code) goes in the channel while it waits (AGC-104). None: a terminal there.
+    pub device: Option<&'static [&'static str]>,
     /// What to do in it to sign in again, when it's signed in already: `type /logout, then /login`.
     pub again: Option<&'static str>,
 }

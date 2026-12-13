@@ -36,11 +36,19 @@ pub const HARNESS_COMMAND: &str = "harness.command";
 /// answer keeps: its end.
 const HARNESS_COMMAND_WAIT: Duration = Duration::from_secs(600);
 const HARNESS_OUTPUT: usize = 4000;
+/// How long a sign-in by a device code may wait for the person: Codex's code lasts 15 min.
+const DEVICE_WAIT: Duration = Duration::from_secs(16 * 60);
 
 /// A harness's command (AGC-99): its program here, as a wake finds it, run with the words its manifest gives (core's
 /// job carries them), never through a shell. What it printed is the answer; an exit with an error fails the job with
-/// it. Only a harness this node knows: any other name isn't a program to look for.
-pub async fn harness_command(search: &crate::harnesses::Search, params: &Value, machine: &str) -> Outcome {
+/// it. Only a harness this node knows: any other name isn't a program to look for. Its sign-in by a device code
+/// ([`device_sign_in`]) says what it prints as it goes (`said`).
+pub async fn harness_command(
+    search: &crate::harnesses::Search,
+    params: &Value,
+    machine: &str,
+    said: impl Fn(String),
+) -> Outcome {
     let failed = |message: String| Outcome { status: "failed", message, result: None };
     let p = match jobparams::params::<HarnessCommandParams>(params) {
         Ok(p) => p,
@@ -54,6 +62,12 @@ pub async fn harness_command(search: &crate::harnesses::Search, params: &Value, 
             crate::harnesses::add_hint(id, machine)
         ));
     };
+    let sign_in = crate::harnessspec::named(id).map(|s| s.sign_in());
+    if let Some(s) =
+        sign_in.filter(|s| s.device.is_some_and(|d| d.iter().copied().eq(p.args.iter().map(String::as_str))))
+    {
+        return device_sign_in(&program, s, search, id, machine, said).await;
+    }
     let line = format!("{id} {}", p.args.join(" "));
     let run = tokio::process::Command::new(&program).args(&p.args).stdin(Stdio::null()).kill_on_drop(true).output();
     let out = match tokio::time::timeout(HARNESS_COMMAND_WAIT, run).await {
@@ -77,6 +91,69 @@ pub async fn harness_command(search: &crate::harnesses::Search, params: &Value, 
         message: format!("`{line}` done"),
         result: Some(jobparams::value(&HarnessCommandResult { text, ..Default::default() })),
     }
+}
+
+/// A harness's sign-in by a device code (AGC-104: `/codex add` runs `codex login --device-auth` here, no terminal):
+/// what it prints, its link and one-time code, is `said` while it waits for the person (the job's message, which the
+/// command's post shows). Once it ends, the answer is whether it's signed in, as its `check` says.
+async fn device_sign_in(
+    program: &std::path::Path,
+    s: crate::harnessspec::SignIn,
+    search: &crate::harnesses::Search,
+    id: &str,
+    machine: &str,
+    said: impl Fn(String),
+) -> Outcome {
+    use tokio::io::AsyncReadExt;
+    let failed = |message: String| Outcome { status: "failed", message, result: None };
+    let args = s.device.unwrap_or_default();
+    let (label, line) = (crate::harnesses::label(id), format!("{id} {}", args.join(" ")));
+    let mut spawned = tokio::process::Command::new(program);
+    spawned.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut child = match spawned.spawn() {
+        Ok(child) => child,
+        Err(e) => return failed(format!("`{line}`: {e}")),
+    };
+    let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let (mut printed, mut errors) = (Vec::new(), Vec::new());
+    let run = async {
+        let read = async {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = out.read(&mut buf).await {
+                printed.extend_from_slice(&buf[..n]);
+                said(plain(&printed));
+            }
+        };
+        let _ = tokio::join!(read, err.read_to_end(&mut errors));
+        child.wait().await
+    };
+    let ran = match tokio::time::timeout(DEVICE_WAIT, run).await {
+        Ok(Ok(ran)) => ran,
+        Ok(Err(e)) => return failed(format!("`{line}`: {e}")),
+        Err(_) => return failed(format!("`{line}` took over {} min: stopped", DEVICE_WAIT.as_secs() / 60)),
+    };
+    let (bin, home) = (program.to_path_buf(), search.home.clone());
+    let signed_in = tokio::task::spawn_blocking(move || s.signed_in(&bin, &home)).await.ok().flatten();
+    let why = || match plain(&errors) {
+        e if e.is_empty() => format!("`{line}` ended with {ran}"),
+        e => e,
+    };
+    let text = match signed_in {
+        Some(true) => format!("{label} is signed in on {machine}"),
+        None if ran.success() => format!("{label}'s sign-in finished on {machine}"),
+        _ => {
+            return failed(format!("{label} isn't signed in on {machine}: {}. /{id} add {machine} tries again", why()))
+        }
+    };
+    let result = HarnessCommandResult { text: text.clone(), ..Default::default() };
+    Outcome { status: "done", message: text, result: Some(jobparams::value(&result)) }
+}
+
+/// What a program printed, as a post's words: no colours, each line trimmed.
+fn plain(printed: &[u8]) -> String {
+    let ansi = regex::Regex::new("\x1b\\[[0-9;]*[A-Za-z]").expect("a regex");
+    let text = ansi.replace_all(&String::from_utf8_lossy(printed), "").into_owned();
+    text.lines().map(str::trim).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// What one of [`KINDS`] is given, read through its message: the extension (or harness), and for an install the
@@ -127,9 +204,24 @@ impl Extensions {
         out
     }
 
-    /// [`harness_command`] with where this node looks for harnesses.
+    /// [`harness_command`] with where this node looks for harnesses. What a sign-in by a device code prints goes to core as the job's message, in order, as it comes (AGC-104).
     pub(super) async fn harness_command(&self, cmd: &Command) -> Outcome {
-        harness_command(&self.harness_search(), &cmd.params, &self.opts.machine).await
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (stream, path) = (self.stream.clone(), format!("/v1/node/requests/{}", cmd.id));
+        let reporter = tokio::spawn(async move {
+            while let Some(message) = rx.recv().await {
+                let body =
+                    serde_json::value::to_raw_value(&serde_json::json!({ "message": message })).expect("encodes");
+                let (query, headers) = (Default::default(), Default::default());
+                if let Err(e) = stream.call("PATCH", &path, &query, &headers, Some(&body)).await {
+                    warn!("PATCH {path}: {e:?}");
+                }
+            }
+        });
+        let said = move |message: String| drop(tx.send(message));
+        let out = harness_command(&self.harness_search(), &cmd.params, &self.opts.machine, said).await;
+        let _ = reporter.await;
+        out
     }
 
     /// Whether this node takes the apps' adds and removes: beside the Python node, only once agent.toml's
@@ -321,12 +413,44 @@ mod tests {
         };
         let fixture = crate::jobs::fixture_params(HARNESS_COMMAND);
         assert_eq!(jobparams::params::<HarnessCommandParams>(&fixture).unwrap().args, ["update"]);
-        let out = harness_command(&search, &job("codex", &["--version"]), "studio").await;
+        let out = harness_command(&search, &job("codex", &["--version"]), "studio", |_| {}).await;
         assert_eq!((out.status, out.result), ("done", Some(json!({"text": "```\ncodex-cli 0.9.0 (--version)\n```"}))));
-        let out = harness_command(&search, &job("codex", &["bad"]), "studio").await;
+        let out = harness_command(&search, &job("codex", &["bad"]), "studio", |_| {}).await;
         assert_eq!((out.status, out.message.as_str()), ("failed", "codex-cli 0.9.0 (bad)\nnope"));
-        let out = harness_command(&search, &job("sh", &["-c", "id"]), "studio").await;
+        let out = harness_command(&search, &job("sh", &["-c", "id"]), "studio", |_| {}).await;
         assert_eq!(out.status, "failed", "sh isn't a harness: {}", out.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AGC-104: `/codex add` runs `codex login --device-auth`: its link and code are said as it prints them, without
+    /// colours, and its answer is whether `codex login status` says it's signed in once it ends.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_device_sign_in_says_its_link_and_code_then_whether_it_signed_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mbn-device-sign-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let codex = dir.join("codex");
+        let script = "#!/bin/sh\ncase \"$*\" in\n\"login --device-auth\") printf '1. Open\\n   \\033[94mhttps://auth.example/device\\033[0m\\n   ABCD-1234\\n'\n  [ -f \"$0.expire\" ] && echo 'device code expired' >&2 && exit 1\n  touch \"$0.in\";;\n\"login status\") [ -f \"$0.in\" ];;\nesac\n";
+        std::fs::write(&codex, script).unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let search = crate::harnesses::Search::only(dir.clone(), None);
+        let job = crate::jobs::wire(
+            HARNESS_COMMAND,
+            &json!({"harness": "codex", "command": "codex.add", "args": ["login", "--device-auth"]}),
+        );
+        let said = std::sync::Mutex::new(Vec::new());
+        let out = harness_command(&search, &job, "studio", |m| said.lock().unwrap().push(m)).await;
+        assert_eq!(said.lock().unwrap().last().unwrap(), "1. Open\nhttps://auth.example/device\nABCD-1234");
+        assert_eq!((out.status, out.result), ("done", Some(json!({"text": "Codex CLI is signed in on studio"}))));
+        std::fs::remove_file(dir.join("codex.in")).unwrap();
+        std::fs::write(dir.join("codex.expire"), "").unwrap();
+        let out = harness_command(&search, &job, "studio", |_| {}).await;
+        assert_eq!(
+            (out.status, out.message.as_str()),
+            ("failed", "Codex CLI isn't signed in on studio: device code expired. /codex add studio tries again")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

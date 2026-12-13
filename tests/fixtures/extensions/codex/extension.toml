@@ -23,9 +23,10 @@ repo = "openai/codex"
 asset = "codex-{triple}.tar.gz"
 
 [harness.sign_in]
-how = "codex login"
+how = "codex login --device-auth"           # a link and a code, no browser on the machine: nodes are mostly remote
 check = ["login", "status"]
-args = ["login"]
+args = ["login", "--device-auth"]
+device = ["login", "--device-auth"]         # `/codex add` posts its link and code in the channel, no terminal (AGC-104)
 
 [harness.mcp]
 via = "config-file"                         # its servers in config.toml, in each agent's home

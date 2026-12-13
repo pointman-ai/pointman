@@ -394,14 +394,14 @@ mod tests {
         assert_eq!(got["harness/codex"].needs, ["auth"]);
         assert_eq!(
             got["harness/codex"].why.as_deref(),
-            Some("not signed in: run `codex login` on studio; from a Homebrew cask")
+            Some("not signed in: run `codex login --device-auth` on studio; from a Homebrew cask")
         );
         assert_eq!(got["harness/gemini"].needs, ["update"], "gemini can't say");
 
         let (msg, result) = fix(&env, "harness/claude", "auth", &|| 0).unwrap();
         assert_eq!(msg, "Sign in on studio: run `claude auth login` there");
         assert_eq!(result, Some(json!({"on_machine": "studio"})));
-        assert_eq!(fix(&env, "codex", "auth", &|| 0).unwrap().0, "Sign in on studio: run `codex login` there");
+        assert_eq!(fix(&env, "codex", "auth", &|| 0).unwrap().0, "Sign in on studio: run `codex login --device-auth` there");
     }
 
     #[test]

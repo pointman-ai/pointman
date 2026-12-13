@@ -124,6 +124,10 @@ pub struct SignInTable {
     /// `[]` is the program alone. None: it can't be signed in from one.
     #[serde(default)]
     pub args: Option<Vec<String>>,
+    /// What `/<harness> add` runs after its program instead, when it signs in by a device code: what it prints goes in
+    /// the channel (AGC-104). None: a terminal on the machine, running `args`.
+    #[serde(default)]
+    pub device: Option<Vec<String>>,
     /// What to do in it to sign in again, when it's signed in already: `type /logout, then /login`.
     #[serde(default)]
     pub again: Option<String>,
@@ -382,6 +386,9 @@ impl Manifest {
             if s.args.as_ref().is_some_and(|a| a.len() > 8) {
                 return Err("harness.sign_in.args: 8 arguments at most".into());
             }
+            if s.device.as_ref().is_some_and(|a| a.len() > 8) {
+                return Err("harness.sign_in.device: 8 arguments at most".into());
+            }
             if s.again.as_ref().is_some_and(|a| a.trim().is_empty() || a.len() > 80) {
                 return Err("harness.sign_in.again: what a person does, 80 characters at most".into());
             }
@@ -563,6 +570,7 @@ pub struct ManifestHarness {
     check: Option<&'static [&'static str]>,
     files: &'static [&'static str],
     args: Option<&'static [&'static str]>,
+    device: Option<&'static [&'static str]>,
     again: Option<&'static str>,
     keys: &'static [&'static str],
     secrets: &'static [&'static str],
@@ -651,6 +659,7 @@ impl ManifestHarness {
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
             files: leak_all(sign_in.as_ref().map_or(&[][..], |s| s.files.as_slice())),
             args: sign_in.as_ref().and_then(|s| s.args.as_deref()).filter(|_| !own_add).map(leak_all),
+            device: sign_in.as_ref().and_then(|s| s.device.as_deref()).filter(|_| !own_add).map(leak_all),
             again: sign_in.as_ref().and_then(|s| s.again.as_deref()).map(leak),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
             keys: leak_all(
@@ -924,7 +933,7 @@ impl HarnessSpec for ManifestHarness {
             None if !self.files.is_empty() => Check::Files(self.files),
             None => Check::None,
         };
-        SignIn { how: self.how, check, args: self.args, again: self.again }
+        SignIn { how: self.how, check, args: self.args, device: self.device, again: self.again }
     }
 
     fn shared_sign_in(&self) -> Option<(&[String], Option<&str>)> {
@@ -2105,6 +2114,8 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
             // `pointman <harness> add` runs the same, so `/<harness> add` is offered for each (AGC-99)
             let args: Option<Vec<&str>> = table.args.as_ref().map(|a| a.iter().map(String::as_str).collect());
             assert_eq!(args.as_deref(), s.args, "{}: args", c.name);
+            let device: Option<Vec<&str>> = table.device.as_ref().map(|a| a.iter().map(String::as_str).collect());
+            assert_eq!(device.as_deref(), s.device, "{}: device", c.name);
             assert_eq!(table.again.as_deref(), s.again, "{}: again", c.name);
             let check: Option<Vec<&str>> = table.check.as_ref().map(|c| c.iter().map(String::as_str).collect());
             match s.check {

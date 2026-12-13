@@ -2091,6 +2091,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                  rid)).rowcount:
                 # ended (the phone cancelled it, say: the agent should stop): it stays as it ended
                 return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone(), p, conn)
+            if r["kind"] == ext_commands.HARNESS_COMMAND and r["post_id"] and body.message:
+                with db.transaction(conn):
+                    ext_commands.said(conn, r, body.message)    # a sign-in's link and code, on its post (AGC-104)
         else:
             with db.transaction(conn):
                 r = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()      # as it is now, under the lock

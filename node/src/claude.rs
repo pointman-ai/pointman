@@ -44,7 +44,7 @@ impl HarnessSpec for Claude {
     }
 
     fn sign_in(&self) -> SignIn {
-        SignIn { how: "claude auth login", check: Check::ClaudeAuth, args: Some(&["auth", "login"]), again: None }
+        SignIn { how: "claude auth login", check: Check::ClaudeAuth, args: Some(&["auth", "login"]), device: None, again: None }
     }
 
     fn not_inherited(&self) -> &'static [&'static str] {

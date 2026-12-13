@@ -571,6 +571,33 @@ def test_a_harness_add_opens_a_terminal_on_its_machine_running_its_sign_in(tally
     assert len(terminals()) == 2
 
 
+def test_a_harness_add_by_device_code_posts_its_link_and_code_then_signed_in(tally):
+    """AGC-104: a harness that signs in by a device code (`device`, Codex's `login --device-auth`) needs no terminal:
+    `/aider add` is a harness.command job on its machine, the post shows its link and code as the node says them, then
+    its answer. From an agent or the CLI too, which have no screen."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": AIDER + 'device = ["login", "--device-auth"]\n'})
+    r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "aider")
+    assert e["verbs"][0]["summary"] == "Sign Aider in on a machine, by a link and code here"
+    ch = counts(tally)
+    p = ok(say(tally, ch, "/aider add", app_token(tally["data"], "james", "iPad")), 201)["post"]
+    assert words(p) == "Signing Aider in on studio: its link and code come here."
+    c, mac = tally["client"], tally["mac"]
+    job = c.post("/api/requests/claim", json={"kinds": ["harness.command"], "machine": "studio"}, headers=mac).json()
+    assert job["params"] == {"harness": "aider", "command": "aider.add", "args": ["login", "--device-auth"]}
+    code = "1. Open\nhttps://auth.example/device\nABCD-1234"
+    assert c.patch(f"/api/requests/{job['id']}", json={"message": code}, headers=mac).status_code == 200
+    assert words(got(tally, p["id"])["post"]) == code
+    done = {"status": "done", "result": {"text": "Aider is signed in on studio"}}
+    assert c.patch(f"/api/requests/{job['id']}", json=done, headers=mac).status_code == 200
+    assert words(got(tally, p["id"])["post"]) == "Aider is signed in on studio"
+    # a late word from the node never takes the answer back
+    assert c.patch(f"/api/requests/{job['id']}", json={"message": code}, headers=mac).status_code == 200
+    assert words(got(tally, p["id"])["post"]) == "Aider is signed in on studio"
+
+
 AIDER_VERSION = """
 [[commands]]
 kind = "aider.version"

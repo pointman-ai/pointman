@@ -58,10 +58,11 @@ TRACE_USAGE = "/trace [channel [ch_N]] · /trace live"
 
 
 def signs_in(m) -> bool:
-    """A harness whose sign-in runs in a terminal on its machine (`[harness.sign_in] args`), with no `add` of its own:
-    `/<it> add` opens a terminal on the asker's device running `pointman <it> add` there (AGC-65)."""
+    """A harness whose sign-in runs in a terminal on its machine (`[harness.sign_in] args`), or there by a device code
+    (`device`), with no `add` of its own: `/<it> add` opens a terminal on the asker's device running `pointman <it> add`
+    there (AGC-65), or runs its device sign-in there, its link and code on the post (AGC-104)."""
     s = m.harness.sign_in if m is not None and m.harness is not None else None
-    return s is not None and s.args is not None and m.slash(SIGN_IN) is None
+    return s is not None and (s.args is not None or s.device is not None) and m.slash(SIGN_IN) is None
 
 
 def manifests(registry, conn, workspace_id: int) -> dict:
@@ -182,7 +183,8 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
     out = []
     for ext_id, m in sorted(manifests(registry, conn, workspace_id).items()):
         verbs = [c for c in m.commands if c.slash]
-        sign_in = [{"name": SIGN_IN, "summary": f"Sign {m.extension.name} in on a machine, in a terminal there",
+        how = "by a link and code here" if signs_in(m) and m.harness.sign_in.device else "in a terminal there"
+        sign_in = [{"name": SIGN_IN, "summary": f"Sign {m.extension.name} in on a machine, {how}",
                     "machines": "one", "required": []}] if signs_in(m) else []
         machines = machines_with(conn, workspace_id, ext_id) if verbs or sign_in else []
         if not machines:
@@ -392,6 +394,17 @@ def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
     if machine is None:
         raise board.BoardError(_which(conn, ext_id, [SIGN_IN, *words], machines))
     device = _device_of(conn, p)
+    if m.harness.sign_in.device is not None:   # by a device code: its node runs it, its link and code on the post
+        params = jobparams.params(HARNESS_COMMAND, {"harness": ext_id, "command": f"{ext_id}.{SIGN_IN}",
+                                                    "args": m.harness.sign_in.device})
+        meta = {"extension": {"id": ext_id, "name": name, "command": SIGN_IN, "machine": machine, "asked_by": p.handle,
+                              "status": "running", "text": f"/{ext_id} add", **({"asked_on": device} if device else {})}}
+        mid = board.post(conn, channel_id, machine_member(conn, machine) or p.member_id,
+                         f"Signing {name} in on {machine}: its link and code come here.", in_thread=in_thread,
+                         meta=meta, machine=machine)
+        meta["extension"]["job"] = _request(conn, HARNESS_COMMAND, params, p, machine, workspace_id, mid)
+        conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+        return mid
     if device is None:
         raise board.BoardError(f"/{ext_id} add opens a terminal on {machine} in the app: run it there, or `{line}` "
                                f"in a terminal on {machine}")
@@ -535,6 +548,20 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
     if shown is not None:   # its rows: its words where its blocks don't say them, its blocks, how it's going
         blockrows.rewrite(conn, row["id"], blockrows.displayed(conn, shown))
     return opening
+
+
+def said(conn, request, message: str) -> None:
+    """What a harness's command says while it runs (its sign-in's link and code, AGC-104): its post shows it, until
+    its answer."""
+    row = conn.execute("SELECT meta FROM messages WHERE id = ?", (request["post_id"],)).fetchone()
+    ext = (db.loads(row["meta"], {}) or {}).get("extension") or {} if row is not None else {}
+    if ext.get("job") != request["id"] or ext.get("status") != "running":
+        return
+    from ..typed import blockrows   # (it imports conversations, which imports this module)
+
+    conn.execute("UPDATE messages SET body = ?, updated_at = ? WHERE id = ?",
+                 (message.strip()[:MAX_TEXT], db.now(), request["post_id"]))
+    blockrows.rewrite(conn, request["post_id"], [])
 
 
 def answer_pane(value, m, machine: str) -> dict:

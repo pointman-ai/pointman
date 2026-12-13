@@ -41,7 +41,10 @@ impl HarnessSpec for Codex {
     }
 
     fn sign_in(&self) -> SignIn {
-        SignIn { how: "codex login", check: Check::Exit(&["login", "status"]), args: Some(&["login"]), again: None }
+        // a device code, not a browser on the machine: nodes are mostly remote (James [98420], AGC-104)
+        const DEVICE: &[&str] = &["login", "--device-auth"];
+        let check = Check::Exit(&["login", "status"]);
+        SignIn { how: "codex login --device-auth", check, args: Some(DEVICE), device: Some(DEVICE), again: None }
     }
 
     fn not_inherited(&self) -> &'static [&'static str] {
