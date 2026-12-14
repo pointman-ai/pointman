@@ -27,6 +27,8 @@ pub const SIDEBAR_KEPT_KEY: &str = "next.sidebar.items.v1";
 /// Your keys as core last gave them on this Mac (`app.keys.<id>`): Next's own key, as [`SIDEBAR_KEPT_KEY`], so a launch
 /// has them from its first key, before core answers and offline too (VEL-108).
 pub const KEYS_KEPT_KEY: &str = "next.keys.v1";
+/// EXT-213: the machine last picked for each extension's menu pane (`{"screen": "nixos"}`), Next's own key too.
+pub const PANE_MACHINES_KEY: &str = "next.pane_machines.v1";
 
 /// Panels.swift's `Saved`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -475,6 +477,34 @@ impl Store {
                 let _ = std::fs::write(p.with_file_name("your_keys.json"), bytes);
             }
             Store::Defaults(_) => defaults::write(KEYS_KEPT_KEY, &bytes),
+        }
+    }
+
+    /// EXT-213: the machine last picked for an extension's menu pane, kept where the panels are: [`PANE_MACHINES_KEY`] in
+    /// UserDefaults, else `pane_machines.json` beside the panels' file.
+    pub fn pane_machine(&self, extension: &str) -> Option<String> {
+        self.pane_machines().remove(extension)
+    }
+
+    fn pane_machines(&self) -> HashMap<String, String> {
+        let bytes = match self {
+            Store::None => None,
+            Store::File(p) => std::fs::read(p.with_file_name("pane_machines.json")).ok(),
+            Store::Defaults(_) => defaults::read(PANE_MACHINES_KEY),
+        };
+        bytes.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn set_pane_machine(&self, extension: &str, machine: &str) {
+        let mut all = self.pane_machines();
+        all.insert(extension.to_string(), machine.to_string());
+        let Ok(bytes) = serde_json::to_vec(&all) else { return };
+        match self {
+            Store::None => {}
+            Store::File(p) => {
+                let _ = std::fs::write(p.with_file_name("pane_machines.json"), bytes);
+            }
+            Store::Defaults(_) => defaults::write(PANE_MACHINES_KEY, &bytes),
         }
     }
 }

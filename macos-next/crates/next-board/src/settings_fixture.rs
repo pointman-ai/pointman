@@ -236,6 +236,11 @@ pub fn extensions() -> Vec<Extension> {
         };
         json!({"node": {"id": node}, "machine": {"id": id, "name": machine}, "state": state, "version": version})
     };
+    // EXT-213: POINTMAN_NEXT_PANE_MACHINES=1 (stills): triage runs on the m4 and the Air too, so its pane asks which machine
+    let mut triage_on = vec![on("node_3", "nixos", "running", "0.2.0")];
+    if std::env::var("POINTMAN_NEXT_PANE_MACHINES").as_deref() == Ok("1") {
+        triage_on.splice(0..0, [on("node_1", "mac-m4", "running", "0.2.0"), on("node_2", "jamess-macbook-air", "running", "0.2.0")]);
+    }
     vec![
         from(json!({"id": "github", "name": "GitHub", "version": "1", "summary": "Pull requests, issues and checks in threads",
             "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY",
@@ -263,7 +268,7 @@ pub fn extensions() -> Vec<Extension> {
                       {"id": "notes", "title": "Release notes", "format": "FORMAT_BLOCKS", "opens": ["OPENS_COMMAND"]}]})),
         from(json!({"id": "triage", "name": "Triage", "version": "0.2.0", "summary": "The issue queue",
             "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "adds": ["ADDS_COMMANDS"],
-            "nodes": [on("node_3", "nixos", "running", "0.2.0")],
+            "nodes": triage_on,
             "panes": [{"id": "triage", "title": "Issue queue", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}]})),
         from(json!({"id": "clock", "name": "Clock", "version": "0.1.0", "summary": "The time where each machine is",
             "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "adds": ["ADDS_COMMANDS"],

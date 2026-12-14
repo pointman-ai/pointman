@@ -889,6 +889,7 @@ impl Render for TerminalPanelView {
                 .border_1()
                 .border_color(alpha(p.accent, if on { PICKED_EDGE } else { 0. }))
                 .bg(if on { alpha(p.accent, PICKED) } else { alpha(p.text, FIELD) })
+                .when(!on, |d| d.hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET))))
                 .cursor_pointer()
                 .when(r.unavailable.is_some(), |d| d.opacity(0.5))
                 .child(track(&self.rects, A_TP_ROW0 + pos as u64))
@@ -913,7 +914,7 @@ impl Render for TerminalPanelView {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .typed(TypeStyle::Caption, &p)
-                                .text_color(p.faint)
+                                .text_color(p.dim)
                                 .child(l)
                         })),
                 )

@@ -285,6 +285,42 @@ impl MenuPane {
         s.insert("target".into(), serde_json::Value::Object(Default::default()));
         s
     }
+
+    /// EXT-213: its spec on one machine (by name), as rota's names its machine (`rota_spec`).
+    pub fn spec_on(&self, machine: &str) -> serde_json::Map<String, serde_json::Value> {
+        let mut s = self.spec();
+        s.insert("machine".into(), machine.into());
+        s
+    }
+}
+
+/// EXT-213: a machine a menu pane's list offers it on: its name, and why it can't open there now (None: it can).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneMachine {
+    pub machine: String,
+    pub why: Option<&'static str>,
+}
+
+/// EXT-213: the machines a menu pane's extension is on, as its machine list has them (Terminal's "Shell on …" rows): those
+/// running it and online first, then the rest with why, each in core's order; and the row picked to start, the machine
+/// last picked for it (`last`) while it can open there, else the first. None while it runs on one machine or none: it
+/// opens as before, where core picks, with no list.
+pub fn pane_machines(e: &Extension, online: &[String], last: Option<&str>) -> Option<(Vec<PaneMachine>, usize)> {
+    let on = on_machines(e);
+    if on.iter().filter(|o| o.state.as_deref() == Some("running")).count() < 2 {
+        return None;
+    }
+    let why = |o: &OnMachine| match o.state.as_deref() {
+        _ if !online.contains(&o.machine) => Some("offline"),
+        Some("running") => None,
+        Some("failed") => Some("not working"),
+        Some("starting") => Some("starting"),
+        _ => Some("not running"),
+    };
+    let mut rows: Vec<PaneMachine> = on.iter().map(|o| PaneMachine { machine: o.machine.clone(), why: why(o) }).collect();
+    rows.sort_by_key(|r| r.why.is_some());
+    let at = rows.iter().position(|r| r.why.is_none() && Some(r.machine.as_str()) == last).unwrap_or(0);
+    Some((rows, at))
 }
 
 /// Each pane picked by hand that the extensions running now declare (in core, or on a node that says it's running), in
@@ -459,6 +495,24 @@ mod tests {
         assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
         let spec = menu_panes(&list)[0].spec();
         assert_eq!(serde_json::Value::Object(spec), json!({"extension": "screen", "open": "live", "target": {}}), "no machine: core picks one that runs it");
+    }
+
+    #[test]
+    fn a_menu_pane_on_two_machines_lists_them_online_first_with_the_last_picked_to_start() {
+        let e = ext(json!({"id": "screen", "nodes": [on("nixos", "off", "0.6.0"), on("air", "running", "0.6.0"), on("mac-m4", "running", "0.6.0"),
+                                                       on("mini", "failed", "0.6.0"), on("away", "running", "0.6.0")]}));
+        let online: Vec<String> = ["nixos", "air", "mac-m4", "mini"].map(String::from).to_vec();
+        let (rows, at) = pane_machines(&e, &online, None).expect("three run it: a list");
+        let got: Vec<(&str, Option<&str>)> = rows.iter().map(|r| (r.machine.as_str(), r.why)).collect();
+        assert_eq!(got, [("air", None), ("mac-m4", None), ("nixos", Some("not running")), ("mini", Some("not working")), ("away", Some("offline"))]);
+        assert_eq!(at, 0, "nothing picked yet: the first");
+        assert_eq!(pane_machines(&e, &online, Some("mac-m4")).map(|l| l.1), Some(1), "the one picked last");
+        assert_eq!(pane_machines(&e, &online, Some("away")).map(|l| l.1), Some(0), "not while it can't open there");
+        // running on one machine (or none): no list, it opens straight away
+        let one = ext(json!({"id": "screen", "nodes": [on("mac-m4", "running", "0.6.0"), on("nixos", "off", "0.6.0")]}));
+        assert_eq!(pane_machines(&one, &online, None), None);
+        let pane = MenuPane { extension: "screen".into(), pane: "live".into(), title: "Screen".into(), settings: false };
+        assert_eq!(serde_json::Value::Object(pane.spec_on("nixos")), json!({"extension": "screen", "open": "live", "target": {}, "machine": "nixos"}));
     }
 
     #[test]

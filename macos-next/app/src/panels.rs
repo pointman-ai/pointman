@@ -185,6 +185,7 @@ fn row_symbol(kind: Kind) -> &'static str {
         Kind::Today => "sun.horizon",
         Kind::Extensions => "puzzlepiece.extension",
         Kind::Traces | Kind::Pane(_) => "square.on.square",
+        Kind::PaneOn(..) => "desktopcomputer",
     }
 }
 
@@ -527,6 +528,9 @@ pub enum Kind {
     /// (`next_board::extensions::menu_panes`), in a panel of its own (VEL-89, VEL-203; PanelChooser's menu panes, after its
     /// kinds)
     Pane(u16),
+    /// EXT-213: that pane on one of the machines its machine list offers (`next_board::extensions::pane_machines`), by
+    /// their places in those lists
+    PaneOn(u16, u8),
 }
 
 /// A row of What goes here?: its number, what it puts in the panel, its title, why it can't go here yet if it can't,
@@ -652,11 +656,15 @@ pub enum Panel {
     Card(task_panels::Card),
 }
 
-/// An empty panel's picker: what's typed in its field, and the row it's on.
+/// An empty panel's picker: what's typed in its field, and the row it's on. EXT-213: or, for a menu pane on two or more
+/// machines (by its place in `menu_panes`), which machine it opens on, with the panel it's switching (its key), if any,
+/// to go back to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picker {
     pub query: String,
     pub at: usize,
+    pub machines: Option<u16>,
+    pub back: Option<String>,
 }
 
 pub struct Panels {
@@ -1262,6 +1270,11 @@ impl Root {
                 let pane = self.menu_pane(i)?;
                 if pane.settings { self.settings_panel(&pane.extension, cx) } else { self.pane_panel(pane.spec(), None, window, cx) }
             }
+            // EXT-213: on the machine picked from its list
+            Kind::PaneOn(i, j) => {
+                let spec = self.pane_on_spec(i, j)?;
+                self.pane_panel(spec, None, window, cx)
+            }
             _ => return None,
         };
         Some(panel)
@@ -1278,10 +1291,47 @@ impl Root {
             self.status = format!("{title}: {why}");
             return false;
         }
+        // EXT-213: a menu pane on two or more machines asks which first, the one picked last for it on; a machine picked
+        // is kept for next time, and a panel switching machine shows that one in its place
+        match kind {
+            Kind::Pane(i) => {
+                let last = self.menu_pane(i).and_then(|p| self.panels.store.pane_machine(&p.extension));
+                if let Some((_, _, at)) = self.pane_machines(i, last.as_deref()) {
+                    self.panels.pickers.insert(tile, Picker { at, machines: Some(i), ..Default::default() });
+                    self.status.clear();
+                    cx.notify();
+                    return true;
+                }
+            }
+            Kind::PaneOn(i, j) => {
+                let Some((pane, list, _)) = self.pane_machines(i, None) else { return false };
+                let Some(m) = list.get(j as usize) else { return false };
+                if let Some(why) = m.why {
+                    self.status = format!("{}: {why}", m.machine);
+                    return false;
+                }
+                self.panels.store.set_pane_machine(&pane.extension, &m.machine);
+                let back = self.panels.pickers.get(&tile).and_then(|p| p.back.clone()).and_then(|k| match self.panels.held.get(&k) {
+                    Some(Panel::Pane(_, thread)) => Some((k, *thread)),
+                    _ => None,
+                });
+                if let Some((key, thread)) = back {
+                    let panel = self.pane_panel(pane.spec_on(&m.machine), thread, window, cx);
+                    self.panels.held.insert(key.clone(), panel);
+                    self.panels.tiles.set_content(tile, Content::Host(key));
+                    self.panels.pickers.remove(&tile);
+                    self.status.clear();
+                    self.enter_panel(false, window, cx);
+                    return true;
+                }
+            }
+            _ => {}
+        }
         // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes (VEL-208:
         // Today's too: there's one)
         let open = match kind {
             Kind::Pane(i) => self.menu_pane(i).and_then(|p| if p.settings { self.settings_tile(&p.extension, cx) } else { self.pane_tile(&p.spec(), cx) }),
+            Kind::PaneOn(i, j) => self.pane_on_spec(i, j).and_then(|s| self.pane_tile(&s, cx)),
             Kind::Today => self.today_tile(),
             _ => None,
         };
@@ -1313,6 +1363,12 @@ impl Root {
         self.status.clear();
         self.enter_panel(false, window, cx);
         true
+    }
+
+    /// EXT-213: the `i`th menu pane's spec on the `j`th machine of its list.
+    fn pane_on_spec(&self, i: u16, j: u8) -> Option<Map<String, Value>> {
+        let (pane, list, _) = self.pane_machines(i, None)?;
+        list.get(j as usize).map(|m| pane.spec_on(&m.machine))
     }
 
     /// The `i`th pane the running extensions declare to be picked by hand (`Kind::Pane`).
@@ -1421,13 +1477,85 @@ impl Root {
         found.into_iter().map(|(_, r)| r).collect()
     }
 
+    /// An empty panel's rows: What goes here?'s for what's typed, or (EXT-213) its menu pane's machines.
+    pub fn tile_rows(&self, tile: TileId) -> Vec<Row> {
+        let picker = self.panels.pickers.get(&tile).cloned().unwrap_or_default();
+        let Some(i) = picker.machines else { return self.picker_rows(&picker.query) };
+        let q = picker.query.trim().to_lowercase();
+        let Some((_, list, _)) = self.pane_machines(i, None) else { return vec![] };
+        let rows = list.into_iter().enumerate().map(|(j, m)| Row { n: j + 1, kind: Kind::PaneOn(i, j as u8), title: m.machine.into(), why: m.why, detail: None });
+        rows.filter(|r| match_score(r.title.as_ref(), &q).is_some()).collect()
+    }
+
+    /// EXT-213: the `i`th menu pane, its machines as its list has them, and the row to start on (`last`'s, while it can
+    /// open there). None: it's on one machine or none, so it has no list.
+    fn pane_machines(&self, i: u16, last: Option<&str>) -> Option<(next_board::extensions::MenuPane, Vec<next_board::extensions::PaneMachine>, usize)> {
+        use next_board::extensions as ext;
+        let pane = self.menu_pane(i).filter(|p| !p.settings)?;
+        let (e, online) = {
+            let b = self.board.borrow();
+            (b.extensions().into_iter().find(|e| e.id == pane.extension)?, ext::online(&b.nodes()))
+        };
+        let (list, at) = ext::pane_machines(&e, &online, last)?;
+        Some((pane, list, at))
+    }
+
+    /// EXT-213: the machine a pane panel shows, said in its bar, when its pane is a menu pane on two or more machines (so
+    /// a click there switches it): the one its spec names, else the one its pane is on; and what's up with it.
+    pub fn pane_switch(&self, tile: TileId, cx: &gpui::App) -> Option<String> {
+        let Some(Panel::Pane(v, _)) = self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k)) else { return None };
+        let v = v.read(cx);
+        let spec = v.spec()?;
+        let word = |k: &str| spec.get(k).and_then(Value::as_str).filter(|w| !w.is_empty());
+        let i = self.menu_panes().iter().position(|p| !p.settings && Some(p.extension.as_str()) == word("extension") && Some(p.pane.as_str()) == word("open"))?;
+        self.pane_machines(i as u16, None)?;
+        let shown = v.shown_pane().and_then(|p| p.machine.as_option()).map(|m| m.name.clone()).filter(|m| !m.is_empty());
+        let machine = word("machine").map(str::to_string).or(shown)?;
+        Some(match v.note() {
+            Some(note) => format!("{machine} \u{b7} {note}"),
+            None => machine,
+        })
+    }
+
+    /// EXT-213: an open pane panel shows its machine list again, to switch it in place (its bar's machine, clicked).
+    /// False: it isn't a menu pane on two or more machines.
+    pub fn switch_pane_machine(&mut self, tile: TileId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.panels.key_of(tile) else { return false };
+        let Some(Panel::Pane(v, _)) = self.panels.held.get(&key) else { return false };
+        let Some(spec) = v.read(cx).spec() else { return false };
+        let word = |k: &str| spec.get(k).and_then(Value::as_str).map(str::to_string);
+        let (ext, open, now) = (word("extension"), word("open"), word("machine"));
+        let Some(i) = self.menu_panes().iter().position(|p| !p.settings && Some(&p.extension) == ext.as_ref() && Some(&p.pane) == open.as_ref()) else { return false };
+        let Some((_, _, at)) = self.pane_machines(i as u16, now.as_deref()) else { return false };
+        self.panels.tiles.set_content(tile, Content::Empty);
+        self.panels.pickers.insert(tile, Picker { at, machines: Some(i as u16), back: Some(key), ..Default::default() });
+        self.panels.tiles.focus(tile);
+        self.enter_panel(false, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// EXT-213: Esc on a machine list: the panel it was switching, as it was; else What goes here?.
+    fn machines_back(&mut self, tile: TileId, back: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        match back.filter(|k| self.panels.held.contains_key(k)) {
+            Some(key) => {
+                self.panels.tiles.set_content(tile, Content::Host(key));
+                self.panels.pickers.remove(&tile);
+            }
+            None => {
+                self.panels.pickers.insert(tile, Picker::default());
+            }
+        }
+        self.enter_panel(false, window, cx);
+    }
+
     /// A key while an empty panel's picker has the keys: its number picks a row while nothing's typed, ↑ ↓ (⌃P ⌃N) move,
     /// ↩ picks, typing finds, ⌫ takes a letter back, Esc clears what's typed and then closes the panel. None: not the
     /// picker's (a ⌘ key, a sequence of the window's).
     pub(super) fn picker_key(&mut self, stroke: &Stroke, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let tile = self.panels.tiles.focused;
         let picker = self.panels.pickers.entry(tile).or_default().clone();
-        let rows = self.picker_rows(&picker.query);
+        let rows = self.tile_rows(tile);
         let plain = ks.modifiers.number_of_modifiers() == 0 || (ks.modifiers.shift && ks.modifiers.number_of_modifiers() == 1);
         let ctrl_only = ks.modifiers.control && ks.modifiers.number_of_modifiers() == 1;
         let set = |r: &mut Root, p: Picker| {
@@ -1445,16 +1573,19 @@ impl Root {
                 }
             }
             "escape" if plain => {
-                if picker.query.is_empty() {
-                    self.close_panel(Some(tile), window, cx);
+                if !picker.query.is_empty() {
+                    set(self, Picker { query: String::new(), at: 0, ..picker });
+                } else if picker.machines.is_some() {
+                    // EXT-213: a machine list goes back to the panel it was switching, else to What goes here?
+                    self.machines_back(tile, picker.back, window, cx);
                 } else {
-                    set(self, Picker::default());
+                    self.close_panel(Some(tile), window, cx);
                 }
             }
             "backspace" if plain => {
                 let mut q = picker.query.clone();
                 q.pop();
-                set(self, Picker { query: q, at: 0 });
+                set(self, Picker { query: q, at: 0, ..picker });
             }
             _ if plain => {
                 let typed = ks.key_char.clone().unwrap_or_else(|| match ks.key.chars().count() {
@@ -1469,7 +1600,7 @@ impl Root {
                         self.pick(row.kind, window, cx);
                     }
                 } else if !typed.is_empty() && !typed.chars().any(char::is_control) {
-                    set(self, Picker { query: format!("{}{typed}", picker.query), at: 0 });
+                    set(self, Picker { query: format!("{}{typed}", picker.query), at: 0, ..picker.clone() });
                 } else {
                     return None;
                 }
@@ -2522,6 +2653,7 @@ impl Root {
         let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
         let held = t.content.key().and_then(|k| self.panels.held.get(&k));
         let symbol = self.bar_symbol(held);
+        let switched = self.pane_switch(id, cx);
         // what it names besides itself (PanelTitles.subtitle), when there's no where-line: a thread's channel, a
         // terminal's path and keys
         let subtitle = match held {
@@ -2529,9 +2661,12 @@ impl Root {
             Some(Panel::Thread(None)) => self.shown_thread().and_then(|t| self.thread_channel(&t)),
             Some(Panel::Thread(Some(s))) => s.thread.as_ref().and_then(|t| self.thread_channel(t)),
             Some(Panel::Terminal(v, _)) => terminals::panel_subtitle(v, cx),
+            // EXT-213: a menu pane on two or more machines names its machine, which switches it
+            Some(Panel::Pane(..)) if switched.is_some() => switched.clone(),
             Some(Panel::Pane(v, _)) => v.read(cx).subtitle(),
             _ => None,
         };
+        let switch = about.is_none() && switched.is_some();
         let keys = match held {
             Some(Panel::Terminal(v, _)) => terminals::panel_keys(v, cx).map(|k| (v.clone(), k)),
             _ => None,
@@ -2688,6 +2823,24 @@ impl Root {
                         _ if !where_shows => None,
                         (Some(a), _) => Some(where_row(a, &p)),
                         // one line, wrapped and clamped with its "…" (a cut nowrap line in a column shows only "…")
+                        (None, Some(s)) if switch => Some(
+                            div()
+                                .id(("panel-machine", id as usize))
+                                .flex()
+                                .items_center()
+                                .gap(pt(Space::XXS))
+                                .min_w_0()
+                                .typed(TypeStyle::Footnote, &p)
+                                .text_color(p.dim)
+                                .hover(|d| d.text_color(p.text))
+                                .cursor_pointer()
+                                .child(div().min_w_0().whitespace_nowrap().text_ellipsis().overflow_hidden().child(s))
+                                .child(icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
+                                .on_click(cx.listener(move |r, _, window, cx| {
+                                    r.switch_pane_machine(id, window, cx);
+                                }))
+                                .into_any_element(),
+                        ),
                         (None, Some(s)) => Some(
                             div().typed(TypeStyle::Footnote, &p).text_color(p.dim).line_clamp(1).text_ellipsis().child(s).into_any_element(),
                         ),
@@ -2852,13 +3005,21 @@ impl Root {
         cx.stop_active_drag(window)
     }
 
+    /// What an empty panel's picker asks: What goes here?, or (EXT-213) which machine its pane opens on.
+    fn picker_headline(&self, picker: &Picker) -> SharedString {
+        match picker.machines.and_then(|i| self.menu_pane(i)) {
+            Some(pane) => format!("{} on which machine?", pane.title).into(),
+            None => "What goes here?".into(),
+        }
+    }
+
     fn picker_element(&self, tile: TileId, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let picker = self.panels.pickers.get(&tile).cloned().unwrap_or_default();
         // KeyPicker's look: a 30 pt field on a faint chip, then 30 pt rows, each with its number's badge; the row Return
         // picks in the accent (22%, its edge at 60%), the others faint; one that can't go here at half, why at its end
         let mut list = div().flex().flex_col().gap(pt(Space::XS));
-        for (pos, Row { n, kind, title, why, detail }) in self.picker_rows(&picker.query).into_iter().enumerate() {
+        for (pos, Row { n, kind, title, why, detail }) in self.tile_rows(tile).into_iter().enumerate() {
             let on = pos == picker.at;
             let badge = div()
                 .flex()
@@ -2885,6 +3046,7 @@ impl Root {
                     .border_1()
                     .border_color(alpha(p.accent, if on { PickFill::PICKED_EDGE } else { 0. }))
                     .bg(if on { alpha(p.accent, PickFill::PICKED) } else { alpha(p.text, PickFill::FIELD) })
+                    .when(!on, |d| d.hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET))))
                     .cursor_pointer()
                     .when(why.is_some(), |d| d.opacity(0.5))
                     // its own id for each of the first P_ROWS (the ids after them are the strip's): a row past them shared
@@ -2925,7 +3087,7 @@ impl Root {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .typed(TypeStyle::Caption, &p)
-                                    .text_color(p.faint)
+                                    .text_color(p.dim)
                                     .child(w)
                             })),
                     )
@@ -2948,7 +3110,7 @@ impl Root {
             .child(track(&self.rects, panel_node(tile, P_FIELD)))
             .child(icon("magnifyingglass").color(p.faint))
             .child(if picker.query.is_empty() {
-                div().text_color(p.dim).child("Find what goes here")
+                div().text_color(p.dim).child(if picker.machines.is_some() { "Find a machine" } else { "Find what goes here" })
             } else {
                 div().text_color(p.text).child(picker.query.clone())
             });
@@ -2973,7 +3135,7 @@ impl Root {
                     .gap(pt(Space::M))
                     .w_full()
                     .max_w(pt(320.))
-                    .child(div().flex_none().typed(TypeStyle::Headline, &p).child("What goes here?"))
+                    .child(div().flex_none().typed(TypeStyle::Headline, &p).child(self.picker_headline(&picker)))
                     .child(
                         div()
                             .flex()
@@ -3124,7 +3286,7 @@ impl Root {
             let Some(b) = rects.get(&panel_node(id, P_PANEL)) else { continue };
             let key = t.content.key();
             let title = match key.as_ref().and_then(|k| self.panels.held.get(k)) {
-                None => "What goes here?".to_string(),
+                None => self.picker_headline(&self.panels.pickers.get(&id).cloned().unwrap_or_default()).to_string(),
                 Some(Panel::Thread(None)) => self.channel_label(self.shown_thread().as_deref()),
                 Some(Panel::Thread(Some(s))) => self.channel_label(s.thread.as_deref()),
                 Some(Panel::Project(v)) => self.project_title(v, cx),
@@ -3203,7 +3365,7 @@ impl Root {
                         focus = Some(NodeId(panel_node(id, P_FIELD)));
                     }
                 }
-                for (pos, Row { n: num, title, why, detail, .. }) in self.picker_rows(&picker.query).into_iter().enumerate().take(P_ROWS as usize) {
+                for (pos, Row { n: num, title, why, detail, .. }) in self.tile_rows(id).into_iter().enumerate().take(P_ROWS as usize) {
                     let rid = panel_node(id, P_ROW0 + pos as u64);
                     let Some(r) = rects.get(&rid) else { continue };
                     let mut row = Node::new(Role::ListItem);
@@ -4059,8 +4221,7 @@ impl Root {
                 }
             }
             p if (P_ROW0..P_ROW0 + P_ROWS).contains(&p) => {
-                let query = self.panels.pickers.get(&tile).map(|p| p.query.clone()).unwrap_or_default();
-                let Some(row) = self.picker_rows(&query).into_iter().nth((p - P_ROW0) as usize) else { return false };
+                let Some(row) = self.tile_rows(tile).into_iter().nth((p - P_ROW0) as usize) else { return false };
                 self.panels.tiles.focus(tile);
                 self.pick(row.kind, window, cx)
             }
@@ -5153,6 +5314,82 @@ mod tests {
             assert_eq!(r.panels.count(), 2, "the empty panel went");
             assert_eq!(r.panels.tiles.focused, tile, "and the panel showing it has the focus, no second one opened");
         });
+    }
+
+    /// EXT-213: a menu pane on two or more machines asks which first (online ones first, an offline one greyed with why),
+    /// Esc going back to What goes here?; a machine picked opens it there (its spec names it) and is kept for next time;
+    /// its bar names the machine, and a click there brings the list back to switch it in the same panel.
+    #[gpui::test]
+    fn a_pane_on_two_machines_asks_which_and_its_bar_switches_it(cx: &mut TestAppContext) {
+        let mut f = next_board::FixtureBoard::new();
+        let on = |m: &str| serde_json::json!({"node": {"id": format!("node_{m}")}, "machine": {"name": m}, "state": "running", "version": "0.6.0"});
+        f.extensions.push(
+            serde_json::from_value(serde_json::json!({"id": "screen", "name": "Screen", "state": "STATE_READY",
+                "nodes": [on("nixos"), on("mac-m4"), on("jamess-macbook-air")],
+                "panes": [{"id": "live", "title": "Screen", "opens": ["OPENS_MENU"]}]}))
+            .unwrap(),
+        );
+        let (root, cx) = open_on(cx, std::rc::Rc::new(std::cell::RefCell::new(f)));
+        let kept = std::env::temp_dir().join(format!("next-pane-machines-{}", std::process::id()));
+        std::fs::create_dir_all(&kept).unwrap();
+        let _ = std::fs::remove_file(kept.join("pane_machines.json"));
+        root.update(cx, |r, _| r.panels.store = Store::File(kept.join("panels.json")));
+        act(&root, cx, "panels.split_right");
+        let key = |root: &Entity<Root>, cx: &mut VisualTestContext, k: &str| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+            draw(cx);
+        };
+        let screen = root.read_with(cx, |r, _| r.picker_rows("screen").into_iter().find(|row| matches!(row.kind, Kind::Pane(_))).expect("its row").kind);
+        let pick_screen = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(screen, window, cx))));
+            draw(cx);
+        };
+        let listed = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, _| {
+                let tile = r.panels.tiles.focused;
+                let rows: Vec<(usize, String, Option<&str>)> = r.tile_rows(tile).into_iter().map(|row| (row.n, row.title.to_string(), row.why)).collect();
+                (rows, r.panels.pickers.get(&tile).map(|p| p.at))
+            })
+        };
+        pick_screen(cx);
+        let (rows, at) = listed(cx);
+        assert_eq!(rows, [(1, "mac-m4".to_string(), None), (2, "jamess-macbook-air".to_string(), None), (3, "nixos".to_string(), Some("offline"))]);
+        assert_eq!(at, Some(0));
+        key(&root, cx, "escape");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.pickers.get(&r.panels.tiles.focused).cloned()), Some(Picker::default()), "back to What goes here?");
+        pick_screen(cx);
+        key(&root, cx, "2");
+        let spec_shown = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| match r.panels.focused_panel() {
+                Some(Panel::Pane(v, _)) => v.read(cx).spec().and_then(|s| s.get("machine").cloned()),
+                _ => None,
+            })
+        };
+        assert_eq!(spec_shown(cx), Some(Value::from("jamess-macbook-air")), "opened on the machine picked");
+        let tile = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        assert_eq!(root.read_with(cx, |r, _| r.panels.store.pane_machine("screen")), Some("jamess-macbook-air".into()), "kept for next time");
+        let bar = root.read_with(cx, |r, cx| r.pane_switch(tile, cx)).expect("its bar names its machine");
+        assert!(bar.starts_with("jamess-macbook-air"), "{bar}");
+        // its bar's machine: the list again in the same panel, on the machine it shows; Esc puts it back as it was
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.switch_pane_machine(tile, window, cx))));
+        draw(cx);
+        assert_eq!(listed(cx).1, Some(1));
+        key(&root, cx, "escape");
+        assert_eq!(spec_shown(cx), Some(Value::from("jamess-macbook-air")));
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.switch_pane_machine(tile, window, cx))));
+        draw(cx);
+        key(&root, cx, "1");
+        assert_eq!(spec_shown(cx), Some(Value::from("mac-m4")), "switched");
+        assert_eq!(root.read_with(cx, |r, _| (r.panels.tiles.focused, r.panels.count())), (tile, count), "in the same panel");
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.switch_pane_machine(tile, window, cx))));
+        draw(cx);
+        key(&root, cx, "2");
+        // the next time, the list starts on the one picked last
+        act(&root, cx, "panels.split_right");
+        pick_screen(cx);
+        assert_eq!(listed(cx).1, Some(1));
+        let _ = std::fs::remove_dir_all(&kept);
     }
 
     /// VEL-213: a panel with settings has a gear in its bar (an extension's pane whose extension has a Settings page), one

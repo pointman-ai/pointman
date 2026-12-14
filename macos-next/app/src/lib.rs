@@ -119,6 +119,10 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "sign-in-refused" => SIGN_IN_REFUSED,
         // and a link with another key for a board paired already, asked before it's trusted
         "sign-in-new-key" => SIGN_IN_NEW_KEY,
+        // EXT-213 (with POINTMAN_NEXT_PANE_MACHINES=1): a panel beside asking which machine the Issue queue opens on; that
+        // pane opened on the first, its machine in its bar
+        "pane-machines" => PANE_MACHINES,
+        "pane-machine-bar" => PANE_MACHINE_BAR,
         _ => return None,
     })
 }
@@ -147,6 +151,9 @@ const SIDEBAR_END: &str = "sidebar.end.staged";
 const SIGN_IN_ALLOW: &str = "sign_in.allow.staged";
 const SIGN_IN_REFUSED: &str = "sign_in.refused.staged";
 const SIGN_IN_NEW_KEY: &str = "sign_in.new_key.staged";
+/// EXT-213: `pane-machines`, `pane-machine-bar`
+const PANE_MACHINES: &str = "pane.machines.staged";
+const PANE_MACHINE_BAR: &str = "pane.machine_bar.staged";
 /// VEL-105: `profile-agent`, `profile-agent-edit`, `profile-me`
 const PROFILE_AGENT: &str = "profile.agent.staged";
 const PROFILE_AGENT_EDIT: &str = "profile.agent_edit.staged";
@@ -222,6 +229,16 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
             _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), cx),
         }
         return true;
+    }
+    if matches!(action, PANE_MACHINES | PANE_MACHINE_BAR) {
+        root.run("panels.split_right", window, cx);
+        let Some(row) = root.picker_rows("issue queue").into_iter().next() else { return false };
+        let mut done = root.pick(row.kind, window, cx);
+        if let (PANE_MACHINE_BAR, root::panels::Kind::Pane(i)) = (action, row.kind) {
+            done &= root.pick(root::panels::Kind::PaneOn(i, 0), window, cx);
+        }
+        cx.notify();
+        return done;
     }
     if action == NEEDS_YOU_CARD {
         return root.pick_first_card(window, cx);

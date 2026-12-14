@@ -38,8 +38,18 @@ fn pane_extension(p: &Pane) -> &str {
     p.extension.as_option().map(|e| e.id.as_str()).unwrap_or_default()
 }
 
+/// EXT-213: the machine a spec names (by name, or a layout's id), if it names one.
+fn machine(spec: &Map<String, Value>) -> Option<&str> {
+    spec.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty())
+}
+
+/// Whether a pane is on the machine its spec names; any, for a spec that names none.
+fn on_machine(spec: &Map<String, Value>, p: &Pane) -> bool {
+    machine(spec).is_none_or(|m| p.machine.as_option().is_some_and(|at| at.name == m || at.id == m))
+}
+
 /// The pane a spec is, of those the board lists: the one with its id; else, for a spec with no target, the first of
-/// its extension and open. A spec with a target and no pane of its id listed has none here (see `newly_opened`).
+/// its extension and open (on its machine, when it names one). A spec with a target and no pane of its id listed has none here (see `newly_opened`).
 pub fn find<'a>(spec: &Map<String, Value>, panes: &'a [Pane]) -> Option<&'a Pane> {
     let ext = extension(spec)?;
     if let Some(id) = spec.get("id").and_then(Value::as_str) {
@@ -50,15 +60,15 @@ pub fn find<'a>(spec: &Map<String, Value>, panes: &'a [Pane]) -> Option<&'a Pane
     if has_target(spec) {
         return None;
     }
-    panes.iter().find(|p| pane_extension(p) == ext && p.open == open(spec))
+    panes.iter().find(|p| pane_extension(p) == ext && p.open == open(spec) && on_machine(spec, p))
 }
 
 /// The pane opened for a spec after it was asked for: the first of its extension and open the board lists now that
-/// wasn't listed (`before`, the panes' ids) when it was asked.
+/// wasn't listed (`before`, the panes' ids) when it was asked, on its machine when it names one.
 pub fn newly_opened<'a>(spec: &Map<String, Value>, panes: &'a [Pane], before: &[String]) -> Option<&'a Pane> {
     let ext = extension(spec)?;
     panes.iter().find(|p| {
-        pane_extension(p) == ext && p.open == open(spec) && p.id.as_ref().is_some_and(|id| !before.contains(id))
+        pane_extension(p) == ext && p.open == open(spec) && on_machine(spec, p) && p.id.as_ref().is_some_and(|id| !before.contains(id))
     })
 }
 
@@ -85,22 +95,22 @@ pub fn title(spec: &Map<String, Value>) -> String {
     }
 }
 
-/// Whether a spec and the pane it names are the same pane: its id, else (no id kept) its extension and open.
+/// Whether a spec and the pane it names are the same pane: its id, else (no id kept) its extension, open and machine.
 pub fn same(spec: &Map<String, Value>, p: &Pane) -> bool {
     match (spec.get("id").and_then(Value::as_str), p.id.as_deref()) {
         (Some(a), Some(b)) => a == b,
-        _ => extension(spec) == Some(pane_extension(p)) && open(spec) == p.open,
+        _ => extension(spec) == Some(pane_extension(p)) && open(spec) == p.open && on_machine(spec, p),
     }
 }
 
-/// Whether two specs are the same pane: their ids when both have one, else their extension, open and target (no
-/// target is Swift's `[:]`).
+/// Whether two specs are the same pane: their ids when both have one, else their extension, open, target (no target is
+/// Swift's `[:]`) and machine (EXT-213: one pane on two machines is two panes).
 pub fn same_spec(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
     let id = |s: &Map<String, Value>| s.get("id").and_then(Value::as_str).map(str::to_string);
     let target = |s: &Map<String, Value>| s.get("target").cloned().filter(|t| !t.is_null()).unwrap_or_else(|| json!({}));
     match (id(a), id(b)) {
         (Some(x), Some(y)) => x == y,
-        _ => extension(a).is_some() && extension(a) == extension(b) && open(a) == open(b) && target(a) == target(b),
+        _ => extension(a).is_some() && extension(a) == extension(b) && open(a) == open(b) && target(a) == target(b) && machine(a) == machine(b),
     }
 }
 
@@ -148,6 +158,23 @@ mod tests {
         assert!(same_spec(&a, &spec(json!({"extension": "linear", "open": "board"}))), "no id: no target is Swift's [:]");
         assert!(!same_spec(&a, &spec(json!({"extension": "linear", "open": "board", "target": {"issue": "VEL-29"}}))));
         assert!(!same_spec(&spec(json!({"kind": "call"})), &spec(json!({"kind": "call"}))), "no extension: no pane");
+    }
+
+    #[test]
+    fn a_spec_on_a_machine_is_only_that_machines_pane() {
+        let on = |id: &str, m: &str| -> Pane {
+            serde_json::from_value(json!({"id": id, "extension": {"id": "screen"}, "open": "live", "machine": {"id": format!("machine_{m}"), "name": m}})).unwrap()
+        };
+        let panes = [on("pane_1", "mac-m4"), on("pane_2", "nixos")];
+        let nixos = spec(json!({"extension": "screen", "open": "live", "target": {}, "machine": "nixos"}));
+        assert_eq!(find(&nixos, &panes).and_then(|p| p.id.as_deref()), Some("pane_2"));
+        assert!(same(&nixos, &panes[1]) && !same(&nixos, &panes[0]));
+        assert_eq!(newly_opened(&nixos, &panes, &["pane_1".into()]).and_then(|p| p.id.as_deref()), Some("pane_2"));
+        assert!(newly_opened(&nixos, &panes[..1], &[]).is_none(), "mac-m4's isn't the one asked for");
+        let m4 = spec(json!({"extension": "screen", "open": "live", "machine": "mac-m4"}));
+        assert!(!same_spec(&nixos, &m4), "one pane on two machines is two panes");
+        assert!(same_spec(&nixos, &spec(json!({"extension": "screen", "open": "live", "machine": "nixos"}))));
+        assert!(!same_spec(&nixos, &spec(json!({"extension": "screen", "open": "live"}))), "one where core picks isn't one named");
     }
 
     #[test]
