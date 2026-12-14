@@ -3,15 +3,15 @@
 //!
 //! - **A path** is the [`CallPath`] trait: lines for the attach, then sealed frames both ways, and a ping. A [`Dial`]
 //!   opens one to a [`Place`]. WebSocket is the first kind ([`WsDial`]): `ws://<addr>:<port>/call`, one binary message
-//!   a frame, its own ping. iroh's goes beside it later (a 4-byte length then the bytes, the empty frame its ping, ALPN
-//!   `pointman/call/1`), and nothing above this file changes for it: the feed (call_feed.rs) and the sound
-//!   (call_sound.rs) only ever see a `CallPath`.
+//!   a frame, its own ping. iroh's beside it (iroh_path.rs: lines, then a 4-byte length and the bytes, ALPN per kind),
+//!   and nothing above this file sees which: the feed (call_feed.rs), the sound (call_sound.rs) and a video pane
+//!   (video.rs) only ever see a `CallPath`.
 //! - **Attaching** is a video pane's handshake under the call's names (video.rs's helpers, kind [`CALL`]): the node's
 //!   hello and challenge, this app's `call_attach` with its own challenge and an HMAC-SHA256 proof under the attach key
 //!   (HKDF of the pane's key, info `pointman-call-attach-v1`), and the node's `call_attached` proving the same of ours.
 //!   Nothing is read from a path before its proof checks.
 //! - **The race:** this Mac's listener first, for 1 s, when the call's node is on this Mac (one of its addresses is
-//!   this Mac's, or it named none); then every address it named together, 3 s each. The first that attaches is kept
+//!   this Mac's, or it named none); then every address it named together, 3 s each, and iroh, 8 s. The first that attaches is kept
 //!   and the rest let go. Each place that didn't attach says why ("192.168.1.20: no answer in 3 s"), for the call's
 //!   line while there's no path.
 
@@ -25,12 +25,12 @@ use rand_core::{OsRng, RngCore};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::video::{self, CALL};
+use crate::video;
 
 /// the biggest message a call's path takes: a share frame (call_feed.rs's `MOST_SHARE`) and room to spare
-const MOST_MESSAGE: usize = (256 << 10) + 64;
+pub(crate) const MOST_MESSAGE: usize = (256 << 10) + 64;
 /// how long a write may stall before the path counts as gone
-const WRITE_WITHIN: Duration = Duration::from_secs(2);
+pub(crate) const WRITE_WITHIN: Duration = Duration::from_secs(2);
 /// how long an attach's read waits before it looks at its deadline again
 const ATTACH_TICK: Duration = Duration::from_millis(50);
 
@@ -77,18 +77,19 @@ pub(crate) enum Via {
 pub(crate) enum To {
     /// `ws://<addr>:<port>/call`
     Ws(String),
-    /// iroh: the node's endpoint id and its relay (not dialed by this app yet)
+    /// iroh: the node's endpoint id and its relay
     Iroh { node: String, relay: Option<String> },
 }
 
-/// Somewhere to try: what it's called in a reason, where it goes, how it's reached, and how long it has to open and
-/// attach.
+/// Somewhere to try: what it's called in a reason, where it goes, how it's reached, how long it has to open and
+/// attach, and whose path it is (a call's, a video pane's).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
     pub label: String,
     pub to: To,
     pub via: Via,
     pub within: Duration,
+    pub kind: &'static video::Kind,
 }
 
 /// Why a dial failed: by its deadline, or in a few words.
@@ -102,7 +103,7 @@ pub(crate) enum DialFailed {
 pub(crate) trait Dial: Send + Sync {
     /// A path to `place`, connected (not attached), within `place.within`.
     fn dial(&self, place: &Place) -> Result<Box<dyn CallPath>, DialFailed>;
-    /// whether it reaches iroh's places: none does yet
+    /// whether it reaches iroh's places
     fn iroh(&self) -> bool {
         false
     }
@@ -185,14 +186,18 @@ impl CallPath for WsPath {
     }
 }
 
-/// The app's dialer: WebSocket only, for now.
+/// The app's dialer: WebSocket, and iroh (iroh_path.rs).
 pub(crate) struct WsDial;
 
 impl Dial for WsDial {
+    fn iroh(&self) -> bool {
+        true
+    }
+
     fn dial(&self, place: &Place) -> Result<Box<dyn CallPath>, DialFailed> {
         let url = match &place.to {
             To::Ws(url) => url,
-            To::Iroh { node, relay } => return Err(DialFailed::Because(format!("not built in (node {node}, relay {})", relay.as_deref().unwrap_or("none")))),
+            To::Iroh { node, relay } => return crate::iroh_path::dial(node, relay.as_deref(), place.kind, place.within),
         };
         let end = Instant::now() + place.within;
         let host = url.strip_prefix("ws://").and_then(|r| r.split('/').next()).ok_or_else(|| DialFailed::Because("not a ws URL".into()))?;
@@ -205,7 +210,8 @@ impl Dial for WsDial {
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(left(end))).map_err(|e| DialFailed::Because(words(&e)))?;
         stream.set_write_timeout(Some(WRITE_WITHIN)).map_err(|e| DialFailed::Because(words(&e)))?;
-        let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MOST_MESSAGE)).max_frame_size(Some(MOST_MESSAGE));
+        let most = place.kind.most;
+        let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(most)).max_frame_size(Some(most));
         match tungstenite::client::client_with_config(url.as_str(), stream, Some(config)) {
             Ok((ws, _)) => Ok(Box::new(WsPath { ws, waiting: None })),
             Err(tungstenite::HandshakeError::Interrupted(_)) => Err(DialFailed::Late),
@@ -242,15 +248,15 @@ fn line(path: &mut dyn CallPath, end: Instant) -> Result<Value, AttachFailed> {
     }
 }
 
-/// The attach on a path just dialed, by `end`: the node's hello, this app's `call_attach`, the node's `call_attached`
-/// with its proof, which is checked before anything is taken from the path. `key` is the pane's.
-pub(crate) fn attach(path: &mut dyn CallPath, id: &str, key: &[u8; 32], end: Instant) -> Result<(), AttachFailed> {
-    let ak = video::attach_key(key, &CALL);
+/// The attach on a path just dialed, by `end`: the node's hello, this app's `call_attach` (`video_attach`), the node's
+/// `call_attached` with its proof, which is checked before anything is taken from the path. `key` is the pane's.
+pub(crate) fn attach(path: &mut dyn CallPath, kind: &video::Kind, id: &str, key: &[u8; 32], end: Instant) -> Result<(), AttachFailed> {
+    let ak = video::attach_key(key, kind);
     let theirs = video::hello_challenge(&line(path, end)?).ok_or(AttachFailed::Refused)?;
     let mut mine = [0u8; 16];
     OsRng.fill_bytes(&mut mine);
-    path.send_line(&video::attach_line(&CALL, id, &mine, &theirs, &ak)).map_err(AttachFailed::Closed)?;
-    if video::node_proves(&CALL, &line(path, end)?, id, &mine, &ak) { Ok(()) } else { Err(AttachFailed::Refused) }
+    path.send_line(&video::attach_line(kind, id, &mine, &theirs, &ak)).map_err(AttachFailed::Closed)?;
+    if video::node_proves(kind, &line(path, end)?, id, &mine, &ak) { Ok(()) } else { Err(AttachFailed::Refused) }
 }
 
 /// One place: dialed and attached in its time, or why not, in Swift's words (TermAttach.failed).
@@ -262,7 +268,7 @@ fn try_place(dial: &dyn Dial, place: &Place, id: &str, key: &[u8; 32]) -> Result
         Err(DialFailed::Because(_)) if Instant::now() >= end => return Err(no_answer(place.within)),
         Err(DialFailed::Because(why)) => return Err(format!("couldn't connect: {why}")),
     };
-    match attach(&mut *path, id, key, end) {
+    match attach(&mut *path, place.kind, id, key, end) {
         Ok(()) => Ok(path),
         Err(e) => {
             path.close();
@@ -355,16 +361,16 @@ pub(crate) fn nowhere(d: &Direct) -> &'static str {
 /// The places to try, in Swift's order and times (TermAttach.race): this Mac's listener for 1 s when the call's node is
 /// on this Mac (`this_mac`: one of its addresses is this Mac's), then the machine's addresses together, 3 s each, and
 /// iroh's (8 s: a relay takes a moment) when the dialer reaches it. Tests give shorter times.
-pub(crate) fn places(d: &Direct, this_mac: bool, iroh: bool, times: &PlaceTimes) -> (Option<Place>, Vec<Place>) {
+pub(crate) fn places(d: &Direct, this_mac: bool, iroh: bool, kind: &'static video::Kind, times: &PlaceTimes) -> (Option<Place>, Vec<Place>) {
     let listener = video::Direct { port: d.port, addrs: d.addrs.clone() };
-    let here = listener.tries(this_mac, &CALL).0.map(|(label, url)| Place { label, to: To::Ws(url), via: Via::ThisMac, within: times.this_mac });
+    let here = listener.tries(this_mac, kind).0.map(|(label, url)| Place { label, to: To::Ws(url), via: Via::ThisMac, within: times.this_mac, kind });
     let mut rest: Vec<Place> = d
         .addrs
         .iter()
-        .filter_map(|a| listener.url(a, &CALL).map(|url| Place { label: a.clone(), to: To::Ws(url), via: Via::Home, within: times.home }))
+        .filter_map(|a| listener.url(a, kind).map(|url| Place { label: a.clone(), to: To::Ws(url), via: Via::Home, within: times.home, kind }))
         .collect();
     if let (true, Some(node)) = (iroh, d.iroh.clone()) {
-        rest.push(Place { label: "iroh".into(), to: To::Iroh { node, relay: d.relay.clone() }, via: Via::Relayed, within: times.iroh });
+        rest.push(Place { label: "iroh".into(), to: To::Iroh { node, relay: d.relay.clone() }, via: Via::Relayed, within: times.iroh, kind });
     }
     (here, rest)
 }
@@ -388,9 +394,17 @@ pub(crate) type Won = (Box<dyn CallPath>, Via);
 
 /// The race (TermAttach.race): this Mac's listener first, then every other place together. The path that attached and
 /// how, or None, with each place's reason.
-pub(crate) fn race(d: &Direct, this_mac: bool, dial: &Arc<dyn Dial>, id: &str, key: &[u8; 32], times: &PlaceTimes) -> (Option<Won>, Vec<String>) {
+pub(crate) fn race(
+    d: &Direct,
+    this_mac: bool,
+    dial: &Arc<dyn Dial>,
+    kind: &'static video::Kind,
+    id: &str,
+    key: &[u8; 32],
+    times: &PlaceTimes,
+) -> (Option<Won>, Vec<String>) {
     let mut why = vec![];
-    let (here, rest) = places(d, this_mac, dial.iroh(), times);
+    let (here, rest) = places(d, this_mac, dial.iroh(), kind, times);
     if let Some(here) = here
         && let Some(won) = first(std::slice::from_ref(&here), dial, id, key, &mut why)
     {
@@ -432,6 +446,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::video::CALL;
 
     pub(crate) const KEY: [u8; 32] = {
         let mut k = [0u8; 32];
@@ -473,14 +488,14 @@ pub(crate) mod tests {
     fn this_mac_first_then_every_address_with_its_own_time() {
         let d = Direct { port: Some(7744), addrs: vec!["192.168.1.20".into(), "fd7a::1".into(), "host.local".into()], iroh: Some("n1".into()), relay: None };
         let t = PlaceTimes::default();
-        let (here, rest) = places(&d, true, false, &t);
-        assert_eq!(here, Some(Place { label: "this Mac".into(), to: To::Ws("ws://127.0.0.1:7744/call".into()), via: Via::ThisMac, within: Duration::from_secs(1) }));
+        let (here, rest) = places(&d, true, false, &CALL, &t);
+        assert_eq!(here, Some(Place { label: "this Mac".into(), to: To::Ws("ws://127.0.0.1:7744/call".into()), via: Via::ThisMac, within: Duration::from_secs(1), kind: &CALL }));
         assert_eq!(rest.iter().map(|p| (p.label.as_str(), p.to.clone(), p.within)).collect::<Vec<_>>(), [
             ("192.168.1.20", To::Ws("ws://192.168.1.20:7744/call".into()), Duration::from_secs(3)),
             ("fd7a::1", To::Ws("ws://[fd7a::1]:7744/call".into()), Duration::from_secs(3)),
         ], "no host names, and no iroh where the dialer has none");
-        assert_eq!(places(&d, false, false, &t).0, None, "another machine's: not this Mac's own node");
-        assert_eq!(places(&d, false, true, &t).1.last().map(|p| (p.label.as_str(), p.via, p.within)), Some(("iroh", Via::Relayed, Duration::from_secs(8))));
+        assert_eq!(places(&d, false, false, &CALL, &t).0, None, "another machine's: not this Mac's own node");
+        assert_eq!(places(&d, false, true, &CALL, &t).1.last().map(|p| (p.label.as_str(), p.via, p.within)), Some(("iroh", Via::Relayed, Duration::from_secs(8))));
         assert_eq!(usable(&Direct::default()), None);
         assert_eq!(nowhere(&Direct::default()), "the node sent no address");
         assert_eq!(usable(&Direct { port: Some(0), addrs: vec!["10.0.0.1".into()], ..Default::default() }), None);
@@ -568,7 +583,7 @@ pub(crate) mod tests {
     #[test]
     fn each_place_says_why_it_didnt_attach() {
         let dial: Arc<dyn Dial> = Arc::new(FakeDial(vec![("10.0.0.2", Does::Hangs), ("10.0.0.3", Does::Fails("refused")), ("10.0.0.4", Does::Refuses)]));
-        let place = |label: &str, ms: u64| Place { label: label.into(), to: To::Ws(format!("ws://{label}:7744/call")), via: Via::Home, within: Duration::from_millis(ms) };
+        let place = |label: &str, ms: u64| Place { label: label.into(), to: To::Ws(format!("ws://{label}:7744/call")), via: Via::Home, within: Duration::from_millis(ms), kind: &CALL };
         let mut why = vec![];
         let started = Instant::now();
         let won = first(&[place("10.0.0.2", 150), place("10.0.0.3", 2000), place("10.0.0.4", 2000)], &dial, "pane_40", &KEY, &mut why);
@@ -577,7 +592,7 @@ pub(crate) mod tests {
         why.sort();
         assert_eq!(why, ["10.0.0.2: no answer in 150 ms", "10.0.0.3: couldn't connect: refused", "10.0.0.4: turned away at the attach"]);
 
-        let (none, why) = race(&Direct { port: Some(7744), addrs: vec!["10.0.0.3".into()], iroh: Some("n1".into()), relay: None }, false, &dial, "pane_40", &KEY, &PlaceTimes::default());
+        let (none, why) = race(&Direct { port: Some(7744), addrs: vec!["10.0.0.3".into()], iroh: Some("n1".into()), relay: None }, false, &dial, &CALL, "pane_40", &KEY, &PlaceTimes::default());
         assert!(none.is_none());
         assert_eq!(why, ["10.0.0.3: couldn't connect: refused", "iroh: not built in"], "and iroh, which this app can't reach yet");
     }
@@ -622,7 +637,7 @@ pub(crate) mod tests {
         });
         let d = Direct { port: Some(port), addrs: vec![], iroh: None, relay: None };
         let dial: Arc<dyn Dial> = Arc::new(WsDial);
-        let (won, why) = race(&d, false, &dial, "pane_40", &KEY, &PlaceTimes::default());
+        let (won, why) = race(&d, false, &dial, &CALL, "pane_40", &KEY, &PlaceTimes::default());
         let (mut path, via) = won.expect("it attaches");
         assert!(why.is_empty(), "a path that attached says nothing: {why:?}");
         assert_eq!(via, Via::ThisMac, "it named no address: this Mac's listener");
@@ -638,11 +653,11 @@ pub(crate) mod tests {
 
         let mut other = KEY;
         other[3] ^= 1;
-        let (none, why) = race(&d, false, &dial, "pane_40", &other, &PlaceTimes::default());
+        let (none, why) = race(&d, false, &dial, &CALL, "pane_40", &other, &PlaceTimes::default());
         assert!(none.is_none(), "its proof doesn't check");
         assert_eq!(why.len(), 1);
         assert!(why[0].starts_with("this Mac: closed at the attach") || why[0] == "this Mac: turned away at the attach", "{why:?}");
-        let (none, why) = race(&Direct { port: Some(1), addrs: vec!["127.0.0.1".into()], ..Default::default() }, false, &dial, "pane_40", &KEY, &PlaceTimes::default());
+        let (none, why) = race(&Direct { port: Some(1), addrs: vec!["127.0.0.1".into()], ..Default::default() }, false, &dial, &CALL, "pane_40", &KEY, &PlaceTimes::default());
         assert!(none.is_none());
         assert_eq!(why, ["127.0.0.1: couldn't connect: refused"], "nothing listens on port 1");
     }

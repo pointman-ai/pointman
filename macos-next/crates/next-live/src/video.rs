@@ -7,8 +7,8 @@
 //!   sent, `open_id` and `sealed_key_sha256`. A pane whose manifest says `video` opens this way; any other as before
 //!   (pane_open.rs). The machine is the layout's, else the first that runs the extension, by name, as Swift picks.
 //! - **Where:** the node's `opened` (then `direct`) says its listener's port and the machine's addresses. This Mac's
-//!   listener (127.0.0.1) is tried first, and only when the pane is on this Mac; then the machine's addresses, all at
-//!   once; the first that attaches is kept. iroh (away from home) isn't here yet.
+//!   listener (127.0.0.1) is tried first, and only when the pane is on this Mac; then the machine's addresses and iroh
+//!   (away from home), all at once; the first that attaches is kept (call_path.rs's race, under this kind's names).
 //! - **Attaching** (`/video`): the node's hello and challenge, this app's `video_attach` with its own challenge and an
 //!   HMAC-SHA256 proof under the attach key (HKDF of the pane's key, info `pointman-video-attach-v1`) of `"app"` ‖ the
 //!   node's challenge ‖ the pane's id, and the node's `video_attached` proving the same of `"node"` ‖ ours. Nothing is
@@ -29,10 +29,8 @@
 //! The key never leaves this module but sealed, and nothing here logs what a frame holds.
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -40,6 +38,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use hmac::{Hmac, Mac};
+use next_board::call_room::Direct as Reach;
 use next_board::{VideoFeed, VideoHint, VideoPhase, VideoPicture, pb};
 use pointman_client::Client;
 use rand_core::{OsRng, RngCore};
@@ -47,25 +46,37 @@ use serde_json::{Map, Value, json};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
+use crate::call_path::{self, CallPath, Dial, Got, PlaceTimes, Via, WsDial};
 use crate::locks::Mutex;
 use crate::sound::{self, AudioInfo, Output, PicturesOnClock, SOUND};
 use crate::{Shared, open};
 
-/// What tells a video pane's paths from a call pane's (call_path.rs; Swift's DirectKind): the listener's route, the
-/// attach's message names and its key's HKDF info. The handshake is one.
+/// What tells a video pane's paths from a call pane's (call_path.rs; Swift's DirectKind): the listener's route, iroh's
+/// ALPN, the attach's message names, its key's HKDF info and the biggest message. The handshake is one.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Kind {
     /// `/video` or `/call` on the node's listener
     pub route: &'static str,
+    pub alpn: &'static [u8],
     /// the app's message and the node's answer
     pub attach: &'static str,
     pub attached: &'static str,
     /// the attach key's HKDF info
     pub info: &'static [u8],
+    pub most: usize,
 }
 
-pub(crate) const VIDEO: Kind = Kind { route: "video", attach: "video_attach", attached: "video_attached", info: b"pointman-video-attach-v1" };
+pub(crate) const VIDEO: Kind =
+    Kind { route: "video", alpn: b"pointman/video/1", attach: "video_attach", attached: "video_attached", info: b"pointman-video-attach-v1", most: MOST };
 /// a call pane's (docs/dev/call.md, "On the direct paths"): after its attach, sealed frames both ways
-pub(crate) const CALL: Kind = Kind { route: "call", attach: "call_attach", attached: "call_attached", info: b"pointman-call-attach-v1" };
+pub(crate) const CALL: Kind = Kind {
+    route: "call",
+    alpn: b"pointman/call/1",
+    attach: "call_attach",
+    attached: "call_attached",
+    info: b"pointman-call-attach-v1",
+    most: crate::call_path::MOST_MESSAGE,
+};
 /// at most this many bytes a frame on the wire
 const MOST: usize = 4 << 20;
 /// the nonce's direction for pictures from the node (its sound's is sound.rs's)
@@ -80,9 +91,6 @@ const SILENCE: Duration = Duration::from_secs(15);
 const NO_PATH_AFTER: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const NO_PATH_AFTER: Duration = Duration::from_secs(1);
-/// how long a path has to connect, and then to attach (the listener's own wait is 5 s)
-const CONNECT_WITHIN: Duration = Duration::from_secs(3);
-const ATTACH_WITHIN: Duration = Duration::from_secs(5);
 /// how long a read waits before the path looks at whether it's stopped, a hint is due or it's time to ping
 const TICK: Duration = Duration::from_millis(100);
 
@@ -216,8 +224,7 @@ pub(crate) fn hint_line(id: &str, want: VideoHint, info: Option<Info>, audio: bo
     json!({"t": "video_ctl", "id": id, "op": "hint", "max_fps": fps, "max_width": width, "audio": audio})
 }
 
-/// Where the node can be reached (stream.proto's DirectPath): its listener's port and the machine's addresses. iroh's
-/// id and relay are kept for when this app has iroh.
+/// Where the node's listener can be reached (stream.proto's DirectPath): its port and the machine's addresses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Direct {
     pub port: Option<u16>,
@@ -227,14 +234,16 @@ pub(crate) struct Direct {
 /// One way to try: what the view calls it ("this Mac", "home"), and its `ws://` URL.
 pub(crate) type Try = (String, String);
 
-impl Direct {
-    /// From `opened`'s or `direct`'s `direct`; None when it says no port (iroh only, or nothing).
-    pub(crate) fn of(v: &Value) -> Option<Direct> {
-        let port = v["port"].as_u64().filter(|p| (1..=65535).contains(p))? as u16;
-        let addrs = v["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|a| a.len() <= 64).take(8).map(String::from).collect();
-        Some(Direct { port: Some(port), addrs })
-    }
+/// Where to try, from `opened`'s or `direct`'s `direct`: the listener's port and addresses, and iroh's id and relay. None
+/// when it names nowhere this app can use (call_path::usable).
+pub(crate) fn reach(v: &Value) -> Option<Reach> {
+    let s = |k: &str| v[k].as_str().map(String::from);
+    let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    let addrs = v["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+    call_path::usable(&Reach { port, addrs, iroh: s("iroh"), relay: s("relay") })
+}
 
+impl Direct {
     /// `ws://host:port/video` (`/call`): only what an address is made of (no zone, no host names), as Swift's.
     pub(crate) fn url(&self, host: &str, kind: &Kind) -> Option<String> {
         let port = self.port?;
@@ -266,7 +275,7 @@ struct Inner {
     want_at: Option<Instant>,
     urgent: bool,
     info: Option<Info>,
-    direct: Option<Direct>,
+    direct: Option<Reach>,
     /// the path's thread has started
     running: bool,
     /// the speaker button: on until it's turned off
@@ -454,7 +463,7 @@ impl Feed {
         if v.is_object() {
             i.info = Some(Info { width: v["width"].as_u64().unwrap_or(0) as u32, fps: v["fps"].as_f64().unwrap_or(0.), audio: AudioInfo::of(&v["audio"]) });
         }
-        if let Some(d) = Direct::of(&opened["direct"]) {
+        if let Some(d) = reach(&opened["direct"]) {
             i.direct = Some(d);
         }
         drop(i);
@@ -463,7 +472,7 @@ impl Feed {
 
     /// `direct` with where the node is now: tried from the next look for a path; an attached one stays.
     pub(crate) fn reachable(self: &Arc<Self>, direct: &Value) {
-        if let Some(d) = Direct::of(direct) {
+        if let Some(d) = reach(direct) {
             self.inner.lock().unwrap().direct = Some(d);
             self.start();
         }
@@ -514,77 +523,24 @@ impl Feed {
 
 // ---- the path
 
-type Socket = tungstenite::WebSocket<TcpStream>;
-
-/// Connects to `url` and attaches, in `CONNECT_WITHIN` and `ATTACH_WITHIN`. The socket once the node's proof checks.
-fn attach(url: &str, feed: &Feed) -> Result<Socket, String> {
-    let rest = url.strip_prefix("ws://").ok_or("not a ws URL")?;
-    let host = rest.split('/').next().unwrap_or_default();
-    let addr: SocketAddr = host.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
-    let stream = TcpStream::connect_timeout(&addr, CONNECT_WITHIN).map_err(|e| e.to_string())?;
-    stream.set_read_timeout(Some(ATTACH_WITHIN)).map_err(|e| e.to_string())?;
-    stream.set_nodelay(true).ok();
-    let (mut ws, _) = tungstenite::client::client(url, stream).map_err(|e| e.to_string())?;
-    let line = |ws: &mut Socket| -> Result<Value, String> {
-        loop {
-            match ws.read().map_err(|e| e.to_string())? {
-                tungstenite::Message::Text(t) => return serde_json::from_str(&t).map_err(|e| e.to_string()),
-                tungstenite::Message::Close(_) => return Err("closed".into()),
-                _ => {}
-            }
-        }
-    };
-    let theirs = hello_challenge(&line(&mut ws)?).ok_or("no hello")?;
-    let mut mine = [0u8; 16];
-    OsRng.fill_bytes(&mut mine);
-    let ak = attach_key(&feed.key, &VIDEO);
-    ws.send(tungstenite::Message::text(attach_line(&VIDEO, &feed.id, &mine, &theirs, &ak))).map_err(|e| e.to_string())?;
-    if !node_proves(&VIDEO, &line(&mut ws)?, &feed.id, &mine, &ak) {
-        return Err("the node didn't prove it".into());
-    }
-    ws.get_ref().set_read_timeout(Some(TICK)).map_err(|e| e.to_string())?;
-    Ok(ws)
-}
-
-/// The first of `tries` that attaches, with what it's called; the others are let go.
-fn race(tries: Vec<(String, String)>, feed: &Arc<Feed>) -> Option<(Socket, String)> {
-    if tries.is_empty() {
-        return None;
-    }
-    let (tx, rx) = channel();
-    let n = tries.len();
-    for (label, url) in tries {
-        let (tx, f) = (tx.clone(), feed.clone());
-        let _ = std::thread::Builder::new().name("live-video-try".into()).spawn(move || {
-            let _ = tx.send(attach(&url, &f).map(|s| (s, label)));
-        });
-    }
-    drop(tx);
-    let won = rx.iter().take(n).find_map(Result::ok);
-    // the rest, once they finish, are closed as they come
-    if won.is_some() {
-        std::thread::spawn(move || {
-            for (mut s, _) in rx.iter().flatten() {
-                let _ = s.close(None);
-            }
-        });
-    }
-    won
-}
-
 /// The pane's paths until it closes: find one, read it until it's lost, look again.
 fn paths(feed: Arc<Feed>) {
+    let dial: Arc<dyn Dial> = Arc::new(WsDial);
     let mut since = Instant::now();
     let mut tries = 0u32;
     while !feed.stopped.load(Ordering::Relaxed) {
         let direct = feed.inner.lock().unwrap().direct.clone().unwrap_or_default();
-        let (first, lan) = direct.tries(feed.this_mac, &VIDEO);
-        let won = first.and_then(|f| race(vec![f], &feed)).or_else(|| race(lan, &feed));
-        match won {
-            Some((socket, label)) => {
+        match call_path::race(&direct, feed.this_mac, &dial, &VIDEO, &feed.id, &feed.key, &PlaceTimes::default()).0 {
+            Some((path, via)) => {
                 tries = 0;
-                feed.set_phase(VideoPhase::Live { path: label });
-                read(socket, &feed);
+                let label = match via {
+                    Via::ThisMac => "this Mac",
+                    Via::Home => "home",
+                    Via::Relayed if path.relayed() => "via relay",
+                    Via::Relayed => "direct",
+                };
+                feed.set_phase(VideoPhase::Live { path: label.into() });
+                read(path, &feed);
                 since = Instant::now();
                 if !feed.stopped.load(Ordering::Relaxed) {
                     feed.set_phase(VideoPhase::Attaching);
@@ -608,8 +564,7 @@ fn paths(feed: Arc<Feed>) {
 }
 
 /// One attached path's frames until it ends, goes silent or brings one that doesn't open.
-fn read(mut ws: Socket, feed: &Feed) {
-    use tungstenite::{Error, Message};
+fn read(mut path: Box<dyn CallPath>, feed: &Feed) {
     let mut heard = Instant::now();
     let mut pinged = Instant::now();
     // the new path hears what the view wants at once
@@ -622,7 +577,7 @@ fn read(mut ws: Socket, feed: &Feed) {
         }
         if let Some(line) = feed.due() {
             if told.as_ref() != Some(&line) {
-                if ws.send(Message::text(line.to_string())).is_err() {
+                if path.send_line(&line.to_string()).is_err() {
                     break;
                 }
                 told = Some(line);
@@ -630,12 +585,12 @@ fn read(mut ws: Socket, feed: &Feed) {
         }
         if pinged.elapsed() >= PING_EVERY {
             pinged = Instant::now();
-            if ws.send(Message::Ping(Default::default())).is_err() {
+            if path.ping().is_err() {
                 break;
             }
         }
-        match ws.read() {
-            Ok(Message::Binary(wire)) => {
+        match path.receive(TICK) {
+            Ok(Got::Frame(wire)) => {
                 heard = Instant::now();
                 if wire.is_empty() {
                     continue;
@@ -655,14 +610,12 @@ fn read(mut ws: Socket, feed: &Feed) {
                     feed.put(p, frame.captured_ms);
                 }
             }
-            Ok(Message::Close(_)) => break,
+            Ok(Got::Nothing) => {}
             Ok(_) => heard = Instant::now(),
-            Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(_) => break,
         }
     }
-    let _ = ws.close(None);
-    let _ = ws.flush();
+    path.close();
 }
 
 // ---- the panes opened here
@@ -865,6 +818,7 @@ pub(crate) fn open(shared: &Arc<Shared>, client: &Client, spec: &Map<String, Val
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::sync::mpsc::channel;
 
     use super::*;
 
@@ -934,12 +888,12 @@ mod tests {
 
     #[test]
     fn this_mac_is_tried_first_only_for_a_pane_on_this_mac() {
-        let d = Direct::of(&json!({"port": 7744, "addrs": ["192.168.1.20", "fd7a::1", "host.local"], "iroh": "abc"})).unwrap();
+        let d = Direct { port: Some(7744), addrs: vec!["192.168.1.20".into(), "fd7a::1".into(), "host.local".into()] };
         let (first, lan) = d.tries(true, &VIDEO);
         assert_eq!(first, Some(("this Mac".into(), "ws://127.0.0.1:7744/video".into())));
         assert_eq!(lan.iter().map(|(_, u)| u.as_str()).collect::<Vec<_>>(), ["ws://192.168.1.20:7744/video", "ws://[fd7a::1]:7744/video"], "no host names");
         assert_eq!(d.tries(false, &VIDEO).0, None, "another machine's: not this Mac's own node");
-        assert_eq!(Direct::of(&json!({"iroh": "abc"})), None, "iroh only: nothing this app can reach yet");
+        assert_eq!(reach(&json!({"iroh": "abc", "relay": "https://r"})), Some(Reach { iroh: Some("abc".into()), relay: Some("https://r".into()), ..Default::default() }), "iroh only");
     }
 
     /// A JPEG of `w` × `h`, all one colour (RGB).
@@ -1079,7 +1033,8 @@ mod tests {
             (port, ())
         };
         let feed = Feed::new("pane_9", "mac-m4", true, Zeroizing::new(KEY));
-        assert!(attach(&format!("ws://127.0.0.1:{port}/video"), &feed).is_err(), "refused: its proof doesn't check");
+        let (dial, d): (Arc<dyn Dial>, _) = (Arc::new(WsDial), Reach { port: Some(port), ..Default::default() });
+        assert!(call_path::race(&d, true, &dial, &VIDEO, "pane_9", &KEY, &PlaceTimes::default()).0.is_none(), "refused: its proof doesn't check");
         feed.opened(&json!({"direct": {"port": port}}));
         until("attaching", || feed.phase() == VideoPhase::Attaching);
         until("no path after 10 s", || feed.phase() == VideoPhase::NoPath { machine: "mac-m4".into() });

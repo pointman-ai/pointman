@@ -75,6 +75,7 @@ mod calls;
 // dd-calls-media (VEL-109): a call pane's direct path, its feed and its sound
 mod call_feed;
 mod call_path;
+mod iroh_path;
 mod call_share;
 mod call_sound;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
@@ -533,6 +534,7 @@ impl LiveBoard {
     }
 
     pub fn with_client(client: Client) -> LiveBoard {
+        iroh_path::registering(&client);
         let (tx, rx) = channel();
         let (post_tx, post_rx) = channel();
         let (events, up) = client.stream(None);

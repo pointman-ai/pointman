@@ -25,6 +25,10 @@ next-device.workspace = true
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tungstenite = "0.30"
+# a pane's path away from home (iroh_path.rs): the node's iroh (node/Cargo.toml), on our relays only, no portmapper;
+# tokio is pointman-client's
+iroh = { version = "1.3", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
 # a video pane's JPEG pictures (video.rs): gpui's own image, so nothing new is built
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # files' bytes (media.rs): pointman-client's own ureq and TLS, so nothing new is built
@@ -62,6 +66,8 @@ dispatch2 = "0.3"
 libc = "0.2"
 
 [dev-dependencies]
+# iroh's local test relay (iroh_path.rs's test)
+iroh = { version = "1.3", default-features = false, features = ["tls-ring", "test-utils"] }
 next-device = { workspace = true, features = ["stand-in"] }
 # a big PNG for image_prep's test: gpui's own version
 image = "0.25"

@@ -42,6 +42,7 @@ use zeroize::Zeroizing;
 use crate::call_path::{self, CallPath, Dial, Got, PlaceTimes, Via, WsDial};
 use crate::call_sound::{self, Ends, MakeSound, SoundCard};
 use crate::locks::Mutex;
+use crate::video::CALL;
 
 /// the agents' voices, node to app
 pub(crate) const VOICES: u32 = 2;
@@ -703,7 +704,7 @@ fn paths(call: Arc<LiveCall>) {
             s.direct.clone()
         };
         if let Some(d) = direct {
-            let (won, why) = call_path::race(&d, call.this_mac, &call.kit.dial, &call.pane, &call.key, &call.kit.times.places);
+            let (won, why) = call_path::race(&d, call.this_mac, &call.kit.dial, &CALL, &call.pane, &call.key, &call.kit.times.places);
             match won {
                 Some((mut path, via)) => {
                     if let Some(link) = call.attached(path.relayed() || via == Via::Relayed) {
