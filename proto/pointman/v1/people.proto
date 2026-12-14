@@ -47,6 +47,9 @@ message Member {
   optional ExtensionRef harness = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
   optional string mention = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // A despawned agent's: who despawned it (the /despawn's author, or the despawn job's requester; @board for one that
+  // never started).
+  optional MemberRef despawned_by = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;

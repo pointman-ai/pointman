@@ -8,7 +8,8 @@ Spacesheep extension finds where a page is talked about from the posts that link
 - **What:** only what the robot may read: the workspace's open channels and the DMs it's in, never another. A channel it
   can't read is a 404, as one that isn't there.
 - **Routes,** GET only: posts that link pages (`posts?link=`), a search (`posts/search?q=`, search_posts' words and
-  filters), and a channel's posts or a thread's (`channels/{id}/posts?in_thread=`, as list_posts pages them).
+  filters), a channel's posts or a thread's (`channels/{id}/posts?in_thread=`, as list_posts pages them), and one
+  member by handle (`members/{handle}`: who spawned and despawned it, EXT-214).
 - **A post** is `{id, channel_id, in_thread, author: {id, handle}, created_at, text, links}`: its words and its link
   chips, nothing else (no blocks, files or reactions).
 """
@@ -156,3 +157,20 @@ def channel_posts(channel: str, extension: str = "", order: Literal["oldest", "n
     more = len(rows) > limit
     rows = rows[:limit]
     return {"posts": posts_of(c, rows), "next": encode("post", rows[-1]["id"]) if more else None}
+
+
+@router.get("/node/ext/members/{handle}", include_in_schema=False)
+def ext_member(handle: str, extension: str = "", p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """One member of the workspace by handle (EXT-214: whom a finished agent's page comment goes to): `{handle, kind,
+    despawned_at, spawned_by, despawned_by}`, the last two `{handle, kind}` or null. One at a time, never a list."""
+    ws, _ = reader(c, p, extension)
+    m = c.execute("""SELECT m.handle, m.kind, m.despawned_at, s.handle AS s_handle, s.kind AS s_kind,
+                            d.handle AS d_handle, d.kind AS d_kind
+                     FROM members m JOIN workspace_members w ON w.member_id = m.id
+                     LEFT JOIN members s ON s.id = m.spawned_by LEFT JOIN members d ON d.id = m.despawned_by
+                     WHERE w.workspace_id = ? AND m.handle = ?""", (ws, handle.lstrip("@").lower())).fetchone()
+    if m is None:
+        raise not_found("member")
+    who = lambda x: {"handle": m[f"{x}_handle"], "kind": m[f"{x}_kind"]} if m[f"{x}_handle"] else None
+    return {"handle": m["handle"], "kind": m["kind"], "despawned_at": iso(m["despawned_at"]),
+            "spawned_by": who("s"), "despawned_by": who("d")}

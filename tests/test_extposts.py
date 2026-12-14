@@ -170,3 +170,35 @@ def test_a_list_of_links_reaches_the_route_whole_through_the_nodes_stream(env):
     assert [p["id"] for p in got[1]["body"]["posts"]] == [b["chip"]["id"], b["words"]["id"], b["reply"]["id"],
                                                           b["profile"]["id"]]
     assert [p["id"] for p in got[2]["body"]["posts"]] == [b["profile"]["id"]]
+
+
+def test_one_member_with_who_spawned_and_despawned_it_never_a_list(env):
+    """EXT-214: `members/{handle}` gives one member, its kind, and who spawned and despawned it (a despawn records its
+    actor as despawned_by), so the Spacesheep extension knows whom to pass a finished agent's page
+    comment to. Only with `read`; no list, and a handle that isn't the workspace's member is a 404."""
+    from messageboard.server import db, spawning
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": manifest("0.1.0", read=False)})
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": manifest("0.2.0", read=True)})
+    running(env, "0.1.0")
+    assert read(env, "members/james").status_code == 403
+    running(env, "0.2.0")
+    make_token(env["data"], "helper", "member", "agent")
+    ch = number(new_channel(env["client"], env["james"], "Helpers", "More hands")["id"])
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            ids = {r["handle"]: r["id"] for r in conn.execute("SELECT id, handle FROM members")}
+            conn.execute("UPDATE members SET spawned_by = ? WHERE handle = 'helper'", (ids["scene"],))
+        assert ok(read(env, "members/helper")) == {"handle": "helper", "kind": "agent", "despawned_at": None,
+                                                    "spawned_by": {"handle": "scene", "kind": "agent"},
+                                                    "despawned_by": None}
+        with db.transaction(conn):
+            spawning.despawn(conn, ids["scene"], "helper", channel_id=ch)
+        got = ok(read(env, "members/@helper"))
+        assert got["despawned_by"] == {"handle": "scene", "kind": "agent"} and got["despawned_at"].endswith("Z"), got
+        assert ok(read(env, "members/james")) == {"handle": "james", "kind": "human", "despawned_at": None,
+                                                   "spawned_by": None, "despawned_by": None}
+    finally:
+        conn.close()
+    assert read(env, "members/nobody").status_code == 404
+    assert read(env, "members").status_code == 404

@@ -772,7 +772,8 @@ async fn only_the_github_extension_asks_core_for_the_github_app_and_its_tokens()
 }
 
 /// EXT-151 (James, thread 49759 [54148]): an extension whose permissions say `read = true` reads core's posts through
-/// `core.call`, GET only, at `/v1/node/ext/` (`posts`, `posts/search`, `channels/{id}/posts`). The node names the
+/// `core.call`, GET only, at `/v1/node/ext/` (`posts`, `posts/search`, `channels/{id}/posts`, and one member by
+/// handle, `members/{handle}`: EXT-214). The node names the
 /// extension to core itself (`extension=`), over whatever the extension sent, and a list in `query` (the links the
 /// Spacesheep extension looks for, patchbay [54302]) or a key the path repeats reaches core as every value. Without
 /// the permission, each is refused before core is asked; any other method or path there is refused either way.
@@ -787,9 +788,11 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
         read("/v1/node/ext/posts", json!({"link": links, "limit": 10, "extension": "sheep"})),
         read("/v1/node/ext/posts/search?q=diagram&extension=sheep", json!({})),
         read("/v1/node/ext/channels/5/posts?link=a&link=b&link=c", json!({"order": "newest"})),
+        read("/v1/node/ext/members/docrules", json!({})),
         ["core.call", {"method": "POST", "path": "/v1/node/ext/posts"}],
         read("/v1/node/ext/channels/5/6/posts", json!({})),
         read("/v1/node/ext/members", json!({})),
+        read("/v1/node/ext/members/a/b", json!({})),
     ]);
     let asked = |core: &Mock| -> Vec<Value> {
         let history = core.history.lock().unwrap();
@@ -803,10 +806,10 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
     let answers = posts_job(&mut core, &ctl, &node, 570, json!({"post": false, "asks": asks, "calls": []})).await;
-    for n in 0..3 {
+    for n in 0..4 {
         assert_eq!(refused(&answers, n), "demo may not read posts: its permissions have no read = true", "{answers}");
     }
-    for n in 3..6 {
+    for n in 4..8 {
         assert!(refused(&answers, n).starts_with("demo may not call"), "{n}: {answers}");
     }
     assert!(asked(&core).is_empty(), "core isn't asked");
@@ -822,15 +825,16 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     running.unwrap_or_else(|| panic!("demo never ran again:\n{}", node.log_text()));
     let answers = posts_job(&mut core, &ctl, &node, 571, json!({"post": false, "asks": asks, "calls": []})).await;
-    for n in 0..3 {
+    for n in 0..4 {
         assert!(answers[n]["result"]["status"].is_number(), "core's answer, passed back: {answers}");
     }
-    for n in 3..6 {
+    for n in 4..8 {
         assert!(refused(&answers, n).starts_with("demo may not call"), "{n}: {answers}");
     }
     let asked = asked(&core);
     let paths: Vec<&str> = asked.iter().filter_map(|f| f["path"].as_str()).collect();
-    assert_eq!(paths, ["/v1/node/ext/posts", "/v1/node/ext/posts/search", "/v1/node/ext/channels/5/posts"]);
+    let read = ["/v1/node/ext/posts", "/v1/node/ext/posts/search", "/v1/node/ext/channels/5/posts"];
+    assert_eq!(paths, [&read[..], &["/v1/node/ext/members/docrules"]].concat());
     // the extension is the node's to say, never the extension's
     assert!(asked.iter().all(|f| f["method"] == "GET" && f["query"]["extension"] == "demo"), "{asked:?}");
     assert_eq!(asked[0]["query"]["link"], links, "every link, in order");

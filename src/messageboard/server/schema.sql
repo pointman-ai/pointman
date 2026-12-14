@@ -1138,6 +1138,8 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS robot_by bigint REFERENCES members(
 -- 1 when its name was chosen as its handle as shown (MB-948: rename or /spawn "Sales Helper"), so it's mentioned as
 -- written even when it looks like the name spawn would have given
 ALTER TABLE members ADD COLUMN IF NOT EXISTS shown integer NOT NULL DEFAULT 0;
+-- who despawned an agent (EXT-214), as its despawned_at says when: the /despawn's author or the job's requester
+ALTER TABLE members ADD COLUMN IF NOT EXISTS despawned_by bigint REFERENCES members(id);
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;

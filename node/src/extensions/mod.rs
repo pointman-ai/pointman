@@ -217,7 +217,8 @@ const CORE_CALLS: &[(&str, &str)] = &[
 const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST", "/v1/node/github/token")];
 
 /// And core's posts as the extension's robot member sees them, for one whose permissions say `read = true` (EXT-151;
-/// James, thread 49759 [54148]), GET only: `posts` (those linking pages), `posts/search`, and `channels/{id}/posts`.
+/// James, thread 49759 [54148]), GET only: `posts` (those linking pages), `posts/search`, `channels/{id}/posts`, and
+/// `members/{handle}` (EXT-214).
 /// The node names the extension to core (`extension=`), over any the extension sent.
 const READ_POSTS: &str = "/v1/node/ext/";
 
@@ -225,6 +226,10 @@ const READ_POSTS: &str = "/v1/node/ext/";
 fn reads_posts(path: &str) -> bool {
     match path.strip_prefix(READ_POSTS) {
         Some("posts" | "posts/search") => true,
+        // one member by handle: who spawned and despawned it (EXT-214), never a list
+        Some(rest) if rest.starts_with("members/") => {
+            rest.len() > 8 && rest[8..].chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        }
         Some(rest) => rest
             .strip_prefix("channels/")
             .and_then(|c| c.strip_suffix("/posts"))

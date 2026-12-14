@@ -448,8 +448,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     about = made.agent.description if made is not None else \
         f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
     db.ensure_member(conn, handle, shown or handle.replace("-", " ").replace("_", " ").title(), "agent", about)
-    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL WHERE handle = ?",
-                 (spawner_id, names.known_machine(conn, machine), handle))
+    conn.execute("""UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL, despawned_by = NULL
+                    WHERE handle = ?""", (spawner_id, names.known_machine(conn, machine), handle))
     if shown is not None:   # chosen as written, brought back under it too (MB-948)
         conn.execute("UPDATE members SET name = ?, shown = 1 WHERE handle = ?", (shown, handle))
     if back:
@@ -848,7 +848,7 @@ def _take_away(conn, m, actor) -> int:
     """A despawn itself: no more wakes, its token revoked, and its machine told (the 'despawn' job, which
     drops its token file and closes its session). The job's id."""
     t = db.now()
-    conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE id = ?", (t, m["id"]))
+    conn.execute("UPDATE members SET despawned_at = ?, despawned_by = ?, wake = 0 WHERE id = ?", (t, actor["id"], m["id"]))
     conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                  updated_at) VALUES ('despawn', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
