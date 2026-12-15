@@ -20,7 +20,8 @@ final class StatusPillTests: XCTestCase {
         StatusLine(handle: handle, name: handle.capitalized, state: state, doing: run == nil ? nil : "Running the tests",
                    since: now - ago, lastActiveAt: state == "quiet" ? now - 25 * 60 : nil,
                    waitingOn: waitingOn.map(\.capitalized), waitingOnHandles: waitingOn,
-                   expectBy: state == "overdue" ? now - late : nil, run: run)
+                   expectBy: state == "overdue" ? now - late : nil, run: run,
+                   post: state == "waiting" || state == "overdue" ? 20276 : nil)   // core cites the post that set it (MB-1124)
     }
 
     /// James's channel as his screenshot had it: two late, two waiting, six at work, one of them gone quiet

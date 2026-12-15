@@ -1845,7 +1845,7 @@ struct WorkingRow: View {
                         .font(.callout.weight(.medium)).lineLimit(2)
                     let pace = RunPace(run: run, end: end)
                     if let status, warm {
-                        Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
+                        Text(status.cited()).font(.caption).foregroundStyle(Tone.warm)
                     } else {
                         Text(detail(pace)).font(.mono(.caption))
                             .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
