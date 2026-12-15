@@ -120,7 +120,8 @@ Then follow the Mac's steps, with these changes:
   login. With linger on, it kept answering after logout and came back after a reboot.
 - `~/.local/bin` is on Ubuntu's `PATH` from your next login once the folder exists; elsewhere, add it yourself.
 - **`sudo` doesn't look in `~/.local/bin`** on Ubuntu or Debian (`sudo: pointman: command not found`). Wherever this
-  README says `sudo pointman …`, run `sudo ~/.local/bin/pointman …`.
+  README says `sudo pointman …`, run `sudo ~/.local/bin/pointman …`; what `pointman` itself tells you to run names it
+  that way already.
 - On NixOS the pack can't carry Postgres. Make it with `nixos-x86_64`, and pass
   `--postgres-bin <postgresql_16's bin folder>` to `up`.
 - `node/packaging/install-linux.sh` installs or updates the node on its own (`--help` lists what it takes).

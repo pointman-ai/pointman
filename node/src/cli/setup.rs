@@ -565,14 +565,15 @@ fn trust_devices(
 /// `sudo` is one of root's at a fixed place ([`super::approve::SUDO`]), never PATH's: an agent running as you can
 /// put a `sudo` of its own earlier there, and be handed your password. With none, init says to run it yourself.
 fn machine_key(exe: &Path, sudo: Result<PathBuf, String>, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
+    let hint = super::sudo_line(Some(exe), std::env::var_os("HOME").map(PathBuf::from).as_deref(), "machine key");
     if !m.tty() {
-        writeln!(out, "Then make this machine's key, to be let in like a device: sudo pointman machine key")?;
+        writeln!(out, "Then make this machine's key, to be let in like a device: {hint}")?;
         return Ok(());
     }
     let sudo = match sudo {
         Ok(sudo) => sudo,
         Err(why) => {
-            writeln!(out, "Not making this machine's key here ({why}): run sudo pointman machine key yourself")?;
+            writeln!(out, "Not making this machine's key here ({why}): run {hint} yourself")?;
             return Ok(());
         }
     };
@@ -581,8 +582,8 @@ fn machine_key(exe: &Path, sudo: Result<PathBuf, String>, m: &mut dyn Machine, o
     let argv: Vec<String> = vec![sudo.display().to_string(), exe.display().to_string(), "machine".into(), "key".into()];
     match m.run(&argv) {
         Ok(r) if r.ok => write!(out, "{}", r.stdout)?,
-        Ok(r) => writeln!(out, "sudo pointman machine key didn't: {} (run it yourself later)", r.stderr.trim())?,
-        Err(e) => writeln!(out, "sudo pointman machine key didn't start: {e} (run it yourself later)")?,
+        Ok(r) => writeln!(out, "{hint} didn't: {} (run it yourself later)", r.stderr.trim())?,
+        Err(e) => writeln!(out, "{hint} didn't start: {e} (run it yourself later)")?,
     }
     Ok(())
 }
@@ -2436,13 +2437,14 @@ mod tests {
                 "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has, pointman init \
                  --trust-device <fingerprint> pins it here (it's under Settings › This device)\nuv {} → {}\n\
                  `pointman` is the Rust build now\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\n\
-                 Then make this machine's key, to be let in like a device: sudo pointman machine key\n",
+                 Then make this machine's key, to be let in like a device: {}\n",
                 p.agent_toml.display(),
                 crate::uv::VERSION,
                 home.join(".local/share/message-board/bin/uv").display(),
                 bin.display(),
                 NODE_KINDS.join(","),
-                home.join("Library/Logs/message-board-node.log").display()
+                home.join("Library/Logs/message-board-node.log").display(),
+                super::super::sudo_pointman("machine key")
             )
         );
 
@@ -2571,9 +2573,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(units.join("pointman-rust-node.service")).unwrap(), systemd_unit(&name));
         assert!(text(out).ends_with(&format!(
             "running pointman-rust-node: {}, taking {}; log: journalctl --user -u pointman-rust-node -f\nThen make \
-             this machine's key, to be let in like a device: sudo pointman machine key\n",
+             this machine's key, to be let in like a device: {}\n",
             bin.display(),
-            NODE_KINDS.join(",")
+            NODE_KINDS.join(","),
+            super::super::sudo_pointman("machine key")
         )));
 
         // again, as `node service install`, and with lingering off, a note
@@ -2758,7 +2761,8 @@ mod tests {
         let mut out = Vec::new();
         machine_key(exe, sudo(), &mut m, &mut out).unwrap();
         assert!(text(out).ends_with(
-            "sudo pointman machine key didn't: sudo: 3 incorrect password attempts (run it yourself later)\n"
+            "sudo /home/j/.local/bin/pointman-node machine key didn't: sudo: 3 incorrect password attempts (run it \
+             yourself later)\n"
         ));
         // no sudo of root's at a fixed place: nothing run, and why
         let mut m = Fake { tty: true, ..Default::default() };
@@ -2767,15 +2771,19 @@ mod tests {
         assert!(m.ran.is_empty());
         assert_eq!(
             text(out),
-            "Not making this machine's key here (no sudo of root's at /no/such/sudo): run sudo pointman machine key \
-             yourself\n"
+            "Not making this machine's key here (no sudo of root's at /no/such/sudo): run sudo \
+             /home/j/.local/bin/pointman-node machine key yourself\n"
         );
         // nobody at the terminal: nothing run, what to run
         let mut m = Fake::default();
         let mut out = Vec::new();
         machine_key(exe, sudo(), &mut m, &mut out).unwrap();
         assert!(m.ran.is_empty());
-        assert_eq!(text(out), "Then make this machine's key, to be let in like a device: sudo pointman machine key\n");
+        assert_eq!(
+            text(out),
+            "Then make this machine's key, to be let in like a device: sudo /home/j/.local/bin/pointman-node machine \
+             key\n"
+        );
     }
 
     /// A `sudo` earlier on PATH (an agent running as you can put one there) is never the one init runs.

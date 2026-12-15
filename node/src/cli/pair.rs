@@ -142,7 +142,8 @@ fn close_door(p: &Places) -> Result<()> {
     }
     up::write_private(&up::core_toml_path(p), &up::core_toml_text(&c)?)?;
     up::restart_core(p, &mut setup::Real)?;
-    println!("Closed the board's door to the Wi-Fi: devices paired with it reach it again once `sudo pointman pair` opens it");
+    let again = super::sudo_pointman("pair");
+    println!("Closed the board's door to the Wi-Fi: devices paired with it reach it again once `{again}` opens it");
     Ok(())
 }
 
@@ -165,11 +166,12 @@ fn moved(lan: &str, said: Option<&str>, now: Option<std::net::IpAddr>) -> bool {
 
 fn door_line(lan: Option<&str>, said: Option<&str>, now: Option<std::net::IpAddr>) -> String {
     let Some(lan) = lan else {
-        return "Wi-Fi door: closed (`sudo pointman pair` opens it to pair a phone)".into();
+        return format!("Wi-Fi door: closed (`{}` opens it to pair a phone)", super::sudo_pointman("pair"));
     };
     match said.and_then(|s| s.strip_prefix("shut ")) {
         Some(why) if moved(lan, said, now) => format!(
-            "Wi-Fi door: shut, {why}. `sudo pointman pair` opens it on {} (asked first), `pointman pair --close` shuts it",
+            "Wi-Fi door: shut, {why}. `{}` opens it on {} (asked first), `pointman pair --close` shuts it",
+            super::sudo_pointman("pair"),
             now.map(|ip| ip.to_string()).unwrap_or_default()
         ),
         Some(why) => format!("Wi-Fi door: shut, {why}. The board tries again every 10 s; `pointman pair --close` shuts it"),
@@ -413,7 +415,8 @@ mod tests {
         let gone = "shut this machine isn't on 192.168.1.20 any more (its network or address changed), so nothing listens on 192.168.1.20:8443";
         let line = door_line(lan, Some(gone), now);
         assert!(line.starts_with("Wi-Fi door: shut, this machine isn't on 192.168.1.20 any more"), "{line}");
-        assert!(line.contains("`sudo pointman pair` opens it on 192.168.1.31 (asked first)"), "{line}");
+        let opens = format!("`{}` opens it on 192.168.1.31 (asked first)", super::super::sudo_pointman("pair"));
+        assert!(line.contains(&opens), "{line}");
         assert!(moved(lan.unwrap(), Some(gone), now));
         // shut on the address it still has (its port taken): it opens again by itself, and pair doesn't move it
         let same = Some("192.168.1.20".parse().unwrap());
