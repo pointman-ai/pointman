@@ -79,11 +79,13 @@ pub(crate) fn load(dir: &Path, st: &mut State) -> Option<String> {
     };
     // read on every core at once: it's before the window's first paint (150 threads of 300 posts: 67 ms on one)
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let read: Vec<Option<Kept>> = std::thread::scope(|s| {
-        let parts: Vec<_> = files.chunks(files.len().div_ceil(cores).max(1)).map(|part| s.spawn(move || part.iter().map(read).collect::<Vec<_>>())).collect();
+    // (each file with what was read of it: a part that panics loses only its own)
+    let read: Vec<(&PathBuf, Option<Kept>)> = std::thread::scope(|s| {
+        let parts: Vec<_> =
+            files.chunks(files.len().div_ceil(cores).max(1)).map(|part| s.spawn(move || part.iter().map(|f| (f, read(f))).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
     });
-    for (file, kept) in files.iter().zip(read) {
+    for (file, kept) in read {
         let Some(k) = kept else {
             let _ = std::fs::remove_file(file);
             continue;
@@ -93,6 +95,9 @@ pub(crate) fn load(dir: &Path, st: &mut State) -> Option<String> {
         let key = k.root.clone().unwrap_or_else(|| k.thread.clone());
         if index.event.is_some() && !index.unsure.contains(&key) {
             st.cached.insert(key);
+        } else {
+            // and stays unsure till a read of it succeeds, should the first load's fail
+            st.failed_reads.insert(key);
         }
         match k.root {
             Some(root) => _ = st.sides.insert(root, Side { thread: k.thread, posts: Arc::new(k.posts), activity: k.activity }),
@@ -131,7 +136,7 @@ pub(crate) fn writer(shared: &Shared, mut written: Written) {
         let what = {
             // the reads under the board's lock too: one landing between them would be in neither
             let st = shared.state.lock().unwrap();
-            let unsure = shared.reads.lock().unwrap().keys().cloned().collect();
+            let unsure = shared.reads.lock().unwrap().keys().chain(&st.failed_reads).cloned().collect();
             changed(&st, unsure, &mut written)
         };
         if let Err(e) = write(dir, what) {
@@ -377,6 +382,45 @@ mod tests {
         load(&dir, &mut st);
         println!("load_time: {} threads, {} MB, {} ms", st.posts.len(), bytes / 1_000_000, started.elapsed().as_millis());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A read that fails (a network blip) is no read: the thread stays unsure in the copy, and the next launch reads it
+    /// again, so what it would have brought is there.
+    #[test]
+    fn a_thread_whose_read_failed_is_read_again_at_launch() {
+        let dir = scratch("failed");
+        let (fail, newer) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (f2, n2) = (fail.clone(), newer.clone());
+        let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
+            let post = |i: u32| json!({"id": format!("post_{i}"), "channel": {"id": "ch_1"}});
+            match (method, path.split('?').next().unwrap()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "one"}]})),
+                ("GET", "/v1/workspaces/ws_1/posts") if f2.load(Ordering::Relaxed) => (500, json!({"error": {"code": "internal", "message": "blip"}})),
+                ("GET", "/v1/workspaces/ws_1/posts") if n2.load(Ordering::Relaxed) => (200, json!({"posts": [post(3), post(2), post(1)]})),
+                ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [post(2), post(1)]})),
+                _ => (200, json!({})),
+            }
+        });
+        kept(&dir, &url, Some("evt_41"));
+        let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir.clone()));
+        (fail.store(true, Ordering::Relaxed), newer.store(true, Ordering::Relaxed));
+        b.shared.want(crate::Want::Posts("ch_1".into()));
+        let (items, events) = futures::channel::mpsc::unbounded::<Result<Heard, Error>>();
+        let shared = b.shared.clone();
+        let following = std::thread::spawn(move || crate::follow_events(shared, events));
+        items.unbounded_send(Ok(Heard::Event(serde_json::from_value(json!({"id": "evt_42", "channel": {"id": "ch_1"}})).unwrap()))).unwrap();
+        wait_for("the read failed", || b.shared.reads.lock().unwrap().is_empty() && b.shared.state.lock().unwrap().failed_reads.contains("ch_1"));
+        let index = || std::fs::read(dir.join("index.json")).ok().and_then(|i| serde_json::from_slice::<Index>(&i).ok()).unwrap_or_default();
+        wait_for("written with evt_42, ch_1 unsure", || index().event.as_deref() == Some("evt_42") && index().unsure == ["ch_1"]);
+        drop(items);
+        drop(b);
+        following.join().unwrap();
+        fail.store(false, Ordering::Relaxed);
+        let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir.clone()));
+        assert!(!b.shared.state.lock().unwrap().cached.contains("ch_1"), "not taken as up to date");
+        wait_for("read again by the first load", || ids(&b) == ["post_1", "post_2", "post_3"]);
+        wait_for("sure again once read", || !b.shared.state.lock().unwrap().failed_reads.contains("ch_1"));
     }
 
     /// A channel you're no longer in (left, a DM closed, removed): its thread's file goes once core's list says so.

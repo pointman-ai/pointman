@@ -281,6 +281,9 @@ struct State {
     /// a gap until the full load has read everything again (`regap`)
     event: Option<String>,
     regap: bool,
+    /// threads and side threads (by root) whose last read failed, or that the copy showed and none has read since: as
+    /// unsure as one on its way, till a read of it succeeds (disk.rs)
+    failed_reads: BTreeSet<String>,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
@@ -466,6 +469,22 @@ struct Shared {
     reveals: next_board::secrets::Reveals,
     /// VEL-105 step 5b, dd-termapp: Settings' Open terminals in, and how a terminal app is started (outside.rs)
     outside: outside::Here,
+}
+
+impl State {
+    /// A thread's or side thread's read answered: one that failed leaves it unsure till one succeeds (`failed_reads`).
+    fn read_failed(&mut self, w: &Want, failed: bool) {
+        let key = match w {
+            Want::Posts(t) => t,
+            Want::Side(_, root) => root,
+            _ => return,
+        };
+        if failed {
+            self.failed_reads.insert(key.clone());
+        } else {
+            self.failed_reads.remove(key);
+        }
+    }
 }
 
 impl Shared {
@@ -1027,6 +1046,7 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
             let result = serve(shared, client, &want);
             shared.reading(&want, -asks);
             let mut st = shared.state.lock().unwrap();
+            st.read_failed(&want, result.is_err());
             st.asked.remove(&want);
             match result {
                 Ok(()) => st.error = None,
@@ -1140,7 +1160,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             attention(shared, client)?;
             // what a view had asked for before this load
             for t in were_posts {
-                posts_of(shared, client, &t)?;
+                let read = posts_of(shared, client, &t);
+                shared.state.lock().unwrap().read_failed(&Want::Posts(t), read.is_err());
+                read?;
             }
             for p in were_tasks {
                 tasks_of(shared, client, &p)?;
@@ -1155,7 +1177,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 st.sides.iter().filter(|(root, _)| !st.cached.contains(*root)).map(|(root, s)| (s.thread.clone(), root.clone())).collect()
             };
             for (t, root) in sides {
-                if let Err(e) = sides::in_thread(shared, client, &t, &root) {
+                let read = sides::in_thread(shared, client, &t, &root);
+                shared.state.lock().unwrap().read_failed(&Want::Side(t, root.clone()), read.is_err());
+                if let Err(e) = read {
                     eprintln!("pointman-next: {root}'s side thread: {e}");
                 }
             }
