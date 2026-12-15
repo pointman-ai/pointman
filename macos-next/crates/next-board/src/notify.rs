@@ -10,7 +10,7 @@
 //! only remembers where the inbox is, so a launch doesn't replay old mentions; at most three come at once; none for
 //! the thread you're looking at, nor for your own posts.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -575,8 +575,75 @@ pub struct Looking<'a> {
     pub open_thread: Option<&'a str>,
     /// the app's in front (NSApp.isActive): only then is the open thread being looked at
     pub active: bool,
-    /// Settings › General's switch (`notifications`)
-    pub enabled: bool,
+    /// Settings › General's Notify me about (`notifications`)
+    pub level: Level,
+}
+
+/// MB-1122: macOS has this app's banners off (System Settings › Notifications › Pointman Next: not allowed, or its
+/// style None), as the app last looked; Settings › General says so, with a button to [`MAC_SETTINGS`]
+pub static MAC_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// System Settings' Notifications page for Pointman Next
+pub const MAC_SETTINGS: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.aurelio.pointman.next";
+
+/// Which banners you want (MB-1122): Settings › General's Notify me about, `notifications` in the settings file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Level {
+    /// all that core marks `alert`: mentions, DMs, Needs you, records blocked on you or failed, approvals
+    #[default]
+    All,
+    /// mentions, DMs and decisions
+    Mentions,
+    /// decisions put to you: Needs you's decisions, a session asking permission, approvals
+    Decisions,
+    Off,
+}
+
+impl Level {
+    pub const ALL: [Level; 4] = [Level::All, Level::Mentions, Level::Decisions, Level::Off];
+
+    /// its word in the settings file
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::All => "all",
+            Level::Mentions => "mentions",
+            Level::Decisions => "decisions",
+            Level::Off => "off",
+        }
+    }
+
+    /// a word from the settings file; one this app doesn't know: all
+    pub fn of(word: &str) -> Level {
+        Level::ALL.into_iter().find(|l| l.word() == word).unwrap_or_default()
+    }
+
+    /// its option in Settings
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::All => "Everything for me",
+            Level::Mentions => "Mentions and decisions",
+            Level::Decisions => "Decisions only",
+            Level::Off => "Nothing",
+        }
+    }
+
+    /// a post with this reason, a decision put to you or not
+    fn post(self, why: Why, decision: bool) -> bool {
+        match self {
+            Level::All => true,
+            Level::Mentions => decision || matches!(why, Why::Mention | Why::Dm),
+            Level::Decisions => decision,
+            Level::Off => false,
+        }
+    }
+
+    /// a record: past All, only one waiting on your decision or your permission
+    fn record(self, r: &Record) -> bool {
+        match self {
+            Level::All => true,
+            Level::Off => false,
+            _ => matches!(r.kind, Some(RecordKind::Decision | RecordKind::Permission)),
+        }
+    }
 }
 
 /// The number in an id: 12 for post_12, 0 for none.
@@ -604,15 +671,21 @@ pub const AT_ONCE: usize = 3;
 impl Notified {
     /// The banners for the inbox as it is now (Notifier.check): its unread items that notify you, newer than the last
     /// look, at most [`AT_ONCE`] of the newest, oldest first; none on the first look, or while banners are off (the
-    /// look is remembered either way). `inbox` is core's, newest first; `needs` the posts in your Needs you.
-    pub fn posts(&mut self, inbox: &[Item], needs: &HashSet<String>, looking: Looking) -> Vec<Banner> {
+    /// look is remembered either way). `inbox` is core's, newest first; `needs` the posts in your Needs you, each with
+    /// why (a decision: `Why::Decision`).
+    pub fn posts(&mut self, inbox: &[Item], needs: &HashMap<String, Why>, looking: Looking) -> Vec<Banner> {
         let since = self.since;
         let newest = inbox.iter().map(|i| number(&i.post)).max().unwrap_or(since);
         self.since = since.max(newest);
-        if since == 0 || !looking.enabled {
+        if since == 0 || looking.level == Level::Off {
             return vec![];
         }
-        let fresh: Vec<&Item> = inbox.iter().filter(|i| i.unread && i.alert && number(&i.post) > since).take(AT_ONCE).collect();
+        let decision = |i: &Item| needs.get(&i.post) == Some(&Why::Decision);
+        let fresh: Vec<&Item> = inbox
+            .iter()
+            .filter(|i| i.unread && i.alert && number(&i.post) > since && looking.level.post(i.why, decision(i)))
+            .take(AT_ONCE)
+            .collect();
         fresh
             .into_iter()
             .rev()
@@ -625,19 +698,19 @@ impl Notified {
                 body: i.body(),
                 group: format!("thread-{}", number(&i.thread)),
                 open: Open::Post { thread: i.thread.clone(), post: i.post.clone(), in_thread: i.in_thread.clone() },
-                needs: i.why == Why::Needs || needs.contains(&i.post),
+                needs: i.why == Why::Needs || needs.contains_key(&i.post),
             })
             .collect()
     }
 
     /// The banners for Needs you's records as they are now (Notifier.records): each that notifies you and hasn't had
     /// one as it is now, at most [`AT_ONCE`]; none on the first look, or while banners are off.
-    pub fn records(&mut self, records: &[Record], enabled: bool) -> Vec<Banner> {
+    pub fn records(&mut self, records: &[Record], level: Level) -> Vec<Banner> {
         let told = self.told.replace(told(records));
-        let Some(told) = told.filter(|_| enabled) else { return vec![] };
+        let Some(told) = told.filter(|_| level != Level::Off) else { return vec![] };
         records
             .iter()
-            .filter(|r| r.alert && told.get(&r.id) != Some(&r.said()))
+            .filter(|r| r.alert && level.record(r) && told.get(&r.id) != Some(&r.said()))
             .take(AT_ONCE)
             .map(|r| {
                 let (title, body) = r.banner_words();
@@ -798,7 +871,7 @@ mod tests {
     }
 
     fn on() -> Looking<'static> {
-        Looking { me: "james", open_thread: None, active: false, enabled: true }
+        Looking { me: "james", open_thread: None, active: false, level: Level::All }
     }
 
     fn ids(b: &[Banner]) -> Vec<&str> {
@@ -809,9 +882,9 @@ mod tests {
     fn the_first_look_only_remembers_where_the_inbox_is() {
         let mut n = Notified::default();
         let inbox = [post(12, 1, "velocity", Why::Mention, true, true)];
-        assert!(n.posts(&inbox, &HashSet::new(), on()).is_empty(), "a launch doesn't replay old mentions");
+        assert!(n.posts(&inbox, &HashMap::new(), on()).is_empty(), "a launch doesn't replay old mentions");
         assert_eq!(n.since, 12);
-        assert!(n.posts(&inbox, &HashSet::new(), on()).is_empty(), "nor the same one again");
+        assert!(n.posts(&inbox, &HashMap::new(), on()).is_empty(), "nor the same one again");
     }
 
     #[test]
@@ -823,7 +896,7 @@ mod tests {
             post(13, 3, "loupe", Why::Dm, false, true),      // read already
             post(9, 4, "loupe", Why::Mention, true, true),   // older than the last look
         ];
-        let got = n.posts(&inbox, &HashSet::new(), on());
+        let got = n.posts(&inbox, &HashMap::new(), on());
         assert_eq!(ids(&got), ["message-15"]);
         assert_eq!(n.since, 15);
         assert_eq!(got[0].title, "VELOCITY");
@@ -837,7 +910,7 @@ mod tests {
     fn at_most_three_of_the_newest_oldest_first() {
         let mut n = Notified { since: 1, told: None, asks: None };
         let inbox: Vec<Item> = (2..=6).rev().map(|i| post(i, i, "velocity", Why::Mention, true, true)).collect();
-        assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), on())), ["message-4", "message-5", "message-6"]);
+        assert_eq!(ids(&n.posts(&inbox, &HashMap::new(), on())), ["message-4", "message-5", "message-6"]);
     }
 
     #[test]
@@ -845,32 +918,32 @@ mod tests {
         let inbox = [post(21, 7, "velocity", Why::Mention, true, true), post(20, 8, "velocity", Why::Dm, true, true)];
         let looking = Looking { open_thread: Some("ch_7"), active: true, ..on() };
         let mut n = Notified { since: 19, told: None, asks: None };
-        assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), looking)), ["message-20"]);
+        assert_eq!(ids(&n.posts(&inbox, &HashMap::new(), looking)), ["message-20"]);
         // in the background, the open thread isn't being looked at
         let mut n = Notified { since: 19, told: None, asks: None };
-        assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), Looking { active: false, ..looking })), ["message-20", "message-21"]);
+        assert_eq!(ids(&n.posts(&inbox, &HashMap::new(), Looking { active: false, ..looking })), ["message-20", "message-21"]);
     }
 
     #[test]
     fn none_for_your_own_posts() {
         let mut n = Notified { since: 1, told: None, asks: None };
         let inbox = [post(3, 1, "james", Why::Dm, true, true), post(2, 1, "velocity", Why::Dm, true, true)];
-        assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), on())), ["message-2"]);
+        assert_eq!(ids(&n.posts(&inbox, &HashMap::new(), on())), ["message-2"]);
     }
 
     #[test]
     fn switched_off_none_but_the_look_is_kept() {
         let mut n = Notified { since: 1, told: None, asks: None };
         let inbox = [post(5, 1, "velocity", Why::Mention, true, true)];
-        assert!(n.posts(&inbox, &HashSet::new(), Looking { enabled: false, ..on() }).is_empty());
+        assert!(n.posts(&inbox, &HashMap::new(), Looking { level: Level::Off, ..on() }).is_empty());
         assert_eq!(n.since, 5, "switched on again, it doesn't announce what came while it was off");
-        assert!(n.posts(&inbox, &HashSet::new(), on()).is_empty());
+        assert!(n.posts(&inbox, &HashMap::new(), on()).is_empty());
     }
 
     #[test]
     fn an_empty_inbox_moves_nothing() {
         let mut n = Notified { since: 7, told: None, asks: None };
-        assert!(n.posts(&[], &HashSet::new(), on()).is_empty());
+        assert!(n.posts(&[], &HashMap::new(), on()).is_empty());
         assert_eq!(n.since, 7);
     }
 
@@ -881,7 +954,7 @@ mod tests {
         (shared.words, shared.files) = (String::new(), 2);
         let mut one = post(2, 1, "velocity", Why::Needs, true, true);
         (one.words, one.files) = ("  ".into(), 1);
-        let got = n.posts(&[shared, one], &HashSet::from(["post_3".to_string()]), on());
+        let got = n.posts(&[shared, one], &HashMap::from([("post_3".to_string(), Why::Question)]), on());
         assert_eq!(got.iter().map(|b| (b.body.as_str(), b.needs)).collect::<Vec<_>>(), [("Shared 1 file", true), ("Shared 2 files", true)]);
     }
 
@@ -893,18 +966,18 @@ mod tests {
     fn records_banner_once_as_they_are_and_again_when_raised_anew() {
         let mut n = Notified::default();
         let blocked = record("studio/sessions/scene/auth", RecordState::Blocked, Some(RecordKind::Auth), true);
-        assert!(n.records(std::slice::from_ref(&blocked), true).is_empty(), "the first look only remembers");
+        assert!(n.records(std::slice::from_ref(&blocked), Level::All).is_empty(), "the first look only remembers");
         let failed = record("mac-m4/builds/next", RecordState::Error, None, true);
         let done = record("mac-m4/builds/old", RecordState::Done, None, false);
-        let got = n.records(&[blocked.clone(), failed.clone(), done], true);
+        let got = n.records(&[blocked.clone(), failed.clone(), done], Level::All);
         assert_eq!(ids(&got), ["need-mac-m4/builds/next-1"], "a new failure; not the one told already, nor a done one");
         // new words or progress: not again
         let mut reworded = blocked.clone();
         (reworded.msg, reworded.version) = (Some("still waiting".into()), 2);
-        assert!(n.records(&[reworded.clone(), failed.clone()], true).is_empty());
+        assert!(n.records(&[reworded.clone(), failed.clone()], Level::All).is_empty());
         // cleared, then raised again: again
-        assert!(n.records(std::slice::from_ref(&failed), true).is_empty());
-        assert_eq!(ids(&n.records(&[reworded, failed], true)), ["need-studio/sessions/scene/auth-2"]);
+        assert!(n.records(std::slice::from_ref(&failed), Level::All).is_empty());
+        assert_eq!(ids(&n.records(&[reworded, failed], Level::All)), ["need-studio/sessions/scene/auth-2"]);
     }
 
     #[test]
@@ -945,7 +1018,7 @@ mod tests {
         let mut linked = record("mac-m4/sessions/x/permission", RecordState::Blocked, Some(RecordKind::Permission), true);
         linked.button = Some(("Open the terminal".into(), "pointman://terminal/term_42".into()));
         let bare = record("mac-m4/builds/next", RecordState::Error, None, true);
-        let got = n.records(&[linked, bare], true);
+        let got = n.records(&[linked, bare], Level::All);
         assert_eq!(got.iter().map(|b| b.open.clone()).collect::<Vec<_>>(), [Open::Link("pointman://terminal/term_42".into()), Open::NeedsYou]);
         assert_eq!(got[0].group, "needs");
     }
@@ -954,15 +1027,42 @@ mod tests {
     fn records_switched_off_are_remembered_not_shown() {
         let mut n = Notified { since: 0, told: Some(BTreeMap::new()), asks: None };
         let r = record("a/b", RecordState::Error, None, true);
-        assert!(n.records(std::slice::from_ref(&r), false).is_empty());
-        assert!(n.records(&[r], true).is_empty(), "nor once switched on again");
+        assert!(n.records(std::slice::from_ref(&r), Level::Off).is_empty());
+        assert!(n.records(&[r], Level::All).is_empty(), "nor once switched on again");
     }
 
     #[test]
     fn at_most_three_records_at_once() {
         let mut n = Notified { since: 0, told: Some(BTreeMap::new()), asks: None };
         let rs: Vec<Record> = (0..5).map(|i| record(&format!("m/{i}"), RecordState::Error, None, true)).collect();
-        assert_eq!(n.records(&rs, true).len(), 3);
+        assert_eq!(n.records(&rs, Level::All).len(), 3);
+    }
+
+    /// MB-1122: Mentions and decisions keeps mentions, DMs and decisions; Decisions only, the decisions alone; past
+    /// Everything, only records waiting on your decision or permission
+    #[test]
+    fn the_level_picks_which_banners() {
+        let inbox = [
+            post(5, 1, "velocity", Why::Mention, true, true),
+            post(4, 2, "velocity", Why::Dm, true, true),
+            post(3, 3, "velocity", Why::Needs, true, true),
+            post(2, 4, "velocity", Why::Needs, true, true),
+        ];
+        // the decision is the oldest: one past the three newest still comes
+        let needs = HashMap::from([("post_3".to_string(), Why::Question), ("post_2".to_string(), Why::Decision)]);
+        let at = |level| {
+            let mut n = Notified { since: 1, told: None, asks: None };
+            n.posts(&inbox, &needs, Looking { level, ..on() }).into_iter().map(|b| b.id).collect::<Vec<_>>()
+        };
+        assert_eq!(at(Level::All), ["message-3", "message-4", "message-5"], "at most three");
+        assert_eq!(at(Level::Mentions), ["message-2", "message-4", "message-5"], "not the question");
+        assert_eq!(at(Level::Decisions), ["message-2"]);
+        assert!(at(Level::Off).is_empty());
+        let perm = record("m/sessions/x/permission", RecordState::Blocked, Some(RecordKind::Permission), true);
+        let failed = record("workflows/release/failed", RecordState::Error, None, true);
+        let mut n = Notified { since: 0, told: Some(BTreeMap::new()), asks: None };
+        assert_eq!(ids(&n.records(&[perm, failed], Level::Decisions)), ["need-m/sessions/x/permission-1"]);
+        assert_eq!((Level::of("decisions"), Level::of("loud"), Level::Mentions.word()), (Level::Decisions, Level::All, "mentions"));
     }
 
     #[test]

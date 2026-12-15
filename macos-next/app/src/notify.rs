@@ -7,8 +7,8 @@
 //!   from these sources and run bare (a test, keys-smoke, a still) has no bundle, and asking from one would put the
 //!   system's prompt on the screen of whoever's working, as Swift's `requestPermission` says.
 //! - **Banners** go up while the app runs, on the window's twice-a-second look (`sync_notify`), in front or not, unless
-//!   Settings › General's switch is off (`notifications`). None for the thread on screen while Next is in front, nor
-//!   for your own posts.
+//!   Settings › General's Notify me about leaves them out (`notifications`, MB-1122). None for the thread on screen
+//!   while Next is in front, nor for your own posts.
 //! - **A click** brings Next forward at that post (in its side thread when it's in one), a record's button's link, or
 //!   Needs you. A Needs you post's banner has Mark Complete and Dismiss under its Options (MB-616): either takes the
 //!   post off Needs you (`Board::clear_needs_you`, ClearNeedsYou) without opening anything.
@@ -18,7 +18,7 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use gpui::{AnyElement, Context, Global, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 use next_board::notify::{self as core, Banner, Item, Looking, Notified, Open, Record, Why};
@@ -373,6 +373,8 @@ pub struct NotifyState {
     store: Option<Store>,
     /// the Mac's banners and badge are this app's to post (`start`, in Pointman Next itself)
     mac: bool,
+    /// MB-1122: when macOS was last asked whether it shows them (`core::MAC_OFF`)
+    asked_mac: Option<std::time::Instant>,
     /// every banner worked out and the badge's every change, the newest last (the Mac's own can't be read back)
     pub posted: Vec<Banner>,
     pub badges: Vec<Option<String>>,
@@ -413,6 +415,11 @@ impl Root {
         let unread = self.board.borrow().counts().inbox_unread;
         let badge = core::badge_label(unread);
         let s = cx.default_global::<NotifyState>();
+        // MB-1122: System Settings can turn them off at any time; Settings › General says so
+        if s.mac && s.asked_mac.is_none_or(|t| t.elapsed().as_secs() >= 5) {
+            s.asked_mac = Some(std::time::Instant::now());
+            mac::ask_shown();
+        }
         if s.badge.as_ref() != Some(&badge) {
             if s.mac {
                 mac::badge(badge.as_deref());
@@ -427,7 +434,7 @@ impl Root {
         // the first look waits for both of core's lists, so a launch neither announces old ones nor forgets them
         let (Some(inbox), Some(records)) = (b.inbox_items(), b.need_records()) else { return };
         let board = b.connection().board;
-        let needs: HashSet<String> = b.needs_items().into_iter().map(|i| i.post).collect();
+        let needs: HashMap<String, core::Why> = b.needs_items().into_iter().map(|i| (i.post, i.why)).collect();
         let me = b.me();
         // VEL-105: the approvals and waiting devices, each announced once (approval_cards.rs)
         let asks = super::approval_cards::banners(&*b);
@@ -437,7 +444,7 @@ impl Root {
             me: &me,
             open_thread: open.as_deref(),
             active: window.is_window_active(),
-            enabled: self.settings.notifications,
+            level: core::Level::of(&self.settings.notifications),
         };
         let s = cx.default_global::<NotifyState>();
         s.seen = Some(version);
@@ -448,8 +455,8 @@ impl Root {
         let Some((_, notified)) = s.notified.as_mut() else { return };
         let before = notified.clone();
         let mut banners = notified.posts(&inbox, &needs, looking);
-        banners.extend(notified.records(&records, looking.enabled));
-        banners.extend(notified.asks(&asks, looking.enabled));
+        banners.extend(notified.records(&records, looking.level));
+        banners.extend(notified.asks(&asks, looking.level != core::Level::Off));
         let after = notified.clone();
         if after != before && !board.is_empty()
             && let Some(store) = &s.store
@@ -574,7 +581,7 @@ mod mac {
     use objc2_foundation::{NSBundle, NSError, NSString};
     use objc2_foundation::{NSArray, NSSet};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions,
+        UNAlertStyle, UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions,
         UNNotificationCategory, UNNotificationCategoryOptions, UNNotificationPresentationOptions, UNNotificationRequest,
         UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
@@ -688,6 +695,17 @@ mod mac {
         UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);
     }
 
+    /// MB-1122: whether macOS shows them (allowed, and a style other than None), into `MAC_OFF` once it answers.
+    pub fn ask_shown() {
+        let got = RcBlock::new(|s: std::ptr::NonNull<UNNotificationSettings>| {
+            // SAFETY: the center's settings, alive for the block's call
+            let s = unsafe { s.as_ref() };
+            let off = s.authorizationStatus() == UNAuthorizationStatus::Denied || s.alertStyle() == UNAlertStyle::None;
+            next_board::notify::MAC_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+        });
+        UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&got);
+    }
+
     /// The Dock tile's badge (Notifier.badge): the words, or none.
     pub fn badge(label: Option<&str>) {
         let Some(mtm) = MainThreadMarker::new() else { return };
@@ -713,6 +731,7 @@ mod mac {
         false
     }
     pub fn post(_: &Banner) {}
+    pub fn ask_shown() {}
     pub fn badge(_: Option<&str>) {}
     pub fn take_clicks() -> Vec<(String, String, String)> {
         vec![]
@@ -865,11 +884,11 @@ mod tests {
         look(&root, cx);
         assert_eq!(posted(cx), ["message-11"], "the new one, once; not James's own");
         // switched off: nothing, and nothing later for what came meanwhile
-        root.update(cx, |r, _| r.settings.notifications = false);
+        root.update(cx, |r, _| r.settings.notifications = "off".into());
         s.borrow_mut().inbox.as_mut().unwrap().insert(0, mention(13, "ch_1", "velocity"));
         s.borrow_mut().changed();
         look(&root, cx);
-        root.update(cx, |r, _| r.settings.notifications = true);
+        root.update(cx, |r, _| r.settings.notifications = "all".into());
         s.borrow_mut().changed();
         look(&root, cx);
         assert_eq!(posted(cx), ["message-11"]);

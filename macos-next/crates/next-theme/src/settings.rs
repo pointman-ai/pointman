@@ -1,5 +1,5 @@
 //! The app's own settings, a TOML file: `theme` (a theme's id, or "automatic"), `zoom` (a fraction, 0.5-2.0),
-//! `notifications` (banners for mentions, DMs and replies; on unless false), `compose.vim` (vim keys in the reply box;
+//! `notifications` (which banners: "all", "mentions", "decisions" or "off"; true is all, false off; all unless set), `compose.vim` (vim keys in the reply box;
 //! off unless true). `[test_board] url` points the app at a test board in place of the real one, read once a launch
 //! (VEL-44; next-live's test_board).
 //! `[board] url` is the board Next opens as the app (James's own, VEL-44; next-live's board.rs), signed in by a pairing
@@ -20,7 +20,8 @@ use std::sync::OnceLock;
 pub struct Settings {
     pub theme: String,
     pub zoom: f32,
-    pub notifications: bool,
+    /// `notifications`: next_board::notify::Level's word (MB-1122)
+    pub notifications: String,
     /// `[compose] vim`: the reply box's vim keys (the Mac's `app.compose.vim`)
     pub vim: bool,
     /// `[performance] warm_up`: see warm.rs in the app
@@ -62,7 +63,7 @@ impl Default for Settings {
         Settings {
             theme: "automatic".into(),
             zoom: 1.0,
-            notifications: true,
+            notifications: "all".into(),
             vim: false,
             warm_up: false,
             terminal_font: None,
@@ -142,8 +143,10 @@ impl Settings {
         if let Some(z) = v.get("zoom").and_then(|z| z.as_float().or_else(|| z.as_integer().map(|i| i as f64))) {
             s.zoom = crate::zoom::snap(z as f32);
         }
-        if let Some(n) = v.get("notifications").and_then(|n| n.as_bool()) {
-            s.notifications = n;
+        match v.get("notifications") {
+            Some(toml::Value::Boolean(on)) => s.notifications = if *on { "all" } else { "off" }.into(),
+            Some(toml::Value::String(w)) => s.notifications = w.clone(),
+            _ => {}
         }
         s.vim = v.get("compose").and_then(|c| c.get("vim")).and_then(|b| b.as_bool()).unwrap_or(false);
         s.warm_up = v.get("performance").and_then(|c| c.get("warm_up")).and_then(|b| b.as_bool()).unwrap_or(false);
@@ -383,11 +386,12 @@ mod tests {
     }
 
     #[test]
-    fn notifications_are_on_unless_off() {
-        assert!(Settings::parse("").notifications);
-        assert!(!Settings::parse("notifications = false").notifications);
-        let t = with_field("theme = \"day\"\n", "notifications", "false");
-        assert!(!Settings::parse(&t).notifications);
+    fn notifications_are_all_unless_set_and_a_switch_still_reads() {
+        assert_eq!(Settings::parse("").notifications, "all");
+        assert_eq!(Settings::parse("notifications = false").notifications, "off");
+        assert_eq!(Settings::parse("notifications = true").notifications, "all");
+        let t = with_field("theme = \"day\"\n", "notifications", "\"decisions\"");
+        assert_eq!(Settings::parse(&t).notifications, "decisions");
         assert_eq!(Settings::parse(&t).theme, "day");
     }
 

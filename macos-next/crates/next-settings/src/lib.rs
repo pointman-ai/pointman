@@ -637,6 +637,7 @@ impl SettingsView {
         // your keys as core has them now (VEL-108)
         self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
+        self.data.mac_off = next_board::notify::MAC_OFF.load(std::sync::atomic::Ordering::Relaxed);
         self.data.media = media;
         self.data.updates = updates;
         self.data.test_board = test_board;
@@ -1077,6 +1078,11 @@ impl SettingsView {
                     self.send_config(&s.key, v, cx);
                 }
             }
+            Some("general.notifications") => {
+                if let Some(l) = next_board::notify::Level::ALL.get(k) {
+                    self.set_notifications(*l, cx);
+                }
+            }
             // VEL-105 step 5b, dd-termapp
             Some("terminals.app") => {
                 let (apps, now) = rows::terminal_app_choices(&self.data, &self.settings);
@@ -1337,7 +1343,7 @@ impl SettingsView {
             // dd-panes: every device's (app.toml), as Swift's AgentPanesSection saves it
             Some("agents.panes") => self.send_config(next_board::arranged::AGENTS_KEY, serde_json::json!(on), cx),
             Some("general.share-panes") => self.set_share_panes(on, cx),
-            _ => self.set_notifications(on, cx),
+            _ => {}
         }
     }
 
@@ -1352,8 +1358,9 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn set_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
-        let r = settings::edit(&self.file, |t| Ok(settings::with_field(t, "notifications", if on { "true" } else { "false" })));
+    /// MB-1122: Notify me about, this Mac's own (`notifications` in the settings file)
+    pub fn set_notifications(&mut self, level: next_board::notify::Level, cx: &mut Context<Self>) {
+        let r = settings::edit(&self.file, |t| Ok(settings::with_field(t, "notifications", &format!("{:?}", level.word()))));
         self.saved(r, cx);
     }
 

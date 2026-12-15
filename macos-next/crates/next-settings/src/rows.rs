@@ -55,6 +55,8 @@ pub struct Data {
     pub device_state: Option<DeviceState>,
     /// Pointman Next's own folder, measured off the main thread; None until it has been
     pub storage: Option<Storage>,
+    /// MB-1122: macOS has Pointman Next's banners off (next_board::notify::MAC_OFF, as the app last looked)
+    pub mac_off: bool,
     /// VEL-105 step 5: this board keeps images' copies and downloaded files (`Board::media_folders`), and each folder
     /// measured off the main thread (None until it has been)
     pub keeps_media: bool,
@@ -152,6 +154,7 @@ impl Data {
             terminals,
             device_state: board.device_state(),
             storage: None,
+            mac_off: false,
             keeps_media: board.media_folders().is_some(),
             media: None,
             updates: None,
@@ -239,6 +242,8 @@ pub struct RowButton {
 }
 
 /// VEL-105 step 5: Settings › Advanced › Storage's Clear Images and Clear Everything, Downloads Too (lib.rs `clear_media`)
+/// MB-1122: System Settings › Notifications, shown while macOS has the banners off
+pub const MAC_NOTIFY: &str = "general.notifications.mac";
 pub const CLEAR_IMAGES: &str = "advanced.storage.images";
 pub const CLEAR_ALL: &str = "advanced.storage.all";
 
@@ -716,10 +721,17 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 "Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it. In Pointman Next an agent's page opens in a pane; a link you click opens in this Mac's browser either way, for now.",
             ));
             out.push(Row::section("Notifications"));
-            out.push(Row::stop(
-                "general.notifications",
-                Kind::Toggle { title: "Banners for mentions, DMs and replies in your channels".into(), on: settings.notifications },
-            ));
+            // MB-1122: which banners, this Mac's own
+            let levels = next_board::notify::Level::ALL;
+            let current = levels.iter().position(|l| l.word() == settings.notifications).unwrap_or(0);
+            let options = levels.iter().map(|l| l.label().to_string()).collect();
+            out.push(Row::stop("general.notifications", Kind::Choice { title: "Notify me about".into(), options, current }));
+            if data.mac_off {
+                out.push(Row::note("macOS has Pointman Next's banners turned off, so none show."));
+                out.push(Row::stop(MAC_NOTIFY, Kind::Button { title: "Open Notification Settings…".into(), role: ButtonRole::Plain, enabled: true }));
+            } else {
+                out.push(Row::note("Banners also need Pointman Next allowed in System Settings › Notifications."));
+            }
             // only once core lists this Mac's device, as PaneSettings.swift's SharePanesSection
             if let Some(on) = data.shares_panes {
                 out.push(Row::section("Panes"));
@@ -1083,13 +1095,27 @@ mod tests {
     fn general_has_your_notifications_and_zoom() {
         let s = Settings::parse("zoom = 1.25\nnotifications = false\n");
         let rows = all(Page::General, &s);
-        assert!(rows.iter().any(|r| matches!(&r.kind, Kind::Toggle { on: false, .. })));
-        let zoom = rows.iter().find_map(|r| match &r.kind {
-            Kind::Choice { title, options, current } if title == "Zoom" => Some(options[*current].clone()),
-            _ => None,
-        });
-        assert_eq!(zoom.as_deref(), Some("125%"));
+        let choice = |want: &str| {
+            rows.iter().find_map(|r| match &r.kind {
+                Kind::Choice { title, options, current } if title == want => Some(options[*current].clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(choice("Notify me about").as_deref(), Some("Nothing"), "a switch turned off, from before MB-1122");
+        assert_eq!(choice("Zoom").as_deref(), Some("125%"));
         assert_eq!(zoom_words().first().map(String::as_str), Some("50%"));
+    }
+
+    /// MB-1122: with macOS holding the banners back, General says so and opens System Settings' page for them
+    #[test]
+    fn general_says_when_macos_has_banners_off() {
+        let s = Settings::default();
+        let rows_with = |mac_off| rows(Page::General, &Data { mac_off, ..data() }, &s, &Keys::builtin(), "/tmp/settings.toml");
+        assert!(!ids(&rows_with(false)).contains(&MAC_NOTIFY.to_string()));
+        let off = rows_with(true);
+        let at = off.iter().position(|r| r.id.as_deref() == Some(MAC_NOTIFY)).expect("the button");
+        assert_eq!(off[at - 2].id.as_deref(), Some("general.notifications"), "under Notify me about and its note");
+        assert!(matches!(&off[at - 1].kind, Kind::Note(n) if n.contains("turned off")));
     }
 
     #[test]

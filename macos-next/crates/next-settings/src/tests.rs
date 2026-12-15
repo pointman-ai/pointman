@@ -61,14 +61,14 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
         v.show(Page::General, cx);
         v.enter_page(cx);
         v.activate(None, cx);
-        assert!(v.settings().notifications, "Open web links in is a choice: Return there changes nothing (←→ do)");
+        assert_eq!(v.settings().notifications, "all", "Open web links in is a choice: Return there changes nothing (←→ do)");
         v.move_stop(1, cx);
         v.activate(None, cx);
-        assert!(v.editing().is_some() && v.settings().notifications, "Return on Today's sections opens its editor, nothing else");
+        assert!(v.editing().is_some() && v.settings().notifications == "all", "Return on Today's sections opens its editor, nothing else");
         v.edit_cancel(cx);
         v.move_stop(2, cx);
-        v.activate(None, cx);
-        assert!(!v.settings().notifications, "past Zoom, a choice, to the switch");
+        assert!(v.change(1, cx));
+        assert_eq!(v.settings().notifications, "mentions", "past Zoom, Notify me about: → its next level (MB-1122)");
         v.move_stop(-1, cx);
         assert_eq!(v.stop_id(), Some("general.zoom"), "Zoom, in the first section with the links, as the Mac's");
         assert!(v.change(1, cx));
@@ -78,7 +78,7 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
         v.set_theme("day", cx);
     });
     let s = Settings::load_from(&file);
-    assert!(!s.notifications);
+    assert_eq!(s.notifications, "mentions");
     assert_eq!(s.zoom, 1.125);
     assert_eq!(s.theme, "day");
     assert!(std::fs::read_to_string(&file).unwrap().contains("# yours"));
@@ -97,7 +97,7 @@ fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppConte
         assert!(matches!(v.rows()[v.stop.unwrap()].kind, Kind::Toggle { on: false, .. }), "off unless turned on");
         v.activate(None, cx);
         assert!(v.settings().vim);
-        assert!(v.settings().notifications, "only its own switch");
+        assert_eq!(v.settings().notifications, "all", "only its own switch");
         // your keys are core's now (VEL-108): an old [keys] in the file isn't read
         assert_eq!(v.keys.keys("go.inbox"), v.keys.action("go.inbox").unwrap().defaults);
     });
@@ -203,9 +203,9 @@ fn the_tree_clicks_and_sets_values(cx: &mut TestAppContext) {
     v.update(cx, |v, cx| {
         assert!(v.act(&req(A_PAGE0 + 1, A11yAction::Click, None), cx));
         assert_eq!(v.page(), Page::General);
-        let ix = stop_of(v, "general.notifications");
-        assert!(v.act(&req(A_ROW0 + ix as u64, A11yAction::Click, None), cx));
-        assert!(!v.settings().notifications);
+        // Notify me about is its third choice: its options' ids are the third hundred (MB-1122)
+        assert!(v.act(&req(A_OPTION0 + 200 + 2, A11yAction::Click, None), cx));
+        assert_eq!(v.settings().notifications, "decisions");
         // Zoom is General's second choice (Open web links in is its first): its options' ids are the second hundred
         assert!(v.act(&req(A_OPTION0 + 100 + 10, A11yAction::Click, None), cx));
         assert_eq!(v.settings().zoom, 2.0);
@@ -1993,7 +1993,7 @@ fn its_own_rows_write_app_ext_ambient_keys(cx: &mut TestAppContext) {
     let (fixture, board) = with_ambient();
     let v = open_on(cx, "ext-writes", board.clone());
     v.update(cx, |v, cx| {
-        let notifications = v.settings().notifications;
+        let notifications = v.settings().notifications.clone();
         v.show(Page::Extension(0), cx);
         v.enter_page(cx);
         // the switch

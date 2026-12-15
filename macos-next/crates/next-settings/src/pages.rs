@@ -136,7 +136,7 @@ pub const ITEMS: &[Item] = &[
     item("account.sign-ins", "Apps signed in as you", Account, "sign-ins tokens cli pointman sign out lost phone"),
     item("general.links", "Open web links in", General, "browser pane safari app.links.open"),
     item("general.today", "Today's sections", General, "today rings needs you todos done order edit app.today.sections"),
-    item("general.notifications", "Notifications", General, "banners alerts mentions dms replies badge notify"),
+    item("general.notifications", "Notifications", General, "banners alerts mentions dms decisions level badge notify"),
     item("general.share-panes", "Share panes with my other devices", General, "panes same sync devices layout"),
     item("general.zoom", "Zoom", General, "size bigger smaller actual size text scale"),
     item("appearance.theme", "Theme", Appearance, "look automatic dark light colours colors night day dusk aurora"),

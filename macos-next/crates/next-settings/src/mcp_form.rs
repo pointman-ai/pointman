@@ -919,6 +919,7 @@ impl SettingsView {
             // VEL-105 step 5: Settings › Advanced › Storage (lib.rs)
             crate::rows::CLEAR_IMAGES => self.clear_media(false, cx),
             crate::rows::CLEAR_ALL => self.clear_media(true, cx),
+            crate::rows::MAC_NOTIFY => cx.open_url(next_board::notify::MAC_SETTINGS),
             _ => {}
         }
     }

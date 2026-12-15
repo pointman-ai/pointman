@@ -2820,10 +2820,10 @@ fn g_settings_rows_by_keys(cx: &mut TestAppContext) {
     settle(&mut w);
     assert_eq!(Settings::load().zoom, 1.0, "← a step back");
     to(&mut w, "general.notifications", "down");
-    assert!(Settings::load().notifications);
-    w.simulate_keystrokes("space");
+    assert_eq!(Settings::load().notifications, "all");
+    w.simulate_keystrokes("right");
     settle(&mut w);
-    assert!(!Settings::load().notifications, "Space turned the banners off");
+    assert_eq!(Settings::load().notifications, "mentions", "→ on Notify me about: the next level, in the file (MB-1122)");
     w.simulate_keystrokes("escape");
     settle(&mut w);
     assert_ne!(w.update(|_, cx| view.read(cx).side()), Side::Page, "Esc: back to the pages");
