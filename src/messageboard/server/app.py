@@ -356,6 +356,8 @@ class ChangeWatcher:
         # what a node's extensions read (VEL-9): notes changed per workspace (0: one whose workspace is gone), and the syncs
         self.notes: dict[int, int] = {}
         self.syncs = 0
+        self.tokens = 0               # tokens deleted (pg.TOKENS): their names wait in `revoked` for the stream
+        self.revoked: set[str] = set()
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
         self._calling: asyncio.Task | None = None   # they run beside the feed, never holding it up
@@ -389,6 +391,9 @@ class ChangeWatcher:
                     self.notes[w] = self.notes.get(w, 0) + 1
                 if pg.SYNCS in got:
                     self.syncs += 1
+                if names := got.get(pg.TOKENS):
+                    self.revoked |= names
+                    self.tokens += 1
                 self.cond.notify_all()
             if self.on_change:
                 # beside the feed: a callback awaited here held up every waiter's next wake for as long as
@@ -984,6 +989,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         waker = asyncio.create_task(core_wakes())
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         settings_watch = asyncio.create_task(streams.watch_settings())   # and settings and themes to nodes
+        tokens_watch = asyncio.create_task(streams.watch_tokens())   # and streams whose token went, closed (MB-1134)
         terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
         pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
         router = asyncio.create_task(routing_on_the_nodes())
@@ -1018,6 +1024,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             waker.cancel()
             jobs_watch.cancel()
             settings_watch.cancel()
+            tokens_watch.cancel()
             terminal_sweep.cancel()
             pane_sweep.cancel()
             watcher.cancel()
