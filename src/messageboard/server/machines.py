@@ -71,6 +71,27 @@ def taken(conn, name: str, online: set[str], again: dict | None = None) -> bool:
     return any(conn.execute(q, (low,) * q.count("?")).fetchone() for q in CLAIMS + (() if again else THERE))
 
 
+def mine(conn, member_id: int, name: str) -> dict | None:
+    """This person's machine called `name` (exactly), with its node's token: the one a join may replace
+    (local_pairing.py, MB-1131). None for anyone else's, a removed one, or a name that isn't a machine's."""
+    row = conn.execute("""SELECT o.*, mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
+                          WHERE mc.name = ? AND o.member_id = ? AND o.token_id IS NOT NULL""",
+                       (name, member_id)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def free(conn, member_id: int, name: str, online: set[str]) -> dict | None:
+    """Refused (`machine_exists`) unless `name` is one this person may add: no machine's, or their own removed
+    one (returned, as `again`)."""
+    row = conn.execute("""SELECT o.*, mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
+                          WHERE lower(mc.name) = ?""", (name.lower(),)).fetchone()
+    again = dict(row) if row is not None and row["member_id"] == member_id and row["token_id"] is None \
+        and row["machine"] == name else None
+    if (row is not None and again is None) or taken(conn, name, online, again):
+        raise Refused("machine_exists", f"there's a machine called {name} already: give this one another name")
+    return again
+
+
 def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, online: set[str],
         about: str, token_hash: str | None = None) -> tuple[str | None, dict]:
     """A new machine of this person's, `name`, and its node token: (the token, the machine's row). `about`: who
@@ -82,12 +103,7 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
                         (member_id,)).fetchone()[0]
     if mine >= MAX:
         raise Refused("machine_limit", f"you have {mine} machines, the most you can: remove one first")
-    row = conn.execute("""SELECT o.*, mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
-                          WHERE lower(mc.name) = ?""", (name.lower(),)).fetchone()
-    again = dict(row) if row is not None and row["member_id"] == member_id and row["token_id"] is None \
-        and row["machine"] == name else None
-    if (row is not None and again is None) or taken(conn, name, online, again):
-        raise Refused("machine_exists", f"there's a machine called {name} already: give this one another name")
+    again = free(conn, member_id, name, online)
     t = db.now()
     if again:
         node_id = again["node_id"]

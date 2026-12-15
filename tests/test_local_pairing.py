@@ -3,6 +3,7 @@ own key, the new device claims it from the Wi-Fi, and the person at the machine 
 MB_LOCAL_BOARD, and the machine's side only from the machine."""
 
 import base64
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -236,3 +237,79 @@ def test_the_old_code_redeem_only_from_the_machine_on_a_local_board(core, local)
                               json={"pairing": {"name": "Spare Mac"}}).json()["pairing"]["code"]
         r = client.post("/v1/me/apps", json={"pairingCode": code, "app": {"name": "Spare Mac"}})
         assert r.status_code == status, r.text
+
+
+def vault_public() -> str:
+    return base64.b64encode(X25519PrivateKey.generate().public_key().public_bytes_raw()).decode()
+
+
+def joined(core, local, key, name="nixos", vault_key=None, **more):
+    """A machine claims a node code as `pointman join` does, and the person at the board's machine types its number:
+    (the claim's answer, the pairing as the machine saw it, the poll's answer)."""
+    here, wifi = local
+    p = open_code(here, core["mac"], key, "node").json()
+    r = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": name, "vault_key": vault_key or vault_public(),
+                                          **more})
+    assert r.status_code == 201, r.text
+    claim = r.json()
+    seen = here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()
+    assert decide(here, core["mac"], key, p["id"], match=claim["match"]).status_code == 200
+    return claim, seen, poll(wifi, claim).json()
+
+
+def test_a_machine_joins_again_with_the_same_proof_and_its_old_node_is_replaced(core, local):
+    """MB-1131: `join --force` from a machine that joined before. The number typed at the board's machine replaces
+    its node: the old token stops working, the board's machine was told first, and it's audited."""
+    here, wifi = local
+    key = register_machine(core["c"], core["mac"], "studio")
+    first, _, got = joined(core, local, key)
+    old = bearer(got["token"])
+    assert core["c"].get("/v1/me", headers=old).status_code == 200
+    # without replace, the name is refused at the claim, before any number is shown, saying how
+    p = open_code(here, core["mac"], key, "node").json()
+    r = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": "nixos", "vault_key": vault_public()})
+    assert r.status_code == 409 and "join --force" in r.text and "match" not in r.json(), r.text
+    # a wrong number keeps the old node
+    p = open_code(here, core["mac"], key, "node").json()
+    claim = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": "nixos", "vault_key": vault_public(),
+                                              "replace": True}).json()
+    assert claim["replaces"] and claim["secrets_stop"]
+    wrong = "0000" if claim["match"] != "0000" else "1111"
+    assert decide(here, core["mac"], key, p["id"], match=wrong).status_code == 403
+    assert core["c"].get("/v1/me", headers=old).status_code == 200
+    # the right number: replaced
+    claim, seen, got = joined(core, local, key, replace=True)
+    assert (seen["name"], seen["address"], seen["replaces"], seen["secrets_stop"]) == ("nixos", WIFI[0], True, True)
+    assert (got["state"], got["handle"]) == ("allowed", "nixos")
+    assert core["c"].get("/v1/me", headers=old).status_code == 401
+    assert core["c"].get("/v1/me", headers=bearer(got["token"])).json()["me"]["handle"] == "nixos"
+    cx = db.connect(core["data"] / "board.db")
+    try:
+        rows = cx.execute("SELECT detail FROM audit WHERE action = 'node.replaced'").fetchall()
+    finally:
+        cx.close()
+    assert len(rows) == 1
+    detail = json.loads(rows[0]["detail"])
+    assert detail["machine_key"] == key.fp and detail["old"]["vault_key"] and detail["new"]["vault_key"]
+    assert detail["old"]["vault_key"] != detail["new"]["vault_key"]
+    # the same vault key again (the same machine's): nothing to share again
+    same = vault_public()
+    joined(core, local, key, vault_key=same, replace=True)
+    p = open_code(here, core["mac"], key, "node").json()
+    again = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": "nixos", "vault_key": same,
+                                              "replace": True}).json()
+    assert again["replaces"] and not again["secrets_stop"]
+
+
+def test_replace_for_a_name_thats_not_a_machine_of_yours_is_refused_at_the_claim(core, local):
+    here, wifi = local
+    key = register_machine(core["c"], core["mac"], "studio")
+    # a member's name, the board's own machine, and a name nothing has
+    for name in ("editor", "studio", "nobody"):
+        p = open_code(here, core["mac"], key, "node").json()
+        r = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": name, "vault_key": vault_public(),
+                                              "replace": True})
+        assert r.status_code == 409 and "no machine of yours called" in r.text, (name, r.text)
+        assert "match" not in r.json()
+        seen = here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()
+        assert seen["state"] == "open" and seen["name"] is None             # nothing for the machine to show

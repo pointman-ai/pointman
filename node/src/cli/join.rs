@@ -75,20 +75,21 @@ fn unescape(s: &str) -> String {
 }
 
 /// Whether this machine may join `l`: no node yet, or one on the same board. The same board with another key asks
-/// first; a node on another board needs `--force`.
-fn may_join(agent_toml: &Path, l: &Link, force: bool, ask: &mut dyn FnMut(&str) -> Option<String>) -> Result<()> {
-    let Ok(text) = std::fs::read_to_string(agent_toml) else { return Ok(()) };
-    let Ok(board) = super::board_from(&text) else { return Ok(()) }; // no server or token: nothing to keep
+/// first; a node on another board needs `--force`. True when this machine's node is on that board already: joining
+/// again, which `--force` asks to replace (MB-1131).
+fn may_join(agent_toml: &Path, l: &Link, force: bool, ask: &mut dyn FnMut(&str) -> Option<String>) -> Result<bool> {
+    let Ok(text) = std::fs::read_to_string(agent_toml) else { return Ok(false) };
+    let Ok(board) = super::board_from(&text) else { return Ok(false) }; // no server or token: nothing to keep
     let theirs = Pin::new(&l.url, Some(&l.pin))?.context("the link's pin is empty")?;
     if !theirs.covers(&board.server) {
         if force {
-            return Ok(());
+            return Ok(false);
         }
         bail!("this machine's node is on {}: `pointman join --force '<link>'` moves it to {}", board.server, l.url);
     }
     let kept = Pin::in_file(agent_toml).ok().flatten().map(|p| p.pin);
     if kept.as_deref().is_none_or(|k| k == l.pin) {
-        return Ok(());
+        return Ok(true);
     }
     let asked = format!(
         "{} had another key when this machine joined it ({}); this link names {}. If the board's machine was set up \
@@ -98,23 +99,25 @@ fn may_join(agent_toml: &Path, l: &Link, force: bool, ask: &mut dyn FnMut(&str) 
         l.pin
     );
     match ask(&asked).as_deref().map(str::trim) {
-        Some("y" | "Y" | "yes") => Ok(()),
+        Some("y" | "Y" | "yes") => Ok(true),
         _ => bail!("not joined: {} keeps the key it had", agent_toml.display()),
     }
 }
 
-/// The claim, and the token once the board's machine allows it: every 2 seconds until then.
-fn claimed(l: &Link, body: &ClaimBody, said: &mut dyn FnMut(&str), every: Duration) -> Result<String> {
+/// The claim, and the token once the board's machine allows it: every 2 seconds until then. With it, whether the
+/// secrets shared with this machine stop opening here (it joined again with another vault key).
+fn claimed(l: &Link, body: &ClaimBody, said: &mut dyn FnMut(&str), every: Duration) -> Result<(String, bool)> {
     let claim = pair::claim(&l.url, &l.pin, body).map_err(|e| anyhow!("{e}"))?;
     let at = l.host.as_deref().unwrap_or("the board's machine");
+    let instead = if claim.replaces { ", in place of its node there now" } else { "" };
     said(&format!(
-        "On {at}, type {} to let {} in. Waiting (Ctrl-C stops it, and nothing here changes)…",
+        "On {at}, type {} to let {} in{instead}. Waiting (Ctrl-C stops it, and nothing here changes)…",
         claim.r#match, body.name
     ));
     loop {
         match pair::poll(&claim).map_err(|e| anyhow!("{e}"))? {
             Answer::Pending => std::thread::sleep(every),
-            Answer::Allowed { token, .. } => return Ok(token),
+            Answer::Allowed { token, .. } => return Ok((token, claim.secrets_stop)),
             Answer::Denied(why) => {
                 bail!("not joined: {}", if why.is_empty() { "denied at the board's machine" } else { &why })
             }
@@ -123,6 +126,14 @@ fn claimed(l: &Link, body: &ClaimBody, said: &mut dyn FnMut(&str), every: Durati
             }
         }
     }
+}
+
+/// What a machine that joined again with a new vault key is told: never re-shared by itself.
+fn secrets_stop_line(name: &str) -> String {
+    format!(
+        "Secrets shared with {name} before don't open here until they're shared again: `pointman secrets add <NAME>` \
+         from a machine or app that has each one"
+    )
 }
 
 /// `pointman join '<link>' [--node NAME] [--root FOLDER] [--force]`.
@@ -136,7 +147,7 @@ pub fn run(
     let l = parse(link)?;
     let p = Places::here();
     let mut m = setup::Real;
-    may_join(&p.agent_toml, &l, force, &mut |q| m.ask(q))?;
+    let again = may_join(&p.agent_toml, &l, force, &mut |q| m.ask(q))?;
     let name = match node {
         Some(n) => setup::node_name(n)?,
         None => config::short_hostname()
@@ -146,10 +157,18 @@ pub fn run(
     // asked now, so nothing is asked once the board has let this machine in
     let root = setup::publish_root(root, &p.home, &mut m)?.display().to_string();
     let key = pointman_vault::MachineKey::load(&crate::secrets::default_key_file()).map_err(|e| anyhow!("{e}"))?;
-    let body =
-        ClaimBody { code: l.code.clone(), name: name.clone(), vault_key: Some(key.public_key()), ..Default::default() };
-    let token = claimed(&l, &body, &mut |line| println!("{line}"), Duration::from_secs(2))?;
+    let body = ClaimBody {
+        code: l.code.clone(),
+        name: name.clone(),
+        vault_key: Some(key.public_key()),
+        replace: force && again, // joining again: the number typed there replaces its node (MB-1131)
+        ..Default::default()
+    };
+    let (token, secrets_stop) = claimed(&l, &body, &mut |line| println!("{line}"), Duration::from_secs(2))?;
     println!("{name} is in: it runs agents for that board, and opens the secrets shared with this machine");
+    if secrets_stop {
+        println!("{}", secrets_stop_line(&name));
+    }
     let init = setup::Init {
         node: Some(&name),
         server: Some(&l.url),
@@ -211,9 +230,9 @@ mod tests {
     fn joining_asks_before_a_new_key_at_the_same_address_and_keeps_another_board() {
         let l = parse(&link("https://192.168.1.20:8443", "node")).unwrap();
         let never = &mut |_: &str| -> Option<String> { panic!("nothing to ask") };
-        may_join(&scratch("none", None), &l, false, never).unwrap(); // a new machine
+        assert!(!may_join(&scratch("none", None), &l, false, never).unwrap()); // a new machine
         let same = format!("server = \"https://192.168.1.20:8443\"\ntoken = \"t\"\npin = \"{PIN}\"\n");
-        may_join(&scratch("same", Some(&same)), &l, false, never).unwrap(); // the same board and key: again
+        assert!(may_join(&scratch("same", Some(&same)), &l, false, never).unwrap()); // the same board and key: again
                                                                             // the same address with another key: asked, and no keeps the file as it was
         let other_key = "server = \"https://192.168.1.20:8443\"\ntoken = \"t\"\npin = \"sha256/b3RoZXI=\"\n";
         let path = scratch("rekeyed", Some(other_key));
@@ -226,16 +245,25 @@ mod tests {
         assert!(e.to_string().contains("keeps the key it had"), "{e}");
         assert!(asked[0].contains("sha256/b3RoZXI=") && asked[0].contains(PIN), "{asked:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), other_key);
-        may_join(&path, &l, false, &mut |_| Some("y".into())).unwrap();
+        assert!(may_join(&path, &l, false, &mut |_| Some("y".into())).unwrap());
         // a node on another board stays there without --force
         let hosted = "server = \"https://acme.pointman.ai\"\ntoken = \"t\"\n";
         let e = may_join(&scratch("hosted", Some(hosted)), &l, false, never).unwrap_err().to_string();
         assert!(e.contains("is on https://acme.pointman.ai") && e.contains("--force"), "{e}");
-        may_join(&scratch("hosted-force", Some(hosted)), &l, true, never).unwrap();
+        assert!(!may_join(&scratch("hosted-force", Some(hosted)), &l, true, never).unwrap()); // moved: nothing to replace
     }
 
     /// A stand-in board: the claim answers `match` 4821, and each poll the next of `states`.
     fn board(cert: &str, key: &str, states: &[&'static str]) -> (String, Arc<Mutex<Vec<String>>>) {
+        board_claiming(cert, key, states, r#"{"claim":"pair_1","secret":"mb_s3cret","match":"4821"}"#)
+    }
+
+    fn board_claiming(
+        cert: &str,
+        key: &str,
+        states: &[&'static str],
+        claim: &'static str,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         let states = Arc::new(Mutex::new(states.to_vec()));
         let heard = Arc::new(Mutex::new(vec![]));
         let kept = heard.clone();
@@ -245,7 +273,7 @@ mod tests {
             Arc::new(move |first: &str| {
                 kept.lock().unwrap().push(first.to_string());
                 if first.starts_with("POST /v1/pair/claim ") {
-                    return (201, r#"{"claim":"pair_1","secret":"mb_s3cret","match":"4821"}"#.to_string());
+                    return (201, claim.to_string());
                 }
                 let state = states.lock().unwrap().remove(0);
                 (200, format!(r#"{{"state":"{state}","handle":"nixos","why":"that isn't the number nixos shows"}}"#))
@@ -264,7 +292,7 @@ mod tests {
         let l = Link { url, host: Some("studio.local".into()), code: "c".into(), pin: PIN.into() };
         let mut said = vec![];
         let token = claimed(&l, &body(), &mut |s| said.push(s.to_string()), Duration::ZERO).unwrap();
-        assert_eq!(token, "mb_s3cret");
+        assert_eq!(token, ("mb_s3cret".into(), false));
         assert!(said[0].starts_with("On studio.local, type 4821 to let nixos in."), "{said:?}");
         assert_eq!(heard.lock().unwrap().len(), 4); // the claim, then three polls
 
@@ -275,6 +303,23 @@ mod tests {
         let (url, _) = board(PINNED, KEY_A, &["expired"]);
         let l = Link { url, host: None, code: "c".into(), pin: PIN.into() };
         assert!(claimed(&l, &body(), &mut |_| {}, Duration::ZERO).unwrap_err().to_string().contains("ran out"));
+    }
+
+    #[test]
+    fn joining_again_says_it_replaces_the_node_there_and_that_secrets_stop_opening() {
+        // only a replace is sent with it
+        let sent = serde_json::to_value(body()).unwrap();
+        assert!(sent.get("replace").is_none(), "{sent}");
+        let sent = serde_json::to_value(ClaimBody { replace: true, ..body() }).unwrap();
+        assert_eq!(sent["replace"], true);
+        let claim = r#"{"claim":"pair_1","secret":"mb_s3cret","match":"4821","replaces":true,"secrets_stop":true}"#;
+        let (url, _) = board_claiming(PINNED, KEY_A, &["allowed"], claim);
+        let l = Link { url, host: Some("studio.local".into()), code: "c".into(), pin: PIN.into() };
+        let mut said = vec![];
+        let got = claimed(&l, &ClaimBody { replace: true, ..body() }, &mut |s| said.push(s.to_string()), Duration::ZERO);
+        assert_eq!(got.unwrap(), ("mb_s3cret".into(), true));
+        assert!(said[0].starts_with("On studio.local, type 4821 to let nixos in, in place of its node there now."));
+        assert!(secrets_stop_line("nixos").contains("until they're shared again: `pointman secrets add <NAME>`"));
     }
 
     #[test]

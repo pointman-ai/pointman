@@ -28,6 +28,9 @@ pub struct ClaimBody {
     /// a machine's vault key, X25519 raw base64 (`pointman join`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault_key: Option<String>,
+    /// a machine joining again: replace your machine of this name once its number is typed at the board's machine
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
 }
 
 /// A claim waiting for its machine's Allow.
@@ -39,6 +42,10 @@ pub struct Claim {
     /// the 4 digits to type on the machine
     pub r#match: String,
     pub expires_at: String,
+    /// it replaces your machine of that name once allowed (`replace`)
+    pub replaces: bool,
+    /// and comes with another vault key, so secrets shared with that machine stop opening there until shared again
+    pub secrets_stop: bool,
     url: String,
     agent: ureq::Agent,
     pinned: Arc<Pinned>,
@@ -101,7 +108,18 @@ pub fn claim(url: &str, pin: &str, body: &ClaimBody) -> Result<Claim, Error> {
     let (Some(claim), Some(secret), Some(r#match)) = (field("claim"), field("secret"), field("match")) else {
         return Err(Error::Decode(format!("the board's claim isn't one: {v}")));
     };
-    Ok(Claim { claim, secret, r#match, expires_at: field("expires_at").unwrap_or_default(), url, agent, pinned })
+    let flag = |k: &str| v[k].as_bool().unwrap_or(false);
+    Ok(Claim {
+        claim,
+        secret,
+        r#match,
+        expires_at: field("expires_at").unwrap_or_default(),
+        replaces: flag("replaces"),
+        secrets_stop: flag("secrets_stop"),
+        url,
+        agent,
+        pinned,
+    })
 }
 
 /// Whether the machine has allowed `claim` yet. Ask again every couple of seconds while it's [`Answer::Pending`].
