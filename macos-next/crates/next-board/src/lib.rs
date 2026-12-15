@@ -992,6 +992,11 @@ pub trait Board {
     fn open_dm(&mut self, _handle: &str) -> Result<Channel, String> {
         Err("this board can't open DMs yet".into())
     }
+    /// MB-1125: a thread's posts older than those held: one more page (`to` None: scrolled to the oldest held), or back
+    /// to the post `to` (a link to it). True: they're coming, else there are none (a board that has them all at once).
+    fn older(&self, _thread: &str, _to: Option<&str>) -> bool {
+        false
+    }
     /// Whether a thread's posts are still coming: none here yet, or older pages on their way (VEL-64), so the thread
     /// can say it's loading rather than look empty. A board that has them all at once says false.
     fn posts_loading(&self, _thread: &str) -> bool {
