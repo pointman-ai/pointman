@@ -116,7 +116,8 @@ pub fn sign_key_path() -> PathBuf {
 pub fn as_root(what: &str) -> Result<()> {
     // SAFETY: geteuid has no preconditions
     if unsafe { libc::geteuid() } != 0 {
-        bail!("{what} signs with this machine's own key, which only root reads: run it with sudo");
+        let again = super::sudo_pointman(what.strip_prefix("pointman ").unwrap_or(what));
+        bail!("{what} signs with this machine's own key, which only root reads: run it with sudo ({again})");
     }
     if let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root") {
         let home = home_of(&user).ok_or_else(|| anyhow!("no home folder for {user}"))?;
@@ -181,7 +182,7 @@ pub fn sign_key(path: &Path, make: bool) -> Result<(SigningKey, bool)> {
             Ok((sk, true))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("no machine key at {}: sudo pointman machine key makes it", path.display())
+            bail!("no machine key at {}: {} makes it", path.display(), super::sudo_pointman("machine key"))
         }
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
@@ -210,7 +211,7 @@ pub fn key(path: &Path) -> Result<()> {
     let d = super::board()?.core(None)?.post("/v1/node/devices", &json!({"name": machine, "key": key}))?;
     println!("{} {machine}'s key, {}: {fp}", if made { "Made" } else { "Kept" }, path.display());
     if super::devices::is_in(&d) {
-        println!("{machine} is in: it lets your devices in with sudo pointman devices add <device>");
+        println!("{machine} is in: it lets your devices in with {}", super::sudo_pointman("devices add <device>"));
     } else {
         println!(
             "{machine} waits to be let in: Let it in from one of your devices (Settings › Devices) once it shows {fp}"
@@ -262,7 +263,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // not made unless asked
         let err = sign_key(&path, false).unwrap_err().to_string();
-        assert!(err.starts_with("no machine key at") && err.ends_with("sudo pointman machine key makes it"), "{err}");
+        assert!(err.starts_with("no machine key at") && err.ends_with(&format!("{} makes it", super::super::sudo_pointman("machine key"))), "{err}");
         assert!(!path.exists());
         let (sk, made) = sign_key(&path, true).unwrap();
         assert!(made);
@@ -289,7 +290,10 @@ mod tests {
         let err = as_root("pointman devices add").unwrap_err().to_string();
         assert_eq!(
             err,
-            "pointman devices add signs with this machine's own key, which only root reads: run it with sudo"
+            format!(
+                "pointman devices add signs with this machine's own key, which only root reads: run it with sudo ({})",
+                super::super::sudo_pointman("devices add")
+            )
         );
     }
 }

@@ -24,13 +24,17 @@ struct StatusLine: Codable, Hashable, Identifiable {
     /// the channel it's working in, when that's another one (an open item's owner and doers show in
     /// the item's channel wherever they are)
     var channel: Int? = nil
+    /// waiting or overdue: the post that set it (MB-1124), cited at its end as [N] and opening it
+    var post: Int? = nil
     var id: String { handle }
 
     /// someone may need to look: stuck, late, or its machine gone
     var warm: Bool { state == "quiet" || state == "overdue" || state == "offline" }
 
-    /// "waiting for Gantt since 06:28", "quiet for 25 min: may be stuck"; `machine` names the one gone offline
-    func words(now: Double = Date().timeIntervalSince1970, machine: String? = nil) -> String {
+    /// "waiting for Gantt since 06:28 · [2578]", "quiet for 25 min: may be stuck"; `machine` names the one gone offline,
+    /// `spoken` says the post as "post 2578"
+    func words(now: Double = Date().timeIntervalSince1970, machine: String? = nil, spoken: Bool = false) -> String {
+        let cite = post.map { spoken ? ", post \($0)" : " · [\($0)]" } ?? ""
         switch state {
         case "working":
             let ago = lastActiveAt.map { Fmt.ago($0) }
@@ -39,10 +43,10 @@ struct StatusLine: Codable, Hashable, Identifiable {
             return "quiet for \(Self.span(now - (lastActiveAt ?? since))): may be stuck"
         case "waiting":
             let who = waitingOn.isEmpty ? "" : " for " + ListFormatter.localizedString(byJoining: waitingOn)
-            return "waiting\(who) since \(Self.clock(since))"
+            return "waiting\(who) since \(Self.clock(since))" + cite
         case "overdue":
-            guard let expectBy else { return "late with what it said it'd report" }
-            return "\(Self.span(now - expectBy)) late: said it'd report by \(Self.clock(expectBy))"
+            guard let expectBy else { return "late with what it said it'd report" + cite }
+            return "\(Self.span(now - expectBy)) late: said it'd report by \(Self.clock(expectBy))" + cite
         case "offline":
             return "its machine\(machine.map { " " + $0 } ?? "") is offline, since \(Self.clock(since))"
         default:
@@ -50,12 +54,12 @@ struct StatusLine: Codable, Hashable, Identifiable {
         }
     }
 
-    /// "Gantt, waiting for Loupe since 06:28", for VoiceOver and the Mac's tooltip
-    var label: String { "\(name), \(words())" }
+    /// "Gantt, waiting for Loupe since 06:28, post 2578", for VoiceOver and the Mac's tooltip
+    var label: String { "\(name), \(words(spoken: true))" }
 
     /// Its line as drawn: the agent's name and those it's waiting for each a link to their profile (MB-610), in its
-    /// own weight and the primary colour (brand v2: a name isn't a colour); the rest as `words`. Those core sent no handle for are found by name (`handle`), and an offline
-    /// machine is named and opens (MB-660).
+    /// own weight and the primary colour (brand v2: a name isn't a colour); the rest as `words`. Those core sent no handle for are found by name (`handle`), an offline
+    /// machine is named and opens (MB-660), and so does the post a wait cites (MB-1124).
     func linked(now: Double, more: String = "", machine: String? = nil,
                 handle find: (String) -> String? = { _ in nil }) -> AttributedString {
         var name = AttributedString(self.name)
@@ -71,12 +75,25 @@ struct StatusLine: Codable, Hashable, Identifiable {
             rest[r].inlinePresentationIntent = .stronglyEmphasized
             rest[r].foregroundColor = Color.primary          // a name, as the agent's
         }
-        if let machine, let r = rest.range(of: machine) {      // offline's words name nothing else
-            rest[r].link = RefTarget.machine(machine).url
+        let links = [machine.map { ($0, RefTarget.machine($0).url) }, post.map { ("[\($0)]", Ref.message($0)) }]
+        for case let (words, url)? in links {
+            guard let r = rest.range(of: words, options: .backwards) else { continue }
+            rest[r].link = url
             rest[r].inlinePresentationIntent = .stronglyEmphasized
             rest[r].foregroundColor = Color.primary
         }
         return name + rest
+    }
+
+    /// `words` with the post it cites as a link, as in `linked`: a run's warm row (WorkingRow)
+    func cited(now: Double = Date().timeIntervalSince1970) -> AttributedString {
+        var out = AttributedString(words(now: now))
+        if let post, let r = out.range(of: "[\(post)]", options: .backwards) {
+            out[r].link = Ref.message(post)
+            out[r].inlinePresentationIntent = .stronglyEmphasized
+            out[r].foregroundColor = Color.primary
+        }
+        return out
     }
 
     /// the handle core sent for the i'th one it's waiting for
@@ -94,6 +111,7 @@ struct StatusLine: Codable, Hashable, Identifiable {
         }
         if let run { out.append(.run(run)) }
         if let channel, channel != here { out.append(.channel(channel, title: nil)) }
+        if let post { out.append(RefTarget("[\(post)]", Ref.message(post), symbol: RefKind.post.glyph)) }
         if let machine { out.append(.machine(machine)) }
         return out
     }
@@ -409,7 +427,7 @@ struct ChannelStatusLines: View {
 
     private func row(_ line: StatusLine, now: Double) -> some View {
         let elsewhere = line.channel.map { $0 != here } ?? false
-        let tappable = elsewhere || line.run != nil
+        let tappable = elsewhere || line.run != nil || line.post != nil
         let member = model.members.first { $0.handle == line.handle }
         let machine = member?.session?.machine
         return HStack(spacing: 8) {
@@ -430,7 +448,7 @@ struct ChannelStatusLines: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.label + (elsewhere ? ", in another channel" : ""))
         .accessibilityAddTraits(tappable ? .isButton : [])
-        .accessibilityHint(elsewhere ? "Opens that channel" : line.run != nil ? "Shows what it's been doing" : "")
+        .accessibilityHint(elsewhere ? "Opens that channel" : line.run != nil ? "Shows what it's been doing" : line.post != nil ? "Opens the post" : "")
         .accessibilityIdentifier("thread-status-\(line.handle)")
         #if os(macOS)
         .help(line.label)
@@ -460,6 +478,8 @@ struct ChannelStatusLines: View {
             openURL(url)
         } else if line.run != nil {
             history = line
+        } else if let post = line.post {
+            openURL(Ref.message(post))
         }
     }
 }

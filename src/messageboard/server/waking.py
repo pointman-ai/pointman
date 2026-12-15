@@ -292,6 +292,35 @@ def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | 
 # one, and @rtx-render didn't wake for two days after one refused wake (James, thread 1018 [10709])
 FROM = "SELECT m.handle, w.last_id FROM core_wakes w JOIN members m ON m.id = w.member_id"
 
+# a post this old can't become a wake any more for an agent it didn't wake: its router has answered (routing.LIMIT)
+# and it was committed long before the look that read past it
+SETTLED_AFTER = 60.0
+# a quiet agent's place moves on once it's this many posts behind (one write for every such agent, not one a look)
+CATCH_UP_BEHIND = 200
+
+
+def settled(conn, now: float | None = None) -> int:
+    """The newest post no look can find a new wake in any more (SETTLED_AFTER old), read before the look's own
+    reads (board.pending_wakes): the look has seen every post up to it. Newest first by id, so it reads only the
+    last minute's posts."""
+    row = conn.execute("SELECT id FROM messages WHERE created_at < ? ORDER BY id DESC LIMIT 1",
+                       ((now or db.now()) - SETTLED_AFTER,)).fetchone()
+    return row[0] if row else 0
+
+
+def catch_up(conn, quiet: list[str], through: int) -> int:
+    """Agents a look found nothing for (board.pending_wakes: empty) move their place to `through` (settled(), read
+    before that look): nothing up to it wakes them, and the next look reads only what's after it. An agent with
+    nothing new kept the place of its last wake for good, and core's look read every post since the oldest of
+    them, on every look (MB-1125: from post 0, all 100k posts). One that was given posts back keeps its place
+    (run_ended puts it before them). Returns how many moved."""
+    if not quiet or not through:
+        return 0
+    with db.transaction(conn):
+        return conn.execute("""UPDATE core_wakes w SET last_id = ? FROM members m
+                               WHERE m.id = w.member_id AND m.handle = ANY(?) AND w.given_back IS NULL
+                                 AND w.last_id < ?""", (through, quiet, through - CATCH_UP_BEHIND)).rowcount
+
 
 def give_back(conn, request) -> None:
     """A wake or prompt its node refused (it never reached the session: a run still going, say): the posts it

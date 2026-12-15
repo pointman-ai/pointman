@@ -111,3 +111,27 @@ def test_whos_present_on_both_cores(env):  # noqa: F811
     assert faces[:2] == [(f"mem_{ids['scene']}", "ACTIVE", "working", True),
                          (f"mem_{ids['reader']}", "ACTIVE", "reading the cut", False)]
     assert faces[2:] == [(f"mem_{m}", "WATCHING", "watching", False) for m in watching]
+
+
+@pytest.mark.both_cores
+def test_waiting_overdue_and_helper_lines_carry_their_post_on_both_cores(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    root = new_channel(c, james, "Loft", "@scene relight the loft")
+    ids = agents(env, conn, "rig", "late", "lead", "kid")
+    after = c.get(f"{W}/events", headers=james).json()["next"]["id"]
+    waits = post(conn, ids["rig"], root, "Asked james for the plates.", waiting_on=["@james"])
+    promised = post(conn, ids["late"], root, "Back in 1h.", expect="1h")
+    age(conn, promised, 75 * 60)
+    conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["lead"], ids["kid"]))
+    post(conn, ids["lead"], root, "@kid build the rig.")
+    newest = post(conn, ids["lead"], root, "Kid is on it.")
+    run(conn, ids["kid"], root, activity="building")
+    assert thread_status.refresh(conn) >= 1
+    conn.close()
+    events = [e for e in page(c, james, after) if "channelStatus" in e and e["channel"]["id"] == f"ch_{root}"]
+    lines = {x["member"]["id"]: x for x in events[-1]["channelStatus"]["status"]}
+    assert lines[f"mem_{ids['rig']}"]["post"] == {"id": f"post_{waits}"}
+    assert lines[f"mem_{ids['late']}"]["state"] == "STATE_OVERDUE" and lines[f"mem_{ids['late']}"]["post"] == {"id": f"post_{promised}"}
+    assert lines[f"mem_{ids['lead']}"]["post"] == {"id": f"post_{newest}"}
+    assert "post" not in lines[f"mem_{ids['kid']}"]

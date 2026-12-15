@@ -368,7 +368,6 @@ const HIDDEN: [&str; 10] =
     ["agent.", "secret_", "secret.", "oauth_", "terminal.", "session.", "permission.", "pane.", "device.", "workflow."];
 const SPLITTABLE: &str = "blender.render";
 const SCHEMES: [&str; 3] = ["pointman", "messageboard", "dailies"];
-const IDEMPOTENT_SECONDS: f64 = 86_400.0;
 const MAX_FRAMES: i64 = 100_000;
 
 /// CreateJob (typed/jobs.py over v1/jobs.py `new_job` and splits.py): an extension's command, or a render split across
@@ -480,16 +479,11 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
     // made once per request_id (conversations.py `once`): a retry within a day gets the first answer
     let key: Option<String> =
         req.request_id.as_deref().filter(|k| !k.is_empty()).map(|k| k.chars().take(200).collect());
-    if let Some(k) = &key {
-        let sql = "SELECT response FROM idempotency WHERE member_id = $1 AND key = $2 AND created_at > $3";
-        let since = now() - IDEMPOTENT_SECONDS;
-        if let Some(r) = call.db.query_opt(sql, &[&call.p.member_id, k, &since]).await? {
-            let text: String = r.get(0);
-            let Some(r) = serde_json::from_str::<Value>(&text).ok().as_ref().and_then(from_out) else {
-                return Err(ApiError::to_python("a request_id whose first answer isn't a job"));
-            };
-            return created(&call, &w, r).await;
-        }
+    if let Some(text) = match &key {
+        Some(k) => crate::chanwrites::kept(&call.db, call.p.member_id, k).await?,
+        None => None,
+    } {
+        return kept_job(&call, &w, &text).await;
     }
     let plan = if req.split { Some(split_plan(&params, running.len())?) } else { None };
     let (by, me, t) = (call.p.handle.clone(), call.p.member_id, now());
@@ -504,6 +498,13 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
         return Err(ApiError::to_python(card));
     }
     let tx = call.write().await?;
+    if let Some(text) = match &key {
+        Some(k) => crate::chanwrites::kept(&tx, me, k).await?,
+        None => None,
+    } {
+        drop(tx);
+        return kept_job(&call, &w, &text).await;
+    }
     let id: i64 = match plan {
         None => tx
             .query_one(
@@ -559,6 +560,14 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
     }
     tx.commit().await?;
     created(&call, &w, r).await
+}
+
+/// CreateJob's answer from a request_id's kept one (chanwrites::kept).
+async fn kept_job(call: &Call, w: &Workspace, text: &str) -> Result<Value, ApiError> {
+    let Some(r) = serde_json::from_str::<Value>(text).ok().as_ref().and_then(from_out) else {
+        return Err(ApiError::to_python("a request_id whose first answer isn't a job"));
+    };
+    created(call, w, r).await
 }
 
 async fn created(call: &Call, w: &Workspace, r: Row) -> Result<Value, ApiError> {

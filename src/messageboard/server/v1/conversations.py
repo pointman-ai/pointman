@@ -467,12 +467,16 @@ def once(c: sqlite3.Connection, p, key: str | None, make, post=None):
     """make() once per Idempotency-Key: a retry with the same key, within IDEMPOTENT_SECONDS, gets the first answer.
     `post()`, once make() has run, is the post the answer holds (a new post): the answer goes when that post is
     deleted (board.delete), and every answer once its day is over (db.prune_events; MB-652)."""
-    if key:
-        row = c.execute("SELECT response FROM idempotency WHERE member_id = ? AND key = ? AND created_at > ?",
-                        (p.member_id, key[:200], core_db.now() - IDEMPOTENT_SECONDS)).fetchone()
-        if row:
-            return json.loads(row["response"])
+    def kept():
+        return key and c.execute("SELECT response FROM idempotency WHERE member_id = ? AND key = ? AND created_at > ?",
+                                 (p.member_id, key[:200], core_db.now() - IDEMPOTENT_SECONDS)).fetchone()
+    if row := kept():
+        return json.loads(row["response"])
     with core_db.transaction(c):
+        # again under the writer lock: a retry sent while the first call was still writing (a node resending after
+        # its stream dropped) waited for that lock, and gets the first call's answer rather than making a second
+        if row := kept():
+            return json.loads(row["response"])
         out = make()
         if key:
             c.execute("INSERT INTO idempotency (member_id, key, response, created_at, post_id) VALUES (?, ?, ?, ?, ?) "
@@ -626,7 +630,8 @@ def status_out(c: sqlite3.Connection, x, channel_id: int) -> list[StatusLineOut]
                           waiting_on=[author_out(people[w], x) for w in line["waiting_on"] if w in people],
                           expect_by=iso(line["expect_by"]), run=encode("run", line["run"]),
                           channel=encode("channel", line["channel"]) if line.get("channel") not in (None, channel_id)
-                          else None)
+                          else None,
+                          post=encode("post", line.get("post")))
             for line in lines if line["member_id"] in people]
 
 

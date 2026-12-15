@@ -53,6 +53,24 @@ type CallCounts = BTreeMap<String, (u64, f64, f64)>;
 pub const DEAD_AFTER_PINGS: u32 = 3;
 /// Connecting, and waiting for `welcome`.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// A dial not through in this long gets another beside it, each keeping its whole [`CONNECT_TIMEOUT`]: on a lossy
+/// link a lost packet costs one dial seconds of TCP retries, while a slow but working link still gets through
+/// (145 connects of mac-m4's 8–15 Dec: 95% in 2 s, the slowest 13 s, which a shorter timeout would have failed).
+pub const REDIAL_AFTER: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(4) };
+/// Dials open at once, at most.
+pub const MAX_DIALS: usize = 3;
+/// A call safe to make twice ([`Stream::call_resending`]) is sent again this many times at most when the stream drops
+/// before its answer.
+pub const RESENDS: u32 = 2;
+/// After a ping, how long the node waits to hear anything from core (its pong, or any frame) before it calls the
+/// stream dead: any frame counts, so a slow link that's still delivering stays up.
+pub const PONG_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(15) };
+/// A write to core may take this long plus a second for each [`SLOWEST_LINK`] bytes, before the stream is dead.
+pub const WRITE_WAIT: Duration = Duration::from_secs(15);
+/// Bytes a second of the slowest link the node keeps a stream on (128 kbit/s): a 1 MB frame gets 79 s.
+pub const SLOWEST_LINK: usize = 16 << 10;
+/// How often this machine's addresses are read, to tell a network change (Wi-Fi, a VPN up or down).
+pub const NET_POLL: Duration = Duration::from_secs(2);
 /// The biggest frame core takes (stream.py's MAX_FRAME). A bigger one would make core close the
 /// whole stream, failing every call on it, so the node refuses it here instead.
 pub const MAX_FRAME: usize = 1 << 20;
@@ -123,6 +141,9 @@ impl std::fmt::Display for CallError {
 struct State {
     /// The open connection's outgoing frames; None while there's none.
     tx: Option<mpsc::UnboundedSender<String>>,
+    /// Its fast lane: sessions' tool calls (/mcp), written before anything waiting in `tx` (run events, otlp, the
+    /// journal), so a big frame queued first doesn't hold back an agent's answer.
+    urgent: Option<mpsc::UnboundedSender<String>>,
     /// Calls handed to the connection and waiting for their replies.
     pending: HashMap<u64, oneshot::Sender<Reply>>,
     /// What the node takes, said in `hello` and `update`; `offered` counts its changes.
@@ -251,6 +272,8 @@ pub struct Stream {
     hosted: Mutex<Option<HostedCalls>>,
     /// The run steps it holds, for each hello (FLOW-37, [`Stream::hold_run_step`]).
     run_steps: Mutex<BTreeSet<i64>>,
+    /// Counts this machine's network changes ([`Stream::watch_network`]).
+    net: watch::Sender<u64>,
 }
 
 /// A run step this node holds: each hello names it until this is dropped.
@@ -267,6 +290,8 @@ impl Drop for RunStepHeld {
 
 /// The calls a node hosts now, by id.
 pub type HostedCalls = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 enum Ended {
     Shutdown,
@@ -292,7 +317,30 @@ impl Stream {
             queued: AtomicUsize::new(0),
             hosted: Mutex::new(None),
             run_steps: Mutex::default(),
+            net: watch::Sender::new(0),
         })
+    }
+
+    /// Says a network change to the stream each time this machine's addresses change, until `shutdown`.
+    async fn watch_network(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let mut seen = crate::direct::addresses();
+        loop {
+            tokio::select! {
+                _ = sleep(NET_POLL) => {}
+                _ = stop_requested(&mut shutdown) => return,
+            }
+            let now = crate::direct::addresses();
+            if now != seen {
+                debug!("the network changed: {seen:?} → {now:?}");
+                seen = now;
+                self.net.send_modify(|n| *n += 1);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn network_changed_for_test(&self) {
+        self.net.send_modify(|n| *n += 1);
     }
 
     /// Each hello names the calls these say this node hosts (VOICE-16): core ends its machine's others.
@@ -502,6 +550,29 @@ impl Stream {
         self.call_once(method, path, query, headers, body).await
     }
 
+    /// [`Stream::call`], sent again (at most [`RESENDS`] more times, each once the stream is back) when the stream
+    /// drops before its answer. Only for a call that's safe to make twice: one that only reads, or a write core makes
+    /// once per its request_id, whose resend core answers with the first call's answer.
+    pub async fn call_resending(
+        &self,
+        method: &str,
+        path: &str,
+        query: &Map<String, Value>,
+        headers: &BTreeMap<String, String>,
+        body: Option<&RawValue>,
+    ) -> Result<Reply, CallError> {
+        let mut lost = 0;
+        loop {
+            match self.call(method, path, query, headers, body).await {
+                Err(CallError::Lost) if lost < RESENDS => {
+                    lost += 1;
+                    info!("{method} {path}: the stream dropped before its answer; sent again once it's back ({lost} of {RESENDS})");
+                }
+                out => return out,
+            }
+        }
+    }
+
     async fn call_once(
         &self,
         method: &str,
@@ -519,7 +590,7 @@ impl Stream {
         }
         let deadline = started + self.wait;
         let rx = loop {
-            match self.hand_over(id, frame) {
+            match self.hand_over(id, frame, path == "/mcp") {
                 Ok(rx) => break rx,
                 Err(f) => frame = f,
             }
@@ -593,10 +664,10 @@ impl Stream {
         info!("calls to core in the last {} min: {total}; {}", SUMMARY_EVERY.as_secs() / 60, top.join("; "));
     }
 
-    /// Queues a call on the open connection, or gives the frame back when there's none.
-    fn hand_over(&self, id: u64, frame: String) -> Result<oneshot::Receiver<Reply>, String> {
+    /// Queues a call on the open connection (in its fast lane when `urgent`), or gives the frame back when there's none.
+    fn hand_over(&self, id: u64, frame: String, urgent: bool) -> Result<oneshot::Receiver<Reply>, String> {
         let mut st = self.state.lock().unwrap();
-        let Some(tx) = st.tx.as_ref() else { return Err(frame) };
+        let Some(tx) = st.urgent.as_ref().filter(|_| urgent).or(st.tx.as_ref()) else { return Err(frame) };
         let (otx, orx) = oneshot::channel();
         let n = frame.len();
         tx.send(frame).map_err(|e| e.0)?;
@@ -605,8 +676,18 @@ impl Stream {
         Ok(orx)
     }
 
-    /// The connection is up. If what the node takes changed since its `hello`, core hears now.
+    #[cfg(test)]
     fn attach(&self, tx: mpsc::UnboundedSender<String>, said: u64) {
+        self.attach_lanes(tx, None, said)
+    }
+
+    /// The connection is up, with its fast lane. If what the node takes changed since its `hello`, core hears now.
+    fn attach_lanes(
+        &self,
+        tx: mpsc::UnboundedSender<String>,
+        urgent: Option<mpsc::UnboundedSender<String>>,
+        said: u64,
+    ) {
         let mut st = self.state.lock().unwrap();
         self.queued.store(0, Ordering::Relaxed);
         if st.offered != said {
@@ -615,6 +696,7 @@ impl Stream {
             let _ = tx.send(frame);
         }
         st.tx = Some(tx);
+        st.urgent = urgent;
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.up.send_replace(true);
     }
@@ -623,6 +705,7 @@ impl Stream {
     fn detach(&self) -> usize {
         let mut st = self.state.lock().unwrap();
         st.tx = None;
+        st.urgent = None;
         self.queued.store(0, Ordering::Relaxed);
         self.up.send_replace(false);
         let n = st.pending.len();
@@ -678,7 +761,10 @@ impl Stream {
         mut shutdown: watch::Receiver<bool>,
     ) {
         let mut backoff = Backoff::new(Duration::from_millis(500), Duration::from_secs(30));
+        tokio::spawn(self.clone().watch_network(shutdown.clone()));
+        let mut net = self.net.subscribe();
         loop {
+            net.mark_unchanged();
             let mut welcomed = false;
             match self.session(&link, &orders, &mut shutdown, &mut welcomed).await {
                 Ok(Ended::Shutdown) => return,
@@ -701,6 +787,10 @@ impl Stream {
             info!("reconnecting in {:.1} s", delay.as_secs_f64());
             tokio::select! {
                 _ = sleep(delay) => {}
+                Ok(()) = net.changed() => {
+                    info!("the network changed: reconnecting now");
+                    backoff.reset();
+                }
                 _ = stop_requested(&mut shutdown) => return,
             }
         }
@@ -715,31 +805,33 @@ impl Stream {
         welcomed: &mut bool,
     ) -> Result<Ended> {
         let started = Instant::now();
-        let mut req = link.url.as_str().into_client_request().context("the stream URL")?;
-        let auth = HeaderValue::from_str(&format!("Bearer {}", link.token)).map_err(|_| anyhow!("bad token"))?;
-        req.headers_mut().insert("authorization", auth);
-        req.headers_mut()
-            .insert("user-agent", HeaderValue::from_static(concat!("pointman-node/", env!("CARGO_PKG_VERSION"))));
-        let connector = link.tls.clone().map(tokio_tungstenite::Connector::Rustls);
-        let (ws, _) = match timeout(
-            CONNECT_TIMEOUT,
-            tokio_tungstenite::connect_async_tls_with_config(req, None, true, connector),
-        )
-        .await
-        {
-            Err(_) => bail!("connecting to {} timed out", link.url),
-            Ok(Err(tungstenite::Error::Http(resp))) => {
-                if matches!(resp.status().as_u16(), 401 | 403) {
-                    self.refused(&format!("the stream's handshake: HTTP {}", resp.status()));
+        let mut net = self.net.subscribe();
+        // dials overlap (REDIAL_AFTER, and at once when the network changes); the first through says hello, the
+        // rest are dropped before theirs, so core only ever hears one
+        let mut dials = futures_util::stream::FuturesUnordered::new();
+        dials.push(Box::pin(self.dial(link)));
+        let mut redial = Instant::now() + REDIAL_AFTER;
+        let ws = loop {
+            tokio::select! {
+                Some(dialed) = dials.next() => match dialed {
+                    Ok(ws) => break ws,
+                    Err(e) if dials.is_empty() => return Err(e),
+                    Err(e) => debug!("stream: a dial failed, {} still dialing: {e:#}", dials.len()),
+                },
+                _ = tokio::time::sleep_until(redial), if dials.len() < MAX_DIALS => {
+                    debug!("stream: not through in {REDIAL_AFTER:?}, dialing again beside it");
+                    dials.push(Box::pin(self.dial(link)));
+                    redial = Instant::now() + REDIAL_AFTER;
                 }
-                if let (410, Some(to)) = (resp.status().as_u16(), resp.headers().get("x-mb-moved-to")) {
-                    moved(link, to.to_str().unwrap_or_default()).await;
+                Ok(()) = net.changed(), if dials.len() < MAX_DIALS => {
+                    info!("stream: the network changed while dialing, dialing again now");
+                    dials.push(Box::pin(self.dial(link)));
+                    redial = Instant::now() + REDIAL_AFTER;
                 }
-                bail!("core refused the stream: HTTP {}", resp.status())
+                _ = stop_requested(shutdown) => return Ok(Ended::Shutdown),
             }
-            Ok(Err(e)) => bail!("can't connect to {}: {e}", link.url),
-            Ok(Ok(x)) => x,
         };
+        drop(dials);
         let (mut sink, mut source) = ws.split();
         let (hello, said) = self.hello(&link.name, &link.machine);
         timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello))).await.context("sending hello")??;
@@ -777,7 +869,8 @@ impl Stream {
             warn!("core answered with protocol {}; this node speaks {PROTOCOL}", welcome.protocol);
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        self.attach(tx, said);
+        let (fast, mut urgent) = mpsc::unbounded_channel::<String>();
+        self.attach_lanes(tx, Some(fast), said);
         *welcomed = true;
         crate::members::welcomed(welcome.machine.as_option());
         info!(
@@ -798,14 +891,36 @@ impl Stream {
         // tokio's clock stops while a Mac sleeps, so `silence` alone would keep a stream core dropped meanwhile for
         // another 60 s of awake time; each ping looks at this one too (MB-577)
         let mut heard = Heard::at(asleep_or_awake());
-        // a write can't wait longer than a silent peer is given: a dead peer's full TCP window
-        // would otherwise hold the loop (and the silence deadline) forever
+        let mut last = Instant::now();
+        // a write can't wait forever: a dead peer's full TCP window would otherwise hold the loop (and the silence
+        // deadline); it's given what the slowest link we keep needs for its bytes (write_wait)
         macro_rules! write {
-            ($msg:expr) => {
-                match timeout(dead, sink.send($msg)).await {
+            ($msg:expr, $bytes:expr) => {
+                let wait = write_wait($bytes);
+                match timeout(wait, sink.send($msg)).await {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => bail!("writing to core: {e}"),
-                    Err(_) => bail!("writing to core: stuck for {dead:?}"),
+                    Err(_) => bail!("writing to core: stuck for {wait:?}"),
+                }
+            };
+        }
+        macro_rules! send {
+            ($frame:expr) => {
+                let frame: String = $frame;
+                let n = frame.len();
+                write!(Message::text(frame), n);
+                let less = |q: usize| Some(q.saturating_sub(n));
+                let _ = self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
+            };
+        }
+        // a ping wants an answer: anything from core in PONG_WAIT, else the stream is dead (any frame pushes the
+        // deadline back to `dead`, so a busy, slow link isn't taken for a dead one)
+        macro_rules! ping {
+            () => {
+                write!(Message::Ping(Vec::new().into()), 0);
+                let by = Instant::now() + PONG_WAIT;
+                if silence.deadline() > by {
+                    silence.as_mut().reset(by);
                 }
             };
         }
@@ -818,7 +933,8 @@ impl Stream {
                     return Ok(Ended::Shutdown);
                 }
                 msg = source.next() => {
-                    silence.as_mut().reset(Instant::now() + dead);
+                    last = Instant::now();
+                    silence.as_mut().reset(last + dead);
                     heard = Heard::at(asleep_or_awake());
                     match msg {
                         Some(Ok(Message::Text(t))) => self.on_frame(t.as_str(), orders),
@@ -834,12 +950,16 @@ impl Stream {
                         None => bail!("core closed the connection"),
                     }
                 }
+                Some(frame) = urgent.recv() => {
+                    send!(frame);
+                }
                 out = rx.recv() => match out {
                     Some(frame) => {
-                        let n = frame.len();
-                        write!(Message::text(frame));
-                        let less = |q: usize| Some(q.saturating_sub(n));
-                        let _ = self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
+                        // what's waiting in the fast lane goes first
+                        while let Ok(first) = urgent.try_recv() {
+                            send!(first);
+                        }
+                        send!(frame);
                     }
                     None => return Ok(Ended::Lost),
                 },
@@ -849,13 +969,44 @@ impl Stream {
                               quiet.as_secs_f64());
                         return Ok(Ended::Lost);
                     }
-                    write!(Message::Ping(Vec::new().into()))
+                    ping!();
+                }
+                Ok(()) = net.changed() => {
+                    // the connection may have gone with the old network, or not: a ping tells, in PONG_WAIT
+                    info!("the network changed: checking the stream");
+                    ping!();
                 }
                 _ = &mut silence => {
-                    warn!("nothing from core for {dead:?}: the stream is dead");
+                    warn!("nothing from core for {:.0} s: the stream is dead", last.elapsed().as_secs_f64());
                     return Ok(Ended::Lost);
                 }
             }
+        }
+    }
+
+    /// One dial: TCP, TLS and the WebSocket handshake, within [`CONNECT_TIMEOUT`]. No hello yet.
+    async fn dial(&self, link: &Link) -> Result<Ws> {
+        let mut req = link.url.as_str().into_client_request().context("the stream URL")?;
+        let auth = HeaderValue::from_str(&format!("Bearer {}", link.token)).map_err(|_| anyhow!("bad token"))?;
+        req.headers_mut().insert("authorization", auth);
+        req.headers_mut()
+            .insert("user-agent", HeaderValue::from_static(concat!("pointman-node/", env!("CARGO_PKG_VERSION"))));
+        let connector = link.tls.clone().map(tokio_tungstenite::Connector::Rustls);
+        match timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async_tls_with_config(req, None, true, connector))
+            .await
+        {
+            Err(_) => bail!("connecting to {} timed out", link.url),
+            Ok(Err(tungstenite::Error::Http(resp))) => {
+                if matches!(resp.status().as_u16(), 401 | 403) {
+                    self.refused(&format!("the stream's handshake: HTTP {}", resp.status()));
+                }
+                if let (410, Some(to)) = (resp.status().as_u16(), resp.headers().get("x-mb-moved-to")) {
+                    moved(link, to.to_str().unwrap_or_default()).await;
+                }
+                bail!("core refused the stream: HTTP {}", resp.status())
+            }
+            Ok(Err(e)) => bail!("can't connect to {}: {e}", link.url),
+            Ok(Ok((ws, _))) => Ok(ws),
         }
     }
 
@@ -1057,6 +1208,12 @@ fn close_text(c: &Option<CloseFrame>) -> String {
         Some(c) => format!("code {}: {}", u16::from(c.code), c.reason),
         None => "no close code".into(),
     }
+}
+
+/// How long a write of `bytes` may take before the stream is dead: [`WRITE_WAIT`], plus a second for each
+/// [`SLOWEST_LINK`] bytes.
+pub fn write_wait(bytes: usize) -> Duration {
+    WRITE_WAIT + Duration::from_secs_f64(bytes as f64 / SLOWEST_LINK as f64)
 }
 
 /// Exponential backoff with "equal jitter": each delay is half the step plus a random part of the
@@ -1546,5 +1703,265 @@ mod tests {
         let big = format!(r#"{{"t":"term","id":"term_1","seq":5,"data":"{}"}}"#, "AAAA".repeat(MAX_FRAME / 4));
         assert!(!s.send_frame(big));
         assert!(rx.try_recv().is_err());
+    }
+
+    /// What a fake core does with each connection, in the order they come.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Conn {
+        /// Takes the TCP connection and says nothing: a dial whose packets were lost.
+        Hang,
+        /// Closes it at once: a dial that fails fast.
+        Drop,
+        /// Welcomes the node (pings every 5 s), then reads on: pongs go back, as from a working core.
+        Welcome,
+        /// Welcomes it, then never reads again (no pongs) but sends a frame every 300 ms: a slow, busy link.
+        Busy,
+        /// Welcomes it, then neither reads nor sends: a link gone dead under an open connection.
+        Silent,
+        /// Welcomes it, then keeps the text frames it reads, in order, in [`RECORDED`].
+        Record,
+    }
+
+    static RECORDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// A fake core on a local port, each connection as `plan` says (the last one for the rest). It counts the
+    /// connections it took and the hellos it heard.
+    async fn fake_core(plan: Vec<Conn>) -> (Link, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (took, hellos) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (t, h) = (took.clone(), hellos.clone());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((tcp, _)) = listener.accept().await {
+                let n = t.fetch_add(1, Ordering::SeqCst);
+                let how = *plan.get(n).or(plan.last()).unwrap();
+                match how {
+                    Conn::Hang => held.push(tcp),
+                    Conn::Drop => drop(tcp),
+                    _ => {
+                        let h = h.clone();
+                        tokio::spawn(async move {
+                            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                            ws.next().await; // the hello
+                            h.fetch_add(1, Ordering::SeqCst);
+                            let welcome = r#"{"nodeWelcome":{"protocol":2,"core":"fake","node":"studio","ping":"5s"}}"#;
+                            ws.send(Message::text(welcome)).await.unwrap();
+                            match how {
+                                Conn::Welcome => while let Some(Ok(_)) = ws.next().await {},
+                                Conn::Record => {
+                                    while let Some(Ok(m)) = ws.next().await {
+                                        if let Message::Text(t) = m {
+                                            RECORDED.lock().unwrap().push(t.to_string());
+                                        }
+                                    }
+                                }
+                                Conn::Busy => loop {
+                                    if ws.send(Message::Binary(vec![0; 1000].into())).await.is_err() {
+                                        return;
+                                    }
+                                    sleep(Duration::from_millis(300)).await;
+                                },
+                                _ => sleep(Duration::from_secs(60)).await,
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        let link = Link {
+            url: format!("ws://{addr}/v1/stream"),
+            token: "t".into(),
+            name: "studio".into(),
+            machine: "studio".into(),
+            tls: None,
+            config: None,
+        };
+        (link, took, hellos)
+    }
+
+    /// Runs a stream on `link` until the returned sender says stop.
+    fn running(link: Link) -> (Arc<Stream>, watch::Sender<bool>) {
+        let s = Stream::with_wait(Duration::from_millis(10), Offer::default());
+        let (stop, shutdown) = watch::channel(false);
+        let (orders, _) = mpsc::unbounded_channel();
+        tokio::spawn(s.clone().run(link, orders, shutdown));
+        (s, stop)
+    }
+
+    /// Waits up to `limit` for the stream to be up (or down), answering how long it took.
+    async fn until_up(s: &Stream, up: bool, limit: Duration) -> Option<Duration> {
+        let t = Instant::now();
+        let mut w = s.watch_up();
+        tokio::time::timeout(limit, w.wait_for(|u| *u == up)).await.ok().map(|_| t.elapsed())
+    }
+
+    /// REDIAL_AFTER: a dial whose packets were lost doesn't hold the stream for CONNECT_TIMEOUT: another starts beside
+    /// it, and the first through says the only hello.
+    #[tokio::test]
+    async fn a_dial_that_hangs_gets_another_beside_it_and_core_hears_one_hello() {
+        let (link, took, hellos) = fake_core(vec![Conn::Hang, Conn::Welcome]).await;
+        let (s, stop) = running(link);
+        let took_ms = until_up(&s, true, Duration::from_secs(5)).await.expect("up before CONNECT_TIMEOUT");
+        assert!(took_ms >= REDIAL_AFTER && took_ms < CONNECT_TIMEOUT / 3, "{took_ms:?}");
+        sleep(REDIAL_AFTER * 3).await; // no more dials once one is through
+        assert_eq!((took.load(Ordering::SeqCst), hellos.load(Ordering::SeqCst)), (2, 1));
+        let _ = stop.send(true);
+    }
+
+    /// MAX_DIALS: dials that all hang stop at three open at once.
+    #[tokio::test]
+    async fn dials_that_all_hang_stop_at_three() {
+        let (link, took, _) = fake_core(vec![Conn::Hang]).await;
+        let (s, stop) = running(link);
+        sleep(REDIAL_AFTER * 10).await;
+        assert_eq!(took.load(Ordering::SeqCst), MAX_DIALS);
+        assert!(!s.is_up());
+        let _ = stop.send(true);
+    }
+
+    /// A network change: the node, waiting out its backoff after failed dials, dials again at once.
+    #[tokio::test]
+    async fn a_network_change_ends_the_backoff_wait() {
+        let (link, took, _) = fake_core(vec![Conn::Drop, Conn::Drop, Conn::Drop, Conn::Drop, Conn::Welcome]).await;
+        let (s, stop) = running(link);
+        let mut waited = Instant::now();
+        while took.load(Ordering::SeqCst) < 4 {
+            assert!(waited.elapsed() < Duration::from_secs(10), "four dials");
+            sleep(Duration::from_millis(10)).await;
+        }
+        sleep(Duration::from_millis(300)).await; // the fourth failed: its backoff is 2–4 s
+        waited = Instant::now();
+        s.network_changed_for_test();
+        let took_ms = until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+        assert!(waited.elapsed() < Duration::from_secs(1), "{took_ms:?} after the change");
+        let _ = stop.send(true);
+    }
+
+    /// PONG_WAIT: a link gone dead under an open connection is dropped one PONG_WAIT after a ping, not after three
+    /// silent pings; and a network change asks at once rather than at the next ping.
+    #[tokio::test]
+    async fn a_ping_with_no_answer_ends_the_stream_in_pong_wait() {
+        let (link, _, _) = fake_core(vec![Conn::Silent]).await;
+        let (s, stop) = running(link);
+        until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+        let gone = until_up(&s, false, Duration::from_secs(14)).await.expect("down before 3 pings (15 s)");
+        assert!(gone >= Duration::from_secs(5) && gone < Duration::from_secs(5) + PONG_WAIT * 2, "{gone:?}");
+        let _ = stop.send(true);
+
+        let (link, _, _) = fake_core(vec![Conn::Silent]).await;
+        let (s, stop) = running(link);
+        until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+        s.network_changed_for_test();
+        let gone = until_up(&s, false, Duration::from_secs(4)).await.expect("down before the first ping");
+        assert!(gone < PONG_WAIT * 2, "{gone:?}");
+        let _ = stop.send(true);
+    }
+
+    /// A slow link that still delivers (frames keep coming, its pongs never do) isn't taken for a dead one, and a
+    /// working one stays up past several pings, a network change included.
+    #[tokio::test]
+    async fn a_slow_or_working_link_stays_up_past_pong_wait() {
+        for how in [Conn::Busy, Conn::Welcome] {
+            let (link, took, _) = fake_core(vec![how]).await;
+            let (s, stop) = running(link);
+            until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+            s.network_changed_for_test();
+            assert!(until_up(&s, false, Duration::from_secs(12)).await.is_none(), "flapped");
+            assert_eq!(took.load(Ordering::SeqCst), 1);
+            let _ = stop.send(true);
+        }
+    }
+
+    /// WRITE_WAIT: a write may take 15 s, plus a second per 16 KiB (a full 1 MB frame at 128 kbit/s: 79 s).
+    #[test]
+    fn writes_wait_for_the_slowest_link_we_keep() {
+        assert_eq!(write_wait(0), Duration::from_secs(15));
+        assert_eq!(write_wait(MAX_FRAME), Duration::from_secs(79));
+    }
+
+    /// A session's write (keyed by its request_id) handed to the stream when it drops is sent again, with the same
+    /// request_id, once the stream is back, and its answer comes from that resend. Core answers the resend with the
+    /// first call's answer, so the write is made once (core's half: tests/test_keyed_posts.py).
+    #[tokio::test]
+    async fn a_write_in_flight_at_a_drop_is_made_once_and_answered_after_reconnect() {
+        let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let body = raw(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_post","arguments":{"request_id":"node-7"}}}"#,
+        );
+        let c = {
+            let (s, body) = (s.clone(), body.clone());
+            tokio::spawn(
+                async move { s.call_resending("POST", "/mcp", &Map::new(), &BTreeMap::new(), Some(&body)).await },
+            )
+        };
+        let first = Stream::today_for_test(&rx.recv().await.unwrap());
+        assert_eq!(s.detach(), 1, "lost with the stream, maybe made");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let again = Stream::today_for_test(&rx.recv().await.unwrap());
+        assert_eq!((&again["path"], &again["body"]), (&first["path"], &first["body"]), "the same request_id");
+        assert!(s.answer_for_test(again["id"].as_u64().unwrap(), 200, &json!({"post": {"id": "post_9"}})));
+        assert_eq!(c.await.unwrap().unwrap().body.unwrap().get(), r#"{"post":{"id":"post_9"}}"#);
+        assert!(rx.try_recv().is_err(), "sent once a connection");
+    }
+
+    /// A read lost with the stream is sent again when it's back, at most RESENDS times; a call that isn't safe to
+    /// make twice still fails on the drop, as before (calls_fail_when_the_stream_drops).
+    #[tokio::test]
+    async fn a_read_lost_with_the_stream_is_sent_again() {
+        let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
+        let c = {
+            let s = s.clone();
+            tokio::spawn(async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
+        };
+        for _ in 0..=RESENDS {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            s.attach(tx, 0);
+            rx.recv().await.unwrap();
+            assert_eq!(s.detach(), 1);
+        }
+        assert_eq!(c.await.unwrap().unwrap_err(), CallError::Lost, "given up after RESENDS");
+
+        let c = {
+            let s = s.clone();
+            tokio::spawn(async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        rx.recv().await.unwrap();
+        s.detach();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let again = Stream::today_for_test(&rx.recv().await.unwrap());
+        s.answer_for_test(again["id"].as_u64().unwrap(), 200, &json!({"ok": true}));
+        assert_eq!(c.await.unwrap().unwrap().status, 200);
+    }
+
+    /// Big frames queued first (run events, otlp, the journal) don't hold back a session's tool call: /mcp goes in
+    /// the fast lane, written before them.
+    #[tokio::test]
+    async fn an_upload_queue_doesnt_hold_back_a_tool_call() {
+        let (link, ..) = fake_core(vec![Conn::Record]).await;
+        let (s, stop) = running(link);
+        until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+        let bulk = "x".repeat(MAX_FRAME / 2);
+        let mut answers = Vec::new();
+        for id in 1..=4 {
+            answers.push(s.hand_over(id, format!("bulk {id} {bulk}"), false).unwrap());
+        }
+        answers.push(s.hand_over(5, "mcp".into(), true).unwrap());
+        for _ in 0..100 {
+            if RECORDED.lock().unwrap().len() >= 5 {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        let order: Vec<String> =
+            RECORDED.lock().unwrap().iter().map(|f| f.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
+        assert_eq!(order, ["mcp", "bulk 1", "bulk 2", "bulk 3", "bulk 4"]);
+        stop.send_replace(true);
     }
 }

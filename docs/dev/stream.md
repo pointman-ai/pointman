@@ -170,9 +170,17 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 
 Core pings every 20 s and drops a node that hasn't answered 20 s later (uvicorn's WebSocket pings, set by
 `stream.keepalive()` where core serves rather than left to uvicorn's defaults). A node pings every 20 s too, and
-treats 60 s of silence as a dead stream. We set our own timeout rather than trusting the network's, as the iroh
-spike showed (thread 1613: a dead peer took 30 s to notice with defaults). A node reconnects with a growing,
-jittered delay, so a core restart isn't met by every node at the same instant.
+treats the stream as dead when nothing at all (its pong or any frame) comes in the 15 s after a ping, or after 60 s
+of silence. Any frame counts, so a slow link that's still delivering stays up. A write may take 15 s, plus a second
+per 16 KiB (a 128 kbit/s link), before the stream is dead. We set our own timeout rather than trusting the network's,
+as the iroh spike showed (thread 1613: a dead peer took 30 s to notice with defaults). A node reconnects with a
+growing, jittered delay, so a core restart isn't met by every node at the same instant.
+
+**Dialing** (stream.rs `REDIAL_AFTER`): a dial not through in 4 s gets another beside it, up to 3 at once, each with
+its whole 15 s; the first through says the only hello, so core never hears two. A lossy link's lost packet costs one
+dial seconds of TCP retries, while a slow but working link still gets through. **A network change** (the machine's
+addresses: Wi-Fi, a VPN up or down, read every 2 s) ends the wait before a reconnect, dials again at once while
+dialing, and pings an open stream to check it, rather than dropping it.
 
 **A Mac that sleeps** (MB-577; thread 1018 [17257]: James's MacBook Air took spawn 9261 at 08:22 and ran it at
 08:53, once it woke):
@@ -202,6 +210,22 @@ there as one JSON line, and gets one line back:
 The node sends it on as a `call` to `/mcp`. So a tool call costs one round trip on a connection that's
 already open, never a new TLS handshake. When the node can't get an answer from core it replies itself,
 with `error` and status 503 (stream down), 502 (core failed), 504 (timed out) or 413 (too big).
+
+**A drop doesn't lose a call that's safe to make twice.** When the stream drops before the answer, the node sends
+these again once it's back (up to 2 more times), and the session gets that answer:
+
+- MCP's `initialize` and `tools/list`, and tools that only read (`get_*`, `list_*`, `search_*`, `recall_*`), but not
+  `take_inbox`, since taking marks what it gave.
+- Writes core makes once per `request_id`: `create_post`, `create_channel`, `create_job`, `create_file`,
+  `create_file_version` and `start_workflow`. A call without its own `request_id` gets one from the node (`node-` and
+  128 random bits) before it first goes, so core answers the resend with the first call's answer, never a second
+  write. Core checks the key again under its writer lock, so a resend that races a first call still running waits
+  for it.
+
+Any other call fails on a drop as before (502: it may or may not have been done).
+
+**Tool calls go first.** `/mcp` calls have their own lane on the connection, written before frames already waiting in
+the other one (run events, otlp, the journal): a big frame queued first doesn't hold back an agent's answer.
 
 Calls answer as if they came to the address the node connected to (core sets `X-Forwarded-Host` and
 `-Proto` from the stream's own request), so links in tool text say `delta.pointman.network`.

@@ -1204,7 +1204,7 @@ struct WorkingRow: View {
                             .font(.subheadline.weight(.medium))
                         let pace = RunPace(run: run, end: end)
                         if let status, warm {
-                            Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
+                            Text(status.cited()).font(.caption).foregroundStyle(Tone.warm)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         } else {
                             Text(detail(pace)).font(.mono(.caption))

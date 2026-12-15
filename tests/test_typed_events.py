@@ -5,6 +5,7 @@ resources, with the summaries of what they link. Each test makes the real change
 import pytest
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_node_reads import settled
 from tests.test_permissions import ask as ask_permission
 from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
 from tests.test_v1 import machine_ref
@@ -114,7 +115,9 @@ def test_posts_and_channels(env):  # noqa: F811
     assert read and read[-1]["channel"] == {"id": cid} and read[-1]["channelRead"]["readThrough"] == theirs["readThrough"]
     assert "counts" in read[-1]["channelRead"] and read[-1]["channelRead"]["counts"].get("unread", 0) == 0   # (0s left out)
     assert not of(since(c, james, later["next"]), "channelRead")
-    # caught up: nothing new, and the cursor holds
+    # caught up: nothing new, and the cursor holds, once the Needs you watch has written what these posts left
+    # (its needs_you.changed comes a moment after a post, on its own)
+    settled(env)
     again = since(c, james, page["next"])
     assert since(c, james, again["next"]).get("events", []) == [] and since(c, james, again["next"])["next"] == again["next"]
 

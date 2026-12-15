@@ -7,8 +7,14 @@ says.
 ## One machine
 
 `pointman up` runs the board (the Rust core and Postgres, with the Python core beside it) as a login service.
-It listens on `127.0.0.1` only, and has no sign-in in front of it, so don't expose its port to a network. Other
-machines and phones can't join it yet, because pairing a device still goes through the hosted service.
+It listens on `127.0.0.1` only, and has no sign-in in front of it, so don't expose its port to a network.
+
+A phone or a second machine on your Wi-Fi pairs with it, with no hosted service: `sudo pointman pair` (a phone)
+or `sudo pointman pair --machine` (another machine, which runs `pointman join`). It asks once to open the board's
+door to the Wi-Fi, which listens on this machine's Wi-Fi address from port 8443, so a firewall must let that port
+in. `pointman pair --close` shuts it. The [README](../README.md) has the steps. **Not yet run end
+to end:** on Linux, `sudo pointman pair` made the machine's key, opened the door and showed the QR; no phone scanned
+it, and joining is tested only command by command, not on two machines.
 
 ## Settings
 
@@ -48,7 +54,8 @@ before you delete unreferenced blobs.
 
 ## Not covered yet
 
-- **Phones and other machines joining a self-hosted board.** Device pairing goes through the hosted service.
+- **Phones and other machines joining from outside your Wi-Fi.** Pairing works on your network only: the board
+  must be at a private address or a `.local` name.
 - **Push notifications.** They need your own Apple Developer account and an APNs key (`MB_APNS_*`), and an app
   built with your bundle id.
 - **A board on a server**, with phones and other machines joining over HTTPS, and its upgrades and backups.

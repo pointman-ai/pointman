@@ -187,6 +187,33 @@ fn admin_token_line(line: &str) -> bool {
 /// A command clap doesn't know: `launchd` is `pointman up` now; an extension's
 /// own (`pointman rota usage`, as /rota usage) runs from core's table ([`slash::extension_here`]); anything else isn't
 /// a command (an old name included: there are none, James, thread 868 [5730]).
+/// Where sudo looks for a command on every Linux (`secure_path` on Ubuntu and Debian, which has no ~/.local/bin, and
+/// Fedora, which has no /usr/local/bin either).
+const SUDO_FINDS: [&str; 4] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"];
+
+/// A hint to type, `sudo pointman <rest>`, naming this binary by its path when sudo wouldn't find it as `pointman`
+/// (MB-1132: `sudo: pointman: command not found` from ~/.local/bin), with `~` for your home folder.
+pub fn sudo_pointman(rest: &str) -> String {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    sudo_line(std::env::current_exe().ok().as_deref(), home.as_deref(), rest)
+}
+
+/// [`sudo_pointman`] for the binary at `exe`.
+pub fn sudo_line(exe: Option<&std::path::Path>, home: Option<&std::path::Path>, rest: &str) -> String {
+    let found = |exe: &std::path::Path| {
+        exe.file_name().is_some_and(|n| n == "pointman")
+            && exe.parent().is_some_and(|d| SUDO_FINDS.iter().any(|f| d == std::path::Path::new(f)))
+    };
+    let bin = match exe {
+        Some(exe) if !found(exe) => match home.filter(|h| !h.as_os_str().is_empty()).and_then(|h| exe.strip_prefix(h).ok()) {
+            Some(under) => format!("~/{}", quoted(&under.to_string_lossy())),
+            None => quoted(&exe.to_string_lossy()),
+        },
+        _ => "pointman".into(),
+    };
+    format!("sudo {bin} {rest}")
+}
+
 pub fn other(args: &[String]) -> Result<()> {
     let first = args.first().map(String::as_str).unwrap_or("");
     if first == "launchd" {
@@ -229,6 +256,20 @@ mod tests {
         assert_eq!(quoted("it's"), "'it'\\''s'");
         assert_eq!(quoted(""), "''");
         assert_eq!(quoted("$(rm -rf ~)"), "'$(rm -rf ~)'");
+    }
+
+    #[test]
+    fn a_sudo_hint_names_the_binary_where_sudo_wouldnt_find_it() {
+        let (p, home) = (|s: &str| std::path::PathBuf::from(s), Some(std::path::Path::new("/home/ada")));
+        let line = |exe: &str| sudo_line(Some(&p(exe)), home, "pair");
+        assert_eq!(line("/home/ada/.local/bin/pointman-node"), "sudo ~/.local/bin/pointman-node pair");
+        assert_eq!(line("/home/ada/my bin/pointman"), "sudo ~/'my bin/pointman' pair");
+        assert_eq!(line("/usr/local/bin/pointman"), "sudo /usr/local/bin/pointman pair"); // Fedora's sudo
+        assert_eq!(line("/opt/pm/pointman"), "sudo /opt/pm/pointman pair");
+        assert_eq!(line("/usr/bin/pointman-node"), "sudo /usr/bin/pointman-node pair"); // not `pointman`
+        assert_eq!(line("/usr/bin/pointman"), "sudo pointman pair");
+        assert_eq!(sudo_line(Some(&p("/home/ada/.local/bin/pointman")), None, "pair"), "sudo /home/ada/.local/bin/pointman pair");
+        assert_eq!(sudo_line(None, home, "machine key"), "sudo pointman machine key");
     }
 
     #[test]

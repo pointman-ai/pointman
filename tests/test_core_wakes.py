@@ -310,6 +310,13 @@ def test_the_loop_guards_notice_wakes_no_one_who_follows_its_thread(core):
     held = c.post(f"/api/channels/{cid}/messages", headers=editor, json=reply).json()["id"]   # scene follows it now
     conn = db.connect(core["data"] / "board.db")
     try:
+        # core's look says, in that thread and a moment later, that scene's node is away (unheard.py): once it has,
+        # the thread is quiet but for the notice below
+        deadline = time.time() + 15
+        while not conn.execute("SELECT 1 FROM messages WHERE id > ? AND body LIKE ?",
+                               (held, "%isn't on the stream now%")).fetchone():
+            assert time.time() < deadline, "core never said scene's node is away"
+            time.sleep(0.05)
         me = names.member_number(conn, "scene")
         since = max(r[0] for r in conn.execute("SELECT id FROM messages"))
         waking.hold(conn, "editor", {"id": held}, time.time())
