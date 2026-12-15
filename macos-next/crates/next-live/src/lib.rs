@@ -1044,9 +1044,10 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
                 panic!("a loader's panic (test): {want:?}");
             }
             let result = serve(shared, client, &want);
-            shared.reading(&want, -asks);
             let mut st = shared.state.lock().unwrap();
+            // marked failed before the count drops, under the writer's lock order (state, then reads): never in neither
             st.read_failed(&want, result.is_err());
+            shared.reading(&want, -asks);
             st.asked.remove(&want);
             match result {
                 Ok(()) => st.error = None,
