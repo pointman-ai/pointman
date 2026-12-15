@@ -1619,11 +1619,36 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     st.inbox = inbox_ids;
     st.needs_you = needs_ids;
     drop(st);
+    warm(shared);
     // item by item, with Asked of you and the records (notify.rs)
     notify::keep(shared, &inbox, &needs, more);
     // VEL-105: the cards asking to act as you, Needs you's too (approvals.rs)
     approvals::load(shared, client);
     Ok(())
+}
+
+/// How many threads are kept read before they're opened.
+const WARM: usize = 20;
+
+/// What's likely opened next is read before it is (MB-1125): the inbox's channels, Needs you's, then those with
+/// something unread, newest first, up to `WARM`; one not held here yet is read on the fill lane, so its click shows
+/// it at once, and the stream keeps it from then on. (Held only once its read lands: `cached` is the copy's alone.)
+fn warm(shared: &Shared) {
+    let cold: Vec<String> = {
+        let st = shared.state.lock().unwrap();
+        let reads = shared.reads.lock().unwrap();
+        let unread = st.channels.iter().filter(|c| c.unread > 0 || c.mentions > 0).map(|c| &c.id);
+        let mut hot: Vec<&String> = vec![];
+        for id in st.inbox.iter().chain(&st.needs_you).chain(unread) {
+            if hot.len() < WARM && !hot.contains(&id) {
+                hot.push(id);
+            }
+        }
+        hot.into_iter().filter(|t| !st.posts.contains_key(*t) && !reads.contains_key(*t)).cloned().collect()
+    };
+    for t in cold {
+        shared.want(Want::Posts(t));
+    }
 }
 
 fn find<'a>(st: &'a State, id: &str) -> Option<&'a Thread> {
@@ -4778,6 +4803,39 @@ mod tests {
         assert_eq!(rows(&b), [("ch_2".to_string(), 3), ("ch_3".to_string(), 1)], "both unread");
         b.read("ch_2");
         assert_eq!(rows(&b), [("ch_2".to_string(), 0), ("ch_3".to_string(), 1)], "read, it's still in the Inbox");
+    }
+
+    /// MB-1125: what's likely opened next is read before it is: a channel with something unread or an @ for you, and one
+    /// in the Inbox, show at once when opened; a channel with nothing new isn't read till it's opened.
+    #[test]
+    fn unread_channels_and_the_inboxs_are_read_before_theyre_opened() {
+        let (url, seen) = next_device::stand_in::core_parallel(|method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            let of = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.ends_with("channel")).map(|(_, v)| v.to_string()));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [
+                    {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Two", "unread": 3},
+                    {"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Three"},
+                    {"id": "ch_4", "kind": "KIND_CHANNEL", "name": "Four", "mentions": 1},
+                    {"id": "ch_5", "kind": "KIND_CHANNEL", "name": "Five"}]})),
+                ("GET", r) if r.contains("inbox") => (200, json!({"items": [{"post": {"id": "post_5", "channel": {"id": "ch_5"}}}]})),
+                ("GET", "/v1/workspaces/ws_1/posts") => {
+                    let c = of.unwrap_or_default();
+                    (200, json!({"posts": [{"id": format!("post_{}", &c[3..]), "channel": {"id": c}}]}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        let read = |c: &str| seen.lock().unwrap().iter().any(|(m, p, _)| m == "GET" && p.starts_with("/v1/workspaces/ws_1/posts") && p.contains(c));
+        wait_for("the unread and the Inbox's read", || ["ch_2", "ch_4", "ch_5"].iter().all(|c| read(c)));
+        wait_for("held", || b.shared.reads.lock().unwrap().is_empty());
+        for c in ["ch_2", "ch_4", "ch_5"] {
+            assert_eq!(b.posts(c).len(), 1, "{c} at once, no read to wait for");
+        }
+        assert!(!read("ch_3"), "nothing new in it: read when it's opened");
     }
 
     /// A channel that isn't in your list is asked for once (GetChannel) when something needs it, and one core won't give
