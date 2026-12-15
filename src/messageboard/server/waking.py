@@ -103,21 +103,23 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     run to keep it by, and a session's id changes on /clear, so its next wake after it's put away resumes the
     conversation it was in (MB-418)."""
     t = db.now()
-    before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
-        """SELECT m.handle, r.state, r.state_since FROM resident_sessions r JOIN members m ON m.id = r.member_id
-           WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?)""", (machine,))}
-    here = {r[0] for r in conn.execute(f"""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
-                                          WHERE {names.machine_is('s.machine_id')} AND m.despawned_at IS NULL""", (machine,))}
-    after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
-    was = {k: v[0] for k, v in before.items()}
-    moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
-             and not (was.get(k) == "stopping" and after.get(k) == "idle")}     # as below: still stopping
-    changed = [r[0] for r in conn.execute(f"SELECT id FROM members WHERE handle IN ({','.join('?' * len(moved))})",
-                                          list(moved))] if moved else []
-    # a session that's gone takes its channel with it: the lease ends now, not up to 80 s on (the waker
-    # delivers its posts as usual meanwhile; #board-eng [7940])
-    gone = [h for h in was if h not in after] + [h for h, s in after.items() if s in ("exited", "missing")]
     with db.transaction(conn):
+        # read under the writer lock: a look that put a session away (put_away: 'stopping') between this read and
+        # the writes below would see it reported idle again, and the next look would stop it a second time
+        before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
+            """SELECT m.handle, r.state, r.state_since FROM resident_sessions r JOIN members m ON m.id = r.member_id
+               WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?)""", (machine,))}
+        here = {r[0] for r in conn.execute(f"""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
+                                              WHERE {names.machine_is('s.machine_id')} AND m.despawned_at IS NULL""", (machine,))}
+        after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
+        was = {k: v[0] for k, v in before.items()}
+        moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
+                 and not (was.get(k) == "stopping" and after.get(k) == "idle")}     # as below: still stopping
+        changed = [r[0] for r in conn.execute(f"SELECT id FROM members WHERE handle IN ({','.join('?' * len(moved))})",
+                                              list(moved))] if moved else []
+        # a session that's gone takes its channel with it: the lease ends now, not up to 80 s on (the waker
+        # delivers its posts as usual meanwhile; #board-eng [7940])
+        gone = [h for h in was if h not in after] + [h for h, s in after.items() if s in ("exited", "missing")]
         db.work_updated(conn, changed, lock_only=True)   # at work changed (MB-212): told after these writes
         if gone:
             end_leases(conn, "handle = ANY(?)", (gone,))
