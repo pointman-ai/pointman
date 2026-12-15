@@ -911,6 +911,35 @@ def test_a_session_grown_too_long_is_not_resumed(core):
                    json={"context_tokens": -1}).status_code == 422
 
 
+def test_a_session_that_starts_big_rotates_on_growth(core):
+    """MB-1135 (shipwright, thread 1018 [101091], [101198]): a session whose first model call read more than ROTATE_AT
+    (spacesheep's 633 KB CLAUDE.md starts every one at ~315k), as its node says, is resumed until it grows ROTATE_AT
+    past that start, and never past CEILING. One that starts small rotates at ROTATE_AT however big its first run
+    ends (a helper spawned at 70k that works to 350k), and so does one whose node doesn't say its start (an old one)."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+
+    def wake(title, tokens, start=None):
+        thread(c, james, title, f"@scene {title}")
+        cmd = command(ws)
+        said = {"status": "done", "context_tokens": tokens} | ({"start_tokens": start} if start is not None else {})
+        assert c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json=said).status_code == 200
+        return cmd["params"]["session"]
+
+    with node(c, mac) as ws:
+        big = wake("one", 330_000, start=315_000)                         # started at 315k: its limit is 515k
+        assert big["how"] == "new"
+        assert wake("two", 315_000 + waking.ROTATE_AT, start=315_000) == {"id": big["id"], "how": "resume"}
+        assert wake("three", 315_000 + waking.ROTATE_AT + 1, start=315_000) == {"id": big["id"], "how": "resume"}
+        helper = wake("four", 350_000, start=70_000)                      # past 515k: fresh
+        assert helper["how"] == "new" and helper["id"] != big["id"]
+        huge = wake("five", 599_000, start=590_000)                       # a 70k start ended at 350k: fresh, as today
+        assert huge["how"] == "new" and huge["id"] != helper["id"]
+        assert wake("six", waking.CEILING + 1, start=590_000) == {"id": huge["id"], "how": "resume"}   # under CEILING
+        old = wake("seven", 315_000)                                      # past CEILING, under its 790k: fresh
+        assert old["how"] == "new" and old["id"] != huge["id"]
+        assert wake("eight", 1)["how"] == "new"                           # 315k with no start said: as today
+
+
 def test_a_resident_session_grown_too_long_starts_fresh(core):
     """MB-897 (cairn, thread 42219 [42375]; James, thread 22556): MB-684 rotated only runs that said their size, and
     a resident session's never did, so shipwright's reached 949k and loupe's 735k. Now its runs' ends say it too:

@@ -1686,7 +1686,8 @@ impl Waker {
     }
 
     /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs), and `context`, its
-    /// session's size then (MB-897: core starts the next one fresh past 200k, as a `-p` run's, MB-684). `give_back`:
+    /// session's size then and at its start (MB-897: core starts the next one fresh past 200k, as a `-p` run's, MB-684;
+    /// or 200k past a start above that, MB-1135). `give_back`:
     /// its session never read what it was given (hung, MB-941), so core gives those posts back, as a refused wake's,
     /// and they wake the agent again.
     fn finish(
@@ -1695,7 +1696,7 @@ impl Waker {
         status: &'static str,
         error: Option<String>,
         limit: Option<crate::limits::Limit>,
-        context: Option<u64>,
+        context: Option<(u64, Option<u64>)>,
         give_back: bool,
     ) {
         self.live.lock().unwrap().remove(&run_id);
@@ -1707,8 +1708,11 @@ impl Waker {
         if let Some(l) = &limit {
             body["limit"] = l.json();
         }
-        if let Some(tokens) = context {
+        if let Some((tokens, start)) = context {
             body["context_tokens"] = tokens.into();
+            if let Some(start) = start {
+                body["start_tokens"] = start.into();
+            }
         }
         if give_back {
             body["give_back"] = true.into();
@@ -2789,9 +2793,9 @@ impl Waker {
         }
     }
 
-    /// The context its session's last model call read, from its transcript (MB-897): a Claude Code session's,
-    /// which core rotates by. None when it can't tell (another harness, no transcript yet).
-    fn context_of(&self, handle: &str, view: Option<&sessions::View>) -> Option<u64> {
+    /// The context its session's last model call read, from its transcript (MB-897), and its first's (MB-1135): a
+    /// Claude Code session's, which core rotates by. None when it can't tell (another harness, no transcript yet).
+    fn context_of(&self, handle: &str, view: Option<&sessions::View>) -> Option<(u64, Option<u64>)> {
         let l = self.launched.lock().unwrap().get(handle).cloned();
         if l.as_ref().is_some_and(|l| l.harness != claude::HARNESS.name) {
             return None;
@@ -2799,7 +2803,8 @@ impl Waker {
         let id = view.and_then(|v| v.session_id.clone()).or_else(|| l.as_ref().and_then(|l| self.session_of(l)))?;
         let folder = l.map(|l| l.folder);
         crate::runs::off_runtime(move || {
-            claude::last_context(&crate::moves::transcript(&crate::moves::claude_dir(), folder.as_deref(), &id)?)
+            let t = crate::moves::transcript(&crate::moves::claude_dir(), folder.as_deref(), &id)?;
+            Some((claude::last_context(&t)?, claude::first_context(&t)))
         })
     }
 

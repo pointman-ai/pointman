@@ -52,6 +52,10 @@ CHANNEL_GRACE = 10
 # one (MB-684; James, thread 7937 [23874]). Every model call re-reads the whole session, so a long one costs that
 # much each call: 98% of mac-m4's tokens were cache reads, at a median 365k a call ([23766])
 ROTATE_AT = 200_000
+# a session that starts above ROTATE_AT (a big CLAUDE.md: spacesheep's 633 KB starts every session at ~315k, MB-1135)
+# rotates on growth instead: past its start plus ROTATE_AT, but never past CEILING, 60% of the 1M-token window
+# its agents' sessions reach (MB-897: shipwright's 949k), so one run's growth still has room
+CEILING = 600_000
 
 SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.harness, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
@@ -214,13 +218,19 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
 
 def outgrown(conn, session_id: str | None) -> bool:
     """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
-    end) ended above it (MB-684). A `claude -p` run says it, and a resident session's run since MB-897 (its node reads
-    its transcript); a session whose harness doesn't carries on as before."""
+    end) ended above it (MB-684), or, for one that started above it, ROTATE_AT past its start, up to CEILING (MB-1135).
+    A `claude -p` run says it, and a resident session's run since MB-897 (its node reads its transcript); a session
+    whose harness doesn't carries on as before."""
     if not session_id:
         return False
     row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL
                           ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1""", (session_id,)).fetchone()
-    return row is not None and row["context_tokens"] > ROTATE_AT
+    # its start: its first model call's context, as a node said it (MB-1135). None said (an old node, another
+    # harness): ROTATE_AT, as before
+    start = conn.execute("""SELECT start_tokens FROM agent_runs WHERE session_id = ? AND start_tokens IS NOT NULL
+                            ORDER BY id LIMIT 1""", (session_id,)).fetchone()
+    limit = ROTATE_AT if start is None or start[0] <= ROTATE_AT else min(start[0] + ROTATE_AT, CEILING)
+    return row is not None and row["context_tokens"] > limit
 
 
 def wake_params(conn, member_id: int, handle: str, a: dict, run: int, channel: int, session: tuple[str, str],

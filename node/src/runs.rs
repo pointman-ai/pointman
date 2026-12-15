@@ -1200,6 +1200,16 @@ impl Runs {
             let mut body = json!({"status": status, "summary": summary, "error": error, "cost_usd": cost});
             if let Some(tokens) = context {
                 body["context_tokens"] = tokens.into();
+                // and what its session started at, from its transcript's first call (MB-1135): Claude Code's only
+                let id = session.clone().unwrap_or_else(|| meta.session_id.clone());
+                let folder = launch.as_ref().map(|l| l.folder.to_string_lossy().into_owned());
+                if let Some(start) = (meta.harness == crate::claude::HARNESS.name && !id.is_empty())
+                    .then(|| crate::moves::transcript(&crate::moves::claude_dir(), folder.as_deref(), &id))
+                    .flatten()
+                    .and_then(|t| off_runtime(|| crate::claude::first_context(&t)))
+                {
+                    body["start_tokens"] = start.into();
+                }
             }
             // stopped at its account's limit (where it moved, every account it had): core says so in the thread
             let now =
