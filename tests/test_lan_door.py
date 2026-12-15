@@ -158,3 +158,68 @@ def test_the_stream_runs_through_the_door_as_a_real_websocket(served):
         ws.send(stream_wire.text(HELLO))
         assert stream_wire.read(ws.recv(timeout=10))["t"] == "welcome"
 
+
+
+def run_core(tmp_path, monkeypatch, lan):
+    """door.serve in a thread, as `core serve --lan` runs it, with the door at `lan`: (thread, plain url, servers)."""
+    for k, v in (("MB_STORAGE", "local"), ("MB_LOCAL_BOARD", "1")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(door, "RETRY", 0.3)
+    plain_port = free_port("127.0.0.1")
+    plain = dict(host="127.0.0.1", port=plain_port, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
+    servers = []
+    real = uvicorn.Server
+
+    class Kept(real):
+        def __init__(self, config):
+            super().__init__(config)
+            servers.append(self)
+
+    monkeypatch.setattr(uvicorn, "Server", Kept)
+    thread = threading.Thread(target=door.serve, args=(create_app(tmp_path), plain, lan, tmp_path), daemon=True)
+    thread.start()
+    t0 = time.monotonic()
+    while not servers or not servers[0].started:
+        assert thread.is_alive() and time.monotonic() - t0 < 60, "core didn't start"
+        time.sleep(0.05)
+    return thread, f"http://127.0.0.1:{plain_port}", servers
+
+
+def door_says(data, starts: str, within: float = 10) -> str:
+    t0 = time.monotonic()
+    while True:
+        said = (data / "tls" / "door").read_text().strip() if (data / "tls" / "door").exists() else ""
+        if said.startswith(starts):
+            return said
+        assert time.monotonic() - t0 < within, f"the door says {said!r}, not {starts}…"
+        time.sleep(0.05)
+
+
+def test_a_door_on_an_address_this_machine_lost_leaves_the_board_serving_here_and_says_why(tmp_path, monkeypatch):
+    """MB-1130: the laptop's Wi-Fi address changed while the door was open. 192.0.2.1 (TEST-NET-1) is on no machine."""
+    thread, here, servers = run_core(tmp_path, monkeypatch, ("192.0.2.1", 8443))
+    said = door_says(tmp_path, "shut ")
+    assert "isn't on 192.0.2.1 any more" in said, said
+    time.sleep(1)                                                       # tried again, more than once
+    assert thread.is_alive() and len(servers) == 1
+    assert httpx.get(f"{here}/v1/health", timeout=10).status_code == 200
+    servers[0].should_exit = True
+    thread.join(10)
+    assert not thread.is_alive() and not (tmp_path / "tls" / "door").exists()
+
+
+def test_a_door_that_couldnt_listen_opens_once_it_can(tmp_path, monkeypatch):
+    port = free_port("127.0.0.1")
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", port))
+        taken.listen()
+        thread, here, servers = run_core(tmp_path, monkeypatch, ("127.0.0.1", port))
+        assert "another program listens on" in door_says(tmp_path, "shut ")
+    said = door_says(tmp_path, "open ")
+    assert said == f"open https://127.0.0.1:{port} pin {(tmp_path / 'tls' / 'pin').read_text().strip()}"
+    with httpx.Client(base_url=f"https://127.0.0.1:{port}", verify=False, timeout=10) as wifi:
+        assert wifi.get("/v1/health").status_code == 200
+    assert httpx.get(f"{here}/v1/health", timeout=10).status_code == 200
+    servers[0].should_exit = True                                       # the board stopping closes the door too
+    thread.join(10)
+    assert not thread.is_alive()

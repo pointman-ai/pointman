@@ -16,9 +16,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime
+import errno
 import hashlib
 import ipaddress
 import os
+import socket
+import time
 from pathlib import Path
 
 from cryptography import x509
@@ -85,24 +88,86 @@ def address(lan: str, host: str) -> tuple[str, int]:
     return there.strip("[]"), int(port)
 
 
+# How often a door that couldn't listen tries again (its address back once the Wi-Fi does, or its port freed).
+RETRY = 10.0
+
+
+def listen(lan: tuple[str, int]) -> socket.socket:
+    """The door's socket, listening; OSError when this machine can't listen there."""
+    sock = socket.socket(socket.AF_INET6 if ":" in lan[0] else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(lan)
+        sock.listen(2048)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def shut_because(lan: tuple[str, int], e: OSError) -> str:
+    where = f"{lan[0]}:{lan[1]}"
+    if e.errno == errno.EADDRNOTAVAIL:
+        return f"this machine isn't on {lan[0]} any more (its network or address changed), so nothing listens on {where}"
+    if e.errno == errno.EADDRINUSE:
+        return f"another program listens on {where}"
+    return f"can't listen on {where}: {e.strerror or e}"
+
+
+def say(data: Path, state: str) -> None:
+    """The door's state in core's log and in `<data>/tls/door` for `pointman status`: `open <url> …` or `shut <why>`."""
+    print(f"door {state}", flush=True)
+    (Path(data) / "tls" / "door").write_text(state + "\n")
+
+
 def serve(app, plain: dict, lan: tuple[str, int], data: Path) -> None:
-    """The plain listener (`plain`: uvicorn's settings as `serve` has them) and the door, until either stops."""
+    """The plain listener (`plain`: uvicorn's settings as `serve` has them) and the door, until the plain listener
+    stops. A door that can't listen never stops the board (MB-1130: a laptop's address changes): it says it's shut and
+    why, and tries again every RETRY seconds. A door that listened and then stops (a signal) stops both, as before."""
     import uvicorn
 
     cert, key, pin = certificate(data)
     door = {k: v for k, v in plain.items() if k not in ("host", "port", "proxy_headers", "forwarded_allow_ips")}
-    servers = [uvicorn.Server(uvicorn.Config(app, **plain)),
-               uvicorn.Server(uvicorn.Config(app, host=lan[0], port=lan[1], proxy_headers=False, lifespan="off",
-                                             ssl_certfile=str(cert), ssl_keyfile=str(key), **door))]
-    print(f"door https://{lan[0]}:{lan[1]} pin {pin}", flush=True)
+    config = uvicorn.Config(app, host=lan[0], port=lan[1], proxy_headers=False, lifespan="off",
+                            ssl_certfile=str(cert), ssl_keyfile=str(key), **door)
+    local = uvicorn.Server(uvicorn.Config(app, **plain))
+    opened: list = []
 
-    async def run(s, other):
+    async def the_plain():
         try:
-            await s.serve()
+            await local.serve()
         finally:
-            other.should_exit = True
+            for s in opened:
+                s.should_exit = True
+
+    async def the_door():
+        said = None
+        while not local.should_exit:
+            try:
+                sock = listen(lan)
+            except OSError as e:
+                state = f"shut {shut_because(lan, e)}"
+                if state != said:
+                    say(data, state)
+                    said = state
+                until = time.monotonic() + RETRY
+                while not local.should_exit and time.monotonic() < until:
+                    await asyncio.sleep(0.2)
+                continue
+            server = uvicorn.Server(config)
+            opened.append(server)
+            say(data, f"open https://{lan[0]}:{lan[1]} pin {pin}")
+            try:
+                await server.serve(sockets=[sock])
+            finally:
+                sock.close()
+                local.should_exit = True
+            return
 
     async def both():
-        await asyncio.gather(run(servers[0], servers[1]), run(servers[1], servers[0]))
+        await asyncio.gather(the_plain(), the_door())
 
-    asyncio.run(both())
+    try:
+        asyncio.run(both())
+    finally:
+        (Path(data) / "tls" / "door").unlink(missing_ok=True)

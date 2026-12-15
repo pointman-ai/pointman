@@ -180,10 +180,10 @@ until you join again. The board must be on your network (a private address or a 
   does, which you then let in from one of your devices.
 - `pointman pair --close` shuts the board's door to the Wi-Fi. Joined machines stay joined, and reach it again once
   `sudo pointman pair` opens it.
-- The link names the board's machine by its address on the Wi-Fi. **If that address changes while the door is
-  open, the board doesn't start,** on its own machine too (`could not bind … 8443` in its log). `pointman pair --close`
-  brings it back, with its data. Joining again from the same machine then needs `pointman join --force '<link>'`, and
-  is refused today at the last step (`there's a machine called <name> already`).
+- The link names the board's machine by its address on the Wi-Fi. If that address changes, the board keeps running on
+  its own machine and `pointman status` says why the door is shut; `sudo pointman pair` asks to open it on the new
+  address. Joining again from the same machine then needs `pointman join --force '<link>'`, and is refused today at
+  the last step (`there's a machine called <name> already`).
 
 ## Your first agent
 

@@ -36,11 +36,27 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
     let key_path = machine::sign_key_path();
     approve::ready(&config::default_config_path(), &key_path, machine::key)?;
     let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").context("no terminal to ask on")?;
-    if c.lan.is_none() {
-        let ip = door_address(wifi_address().context("this machine has no network address to open the board's door on")?)?;
-        write!(tty, "Open this board to your Wi-Fi, so a phone or machine at home can reach it ({ip})? [y/N] ")?;
+    let now = wifi_address();
+    let ask = match &c.lan {
+        None => {
+            let ip = door_address(now.context("this machine has no network address to open the board's door on")?)?;
+            Some((ip, format!("Open this board to your Wi-Fi, so a phone or machine at home can reach it ({ip})?")))
+        }
+        // its address changed while the door was open (MB-1130): core says it's shut, and the door moves only on a yes,
+        // as the network may be another one (a café's)
+        Some(lan) => match (now, moved(lan, door_said(&c.data).as_deref(), now)) {
+            (Some(ip), true) => Some((
+                door_address(ip)?,
+                format!("The board's door to the Wi-Fi is on {lan}, and this machine isn't any more: open it on {ip} instead?"),
+            )),
+            _ => None,
+        },
+    };
+    if let Some((ip, question)) = ask {
+        write!(tty, "{question} [y/N] ")?;
         if !matches!(line(&tty)?.as_str(), "y" | "Y" | "yes") {
-            bail!("the door stays closed: nothing can pair from the Wi-Fi");
+            let stays = if c.lan.is_some() { "shut" } else { "closed" };
+            bail!("the door stays {stays}: nothing can pair from the Wi-Fi");
         }
         c.lan = Some(format!("{ip}:{}", first_free_on(ip, DOOR_PORT)?));
         up::write_private(&up::core_toml_path(&p), &up::core_toml_text(&c)?)?;
@@ -133,10 +149,32 @@ fn close_door(p: &Places) -> Result<()> {
 /// The line `pointman status` adds on a board `up` made: whether its door is open, and where.
 pub fn status_line(p: &Places) -> Option<String> {
     let c = up::read_core_toml(p).ok()??;
-    Some(match c.lan {
-        Some(lan) => format!("Wi-Fi door: open on https://{lan} (`pointman pair --close` shuts it)"),
-        None => "Wi-Fi door: closed (`sudo pointman pair` opens it to pair a phone)".into(),
-    })
+    Some(door_line(c.lan.as_deref(), door_said(&c.data).as_deref(), wifi_address()))
+}
+
+/// What core last said of its door (server/door.py): `open <url> pin <pin>` or `shut <why>`; none while it's stopped.
+fn door_said(data: &Path) -> Option<String> {
+    std::fs::read_to_string(data.join("tls/door")).ok().map(|s| s.trim().to_string())
+}
+
+/// Whether the door at `lan` is shut because this machine is on another address now (`now`).
+fn moved(lan: &str, said: Option<&str>, now: Option<std::net::IpAddr>) -> bool {
+    let on = lan.rsplit_once(':').and_then(|(host, _)| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok());
+    said.is_some_and(|s| s.starts_with("shut ")) && now.is_some() && on != now
+}
+
+fn door_line(lan: Option<&str>, said: Option<&str>, now: Option<std::net::IpAddr>) -> String {
+    let Some(lan) = lan else {
+        return "Wi-Fi door: closed (`sudo pointman pair` opens it to pair a phone)".into();
+    };
+    match said.and_then(|s| s.strip_prefix("shut ")) {
+        Some(why) if moved(lan, said, now) => format!(
+            "Wi-Fi door: shut, {why}. `sudo pointman pair` opens it on {} (asked first), `pointman pair --close` shuts it",
+            now.map(|ip| ip.to_string()).unwrap_or_default()
+        ),
+        Some(why) => format!("Wi-Fi door: shut, {why}. The board tries again every 10 s; `pointman pair --close` shuts it"),
+        None => format!("Wi-Fi door: open on https://{lan} (`pointman pair --close` shuts it)"),
+    }
 }
 
 fn line(tty: &std::fs::File) -> Result<String> {
@@ -367,6 +405,27 @@ mod tests {
             let e = door_address(public.parse().unwrap()).unwrap_err().to_string();
             assert!(e.contains("isn't a private address"), "{public}: {e}");
         }
+    }
+
+    #[test]
+    fn a_door_shut_by_a_new_address_says_why_and_how_to_open_it_there() {
+        let (lan, now) = (Some("192.168.1.20:8443"), Some("192.168.1.31".parse().unwrap()));
+        let gone = "shut this machine isn't on 192.168.1.20 any more (its network or address changed), so nothing listens on 192.168.1.20:8443";
+        let line = door_line(lan, Some(gone), now);
+        assert!(line.starts_with("Wi-Fi door: shut, this machine isn't on 192.168.1.20 any more"), "{line}");
+        assert!(line.contains("`sudo pointman pair` opens it on 192.168.1.31 (asked first)"), "{line}");
+        assert!(moved(lan.unwrap(), Some(gone), now));
+        // shut on the address it still has (its port taken): it opens again by itself, and pair doesn't move it
+        let same = Some("192.168.1.20".parse().unwrap());
+        let taken = "shut another program listens on 192.168.1.20:8443";
+        assert!(door_line(lan, Some(taken), same).contains("tries again every 10 s"));
+        assert!(!moved(lan.unwrap(), Some(taken), same));
+        // open, or core stopped (it says nothing), or no door
+        for said in [Some("open https://192.168.1.20:8443 pin sha256/x"), None] {
+            assert_eq!(door_line(lan, said, now), "Wi-Fi door: open on https://192.168.1.20:8443 (`pointman pair --close` shuts it)");
+            assert!(!moved(lan.unwrap(), said, now));
+        }
+        assert!(door_line(None, None, now).starts_with("Wi-Fi door: closed"));
     }
 
     #[test]
