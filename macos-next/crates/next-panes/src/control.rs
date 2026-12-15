@@ -3,15 +3,15 @@
 //! (aspect-fit, as the view draws it), a scroll in the picture's own pixels, GPUI's key names as macOS key codes (the
 //! screen extension types by code alone), and what's held down on the Mac, so giving the keys back lets it all go.
 //!
-//! Off by default (`PANE_CONTROL`): no real control session runs until someone has watched one on a Mac its person
-//! chose. `POINTMAN_NEXT_PANE_CONTROL=1` turns it on for a launch, as page panels' switch does.
+//! On by default (`PANE_CONTROL`) wherever the machine's screen pane offers it. `POINTMAN_NEXT_PANE_CONTROL=0` turns it
+//! off for a launch, as page panels' switch does.
 
 use next_board::RemoteEvent;
 use next_board::pane_control::{Button, Phase};
 
 /// Whether a screen pane shows its Control switch at all, unless `POINTMAN_NEXT_PANE_CONTROL` says (`1`/`on`: yes;
-/// `0`/`off`: no). Off until a live session has been checked on a Mac its person chose.
-pub const PANE_CONTROL: bool = false;
+/// `0`/`off`: no).
+pub const PANE_CONTROL: bool = true;
 
 thread_local! {
     /// a test's own choice, whatever the launch's (`force`)
@@ -303,9 +303,8 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_is_off_unless_the_launch_says() {
-        assert!(!PANE_CONTROL, "off until a live session has been checked (VEL-103)");
-        assert!(!on_from(None));
+    fn the_switch_is_on_unless_the_launch_says() {
+        assert!(on_from(None));
         assert!(on_from(Some("1")) && on_from(Some(" on ")));
         assert!(!on_from(Some("0")));
         assert_eq!(hint("mac-m4", "⌃⌘R"), "Controlling mac-m4 · ⌃⌘R or Esc twice gives the keys back");
