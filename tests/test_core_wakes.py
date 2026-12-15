@@ -1362,6 +1362,45 @@ def test_two_looks_at_once_put_a_session_away_once(tmp_path, monkeypatch):
         conn.close()
 
 
+
+def test_a_look_while_a_report_is_read_stops_the_session_once(tmp_path, monkeypatch):
+    """The node's report read its sessions' states before its transaction: a look that put an idle session away
+    in between ('stopping', agent.stop) was then undone by the report writing 'idle' from what it had read, and
+    the next look stopped it again (test_core_wakes_a_resident_agent_through_its_node got a second agent.stop
+    in place of its wake, under a slow CI runner). The report reads under the writer lock now, so the look waits
+    for it, or the report sees it."""
+    import threading
+
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn, other = db.connect(tmp_path / "board.db"), db.connect(tmp_path / "board.db")
+    try:
+        conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('scene', 'Scene', 'agent', 0)")
+        session = {"handle": "scene", "state": "idle", "session_id": "S1", "state_since": 0}
+        waking.report(conn, "studio", [session])
+        agents = {"scene": {**AGENT, "idle_minutes": 0}}
+        machine_is, look = names.machine_is, None
+
+        def meanwhile(*a):          # after the report read its sessions: a look on another connection
+            nonlocal look
+            if look is None:
+                look = threading.Thread(target=waking.put_away, args=(other, agents))
+                look.start()
+                look.join(1.0)      # done at once, or waiting for the report's lock
+            return machine_is(*a)
+
+        monkeypatch.setattr(names, "machine_is", meanwhile)
+        waking.report(conn, "studio", [session])                 # still idle, as the node sees it
+        look.join(10)
+        waking.put_away(conn, agents)                            # the next look
+        assert [r[0] for r in conn.execute("SELECT kind FROM requests")] == ["agent.stop"]
+        assert conn.execute("SELECT state FROM resident_sessions").fetchone()[0] == "stopping"
+    finally:
+        conn.close()
+        other.close()
+
 def test_an_agent_being_moved_is_woken_nowhere(core):
     """While a move of the agent is queued or running, on any machine (agent_moves.py, #board-eng [9519]), core
     neither wakes it nor puts its session away: its posts wait, and wake it once the move is over."""
