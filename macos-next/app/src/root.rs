@@ -1267,6 +1267,13 @@ impl Root {
                     self.side_wanted = Some((thread.to_string(), root, Some(post.to_string())));
                     self.status.clear();
                 }
+                // MB-1125: further up the thread than its pages held: read back to it, the link waiting meanwhile
+                None if self.board.borrow().older(thread, Some(post)) => {
+                    self.pending_link = Some((link.to_string(), Instant::now()));
+                    self.status = format!("Opening post {}…", number(post));
+                    cx.notify();
+                    return false;
+                }
                 None => self.status = format!("Post {} is in a channel Next can't find", number(post)),
             },
             _ => {

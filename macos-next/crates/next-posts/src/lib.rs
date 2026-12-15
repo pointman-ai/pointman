@@ -70,6 +70,9 @@ const GROUP_SECONDS: i64 = 5 * 60;
 
 type Handler = Rc<std::cell::RefCell<Rc<dyn Fn(PostEvent, &mut App)>>>;
 
+/// How near the oldest post held the list's top is when older ones are asked for (MB-1125)
+const NEAR_TOP: usize = 20;
+
 /// How long `select_post` waits for a post that isn't here yet (a side thread's reply while its posts load): a
 /// link's wait for the board (UNLOADED_LINK in the app) is the same minute.
 pub const WANTED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
@@ -648,6 +651,15 @@ impl ThreadView {
         }
     }
 
+    /// MB-1125: a live board holds a thread's newest posts, not all of it: older ones are asked for when the list's top
+    /// is near the oldest held (following the newest, its top reads as its end: VEL-73).
+    fn want_older(&self) {
+        let top = self.list.logical_scroll_top().item_ix;
+        if self.in_thread.is_none() && top < NEAR_TOP && top < self.list.item_count() {
+            self.board.borrow().older(self.thread_id(), None);
+        }
+    }
+
     /// the post `select_post` is waiting for, if it is
     pub fn wanted(&self) -> Option<&str> {
         self.wanted.as_ref().map(|(w, _)| w.as_str())
@@ -1110,6 +1122,7 @@ impl Focusable for ThreadView {
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.unland_when_out_of_sight();
+        self.want_older();
         // a side thread's posts have the keys when its own handle has them (the window's posts are told, by the app)
         if self.in_thread.is_some() {
             self.set_keys_here_in_draw(self.focus.is_focused(window));

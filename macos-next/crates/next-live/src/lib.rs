@@ -132,6 +132,9 @@ enum Want {
     /// a project's channels, by its id or key (ListChannels' `item`; project_channels.rs)
     ProjectChannels(String),
     Posts(String),
+    /// MB-1125: a thread's next page older than the oldest post held (scrolled to its top), or every page back to this
+    /// post (a link to it)
+    OlderPosts(String, Option<String>),
     Tasks(String),
     /// dd-tasks (VEL-164): one task by its id or ref that no held list has, for a link or a search result (GetTask)
     Task(String),
@@ -267,6 +270,8 @@ struct State {
     asked: BTreeSet<Want>,
     /// threads shown from their newest page whose older pages are coming on the fill lane (`posts_loading` says so)
     filling: BTreeSet<String>,
+    /// threads whose first post is held: no older page to read (MB-1125)
+    complete: BTreeSet<String>,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
@@ -500,7 +505,7 @@ impl Shared {
             open_timer::asked(self, &w);
             match w {
                 // a screen waits on it: the open lane, never behind a fill (MB-1125)
-                Want::Posts(_) | Want::Side(..) => {
+                Want::Posts(_) | Want::Side(..) | Want::OlderPosts(..) => {
                     let _ = self.post_wants.lock().unwrap().send(w);
                 }
                 w => self.want(w),
@@ -1181,6 +1186,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Browse(q) => sidebar_writes::browse_now(shared, client, q),
         Want::ProjectChannels(p) => project_channels::load(shared, client, p),
         Want::Posts(t) => posts_of(shared, client, t),
+        Want::OlderPosts(t, to) => older_of(shared, client, t, to.as_deref()),
         Want::AtWork(t) => at_work::load(shared, client, t),
         Want::Side(t, root) => sides::in_thread(shared, client, t, root),
         Want::SignIns(post) => sign_in_cards::read(shared, client, post),
@@ -1328,6 +1334,47 @@ const OLDER_PAGE: i32 = 200;
 /// The most pages read of one thread (10,000 posts, as sides::list).
 const MOST_PAGES: usize = 50;
 
+/// A post id's number (`post_123`), which core's pages are ordered by; 0 for none.
+fn number(id: &str) -> u64 {
+    id.trim_start_matches("post_").parse().unwrap_or(0)
+}
+
+/// MB-1125: older posts of a thread held, put before them: one page (`to` None: scrolled to its top), or pages until
+/// the post `to` is held (a link, a search hit, a banner for a post far up). Nothing once its first post is held.
+fn older_of(shared: &Shared, client: &Client, thread: &str, to: Option<&str>) -> Result<(), String> {
+    for _ in 0..MOST_PAGES {
+        let oldest = {
+            let st = shared.state.lock().unwrap();
+            match st.posts.get(thread).and_then(|ps| ps.first()) {
+                Some(p) if !st.complete.contains(thread) => p.id.clone(),
+                _ => return Ok(()),
+            }
+        };
+        if to.is_some_and(|to| number(to) >= number(&oldest)) {
+            return Ok(());
+        }
+        let page = json!({"limit": OLDER_PAGE, "after": oldest});
+        let got: pb::ListPostsResponse =
+            call(client, "ListPosts", json!({"channel": ws(thread), "order": "ORDER_NEWEST", "page": page}))?;
+        keep_linked(shared, got.linked.as_option());
+        let mut st = shared.state.lock().unwrap();
+        let held = st.posts.get(thread).cloned().unwrap_or_default();
+        let mut posts: Vec<Post> = got.posts.into_iter().rev().filter(|p| !held.iter().any(|h| h.id == p.id)).collect();
+        posts.extend(held.iter().cloned());
+        st.posts.insert(thread.to_string(), Arc::new(posts));
+        st.activity.entry(thread.to_string()).or_default().extend(got.activity);
+        if got.page.next.as_ref().is_none_or(|n| n.is_empty()) {
+            st.complete.insert(thread.to_string());
+        }
+        drop(st);
+        shared.changed();
+        if to.is_none() {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 /// A thread's main stream, oldest first, and what's around its posts (VEL-64): its newest page first, then older pages
 /// back to its first post. A thread with nothing here yet is shown after its newest page (core takes about 2 s a page
 /// on a real board), and the whole stream is read again on the fill lane, so the open lane is free for the next click
@@ -1343,7 +1390,11 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
 }
 
 fn read_posts(shared: &Shared, client: &Client, thread: &str, rest: bool) -> Result<(), String> {
-    let showing = !shared.state.lock().unwrap().posts.contains_key(thread);
+    let (showing, floor) = {
+        let st = shared.state.lock().unwrap();
+        // read again only as far back as it's held (MB-1125): older pages come when scrolled to or linked
+        (!st.posts.contains_key(thread), st.posts.get(thread).and_then(|ps| ps.first()).map(|p| number(&p.id)))
+    };
     let (mut posts, mut activity): (Vec<Post>, Vec<PostActivity>) = (vec![], vec![]);
     let mut after: Option<String> = None;
     let started = std::time::Instant::now();
@@ -1381,9 +1432,14 @@ fn read_posts(shared: &Shared, client: &Client, thread: &str, rest: bool) -> Res
             shared.want(Want::Posts(thread.to_string()));
             return Ok(());
         }
+        let deep_enough = floor.is_some_and(|f| posts.first().is_some_and(|p| number(&p.id) <= f));
         match next {
-            Some(n) => after = Some(n),
-            None => break,
+            Some(n) if !deep_enough => after = Some(n),
+            Some(_) => break,
+            None => {
+                shared.state.lock().unwrap().complete.insert(thread.to_string());
+                break;
+            }
         }
     }
     let mut st = shared.state.lock().unwrap();
@@ -2190,6 +2246,23 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    fn older(&self, thread: &str, to: Option<&str>) -> bool {
+        {
+            let st = self.shared.state.lock().unwrap();
+            let Some(oldest) = st.posts.get(thread).and_then(|ps| ps.first()) else { return false };
+            // all here, or a post newer than the oldest held that isn't here (a reply in a side thread, gone)
+            if st.complete.contains(thread) || to.is_some_and(|to| number(to) >= number(&oldest.id)) {
+                return false;
+            }
+            // its fill brings the next page: asked again once it's in
+            if st.filling.contains(thread) {
+                return true;
+            }
+        }
+        self.shared.want_once(Want::OlderPosts(thread.to_string(), to.map(str::to_string)));
+        true
     }
 
     /// Asked for and not all here yet: none, or older pages still coming (VEL-64).
@@ -4639,12 +4712,12 @@ mod tests {
         let face = |id: &str, handle: &str, sha: &str| json!({"id": id, "kind": "KIND_PERSON", "handle": handle, "avatarUrl": format!("/media/{sha}/avatar.webp?e=1&s=x")});
         let (url, _seen) = next_device::stand_in::core(move |method, path, _| match (method, path.split_once('?').unwrap_or((path, ""))) {
             ("GET", ("/v1/workspaces/ws_1/posts", q)) if q.contains("in_thread=") => (200, json!({"posts": [], "linked": {"members": [face("mem_8", "side", "c3")]}})),
-            ("GET", ("/v1/workspaces/ws_1/posts", q)) if q.contains("p2") => (200, json!({
+            ("GET", ("/v1/workspaces/ws_1/posts", q)) if q.contains("after=post_2") => (200, json!({
                 "posts": [{"id": "post_1", "channel": {"id": "ch_1"}, "author": {"id": "mem_6"}}],
                 "linked": {"members": [face("mem_6", "older", "b2")]}})),
             ("GET", ("/v1/workspaces/ws_1/posts", _)) => (200, json!({
                 "posts": [{"id": "post_2", "channel": {"id": "ch_1"}, "author": {"id": "mem_5"}}],
-                "linked": {"members": [face("mem_5", "james", "a1")]}, "page": {"next": "p2"}})),
+                "linked": {"members": [face("mem_5", "james", "a1")]}, "page": {"next": "post_2"}})),
             ("GET", ("/v1/workspaces/ws_1/members", _)) => (200, json!({"members": [
                 {"id": "mem_5", "kind": "KIND_PERSON", "handle": "james"}, face("mem_9", "watching", "d4")]})),
             ("GET", ("/v1/me", _)) => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -4652,6 +4725,9 @@ mod tests {
         });
         let b = LiveBoard::open(&url, "tok");
         wait_for("the first load", || b.loaded());
+        wait_for("its newest page", || b.posts("ch_1").len() == 1 && !b.posts_loading("ch_1"));
+        // (scrolled to its top: MB-1125)
+        assert!(b.older("ch_1", None));
         wait_for("both pages", || b.posts("ch_1").len() == 2);
         b.side_posts("ch_1", "post_2");
         let pictures = || {
@@ -4838,11 +4914,35 @@ mod tests {
         assert!(asked <= 2, "shown after one call (the next may be on its way): {asked}");
         assert_eq!((first.len(), first.last().map(|p| p.id.as_str())), (50, Some("post_450")), "the newest 50 alone, oldest first");
         assert!(shown < Duration::from_millis(1_500), "beside the first load (its channels take 3 s): {shown:?}");
-        wait_for("every page", || !b.posts_loading("ch_9"));
-        let all: Vec<String> = b.posts("ch_9").iter().map(|p| p.id.clone()).collect();
-        assert_eq!(all.len(), 450);
-        assert_eq!((all[0].as_str(), all[449].as_str()), ("post_1", "post_450"), "oldest first");
-        assert!(all.windows(2).all(|w| w[0].trim_start_matches("post_").parse::<u32>().unwrap() + 1 == w[1].trim_start_matches("post_").parse::<u32>().unwrap()));
+        wait_for("its fill", || !b.posts_loading("ch_9"));
+        // MB-1125: the newest page of 200, not all its history; older pages come as they're scrolled to
+        let ids = |b: &LiveBoard| b.posts("ch_9").iter().map(|p| number(&p.id)).collect::<Vec<_>>();
+        assert_eq!(ids(&b), (251..=450).collect::<Vec<_>>(), "the newest 200, oldest first");
+        assert!(b.older("ch_9", None), "older ones are coming");
+        wait_for("the next page", || b.posts("ch_9").len() == 400);
+        assert!(b.older("ch_9", None));
+        wait_for("its first post", || b.posts("ch_9").len() == 450);
+        assert_eq!(ids(&b), (1..=450).collect::<Vec<_>>(), "every post, oldest first");
+        assert!(!b.older("ch_9", None), "none older: nothing asked");
+    }
+
+    /// MB-1125: a link to a post far up a thread (a search hit, a banner) reads back to it, and the thread holds every
+    /// post from it to the newest, in order. One newer than the oldest held that isn't here (a side thread's reply)
+    /// asks for nothing.
+    #[test]
+    fn a_link_far_up_a_thread_reads_back_to_its_post() {
+        let (url, seen) = slow_core(1, 0, 1_000, 0);
+        let b = LiveBoard::open(&url, "tok");
+        let _ = b.posts("ch_9");
+        wait_for("its newest page and fill", || b.posts("ch_9").len() == 200 && !b.posts_loading("ch_9"));
+        let before = posts_asked(&seen);
+        assert!(!b.older("ch_9", Some("post_900")), "newer than the oldest held: not in its main stream");
+        assert!(b.older("ch_9", Some("post_350")));
+        wait_for("post_350", || b.posts("ch_9").iter().any(|p| p.id == "post_350"));
+        wait_for("done reading", || !b.shared.state.lock().unwrap().asked.iter().any(|w| matches!(w, Want::OlderPosts(..))));
+        let ids: Vec<u64> = b.posts("ch_9").iter().map(|p| number(&p.id)).collect();
+        assert_eq!(ids, (201..=1_000).collect::<Vec<_>>(), "back to it a page at a time, no gaps, no more");
+        assert_eq!(posts_asked(&seen) - before, 3, "three pages of 200");
     }
 
     /// MB-1125: a thread opened while another's older pages are still coming is shown after its own first page, not
@@ -4861,10 +4961,10 @@ mod tests {
         let shown = clicked.elapsed();
         // ch_9's ten pages of 200 take 3 s on the fill lane; ch_10's one page 0.3 s on the open lane
         assert!(shown < Duration::from_millis(1_500), "not behind ch_9's history: {shown:?}");
-        assert!(b.posts_loading("ch_9"), "ch_9 still filling meanwhile");
         wait_for_long(|| !b.posts_loading("ch_9") && !b.posts_loading("ch_10"));
-        assert_eq!((b.posts("ch_9").len(), b.posts("ch_10").len()), (2_000, 2_000), "both end with every post");
-        assert!(posts_asked(&seen) <= 24, "a first page and one whole read each: {}", posts_asked(&seen));
+        assert_eq!((b.posts("ch_9").len(), b.posts("ch_10").len()), (200, 200), "both end with their newest page");
+        // a first page and a fill each (the first load may read a thread held by then once more)
+        assert!(posts_asked(&seen) <= 6, "{}", posts_asked(&seen));
     }
 
     /// The click-to-content timing for VEL-64's report, with a real board's delays (ignored: it takes a minute):
