@@ -1030,7 +1030,8 @@ CREATE TABLE IF NOT EXISTS local_pairings (
     decided_at double precision,
     decided_by text,
     why text,
-    token_id bigint
+    token_id bigint,
+    replaces bigint
 );
 -- sign-in grants from api.pointman.ai a device has traded here (grants.py): each works once, so its jti is kept
 -- until the grant would be refused anyway
@@ -3650,3 +3651,6 @@ BEGIN
                        'FOR EACH STATEMENT EXECUTE FUNCTION mb_changed()', t);
     END LOOP;
 END $$;
+-- a machine joining again replaces its own old node, once the Allow is typed (local_pairing.py, MB-1131): the old
+-- node's token
+ALTER TABLE local_pairings ADD COLUMN IF NOT EXISTS replaces bigint;

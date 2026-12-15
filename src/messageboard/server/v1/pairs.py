@@ -40,6 +40,8 @@ class PairingClaim(BaseModel):
     device_kind: Literal["mobile", "desktop"] | None = None
     machine_key: str | None = Field(None, max_length=200, description="a machine's signing key (P-256, X9.63 base64)")
     vault_key: str | None = Field(None, max_length=200, description="a machine's vault key (X25519, base64)")
+    replace: bool = Field(False, description="a machine joining again: replace this person's machine of that name "
+                                             "once the Allow is typed (MB-1131)")
 
 
 def _gate(request: Request) -> None:
@@ -87,7 +89,13 @@ def out(row: dict) -> dict:
             "ws": encode("workspace", row["workspace_id"]), "machine": row["machine"],
             "expires_at": iso(row["expires_at"]), "name": row["name"], "address": row["address"],
             "device_kind": row["device_kind"], "device": fp(row["device_key"]), "machine_key": fp(row["machine_key"]),
-            "vault_key": vault.fingerprint(row["vault_key"]) if row["vault_key"] else None, "why": row["why"]}
+            "vault_key": vault.fingerprint(row["vault_key"]) if row["vault_key"] else None, "why": row["why"],
+            "replaces": row["replaces"] is not None}
+
+
+def seen(c: sqlite3.Connection, row: dict) -> dict:
+    """[`out`], and for a machine joining again whether its secrets stop opening there (MB-1131)."""
+    return {**out(row), "secrets_stop": local_pairing.secrets_stop(c, row)}
 
 
 def _refused(e: local_pairing.Refused) -> ApiError:
@@ -125,7 +133,7 @@ def get_pairing(aid: str, request: Request, p=Depends(caller), c: sqlite3.Connec
     row = local_pairing.get(c, decode("pairing", aid))
     if row is None or row["machine"] != machine or row["opened_by"] != p.token_id:
         raise ApiError(404, "not_found", "no such pairing")
-    return out(row)
+    return seen(c, row)
 
 
 @router.post("/node/pairings/{aid}/allow", include_in_schema=False)
@@ -176,12 +184,14 @@ def claim_pairing(body: PairingClaim, request: Request, c: sqlite3.Connection = 
     keep `secret`, which is its token once it's allowed (GET this claim to see)."""
     _gate(request)
     address = request.client.host if request.client else "?"
+    streams = getattr(request.app.state.ctx, "streams", None)
+    online = {n.machine for n in streams.nodes.values() if n.machine} if streams is not None else set()
     failed = None
     with core_db.transaction(c):
         try:
             row, secret = local_pairing.claim(c, body.code, body.name, address, device_key=body.device_key,
                                               device_kind=body.device_kind, machine_key=body.machine_key,
-                                              vault_key=body.vault_key)
+                                              vault_key=body.vault_key, replace=body.replace, online=online)
         except devices.Refused as e:
             raise ApiError(400, "invalid_request", e.message) from None
         except local_pairing.Refused as e:
@@ -190,7 +200,8 @@ def claim_pairing(body: PairingClaim, request: Request, c: sqlite3.Connection = 
         limited(("unauthenticated", address), *FAILED_AUTH, "pairing attempts")
         raise _refused(failed)
     return {"claim": encode("pairing", row["id"]), "secret": secret, "match": row["match"],
-            "expires_at": iso(row["expires_at"])}
+            "expires_at": iso(row["expires_at"]), "replaces": row["replaces"] is not None,
+            "secrets_stop": local_pairing.secrets_stop(c, row)}
 
 
 @router.get("/pair/claim/{claim}", include_in_schema=False)

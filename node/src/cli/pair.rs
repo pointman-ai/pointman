@@ -296,6 +296,18 @@ pub fn asked(claim: &Value) -> String {
             }
         }
         l.push("  It will run agents here, as you, and open secrets you share with it.".into());
+        if claim["replaces"] == true {
+            // joining again (MB-1131): the same number as a first join, and the person is told what it replaces
+            let name = name_of(claim);
+            l.push(format!(
+                "  {name} is a machine of yours already: allowing replaces its node, and its old token stops working."
+            ));
+            if claim["secrets_stop"] == true {
+                l.push(format!(
+                    "  Secrets shared with {name} stop opening there (a new vault key) until they're shared again."
+                ));
+            }
+        }
         l
     } else {
         vec![
@@ -384,6 +396,16 @@ mod tests {
         let box2 = json!({"kind": "node", "name": "nixos", "address": "192.168.1.31", "machine_key": "AA", "vault_key": "BB"});
         let said = asked(&box2);
         assert!(said.contains("The machine nixos asks to join") && said.contains("its vault key: BB"), "{said}");
+        assert!(!said.contains("replaces"), "{said}");
+        // joining again: who asks and from where as a first join, then what it replaces and what stops opening
+        let again = json!({"kind": "node", "name": "nixos", "address": "192.168.1.31", "vault_key": "CC",
+                           "replaces": true, "secrets_stop": true});
+        let said = asked(&again);
+        assert!(said.starts_with("The machine nixos asks to join this board, from 192.168.1.31."), "{said}");
+        assert!(said.contains("nixos is a machine of yours already: allowing replaces its node"), "{said}");
+        assert!(said.contains("Secrets shared with nixos stop opening there"), "{said}");
+        let kept = json!({"kind": "node", "name": "nixos", "address": "192.168.1.31", "replaces": true});
+        assert!(!asked(&kept).contains("Secrets shared"));
     }
 
     #[test]

@@ -183,8 +183,8 @@ until you join again. The board must be on your network (a private address or a 
   `sudo pointman pair` opens it.
 - The link names the board's machine by its address on the Wi-Fi. If that address changes, the board keeps running on
   its own machine and `pointman status` says why the door is shut; `sudo pointman pair` asks to open it on the new
-  address. Joining again from the same machine then needs `pointman join --force '<link>'`, and is refused today at
-  the last step (`there's a machine called <name> already`).
+  address. To join again from the same machine, run `pointman join --force '<link>'`. The board's machine says it
+  replaces that machine's node, and the 4 digits typed there let it in, as on a first join.
 
 ## Your first agent
 

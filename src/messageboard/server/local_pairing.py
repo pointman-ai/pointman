@@ -8,6 +8,10 @@
 3. **Allow:** the person at the machine types the number the new device shows; the machine's key signs it. A wrong
    number denies the claim and burns the code. A device's key is then trusted (it can approve for its person); a
    machine gets its node's token, and its own signing and vault keys are in.
+   **Joining again** (MB-1131): a machine's claim with `replace` names one of this person's machines, and the Allow
+   replaces its node (its old token and keys go). It's the same proof as a first join, the number typed at the
+   machine: a name alone takes nothing over. A free name joins as a first join; a name held by anything else is
+   refused at the claim.
 4. **Poll:** the claimant asks with its secret until it's allowed. The secret is its token from then on: core keeps
    only the secret's hash, which becomes the token's, so no token is ever held in the clear or sent back.
 
@@ -71,9 +75,11 @@ def open_code(conn, member_id: int, workspace_id: int, machine: str, opened_by: 
 
 
 def claim(conn, code: str, name: str, address: str, *, device_key: str | None = None, device_kind: str | None = None,
-          machine_key: str | None = None, vault_key: str | None = None) -> tuple[dict, str]:
+          machine_key: str | None = None, vault_key: str | None = None, replace: bool = False,
+          online: set[str] = frozenset()) -> tuple[dict, str]:
     """A claim on a code, from the device or machine that scanned it: (its row, its secret). A code that isn't open
-    is refused; one claimed already is burnt, so a copy of the QR used first shows at the machine as two claims."""
+    is refused; one claimed already is burnt, so a copy of the QR used first shows at the machine as two claims. A
+    machine's name is checked now, before anyone types a number: free, or with `replace` this person's machine."""
     row = conn.execute("SELECT * FROM local_pairings WHERE code_hash = ? FOR UPDATE", (_hash(code or ""),)).fetchone()
     if row is None or state(row) not in (OPEN, PENDING):
         raise Refused("that pairing code isn't valid (used, expired, or mistyped): make a new one on the machine")
@@ -96,12 +102,27 @@ def claim(conn, code: str, name: str, address: str, *, device_key: str | None = 
             devices.public_key(machine_key)
         if vault_key:
             vault.fingerprint(vault_key)
+    replaces = None
+    if row["kind"] == "node":
+        # with `replace`, this person's machine of that name is replaced; a free name (a machine set up again from
+        # scratch, with nothing to replace) joins as a first join; any other name is refused
+        old = machines.mine(conn, row["member_id"], name)
+        if replace and old is not None:
+            replaces = old["token_id"]
+        else:
+            try:
+                machines.free(conn, row["member_id"], name, online)
+            except machines.Refused as e:
+                hint = " (yours: `pointman join --force` replaces it)" if old is not None else ""
+                raise Refused(f"{e.message}{hint}", 409, e.code) from None
+    elif replace:
+        raise Refused("replace is a machine's, not a device's")
     secret = f"mb_{secrets.token_urlsafe(24)}"
     out = conn.execute("""UPDATE local_pairings SET state = ?, secret_hash = ?, claimed_at = ?, name = ?, address = ?,
-                          device_key = ?, device_kind = ?, machine_key = ?, vault_key = ?, match = ?
+                          device_key = ?, device_kind = ?, machine_key = ?, vault_key = ?, match = ?, replaces = ?
                           WHERE id = ? RETURNING *""",
                        (PENDING, hash_token(secret), db.now(), name, address[:64], device_key, device_kind,
-                        machine_key, vault_key, f"{secrets.randbelow(10000):04d}", row["id"])).fetchone()
+                        machine_key, vault_key, f"{secrets.randbelow(10000):04d}", replaces, row["id"])).fetchone()
     return dict(out), secret
 
 
@@ -127,6 +148,26 @@ def _join(conn, device: dict, signed: str, signer: str) -> None:
                  (signed, signer, db.now(), device["id"]))
 
 
+def secrets_stop(conn, row: dict) -> bool:
+    """Whether a machine joining again comes with another vault key than its old node's, so the secrets shared with it
+    stop opening there until they're shared again. Never re-shared by itself: that would hand them to a new key on
+    the strength of a name."""
+    if row["replaces"] is None:
+        return False
+    old = conn.execute("""SELECT k.public_key FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id
+                          WHERE mc.name = ?""", (row["name"],)).fetchone()
+    return old is not None and old["public_key"] != row["vault_key"]
+
+
+def _old_keys(conn, old: dict) -> dict:
+    """The fingerprints of what a replaced machine's node had: its own signing key and its vault key."""
+    key = conn.execute("SELECT fingerprint FROM devices WHERE token_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
+                       (old["token_id"], devices.MACHINE)).fetchone()
+    sealed = conn.execute("SELECT public_key FROM machine_keys WHERE machine_id = ?", (old["machine_id"],)).fetchone()
+    return {"machine_key": key["fingerprint"] if key else None,
+            "vault_key": vault.fingerprint(sealed["public_key"]) if sealed else None}
+
+
 def allow(conn, row: dict, match: str, signed, signer: str, online: set[str]) -> dict:
     """The Allow typed at the machine (signed by its key, `signer`): with the number the claimant shows, it's in;
     any other number denies it and burns the code."""
@@ -149,6 +190,14 @@ def allow(conn, row: dict, match: str, signed, signer: str, online: set[str]) ->
         _join(conn, device, kept, signer)
         what = {"device": device["fingerprint"]}
     else:
+        replaced = None
+        if row["replaces"] is not None:
+            old = machines.mine(conn, member, row["name"])
+            if old is None or old["token_id"] != row["replaces"]:
+                raise Refused(f"{row['name']} changed since it was claimed: make a new code", 409, "conflict")
+            replaced = _old_keys(conn, old)
+            machines.remove(conn, member, row["name"])
+            online = online - {row["name"]}       # its old node, on the stream until it reconnects
         try:
             _, m = machines.add(conn, member, row["workspace_id"], row["opened_by"], row["name"], online,
                                 f"The node on {row['name']}, let in at {row['machine']}", token_hash=row["secret_hash"])
@@ -164,6 +213,11 @@ def allow(conn, row: dict, match: str, signed, signer: str, online: set[str]) ->
             vault.set_machine_key(conn, m["machine"], row["vault_key"], m["machine"])
             vault.approve(conn, m["machine"], f"the Allow at {row['machine']}")
             what["vault_key"] = vault.fingerprint(row["vault_key"])
+        if replaced is not None:
+            audit.record(conn, member, "node.replaced", m["machine"],
+                         {"allowed_at": row["machine"], "machine_key": signer, "address": row["address"],
+                          "old": replaced, "new": {k: what.get(k) for k in ("machine_key", "vault_key")}},
+                         workspace_id=row["workspace_id"])
     out = conn.execute("UPDATE local_pairings SET state = ?, decided_at = ?, decided_by = ?, token_id = ? WHERE id = ? "
                        "RETURNING *", (ALLOWED, db.now(), signer, token_id, row["id"])).fetchone()
     audit.record(conn, member, "app.paired" if row["kind"] == "device" else "node.token.create", f"pair_{row['id']}",
