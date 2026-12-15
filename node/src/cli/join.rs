@@ -42,7 +42,8 @@ pub fn parse(link: &str) -> Result<Link> {
     };
     if field("kind").as_deref() != Some("node") {
         bail!(
-            "that link pairs a phone: on the board's machine, `sudo pointman pair --machine` makes one for a machine"
+            "that link pairs a phone: on the board's machine, `{}` makes one for a machine",
+            super::sudo_pointman("pair --machine")
         );
     }
     let (Some(url), Some(code), Some(pin)) = (field("url"), field("code"), field("pin")) else {
@@ -119,7 +120,10 @@ fn claimed(l: &Link, body: &ClaimBody, said: &mut dyn FnMut(&str), every: Durati
                 bail!("not joined: {}", if why.is_empty() { "denied at the board's machine" } else { &why })
             }
             Answer::Expired => {
-                bail!("not joined: the link ran out (10 minutes) or was used. `sudo pointman pair --machine` there makes a new one")
+                bail!(
+                    "not joined: the link ran out (10 minutes) or was used. `{}` there makes a new one",
+                    super::sudo_pointman("pair --machine")
+                )
             }
         }
     }

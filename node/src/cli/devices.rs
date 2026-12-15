@@ -19,10 +19,12 @@ use serde_json::{json, Value};
 use crate::{config, signed, wakes};
 
 #[derive(Args)]
-#[command(after_help = "A device's fingerprint is under Settings › This device on it. A device is in once you \
-                        sign in on it, and then works on every machine; one you removed comes back from one that's \
-                        in (Settings › Devices › Let in, or sudo pointman devices add on a machine that's in). \
-                        What needs a signature here: pointman allow --require-signed.")]
+#[command(after_help = format!(
+    "A device's fingerprint is under Settings › This device on it. A device is in once you sign in on it, and then \
+     works on every machine; one you removed comes back from one that's in (Settings › Devices › Let in, or {} on a \
+     machine that's in). What needs a signature here: pointman allow --require-signed.",
+    super::sudo_pointman("devices add")
+))]
 pub struct DevicesArgs {
     #[command(subcommand)]
     pub cmd: DevicesCmd,
