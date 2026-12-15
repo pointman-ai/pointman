@@ -82,6 +82,8 @@ class Node:
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
+    close: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)   # its token's gone (MB-1134)
+    token_id: int | None = None         # its token's id: deleted, the stream closes (MB-1134; names repeat)
     bound: bool = False                 # its token is bound to `machine` (node_binding.py): terminals need that
     workspace_id: int | None = None     # its token's workspace: a terminal's jobs go only to a node of the same
     serves: frozenset[str] = frozenset()    # what the Rust core sends it itself (X-MB-Stream-Serves): not sent here
@@ -109,6 +111,7 @@ class App:
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)
+    close: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)   # its token's gone (MB-1134)
     token_id: int | None = None         # which app it is: a terminal's frames go only to the app that opened it
     # the traces it shows now (traces_held, MB-669): run.events go to it only for these runs and channels' runs
     traces: tuple[list[int], list[int]] = field(default_factory=lambda: ([], []))
@@ -123,6 +126,9 @@ class Streams:
     async def watch_settings(self) -> None:      # set by router(): settings and themes changes to nodes
         return None
 
+    async def watch_tokens(self) -> None:        # set by router(): streams whose token was deleted close
+        return None
+
     def __init__(self) -> None:
         self.inflight: set[asyncio.Task] = set()      # every stream call running now, for drain()
         self.nodes: dict[str, Node] = {}
@@ -132,6 +138,16 @@ class Streams:
         self.terminals: terminals.Relay | None = None     # set by router(): term frames between apps and nodes
         self.panes: panes.Relay | None = None             # and pane frames (panes.py)
         self.calls: call_relay.Relay | None = None        # and relayed agents' words in calls (call_relay.py)
+
+    async def revoked(self, ids: set[int]) -> int:
+        """Close every stream, node or app, opened with one of these tokens (by id: two can share a name): deleted,
+        so it's refused from now on (MB-1134). Its close code is 4401, as a stream that opened with it now would be.
+        How many closed."""
+        open_ = [s for s in [*self.nodes.values(), *self.apps.values()] if s.token_id in ids and s.close]
+        for s in open_:
+            with contextlib.suppress(Exception):     # one already going
+                await s.close()
+        return len(open_)
 
     def count(self, token_name: str) -> int:
         """Streams open now with this token (nodes and apps)."""
@@ -489,6 +505,23 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
 
     streams.watch_settings = watch_settings
 
+    async def watch_tokens() -> None:
+        """Each token deleted, by any core or process (pg.TOKENS: a machine removed or replaced, an app signed out),
+        closes the streams open with it at once, so nothing more is sent to it (MB-1134). Runs for core's whole
+        life, as watch_jobs does."""
+        while not changes.closing:
+            seen = changes.tokens                # with the ids, before any await: none can slip between
+            ids, changes.revoked = changes.revoked, set()
+            if ids:
+                try:
+                    if n := await streams.revoked(ids):
+                        log.info("stream: %d stream(s) closed, their token deleted", n)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("stream: closing streams of deleted tokens failed")
+            await changes.until(lambda: changes.tokens > seen, 30)
+
+    streams.watch_tokens = watch_tokens
+
     async def kick_jobs() -> None:
         """Wake every node's claim at once, without waiting on the change feed's burst window: for a job
         someone is waiting on now (an agent's terminal.drive)."""
@@ -557,6 +590,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     await ws.send_text(wire.dumps(f))
                 except Exception:  # noqa: BLE001 - the other end went away mid-send
                     gone.closed = True
+
+        async def revoke() -> None:
+            """Its token was deleted (Streams.revoked): nothing more is sent, and the socket closes as a stream
+            opened with it now would be (4401); its receive loop then ends as on any close."""
+            gone.closed = True
+            await ws.close(code=4401)
 
         try:
             first = await asyncio.wait_for(ws.receive(), HELLO_SECONDS)
@@ -640,7 +679,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             log.info("stream: %s %s %s %d %.0f ms %s", name, method, path, status, took * 1000, core)
 
         if not is_node(p):
-            await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone, rusts)
+            await serve_app(ws, p, hello, conn_id, send, revoke, run_call, calls, gone, rusts)
             return
         # a node's token speaks for one machine (node_binding.py): a hello naming another is audited,
         # and refused when enforcing
@@ -673,7 +712,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
-                    harnesses=_harnesses(hello.get("harnesses")), send=send, bound=bound, workspace_id=workspace_id,
+                    harnesses=_harnesses(hello.get("harnesses")), send=send, close=revoke, token_id=p.token_id, bound=bound, workspace_id=workspace_id,
                     serves=rusts)
         if _settings(node, hello):
             await settings_said(node)
@@ -1012,13 +1051,13 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             except Exception:  # noqa: BLE001 - shutting down
                 log.exception("stream: closing %s's terminals and panes failed", node.name)
 
-    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone,
+    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, revoke, run_call, calls: set, gone,
                         rusts: frozenset[str]) -> None:
         """An app: its calls, as a node's (with its own token), and the events of its person's
         workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
         reloads rather than replay everything. No commands, whatever it says it takes."""
         app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id, token_name=p.name,
-                       version=str(hello.get("version") or "")[:32], send=send, token_id=p.token_id)
+                       version=str(hello.get("version") or "")[:32], send=send, close=revoke, token_id=p.token_id)
 
         spaces: list[int] = []               # its person's workspaces, as of the last batch
 

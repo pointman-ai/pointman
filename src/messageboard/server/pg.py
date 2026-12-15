@@ -42,6 +42,7 @@ INBOX = "mb_inbox"         # a post, a mention or a DM's members changed: what a
 VAULT = "mb_vault"         # a vault item, version, grant or seal changed, with its workspace's id (MB-730)
 NOTES = "mb_notes"         # a note on a file changed, with its workspace's id: nodes are sent `notes` (VEL-9)
 SYNCS = "mb_syncs"         # the syncs changed: nodes are sent `syncs` (VEL-9)
+TOKENS = "mb_tokens"       # a token deleted, its id the payload (names repeat): its streams close (MB-1134)
 BOOKKEEPING = ("events_head", "words_docs", "words_terms")      # tables of its own, filled by Postgres itself
 # a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
 # MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy
@@ -462,7 +463,7 @@ async def changes(url: str) -> AsyncIterator[None]:
         yield
 
 
-async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX, VAULT, NOTES, SYNCS)
+async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX, VAULT, NOTES, SYNCS, TOKENS)
                ) -> AsyncIterator[dict[str, set[str]]]:
     """Yields what each burst of commits changed: each channel notified, with its payloads (mb_events
     carries the workspace an event is in, so streams wake only for their own: MB-164). A burst yields

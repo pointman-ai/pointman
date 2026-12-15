@@ -678,3 +678,82 @@ def test_a_workspace_a_node_joins_while_connected_is_a_notes_frame_and_then_its_
         assert frames_up_to_a_reply(ws, 3) == []                           # once, not at every recheck
         write("INSERT INTO notes (asset_id, body, created_at, updated_at) VALUES (?, 'after', 0, 0)", aid)
         assert frames_up_to_a_reply(ws, 4) == [{"t": "notes"}]
+
+
+def paired_app(data, handle: str, name: str) -> tuple[dict, int]:
+    """An app signed in as `handle` on a paired device (kind app, paired_at set): its headers and its token's id."""
+    import secrets as _secrets
+
+    from messageboard.server import db
+    from messageboard.server.admin import hash_token
+
+    token = _secrets.token_urlsafe(24)
+    conn = db.connect(data / "board.db")
+    try:
+        member = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+        tid = conn.execute("""INSERT INTO tokens (name, role, kind, token_hash, member_id, created_at, paired_at)
+                              VALUES (?, 'member', 'app', ?, ?, ?, ?) RETURNING id""",
+                           (name, hash_token(token), member, time.time(), time.time())).fetchone()[0]
+    finally:
+        conn.close()
+    return {"Authorization": f"Bearer {token}"}, tid
+
+
+def closed_within(ws, seconds: float) -> int:
+    """The close code the stream ends with, which must come within `seconds` (frames before it are skipped)."""
+    import threading
+
+    got: dict = {}
+
+    def read() -> None:
+        try:
+            while True:
+                ws.receive_json()
+        except WebSocketDisconnect as e:
+            got["code"] = e.code
+        except Exception as e:  # noqa: BLE001 - anything else is a failure, said below
+            got["error"] = repr(e)
+
+    t = threading.Thread(target=read, daemon=True)
+    started = time.monotonic()
+    t.start()
+    t.join(seconds)
+    assert "code" in got, f"still open after {time.monotonic() - started:.1f} s ({got.get('error', 'no close')})"
+    return got["code"]
+
+
+def test_a_removed_machines_stream_closes_at_once_and_no_later_job_reaches_it(core):
+    """MB-1134: removing a machine deletes its node's token, and its open stream closes within a second (4401), so
+    nothing more is sent to it; the same for an app signed out (the route the Rust core answers too). A job asked
+    after reaches neither the old stream nor a new one with the old token."""
+    from messageboard.server import db, machines
+
+    c, james, data = core["c"], core["james"], core["data"]
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            owner = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+            token, _ = machines.add(conn, owner, 1, None, "studio", set(), "the node on studio")
+    finally:
+        conn.close()
+    node = {"Authorization": f"Bearer {token}"}
+    device, _ = paired_app(data, "james", "James's iPhone")
+    phone, phone_id = paired_app(data, "james", "James's iPad")
+    twin, _ = paired_app(data, "james", "James's iPad")      # another iPad, its name the same: its stream stays
+    hello = {"t": "hello", "protocol": 2, "app": "ipad"}
+    with connect(c, node) as (ws, _), connect(c, phone, hello) as (app, _), connect(c, twin, hello) as (other, _):
+        assert nodes(c, james)
+        r = c.delete("/v1/me/machines/studio", headers=device)
+        assert r.status_code == 200, r.text
+        assert closed_within(ws, 1.5) == 4401
+        rid = job(c, james)
+        assert c.get("/api/requests", headers=james, params={"status": "queued"}).json()[0]["id"] == rid    # nobody took it
+        from messageboard.server.v1.common import encode
+
+        r = c.delete(f"/v1/me/apps/{encode('app', phone_id)}", headers=device)
+        assert r.status_code == 200, r.text
+        assert closed_within(app, 1.5) == 4401
+        other.send_json({"t": "call", "id": 7, "method": "GET", "path": "/v1/me"})
+        assert replies(other, 1)[7]["status"] == 200             # the twin's stream is still open, and answers
+    with pytest.raises(WebSocketDisconnect), connect(c, node):
+        pass                                   # the old token opens nothing
