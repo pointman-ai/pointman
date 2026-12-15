@@ -153,6 +153,8 @@ class UploadIn(BaseModel):
 
 MiB = 1 << 20
 STREAM_TTL = 12 * 3600           # direct bucket links in API responses (an asset left open for hours)
+# core's wake look after a commit that isn't a post, a mention, a router's answer or a job: at most this often
+OTHER_EVERY = 2.0
 PART_URL_TTL = 12 * 3600          # a slow link can take hours over a big file; resuming gets fresh URLs
 STALE_UPLOAD = 7 * 24 * 3600
 
@@ -606,6 +608,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     notifier = push.from_env()
     # what the MCP tools share with the REST API (filled in as the pieces are defined)
     ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
+    ctx.wake_looks = 0          # core's wake looks so far (core_wakes): each reads every woken agent's new posts
     ctx.notifier = notifier
     # a push to each owner an upgrade card asks (upgrades.py), as a setup card's (spawning.notify_setup)
     upgrades.notify = lambda member_id, aid, title, body: notifier.send_async(
@@ -670,12 +673,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             while not changes.closing:
                 if await db.moving(db_path):
                     continue
-                seen, recheck = changes.version, []
+                seen, posts, jobs, recheck = changes.version, changes.inbox, changes.jobs, []
                 try:
+                    ctx.wake_looks += 1
                     recheck = await asyncio.to_thread(look)
                 except Exception:  # noqa: BLE001 - one bad look mustn't stop waking
                     log.exception("core waking failed")
-                await changes.wait(seen, min([30.0] + [max(0.5, t - time.time() + 0.1) for t in recheck]))
+                looked = time.monotonic()
+                due = min([30.0] + [max(0.5, t - time.time() + 0.1) for t in recheck])
+                # a post, a mention, a DM's members, a router's answer (changes.inbox) or the job list (a wake
+                # refused or given back) looks again at once. Any other commit (a run's events, a heartbeat, an
+                # offer) can still change what wakes (a run ended, a node back, a call over), so it looks too, but
+                # at most once in OTHER_EVERY: on every commit the look ran back to back, most of Postgres's CPU
+                # (MB-1125)
+                await changes.until(lambda: changes.inbox > posts or changes.jobs > jobs or changes.version > seen,
+                                    due)
+                if changes.inbox == posts and changes.jobs == jobs and changes.version > seen:
+                    left = looked + min(due, OTHER_EVERY) - time.monotonic()
+                    if left > 0:
+                        await changes.until(lambda: changes.inbox > posts or changes.jobs > jobs, left)
 
         async def janitor():
             while True:
