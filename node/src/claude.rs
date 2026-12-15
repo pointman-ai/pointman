@@ -85,11 +85,22 @@ impl HarnessSpec for Claude {
 
     /// wakes.rs's [`crate::wakes::argv`]: the prompt first, then only flags built there; the board's channel for a
     /// resident session.
+    ///
+    /// The node's guidance (persona, notes, behaviours) goes at the end of the system prompt, read fresh on every
+    /// start and resume, rather than after each wake's prompt, where a resumed session took all of it in again with
+    /// every wake (MB-1125: ~70k characters a wake). A `claude` too old for those flags gets it after the prompt.
     fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
         let file = s.mcp_file.ok_or("no MCP config for Claude Code")?;
         let (settings, strict) = s.settings.map_or((None, false), |(v, strict)| (Some(v), strict));
-        let argv = crate::wakes::argv(s.bin, s.wake, file, settings, s.wake.resident, strict);
-        Ok(CommandLine { argv, env: Vec::new(), prompt: None })
+        if s.guidance.is_empty() || !cfg!(unix) || !takes_guidance_file(s.bin) {
+            let argv = crate::wakes::argv(s.bin, s.wake, file, settings, s.wake.resident, strict);
+            return Ok(CommandLine { argv, env: Vec::new(), prompt: None });
+        }
+        let guidance = write_guidance(s.state_dir, &s.wake.handle, s.guidance)?;
+        let wake = crate::wakes::Wake { prompt: s.asked.to_string(), ..s.wake.clone() };
+        let mut argv = crate::wakes::argv(s.bin, &wake, file, settings, wake.resident, strict);
+        argv.extend(system_file_args(&guidance));
+        Ok(CommandLine { argv, env: Vec::new(), prompt: Some(wake.prompt) })
     }
 
     fn run_argv(&self, argv: Vec<String>) -> Vec<String> {
@@ -182,12 +193,14 @@ impl HarnessSpec for Claude {
     /// the record is off: so the call's addition is taken only with `--system-prompt-snapshot off` (Claude Code
     /// 2.1.306, measured on mac-m4: "NONE" without it, the added word with it). Off records nothing, so the agent's
     /// next run resumes as before.
+    /// Only the last `--append-system-prompt-file` is read (2.1.346), so the call's file, which has the wake's
+    /// guidance in it, takes the wake's place.
     fn live_argv(&self, run: Vec<String>, system_file: Option<&Path>, effort: Option<&str>) -> Option<Vec<String>> {
         let mut a = run;
         a.push("--include-partial-messages".into());
         if let Some(f) = system_file {
-            a.extend(["--system-prompt-snapshot".into(), "off".into()]);
-            a.extend(["--append-system-prompt-file".into(), f.to_string_lossy().into_owned()]);
+            a = without_system_file(a);
+            a.extend(system_file_args(f));
         }
         if let Some(e) = effort {
             a.extend(["--effort".into(), e.to_string()]);
@@ -238,6 +251,72 @@ impl HarnessSpec for Claude {
         let id = format!("pointman-interrupt-{}-{n}", std::process::id());
         Some(json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}).to_string())
     }
+}
+
+/// `claude`'s flags for guidance at the end of the system prompt, read fresh on every request and resume: with the
+/// snapshot on (its default), a resumed conversation sends the text its first request recorded, whatever the file
+/// says now (checked with 2.1.346).
+fn system_file_args(file: &Path) -> [String; 4] {
+    let file = file.to_string_lossy().into_owned();
+    ["--system-prompt-snapshot".into(), "off".into(), "--append-system-prompt-file".into(), file]
+}
+
+/// argv without the flags [`system_file_args`] adds.
+fn without_system_file(argv: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(argv.len());
+    let mut it = argv.into_iter();
+    while let Some(a) = it.next() {
+        if a == "--system-prompt-snapshot" || a == "--append-system-prompt-file" {
+            it.next();
+        } else {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// Whether this `claude` takes [`system_file_args`]: 2.1.299 on do; 2.1.250 refuses `--system-prompt-snapshot` and
+/// doesn't start. From its `--help`, once per binary (again when it's replaced).
+pub fn takes_guidance_file(bin: &Path) -> bool {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    type Seen = BTreeMap<(PathBuf, Option<std::time::SystemTime>), bool>;
+    static SEEN: Mutex<Seen> = Mutex::new(BTreeMap::new());
+    let key = (bin.to_path_buf(), std::fs::metadata(bin).and_then(|m| m.modified()).ok());
+    if let Some(&takes) = SEEN.lock().unwrap().get(&key) {
+        return takes;
+    }
+    let takes = std::process::Command::new(bin)
+        .arg("--help")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("--system-prompt-snapshot"));
+    SEEN.lock().unwrap().insert(key, takes);
+    takes
+}
+
+/// The agent's guidance, owner-only (its notes are the workspace's): `<state>/guidance/<handle>.md`, written whole
+/// before it's renamed into place, so a session starting meanwhile never reads half of it.
+#[cfg(unix)]
+fn write_guidance(state_dir: &Path, handle: &str, text: &str) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = state_dir.join("guidance");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{handle}.md"));
+    let tmp = dir.join(format!(".{handle}.{}.md", std::process::id()));
+    let said = |e: std::io::Error| format!("writing @{handle}'s guidance: {e}");
+    let mut f =
+        std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(said)?;
+    f.write_all(text.as_bytes()).map_err(said)?;
+    std::fs::rename(&tmp, &path).map_err(said)?;
+    Ok(path)
+}
+
+/// Windows: owner-only files aren't there yet (MB-361), so its guidance stays after the prompt.
+#[cfg(not(unix))]
+fn write_guidance(_: &Path, handle: &str, _: &str) -> Result<PathBuf, String> {
+    Err(format!("@{handle}'s guidance as a file isn't there on Windows yet"))
 }
 
 /// The `-p` command line from a resident one (`wakes::argv`, prompt first): stream-json in and out.
@@ -296,6 +375,78 @@ fn context_line(line: &[u8]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fake `claude` whose `--help` lists the snapshot flag (2.1.299 on) or doesn't (2.1.250).
+    #[cfg(unix)]
+    fn fake_claude(dir: &Path, new: bool) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let bin = dir.join("claude");
+        let help = if new { "  --system-prompt-snapshot <on|off>  Record the system prompt" } else { "  --settings <file>" };
+        std::fs::write(&bin, format!("#!/bin/sh\necho '{help}'\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    #[cfg(unix)]
+    fn command_for(bin: &Path, state: &Path, how: &str, guidance: &str) -> CommandLine {
+        let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "scene", "channel": 9, "folder": "/w",
+            "harness": "claude", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": how},
+            "prompt": format!("Hi.\n\n{guidance}")}))
+        .unwrap();
+        let s = Session {
+            wake: &wake,
+            bin,
+            state_dir: state,
+            servers: &json!({}),
+            mcp_file: Some(Path::new("/s/mcp/scene.json")),
+            settings: None,
+            asked: "Hi.",
+            guidance,
+        };
+        Claude.command(&s).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_guidance_goes_to_the_system_prompt_and_a_resume_reads_it_as_it_is_now() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mb-claude-guidance-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = fake_claude(&dir.join("new"), true);
+        let line = command_for(&bin, &dir, "new", "# Browser\n\nDrive it.");
+        let file = dir.join("guidance/scene.md");
+        // the prompt alone; the same words as before, in the file, read fresh on every request (no snapshot)
+        assert_eq!((line.argv[1].as_str(), line.prompt.as_deref()), ("Hi.", Some("Hi.")));
+        let tail = ["--system-prompt-snapshot", "off", "--append-system-prompt-file", file.to_str().unwrap()];
+        assert_eq!(line.argv[line.argv.len() - 4..], tail);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Browser\n\nDrive it.");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "its notes are the workspace's");
+        // an extension updated before the next wake: the resumed session is given what's installed now
+        let again = command_for(&bin, &dir, "resume", "# Browser\n\nDrive it, v2.");
+        assert!(again.argv.contains(&"--resume".to_string()) && again.argv[again.argv.len() - 4..] == tail);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Browser\n\nDrive it, v2.");
+        // a `claude` too old for the flags would refuse to start: it gets the guidance after the prompt, as before
+        let old = fake_claude(&dir.join("old"), false);
+        let line = command_for(&old, &dir, "new", "# Browser\n\nDrive it.");
+        assert_eq!((line.argv[1].as_str(), line.prompt), ("Hi.\n\n# Browser\n\nDrive it.", None));
+        assert!(!line.argv.iter().any(|a| a.starts_with("--system-prompt") || a.starts_with("--append-system")));
+        // nothing to add: nothing written, nothing passed
+        let bare = command_for(&bin, &dir.join("bare"), "new", "");
+        assert!(bare.prompt.is_none() && !dir.join("bare/guidance").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_calls_system_file_takes_the_place_of_the_wakes() {
+        let wake = ["claude", "-p", "--resume", "3b64", "--system-prompt-snapshot", "off"];
+        let wake = a(&[&wake[..], &["--append-system-prompt-file", "/g/scene.md"]].concat());
+        let live = Claude.live_argv(wake, Some(Path::new("/l/run-7.system.md")), None).unwrap();
+        let call = ["claude", "-p", "--resume", "3b64", "--include-partial-messages", "--system-prompt-snapshot"];
+        let call = a(&[&call[..], &["off", "--append-system-prompt-file", "/l/run-7.system.md"]].concat());
+        assert_eq!(live, call, "only the last file is read (2.1.346): one, the call's");
+    }
 
     /// MB-897: a resident session's size, from its transcript's end: the session's own last call, not a subagent's
     /// nor a zero one Claude Code wrote itself, and found past a MiB of later lines.
