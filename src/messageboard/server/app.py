@@ -663,9 +663,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         return recheck
                     daemons = {r[0] for r in conn.execute(
                         "SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.role = 'daemon'")}
+                    through = waking.settled(conn)      # (before the look reads: it sees every post up to it)
                     after = dict(conn.execute(waking.FROM).fetchall())
-                    waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents), after=after), daemons,
-                                recheck)
+                    pending = board.pending_wakes(conn, only=set(agents), after=after)
+                    waking.tick(conn, agents, pending, daemons, recheck)
+                    waking.catch_up(conn, [h for h in agents if not pending.get(h)], through)
                     waking.put_away(conn, agents)
                 finally:
                     conn.close()
