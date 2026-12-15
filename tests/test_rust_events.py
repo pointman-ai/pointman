@@ -135,6 +135,19 @@ def test_where_to_start_skipping_and_a_gap(env):  # noqa: F811
     assert same(c, james, after="evt_1")["gap"]
 
 
+def test_a_day_away_is_no_gap(env):  # noqa: F811
+    """An app away a busy day (14,412 events, 15 Dec) follows on from its cursor; past 20,000 it reloads."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    start = cursor(c, james)
+    me = one(env, "SELECT id FROM members WHERE handle = 'scene'")
+    many = "INSERT INTO events (at, workspace_id, member_id, kind, subject) SELECT 0, 1, {}, 'today.updated', 1 " \
+           "FROM generate_series(1, {}) RETURNING 1"
+    one(env, many.format(me, 15000))     # (scene's own: none for james, who only moves past them)
+    assert not same(c, james, after=start, limit=500).get("gap")
+    one(env, many.format(me, 5001))
+    assert same(c, james, after=start)["gap"]
+
+
 def test_refusals_are_the_same(env):  # noqa: F811
     c, james = env["client"], env["james"]
     for params in ({"wait": "56s"}, {"limit": 0}, {"limit": 501}, {"batchWait": "31s"}, {"after": "evt_x"}):
