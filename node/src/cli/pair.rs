@@ -42,9 +42,9 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
             let ip = door_address(now.context("this machine has no network address to open the board's door on")?)?;
             Some((ip, format!("Open this board to your Wi-Fi, so a phone or machine at home can reach it ({ip})?")))
         }
-        // its address changed while the door was open (MB-1130): core says it's shut, and the door moves only on a yes,
-        // as the network may be another one (a café's)
-        Some(lan) => match (now, moved(lan, door_said(&c.data).as_deref(), now)) {
+        // its address changed while the door was open (MB-1130): core says it's shut, or still holds the old socket and
+        // says open; the door moves only on a yes, as the network may be another one (a café's)
+        Some(lan) => match (now, moved(lan, door_said(&c.data).as_deref(), gone)) {
             (Some(ip), true) => Some((
                 door_address(ip)?,
                 format!("The board's door to the Wi-Fi is on {lan}, and this machine isn't any more: open it on {ip} instead?"),
@@ -150,7 +150,7 @@ fn close_door(p: &Places) -> Result<()> {
 /// The line `pointman status` adds on a board `up` made: whether its door is open, and where.
 pub fn status_line(p: &Places) -> Option<String> {
     let c = up::read_core_toml(p).ok()??;
-    Some(door_line(c.lan.as_deref(), door_said(&c.data).as_deref(), wifi_address()))
+    Some(door_line(c.lan.as_deref(), door_said(&c.data).as_deref(), wifi_address(), gone))
 }
 
 /// What core last said of its door (server/door.py): `open <url> pin <pin>` or `shut <why>`; none while it's stopped.
@@ -158,22 +158,41 @@ fn door_said(data: &Path) -> Option<String> {
     std::fs::read_to_string(data.join("tls/door")).ok().map(|s| s.trim().to_string())
 }
 
-/// Whether the door at `lan` is shut because this machine is on another address now (`now`).
-fn moved(lan: &str, said: Option<&str>, now: Option<std::net::IpAddr>) -> bool {
+/// Whether the door at `lan` is shut because this machine isn't on its address any more (`gone`). Core says so
+/// (`shut …`), or, when the address went while core kept running, still says `open`: the socket it bound stays.
+fn moved(lan: &str, said: Option<&str>, gone: impl Fn(std::net::IpAddr) -> bool) -> bool {
     let on = lan.rsplit_once(':').and_then(|(host, _)| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok());
-    said.is_some_and(|s| s.starts_with("shut ")) && now.is_some() && on != now
+    said.is_some() && on.is_some_and(gone)
 }
 
-fn door_line(lan: Option<&str>, said: Option<&str>, now: Option<std::net::IpAddr>) -> String {
+/// Whether `ip` is no longer one of this machine's addresses: binding it fails as core's door does (door.py's
+/// EADDRNOTAVAIL). Anything else (a link-local address without its scope) counts as still here.
+fn gone(ip: std::net::IpAddr) -> bool {
+    std::net::TcpListener::bind((ip, 0)).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrNotAvailable)
+}
+
+fn door_line(
+    lan: Option<&str>,
+    said: Option<&str>,
+    now: Option<std::net::IpAddr>,
+    gone: impl Fn(std::net::IpAddr) -> bool,
+) -> String {
     let Some(lan) = lan else {
         return format!("Wi-Fi door: closed (`{}` opens it to pair a phone)", super::sudo_pointman("pair"));
     };
+    let host = lan.rsplit_once(':').map_or(lan, |(host, _)| host.trim_matches(['[', ']']));
+    if moved(lan, said, gone) {
+        let why = said.and_then(|s| s.strip_prefix("shut ")).map_or_else(
+            || format!("this machine isn't on {host} any more (its network or address changed)"),
+            str::to_string,
+        );
+        let fix = match now {
+            Some(ip) => format!("`{}` opens it on {ip} (asked first)", super::sudo_pointman("pair")),
+            None => format!("`{}` opens it again once this machine is on a network", super::sudo_pointman("pair")),
+        };
+        return format!("Wi-Fi door: shut, {why}. {fix}, `pointman pair --close` shuts it");
+    }
     match said.and_then(|s| s.strip_prefix("shut ")) {
-        Some(why) if moved(lan, said, now) => format!(
-            "Wi-Fi door: shut, {why}. `{}` opens it on {} (asked first), `pointman pair --close` shuts it",
-            super::sudo_pointman("pair"),
-            now.map(|ip| ip.to_string()).unwrap_or_default()
-        ),
         Some(why) => format!("Wi-Fi door: shut, {why}. The board tries again every 10 s; `pointman pair --close` shuts it"),
         None => format!("Wi-Fi door: open on https://{lan} (`pointman pair --close` shuts it)"),
     }
@@ -434,23 +453,38 @@ mod tests {
     #[test]
     fn a_door_shut_by_a_new_address_says_why_and_how_to_open_it_there() {
         let (lan, now) = (Some("192.168.1.20:8443"), Some("192.168.1.31".parse().unwrap()));
+        let old: std::net::IpAddr = "192.168.1.20".parse().unwrap();
+        let (left, stayed) = (|ip| ip == old, |_| false);
         let gone = "shut this machine isn't on 192.168.1.20 any more (its network or address changed), so nothing listens on 192.168.1.20:8443";
-        let line = door_line(lan, Some(gone), now);
+        let line = door_line(lan, Some(gone), now, left);
         assert!(line.starts_with("Wi-Fi door: shut, this machine isn't on 192.168.1.20 any more"), "{line}");
         let opens = format!("`{}` opens it on 192.168.1.31 (asked first)", super::super::sudo_pointman("pair"));
         assert!(line.contains(&opens), "{line}");
-        assert!(moved(lan.unwrap(), Some(gone), now));
+        assert!(moved(lan.unwrap(), Some(gone), left));
+        // the address went while core kept running: its old socket stays bound and it still says open, so the
+        // machine's own addresses decide, and pair offers to move it as above
+        let open = Some("open https://192.168.1.20:8443 pin sha256/x");
+        let line = door_line(lan, open, now, left);
+        assert!(line.starts_with("Wi-Fi door: shut, this machine isn't on 192.168.1.20 any more"), "{line}");
+        assert!(line.contains(&opens), "{line}");
+        assert!(moved(lan.unwrap(), open, left));
+        assert!(door_line(lan, open, None, left).contains("opens it again once this machine is on a network"));
         // shut on the address it still has (its port taken): it opens again by itself, and pair doesn't move it
-        let same = Some("192.168.1.20".parse().unwrap());
         let taken = "shut another program listens on 192.168.1.20:8443";
-        assert!(door_line(lan, Some(taken), same).contains("tries again every 10 s"));
-        assert!(!moved(lan.unwrap(), Some(taken), same));
-        // open, or core stopped (it says nothing), or no door
-        for said in [Some("open https://192.168.1.20:8443 pin sha256/x"), None] {
-            assert_eq!(door_line(lan, said, now), "Wi-Fi door: open on https://192.168.1.20:8443 (`pointman pair --close` shuts it)");
-            assert!(!moved(lan.unwrap(), said, now));
-        }
-        assert!(door_line(None, None, now).starts_with("Wi-Fi door: closed"));
+        assert!(door_line(lan, Some(taken), Some(old), stayed).contains("tries again every 10 s"));
+        assert!(!moved(lan.unwrap(), Some(taken), stayed));
+        // open where it is, or core stopped (it says nothing), or no door
+        assert_eq!(door_line(lan, open, now, stayed), "Wi-Fi door: open on https://192.168.1.20:8443 (`pointman pair --close` shuts it)");
+        assert!(!moved(lan.unwrap(), open, stayed));
+        assert_eq!(door_line(lan, None, now, left), "Wi-Fi door: open on https://192.168.1.20:8443 (`pointman pair --close` shuts it)");
+        assert!(!moved(lan.unwrap(), None, left));
+        assert!(door_line(None, None, now, left).starts_with("Wi-Fi door: closed"));
+    }
+
+    #[test]
+    fn an_address_this_machine_hasnt_got_is_gone() {
+        assert!(!gone("127.0.0.1".parse().unwrap()));
+        assert!(gone("192.0.2.77".parse().unwrap()), "TEST-NET-1 is no machine's own address");
     }
 
     #[test]
