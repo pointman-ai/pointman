@@ -772,13 +772,18 @@ impl ThreadView {
     /// over the first post you hadn't read, and the thread opens there, as the Mac's does (ThreadView.swift:46). 0, or a
     /// count the posts don't hold, puts no line. Call it after `open_in_draw`, from inside the same draw.
     pub fn mark_new_in_draw(&mut self, unread: i32) {
-        let me = self.ctx.me.clone();
-        let mine = |p: &Post| p.author.as_option().is_some_and(|a| a.name == me || self.ctx.member_handle(&a.id, &a.name) == me);
-        let at = first_unread(&self.posts, unread.max(0) as usize, mine);
+        let at = self.first_unread(unread);
         self.new_mark = at.map(|ix| (self.posts[ix].id.clone(), unread as usize));
         if let Some(ix) = at {
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
+    }
+
+    /// The first of the `unread` newest posts that aren't yours, if the posts held go back that far.
+    fn first_unread(&self, unread: i32) -> Option<usize> {
+        let me = &self.ctx.me;
+        let mine = |p: &Post| p.author.as_option().is_some_and(|a| a.name == *me || self.ctx.member_handle(&a.id, &a.name) == *me);
+        first_unread(&self.posts, unread.max(0) as usize, mine)
     }
 
     /// A thread opened (the app has its unread count as it opened, before opening marked it read): the "N new" line
@@ -788,7 +793,9 @@ impl ThreadView {
     /// list's end), so only the mark comes, and that post is the keys' pick, as a jump's is. Posts still coming: once
     /// they're in. Call it after `open_in_draw`, from inside the same draw.
     pub fn opened_in_draw(&mut self, unread: i32, asked: bool) {
-        if self.posts.is_empty() {
+        // MB-1125: or its first unread further up than the posts held: read back to it first, a page at a time
+        let further_up = || unread > 0 && self.in_thread.is_none() && self.first_unread(unread).is_none() && self.board.borrow().older(self.thread_id(), None);
+        if self.posts.is_empty() || further_up() {
             self.opening = Some((unread, asked));
             return;
         }
@@ -3891,6 +3898,51 @@ mod tests {
         let row = rect(cx, post::base_of(ix)).expect("drawn");
         let landed = rect(cx, post::A_MARK);
         assert!(on_row(landed, row), "the bar on the row, not over the new line: {landed:?}, row {row:?}");
+    }
+
+    /// MB-1125: a thread opened with its first unread further up than the posts its board holds (a live board holds the
+    /// newest 200) reads back to it a page at a time, then lands on it under its "N new" line, as with every post here.
+    #[gpui::test]
+    fn an_open_whose_first_unread_is_further_up_than_held_reads_back_to_it(cx: &mut TestAppContext) {
+        use next_board::pb::Channel;
+        use next_board::{Board, Counts, FixtureBoard, Group, Pane, Project, Task};
+        /// the last `held` of 30 posts, ten more each time older ones are asked for
+        struct Partial(FixtureBoard, Vec<Post>, std::cell::Cell<usize>);
+        impl Board for Partial {
+            fn me(&self) -> String { self.0.me() }
+            fn counts(&self) -> Counts { self.0.counts() }
+            fn projects(&self) -> Vec<Project> { self.0.projects() }
+            fn channels(&self) -> Vec<Channel> { self.0.channels() }
+            fn groups(&self) -> Vec<Group> { self.0.groups() }
+            fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
+            fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
+            fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
+            fn panes(&self) -> Vec<Pane> { self.0.panes() }
+            fn posts(&self, _thread: &str) -> Vec<Post> { self.1[self.1.len() - self.2.get()..].to_vec() }
+            fn reply(&mut self, thread: &str, text: &str) -> Option<Post> { self.0.reply(thread, text) }
+            fn read(&mut self, thread: &str) { self.0.read(thread) }
+            fn older(&self, _thread: &str, _to: Option<&str>) -> bool {
+                let more = self.2.get() < self.1.len();
+                self.2.set((self.2.get() + 10).min(self.1.len()));
+                more
+            }
+        }
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let posts: Vec<Post> = (1..=30)
+            .map(|i| serde_json::from_value(serde_json::json!({"id": format!("post_{i}"), "channel": {"id": "ch_9"}, "author": {"id": "mem_290", "name": "loupe"},
+                "createdAt": "2026-12-15T02:00:00Z", "blocks": [{"text": {"markdown": format!("post {i}")}}]})).unwrap())
+            .collect();
+        let board: SharedBoard = Rc::new(std::cell::RefCell::new(Partial(FixtureBoard::new(), posts, std::cell::Cell::new(10))));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_9", cx));
+        vcx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        view.update(vcx, |v, _| v.opened_in_draw(25, false));
+        assert_eq!(view.read_with(vcx, |v, _| v.new_line().map(|(id, _)| id.to_string())), None, "not yet: post_6 isn't held");
+        // each page lands as the board moves
+        for _ in 0..3 {
+            view.update(vcx, |v, cx| v.reload_quiet(cx));
+        }
+        assert_eq!(view.read_with(vcx, |v, _| v.posts().len()), 30);
+        assert_eq!(view.read_with(vcx, |v, _| v.new_line().map(|(id, n)| (id.to_string(), n))), Some(("post_6".into(), 25)), "landed on the first unread");
     }
 
     /// VEL-232: a post with one fenced line far wider than the thread, drawn, and the scroll its box keeps

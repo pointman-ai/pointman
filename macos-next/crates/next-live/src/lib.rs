@@ -9,6 +9,8 @@ mod at_work;
 mod awake;
 mod config_writes;
 mod copies;
+/// MB-1125: what Next shows, kept on this Mac, so it paints at launch before core answers
+mod disk;
 mod create;
 mod file_writes;
 mod files;
@@ -272,6 +274,16 @@ struct State {
     filling: BTreeSet<String>,
     /// threads whose first post is held: no older page to read (MB-1125)
     complete: BTreeSet<String>,
+    /// MB-1125: threads and side threads (by root) shown from this Mac's copy, which the stream keeps up to date; a
+    /// gap in it empties this, and the full load reads them again (disk.rs)
+    cached: BTreeSet<String>,
+    /// the last event applied, kept with the copy so the next launch's stream goes on from it (disk.rs); None from
+    /// a gap until the full load has read everything again (`regap`)
+    event: Option<String>,
+    regap: bool,
+    /// threads and side threads (by root) whose last read failed, or that the copy showed and none has read since: as
+    /// unsure as one on its way, till a read of it succeeds (disk.rs)
+    failed_reads: BTreeSet<String>,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
@@ -397,6 +409,11 @@ struct Shared {
     /// MB-1125: what no one is waiting on to draw (a thread's older pages, a thread or side thread read again after an
     /// event): a lane of its own, so a click never queues behind a long thread's history
     fill_wants: Mutex<Sender<Want>>,
+    /// MB-1125: the folder this board is kept in on this Mac (disk.rs); None: not kept, or forgotten at sign-out
+    disk: Mutex<Option<std::path::PathBuf>>,
+    /// MB-1125: threads and side threads (by root) with a read asked for or running, and how many: an event may have
+    /// asked for it, so the copy written meanwhile has them read again at launch (disk.rs)
+    reads: Mutex<HashMap<String, usize>>,
     /// VEL-176: when a thread's posts or a side thread were first asked for, until they're shown (open_timer.rs)
     asked_at: open_timer::AskedAt,
     /// the channels a screen shows, the first first (`load_first`): their threads come first in the first load
@@ -454,6 +471,22 @@ struct Shared {
     outside: outside::Here,
 }
 
+impl State {
+    /// A thread's or side thread's read answered: one that failed leaves it unsure till one succeeds (`failed_reads`).
+    fn read_failed(&mut self, w: &Want, failed: bool) {
+        let key = match w {
+            Want::Posts(t) => t,
+            Want::Side(_, root) => root,
+            _ => return,
+        };
+        if failed {
+            self.failed_reads.insert(key.clone());
+        } else {
+            self.failed_reads.remove(key);
+        }
+    }
+}
+
 impl Shared {
     fn trust(&self) -> Arc<MachineTrust> {
         self.trust.lock().unwrap().get_or_insert_with(|| Arc::new(MachineTrust::keychain())).clone()
@@ -483,6 +516,7 @@ impl Shared {
             // first load's other channels, past the link's wait (VEL-95)
             // read again, with what's held still shown meanwhile: the fill lane (a first open comes through `want_once`)
             Want::Posts(_) | Want::Side(..) => {
+                self.reading(&w, 1);
                 let _ = self.fill_wants.lock().unwrap().send(w);
             }
             Want::Today | Want::Channel(_) | Want::Browse(_) | Want::ProjectChannels(_) | Want::Search(_) | Want::PostThread(_) => {
@@ -499,6 +533,22 @@ impl Shared {
         }
     }
 
+    /// A thread's or side thread's read asked for (`n` 1) or done (`n` minus how many asks it answered): `reads`.
+    fn reading(&self, w: &Want, n: isize) {
+        let key = match w {
+            Want::Posts(t) => t,
+            Want::Side(_, root) => root,
+            _ => return,
+        };
+        let mut reads = self.reads.lock().unwrap();
+        let left = reads.get(key).map_or(0, |c| *c as isize) + n;
+        if left > 0 {
+            reads.insert(key.clone(), left as usize);
+        } else {
+            reads.remove(key);
+        }
+    }
+
     /// Asks once while it's pending: the cache says what's been asked for and not yet loaded.
     fn want_once(&self, w: Want) {
         if self.state.lock().unwrap().asked.insert(w.clone()) {
@@ -506,6 +556,7 @@ impl Shared {
             match w {
                 // a screen waits on it: the open lane, never behind a fill (MB-1125)
                 Want::Posts(_) | Want::Side(..) | Want::OlderPosts(..) => {
+                    self.reading(&w, 1);
                     let _ = self.post_wants.lock().unwrap().send(w);
                 }
                 w => self.want(w),
@@ -555,21 +606,32 @@ impl LiveBoard {
     }
 
     pub fn with_client(client: Client) -> LiveBoard {
+        LiveBoard::kept_in(client, None)
+    }
+
+    /// MB-1125: with what was kept of it in `disk` shown at once, and the events from where that copy had got to
+    /// (disk.rs).
+    pub(crate) fn kept_in(client: Client, disk: Option<std::path::PathBuf>) -> LiveBoard {
         iroh_path::registering(&client);
+        let mut state = State::default();
+        state.event = disk.as_deref().and_then(|d| disk::load(d, &mut state));
+        let written = disk::seed(&state);
         let (tx, rx) = channel();
         let (post_tx, post_rx) = channel();
         let (fill_tx, fill_rx) = channel();
-        let (events, up) = client.stream(None);
+        let (events, up) = client.stream(state.event.clone());
         let (trace_tx, trace_rx) = channel();
         let (telemetry_tx, telemetry_rx) = channel();
         let shared = Arc::new(Shared {
-            state: Mutex::new(State::default()),
+            state: Mutex::new(state),
             version: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
             me_tries: AtomicU32::new(0),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
             fill_wants: Mutex::new(fill_tx),
+            disk: Mutex::new(disk),
+            reads: Mutex::default(),
             asked_at: Default::default(),
             first: Mutex::default(),
             opened: Mutex::default(),
@@ -610,6 +672,10 @@ impl LiveBoard {
             .name("live-posts".into())
             .spawn(move || keep::kept(&s, "live-posts", || load_loop(&s, &c, &post_rx, Duration::ZERO)))
             .unwrap();
+        if shared.disk.lock().unwrap().is_some() {
+            let s = shared.clone();
+            std::thread::Builder::new().name("live-disk".into()).spawn(move || disk::writer(&s, written)).unwrap();
+        }
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new()
             .name("live-fill".into())
@@ -963,14 +1029,15 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
     loop {
         let Ok(first) = rx.recv() else { return };
         // what comes together is done together (an event storm is one reload)
-        let mut batch = BTreeSet::from([first]);
+        // (with how many times each was asked: `reads` counts them)
+        let mut batch = std::collections::BTreeMap::from([(first, 1)]);
         while let Ok(more) = rx.recv_timeout(wait) {
-            batch.insert(more);
+            *batch.entry(more).or_insert(0) += 1;
         }
-        if batch.contains(&Want::Stop) || shared.stopped.load(Ordering::Relaxed) {
+        if batch.contains_key(&Want::Stop) || shared.stopped.load(Ordering::Relaxed) {
             return;
         }
-        for want in batch {
+        for (want, asks) in batch {
             // (the loader the test's next read goes to: live-loader's)
             #[cfg(test)]
             if std::thread::current().name() == Some("live-loader") && shared.panic_once.swap(false, Ordering::SeqCst) {
@@ -978,6 +1045,9 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
             }
             let result = serve(shared, client, &want);
             let mut st = shared.state.lock().unwrap();
+            // marked failed before the count drops, under the writer's lock order (state, then reads): never in neither
+            st.read_failed(&want, result.is_err());
+            shared.reading(&want, -asks);
             st.asked.remove(&want);
             match result {
                 Ok(()) => st.error = None,
@@ -1071,7 +1141,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             // view asks for meanwhile is read fresh on its own loader already (VEL-66: re-read, 2.6 s of a first load)
             let (were_posts, were_tasks): (Vec<String>, Vec<String>) = {
                 let st = shared.state.lock().unwrap();
-                (st.posts.keys().cloned().collect(), st.tasks.keys().cloned().collect())
+                // (not those this Mac's copy showed, which the stream keeps: MB-1125)
+                (st.posts.keys().filter(|t| !st.cached.contains(*t)).cloned().collect(), st.tasks.keys().cloned().collect())
             };
             // (its answer gives the client the workspace too, so the lists after it don't each ask core for it again)
             let me: pb::GetMeResponse = call(client, "GetMe", json!({}))?;
@@ -1090,7 +1161,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             attention(shared, client)?;
             // what a view had asked for before this load
             for t in were_posts {
-                posts_of(shared, client, &t)?;
+                let read = posts_of(shared, client, &t);
+                shared.state.lock().unwrap().read_failed(&Want::Posts(t), read.is_err());
+                read?;
             }
             for p in were_tasks {
                 tasks_of(shared, client, &p)?;
@@ -1100,10 +1173,14 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 task_writes::epics_of(shared, client, &p)?;
             }
             // and the side threads it asked for (one whose root has gone isn't the board's failing)
-            let sides: Vec<(String, String)> =
-                shared.state.lock().unwrap().sides.iter().map(|(root, s)| (s.thread.clone(), root.clone())).collect();
+            let sides: Vec<(String, String)> = {
+                let st = shared.state.lock().unwrap();
+                st.sides.iter().filter(|(root, _)| !st.cached.contains(*root)).map(|(root, s)| (s.thread.clone(), root.clone())).collect()
+            };
             for (t, root) in sides {
-                if let Err(e) = sides::in_thread(shared, client, &t, &root) {
+                let read = sides::in_thread(shared, client, &t, &root);
+                shared.state.lock().unwrap().read_failed(&Want::Side(t, root.clone()), read.is_err());
+                if let Err(e) = read {
                     eprintln!("pointman-next: {root}'s side thread: {e}");
                 }
             }
@@ -1163,7 +1240,11 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             }
             // projects' channels again when next shown (what changed meanwhile came with no event)
             project_channels::stale(shared);
-            shared.state.lock().unwrap().loaded = true;
+            {
+                let mut st = shared.state.lock().unwrap();
+                // everything read again: the copy follows the events from the next (MB-1125)
+                (st.loaded, st.regap) = (true, false);
+            }
             shared.changed();
             Ok(())
         }
@@ -1579,7 +1660,15 @@ fn follow(
             shared.stream_gone.store(false, Ordering::Relaxed);
         }
         match item {
-            Ok(Heard::Event(event)) => apply(&shared, event),
+            Ok(Heard::Event(event)) => {
+                let id = event.id.clone();
+                apply(&shared, event);
+                // applied: the copy kept on this Mac has it from here (disk.rs), the reads it asked for aside (`reads`)
+                let mut st = shared.state.lock().unwrap();
+                if !id.is_empty() && !st.regap {
+                    st.event = Some(id);
+                }
+            }
             Ok(Heard::Frame(frame)) => route(&shared, frame),
             // core welcomed it again after a break (or a sign-in): live now, before any event (stream_down, above)
             // VEL-170: and if no load has said who you are yet, one is asked for now that core answers
@@ -1590,6 +1679,12 @@ fn follow(
             }
             // behind, or reconnected: what's cached may be stale
             Err(pointman_client::Error::Gap(_)) => {
+                // what this Mac's copy showed is read again with the rest, and the copy follows no event till then (MB-1125)
+                {
+                    let mut st = shared.state.lock().unwrap();
+                    st.cached.clear();
+                    (st.event, st.regap) = (None, true);
+                }
                 open_timer::gap(shared.state.lock().unwrap().posts.len());
                 shared.want(Want::Everything);
                 traces::rehold(&shared);
@@ -1602,6 +1697,7 @@ fn follow(
             }
             // another key (MB-1012): the stream has stopped for good, and the app asks to pair again
             Err(pointman_client::Error::KeyChanged(m)) => {
+                disk::forget(&shared);
                 shared.state.lock().unwrap().error = Some(m);
                 shared.key_changed.store(true, Ordering::Relaxed);
                 shared.stream_gone.store(true, Ordering::Relaxed);
@@ -1759,8 +1855,17 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::PostDeleted(p)) => {
             files::post_moved(shared, &thread, None);
             let again = {
-                let st = shared.state.lock().unwrap();
+                let mut st = shared.state.lock().unwrap();
                 let mut again = p.post.as_option().map(|d| sides::holding(&st, &d.id)).unwrap_or_default();
+                // gone from here at once, so it's gone from the copy kept on this Mac too (MB-1125)
+                if let Some(gone) = p.post.as_option().map(|d| d.id.clone()) {
+                    if let Some(posts) = st.posts.get_mut(&thread) {
+                        Arc::make_mut(posts).retain(|p| p.id != gone);
+                    }
+                    for side in st.sides.values_mut().filter(|s| s.posts.iter().any(|p| p.id == gone)) {
+                        Arc::make_mut(&mut side.posts).retain(|p| p.id != gone);
+                    }
+                }
                 if !thread.is_empty() && st.posts.contains_key(&thread) {
                     again.push(Want::Posts(thread));
                 }

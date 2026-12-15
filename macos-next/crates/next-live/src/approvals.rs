@@ -606,6 +606,8 @@ pub(crate) fn sign_out_here(shared: &Shared, client: &Client, address: &str) -> 
         }
     }
     client.set_token("");
+    // MB-1125: what this Mac kept of the board goes with the sign-in
+    crate::disk::forget(shared);
     {
         let mut st = shared.state.lock().unwrap();
         st.approvals.signed_out_here = true;

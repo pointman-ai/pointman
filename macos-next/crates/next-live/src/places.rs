@@ -17,6 +17,11 @@ fn scratch() -> PathBuf {
     std::env::temp_dir().join(format!("pointman-next-unlaunched-{}", std::process::id()))
 }
 
+/// Whether a launch named the folders: only then is anything of a board kept in them (MB-1125, disk.rs).
+pub(crate) fn named() -> bool {
+    NAMED.get().is_some()
+}
+
 /// The app's folder the launch named, else the scratch one.
 pub fn folder() -> PathBuf {
     NAMED.get().map(|n| n.0.clone()).unwrap_or_else(scratch)

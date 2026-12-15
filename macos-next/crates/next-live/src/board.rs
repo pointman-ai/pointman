@@ -70,7 +70,7 @@ pub fn open_board(url: &str, token: &str, writes: &Writes) -> LiveBoard {
 }
 
 fn with_client(client: pointman_client::Client, url: &str, writes: &Writes) -> LiveBoard {
-    LiveBoard::with_client(client.with_writes(writes.clone())).with_address(url).with_writes(writes.clone())
+    LiveBoard::kept_in(client.with_writes(writes.clone()), crate::disk::folder_for(url)).with_address(url).with_writes(writes.clone())
 }
 
 #[cfg(test)]
