@@ -8,8 +8,6 @@ from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_deleted_words import anywhere
 from tests.test_typed_conversations import new_channel, new_post, ok
-from tests.test_typed_jobs import ask
-from tests.test_v1 import machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 
@@ -154,9 +152,10 @@ def test_two_calls_with_one_key_that_both_wait_for_the_writer_lock_make_one_chan
 
 @pytest.mark.both_cores
 def test_two_calls_with_one_key_that_both_wait_for_the_writer_lock_make_one_job(env):
-    """Both cores: the same for CreateJob (jobs.rs's own copy of the check)."""
+    """Both cores: the same for CreateJob (an extension's command: the Rust core makes it itself, jobs.rs)."""
     c, james = env["client"], env["james"]
-    machine(env, "studio")
-    out = raced(env, lambda: ask(c, james, requestId="k-race").json()["job"])
+    jobs = "/v1/workspaces/ws_1/jobs"
+    job = {"kind": "resolve_render", "params": {"extension": {"timeline": "Cut 2"}}}
+    out = raced(env, lambda: c.post(jobs, headers=james, json={"job": job, "requestId": "k-race"}).json()["job"])
     assert out[0]["id"] == out[1]["id"]
-    assert len(c.get("/v1/workspaces/ws_1/jobs", headers=james, params={"kind": "node_ping"}).json()["jobs"]) == 1
+    assert len(c.get(jobs, headers=james, params={"kind": "resolve_render"}).json()["jobs"]) == 1
