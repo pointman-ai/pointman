@@ -34,6 +34,19 @@ final class RefRowsTests: XCTestCase {
                        [Ref.member("gantt"), Ref.channel(40), Ref.machine("mac-m4")])
     }
 
+    func testAWaitOrALatePromiseCitesItsPostAsALink() {
+        let waiting = StatusLine(handle: "gantt", name: "Gantt", state: "waiting", since: 0, waitingOn: ["Loupe"], post: 100245)
+        XCTAssertTrue(waiting.words().hasSuffix(" since \(StatusLine.clock(0)) · [100245]"))
+        XCTAssertEqual(links(waiting.linked(now: 60))["[100245]"], Ref.message(100245))
+        XCTAssertEqual(waiting.label, "Gantt, waiting for Loupe since \(StatusLine.clock(0)), post 100245")
+        let late = StatusLine(handle: "gantt", name: "Gantt", state: "overdue", since: 0, expectBy: 0, run: 7, post: 100245)
+        XCTAssertTrue(late.words(now: 600).hasSuffix("said it'd report by \(StatusLine.clock(0)) · [100245]"))
+        XCTAssertEqual(links(late.cited(now: 600))["[100245]"], Ref.message(100245), "a run's warm row links it too")
+        XCTAssertEqual(late.refs(here: 1, machine: nil, handle: { _ in nil }).last?.url, Ref.message(100245))
+        XCTAssertEqual(Ref.message(100245).absoluteString, "pointman://message/100245", "the link a [100245] in a post opens")
+        XCTAssertFalse(StatusLine(handle: "gantt", name: "Gantt", state: "waiting", since: 0).words().contains("["))
+    }
+
     func testATodoOffersItsOwnLinkThenEachInItsText() {
         var text = AttributedString("read this and that")
         text[text.range(of: "this")!].link = URL(string: "https://example.com/a")

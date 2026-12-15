@@ -24,6 +24,9 @@ enum Ref {
     /// pointman://channel/40?post=1170: a post, in its channel.
     static func post(_ id: Int, channel: Int) -> URL { link("channel", String(channel), post: id) }
 
+    /// pointman://message/1170: a post by its number alone, as a [1170] in a post's text links it; core says where it is.
+    static func message(_ id: Int) -> URL { link("message", String(id)) }
+
     /// pointman://channel/40?thread=1170: a post's thread, in its channel; &post=1180 at a reply there.
     static func thread(_ root: Int, channel: Int, post: Int? = nil) -> URL {
         link("channel", String(channel), query: [URLQueryItem(name: "thread", value: String(root))]
