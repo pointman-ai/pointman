@@ -42,7 +42,7 @@ INBOX = "mb_inbox"         # a post, a mention or a DM's members changed: what a
 VAULT = "mb_vault"         # a vault item, version, grant or seal changed, with its workspace's id (MB-730)
 NOTES = "mb_notes"         # a note on a file changed, with its workspace's id: nodes are sent `notes` (VEL-9)
 SYNCS = "mb_syncs"         # the syncs changed: nodes are sent `syncs` (VEL-9)
-TOKENS = "mb_tokens"       # a token deleted, its name the payload: its streams close (MB-1134)
+TOKENS = "mb_tokens"       # a token deleted, its id the payload (names repeat): its streams close (MB-1134)
 BOOKKEEPING = ("events_head", "words_docs", "words_terms")      # tables of its own, filled by Postgres itself
 # a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
 # MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy

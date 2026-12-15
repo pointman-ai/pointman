@@ -739,7 +739,9 @@ def test_a_removed_machines_stream_closes_at_once_and_no_later_job_reaches_it(co
     node = {"Authorization": f"Bearer {token}"}
     device, _ = paired_app(data, "james", "James's iPhone")
     phone, phone_id = paired_app(data, "james", "James's iPad")
-    with connect(c, node) as (ws, _), connect(c, phone, {"t": "hello", "protocol": 2, "app": "ipad"}) as (app, _):
+    twin, _ = paired_app(data, "james", "James's iPad")      # another iPad, its name the same: its stream stays
+    hello = {"t": "hello", "protocol": 2, "app": "ipad"}
+    with connect(c, node) as (ws, _), connect(c, phone, hello) as (app, _), connect(c, twin, hello) as (other, _):
         assert nodes(c, james)
         r = c.delete("/v1/me/machines/studio", headers=device)
         assert r.status_code == 200, r.text
@@ -751,5 +753,7 @@ def test_a_removed_machines_stream_closes_at_once_and_no_later_job_reaches_it(co
         r = c.delete(f"/v1/me/apps/{encode('app', phone_id)}", headers=device)
         assert r.status_code == 200, r.text
         assert closed_within(app, 1.5) == 4401
+        other.send_json({"t": "call", "id": 7, "method": "GET", "path": "/v1/me"})
+        assert replies(other, 1)[7]["status"] == 200             # the twin's stream is still open, and answers
     with pytest.raises(WebSocketDisconnect), connect(c, node):
         pass                                   # the old token opens nothing

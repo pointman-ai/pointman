@@ -3507,11 +3507,11 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER mb_syncs_changed AFTER INSERT OR UPDATE OR DELETE ON syncs
     FOR EACH ROW EXECUTE FUNCTION mb_syncs_changed();
--- a token deleted (a machine removed or replaced, an app signed out, a member gone), its name the payload, by
+-- a token deleted (a machine removed or replaced, an app signed out, a member gone), its id the payload, by
 -- whichever core deleted it: the stream closes what's open with it (stream.py watch_tokens, MB-1134)
 CREATE OR REPLACE FUNCTION mb_tokens_deleted() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM pg_notify('mb_tokens', old.name);
+    PERFORM pg_notify('mb_tokens', old.id::text);
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER mb_tokens_deleted AFTER DELETE ON tokens

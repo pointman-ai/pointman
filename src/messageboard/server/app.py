@@ -356,8 +356,8 @@ class ChangeWatcher:
         # what a node's extensions read (VEL-9): notes changed per workspace (0: one whose workspace is gone), and the syncs
         self.notes: dict[int, int] = {}
         self.syncs = 0
-        self.tokens = 0               # tokens deleted (pg.TOKENS): their names wait in `revoked` for the stream
-        self.revoked: set[str] = set()
+        self.tokens = 0               # tokens deleted (pg.TOKENS): their ids wait in `revoked` for the stream
+        self.revoked: set[int] = set()
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
         self._calling: asyncio.Task | None = None   # they run beside the feed, never holding it up
@@ -391,8 +391,8 @@ class ChangeWatcher:
                     self.notes[w] = self.notes.get(w, 0) + 1
                 if pg.SYNCS in got:
                     self.syncs += 1
-                if names := got.get(pg.TOKENS):
-                    self.revoked |= names
+                if ids := {int(w) for w in got.get(pg.TOKENS, ()) if w.isdigit()}:
+                    self.revoked |= ids
                     self.tokens += 1
                 self.cond.notify_all()
             if self.on_change:

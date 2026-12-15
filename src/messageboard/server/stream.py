@@ -83,6 +83,7 @@ class Node:
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
     close: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)   # its token's gone (MB-1134)
+    token_id: int | None = None         # its token's id: deleted, the stream closes (MB-1134; names repeat)
     bound: bool = False                 # its token is bound to `machine` (node_binding.py): terminals need that
     workspace_id: int | None = None     # its token's workspace: a terminal's jobs go only to a node of the same
     serves: frozenset[str] = frozenset()    # what the Rust core sends it itself (X-MB-Stream-Serves): not sent here
@@ -138,10 +139,11 @@ class Streams:
         self.panes: panes.Relay | None = None             # and pane frames (panes.py)
         self.calls: call_relay.Relay | None = None        # and relayed agents' words in calls (call_relay.py)
 
-    async def revoked(self, names: set[str]) -> int:
-        """Close every stream, node or app, opened with one of these tokens: deleted, so it's refused from now on
-        (MB-1134). Its close code is 4401, as a stream that opened with it now would be. How many closed."""
-        open_ = [s for s in [*self.nodes.values(), *self.apps.values()] if s.token_name in names and s.close]
+    async def revoked(self, ids: set[int]) -> int:
+        """Close every stream, node or app, opened with one of these tokens (by id: two can share a name): deleted,
+        so it's refused from now on (MB-1134). Its close code is 4401, as a stream that opened with it now would be.
+        How many closed."""
+        open_ = [s for s in [*self.nodes.values(), *self.apps.values()] if s.token_id in ids and s.close]
         for s in open_:
             with contextlib.suppress(Exception):     # one already going
                 await s.close()
@@ -508,11 +510,11 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         closes the streams open with it at once, so nothing more is sent to it (MB-1134). Runs for core's whole
         life, as watch_jobs does."""
         while not changes.closing:
-            seen = changes.tokens                # with the names, before any await: none can slip between
-            names, changes.revoked = changes.revoked, set()
-            if names:
+            seen = changes.tokens                # with the ids, before any await: none can slip between
+            ids, changes.revoked = changes.revoked, set()
+            if ids:
                 try:
-                    if n := await streams.revoked(names):
+                    if n := await streams.revoked(ids):
                         log.info("stream: %d stream(s) closed, their token deleted", n)
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
                     log.exception("stream: closing streams of deleted tokens failed")
@@ -710,7 +712,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
-                    harnesses=_harnesses(hello.get("harnesses")), send=send, close=revoke, bound=bound, workspace_id=workspace_id,
+                    harnesses=_harnesses(hello.get("harnesses")), send=send, close=revoke, token_id=p.token_id, bound=bound, workspace_id=workspace_id,
                     serves=rusts)
         if _settings(node, hello):
             await settings_said(node)
