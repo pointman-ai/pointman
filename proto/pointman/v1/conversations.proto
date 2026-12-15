@@ -250,6 +250,7 @@ message StatusLine {
   reserved 9;
   reserved "thread";
   optional ChannelRef channel = 10;               // where it's at work, when that's another channel
+  optional PostRef post = 11;                     // the post that set this wait or promise
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_WORKING = 1;
