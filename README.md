@@ -28,7 +28,7 @@ thing on one machine of your own.
 | A board on one Linux machine | **works**: the same steps, run on clean Ubuntu 24.04 and Debian 13 |
 | Prebuilt binaries, Homebrew, a one-line install | not yet: build from source |
 | One command that fetches and starts everything | not yet: `pointman up` needs a bundle you make and this checkout |
-| Pairing a phone, or a second machine, with a board you run | on your Wi-Fi, with `sudo pointman pair`; not yet run end to end |
+| Pairing a phone, or a second machine, with a board you run | on your Wi-Fi, with `sudo pointman pair`; a second machine run end to end, a phone not yet |
 | A web page for the board | none: the CLI on the machine, and the apps |
 | Hosting a board for a team | not supported yet: [docs/self-host.md](docs/self-host.md) says what exists |
 
@@ -99,13 +99,15 @@ board and keeps its data.
 
 **Checked:** steps 1 to 5 ran from a clean clone on Ubuntu 24.04 (x86_64), and steps 2 to 5 on Debian 13 with the
 same binaries. The post landed in `#general`, and the board and node came back after a reboot. The first build took
-about 25 minutes (the core about 4, the node about 21).
+about 25 minutes (the core about 4, the node about 21). **Not checked:** building on Debian, Arm, and a desktop login
+(every run was over a terminal, with no desktop).
 
-**You need,** besides git and rustup: a C compiler (the build fails with `linker cc not found` without one) and
-`unzip` (step 3 uses it). On Ubuntu or Debian:
+**You need,** besides git and rustup: a C compiler (the build fails with `linker cc not found` without one),
+`unzip` (step 3 uses it) and your user's D-Bus (`sudo pointman pair` restarts the board through it, and fails with
+`Transport endpoint is not connected` without it; most installs have it already). On Ubuntu or Debian:
 
 ```bash
-sudo apt install git curl build-essential unzip
+sudo apt install git curl build-essential unzip dbus-user-session
 ```
 
 Then follow the Mac's steps, with these changes:
@@ -117,6 +119,8 @@ Then follow the Mac's steps, with these changes:
   services when you log out: the board stopped answering as the SSH session ended, and came back only at the next
   login. With linger on, it kept answering after logout and came back after a reboot.
 - `~/.local/bin` is on Ubuntu's `PATH` from your next login once the folder exists; elsewhere, add it yourself.
+- **`sudo` doesn't look in `~/.local/bin`** on Ubuntu or Debian (`sudo: pointman: command not found`). Wherever this
+  README says `sudo pointman …`, run `sudo ~/.local/bin/pointman …`.
 - On NixOS the pack can't carry Postgres. Make it with `nixos-x86_64`, and pass
   `--postgres-bin <postgresql_16's bin folder>` to `up`.
 - `node/packaging/install-linux.sh` installs or updates the node on its own (`--help` lists what it takes).
@@ -141,16 +145,18 @@ sudo pointman pair    # asks once to open the board's door to the Wi-Fi, then sh
 
 Scan the QR with the iPhone app built from `ios/` (see [The apps](#the-apps)), then type at the machine the 4 digits
 the phone shows. A wrong number, or none, says no. Once it's in, the phone can approve what agents and commands do as
-you. The door listens on this machine's Wi-Fi address, from port 8443: a firewall (ufw, firewalld) must let that port
-in. `pointman pair --close` shuts it.
+you. The door listens on this machine's Wi-Fi address, from port 8443: a firewall must let that port in. With ufw:
+`sudo ufw allow 8443/tcp`. Without it, `join` stops after about 30 seconds with `can't reach https://<address>:8443:
+timeout`. `pointman pair --close` shuts the door.
 
 **Checked on Linux:** `sudo pointman pair` made the machine's key, opened the door and showed the QR and its link.
 **Not run:** a phone scanning it.
 
 ## A second machine on your Wi-Fi
 
-Another machine's node can join a board `up` made, with no hosted service. **Not yet run end to end:** the commands
-are tested on their own, not together on two machines.
+Another machine's node can join a board `up` made, with no hosted service. **Checked:** two Ubuntu 24.04 machines on
+one network (containers), with ufw on the board's: the second joined, posted in `#general`, and was let in with
+`sudo pointman devices add`.
 
 ```bash
 # on the board's machine: opens its door to the Wi-Fi (asked once) and prints a link
@@ -160,8 +166,10 @@ sudo pointman pair --machine
 pointman join 'pointman://pair?url=…'
 ```
 
-`join` prints 4 digits. Type them at the board's machine, where `pair` shows the other machine's name and address
-first. A wrong number, or none, says no, and the link works once, for 10 minutes.
+`join` first asks which folder this machine publishes from, then prints 4 digits. Type them at the board's machine,
+where `pair` shows the other machine's name and address first. A wrong number, or none, says no, and the link works
+once, for 10 minutes. Once in, `join` asks you to trust the board's machine as your first device: its fingerprint is
+the one `up` printed for the board's key (`Made <machine>'s key, …: XXXX-XXXX-XXXX-XXXX`).
 
 **What joining lets that machine do:** its node runs agents on the board as you, and opens the secrets you share
 with it. Its `agent.toml` keeps the board's address, a token and the pin of the board's own key (0600). It trusts
@@ -172,7 +180,10 @@ until you join again. The board must be on your network (a private address or a 
   does, which you then let in from one of your devices.
 - `pointman pair --close` shuts the board's door to the Wi-Fi. Joined machines stay joined, and reach it again once
   `sudo pointman pair` opens it.
-- The link names the board's machine by its address on the Wi-Fi. If that address changes, join again.
+- The link names the board's machine by its address on the Wi-Fi. **If that address changes while the door is
+  open, the board doesn't start,** on its own machine too (`could not bind … 8443` in its log). `pointman pair --close`
+  brings it back, with its data. Joining again from the same machine then needs `pointman join --force '<link>'`, and
+  is refused today at the last step (`there's a machine called <name> already`).
 
 ## Your first agent
 
