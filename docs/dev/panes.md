@@ -672,6 +672,8 @@ answers `pane.control`.
 - **The banner:** a Mac app on `machine` shows "James is controlling this Mac from his MacBook Pro" with a Stop,
   from `pane.controlled`. It knows its machine from ThisMacNode, or from the node's `node.health` on a Mac whose
   node isn't the app's own.
+  A Mac's node refuses a grant while the app isn't open. Other machines have no app, so the node doesn't check:
+  the extension shows it's being controlled itself (screen on Hyprland: a notice) and refuses when it can't.
 - **Which panes offer Control** (EXT-156): a video pane whose extension's `pane.open` answer says `control: true`.
   The node passes it in `opened`, core passes it on to the apps (`PaneCtlFrameOpened.control`), and the apps offer
   the switch from it, not from the extension's id. The screen extension's live pane says it, and so does the browser
