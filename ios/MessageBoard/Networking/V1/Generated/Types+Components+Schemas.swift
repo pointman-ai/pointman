@@ -30847,6 +30847,10 @@ extension Components {
             internal var lastActiveAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/StatusLine/member`.
             internal var member: Components.Schemas.MemberRef?
+            /// the post that set this wait or promise
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLine/post`.
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/StatusLine/run`.
             internal var run: Components.Schemas.RunRef?
             /// when this state began
@@ -30865,6 +30869,7 @@ extension Components {
             ///   - expectBy: when it said it would report
             ///   - lastActiveAt:
             ///   - member:
+            ///   - post: the post that set this wait or promise
             ///   - run:
             ///   - since: when this state began
             ///   - state:
@@ -30875,6 +30880,7 @@ extension Components {
                 expectBy: Foundation.Date? = nil,
                 lastActiveAt: Foundation.Date? = nil,
                 member: Components.Schemas.MemberRef? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 run: Components.Schemas.RunRef? = nil,
                 since: Foundation.Date? = nil,
                 state: Components.Schemas.StatusLineState? = nil,
@@ -30885,6 +30891,7 @@ extension Components {
                 self.expectBy = expectBy
                 self.lastActiveAt = lastActiveAt
                 self.member = member
+                self.post = post
                 self.run = run
                 self.since = since
                 self.state = state
@@ -30896,6 +30903,7 @@ extension Components {
                 case expectBy
                 case lastActiveAt
                 case member
+                case post
                 case run
                 case since
                 case state

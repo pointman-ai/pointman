@@ -41,7 +41,7 @@ const POSTS: [&str; 3] = ["post.created", "post.edited", "reaction.changed"]; //
 const COUNTED: [&str; 3] = ["post.created", "post.deleted", "channel.read"]; // they change the reader's badges
 const BY_THREAD: [&str; 3] = ["thread.read", "thread.updated", "follow.updated"]; // their subject: the thread's post
 const TODAY: [(&str, i64); 5] = [("rings", 1), ("needs_you", 2), ("todos", 4), ("done", 8), ("pinned", 16)];
-const GAP_AFTER: i64 = 5000; // further behind than this (run.events aside): reload
+const GAP_AFTER: i64 = 20000; // further behind than this (run.events aside): reload (a day away doesn't)
 const RUN_EVENTS: &str = "run.events";
 
 // ---------------------------------------------------------------- the call

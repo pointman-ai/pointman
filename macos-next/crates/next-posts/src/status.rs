@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, FontWeight, Global, HighlightStyle, IntoElement, SharedString, StyledText, div, prelude::*};
+use gpui::{AnyElement, App, FontWeight, Global, HighlightStyle, InteractiveText, IntoElement, SharedString, StyledText, div, prelude::*};
 use next_board::StatusLine;
 use next_board::at_work::{self, Pace, Run};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -263,11 +263,12 @@ fn joined(names: &[String]) -> String {
 
 /// What a line says after the name (StatusLine.words): "Reading the thread · 5 min. ago", "quiet for 25 min: may be
 /// stuck", "waiting for Gantt since 06:28", "25 min late: said it'd report by 06:28", "its machine is offline, since
-/// 06:28". `name` gives a member's name from their id and handle.
+/// 06:28"; a wait or promise ends with the post that set it, " · [100245]" (MB-1124). `name` gives a member's name from
+/// their id and handle.
 pub fn words(l: &StatusLine, now: i64, name: impl Fn(&str, &str) -> String) -> String {
     let since = l.since.as_option().map(|t| t.seconds).unwrap_or(now);
     let last = l.last_active_at.as_option().map(|t| t.seconds);
-    match l.state.to_i32() {
+    let w = match l.state.to_i32() {
         1 => {
             let doing = l.doing.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "working".into());
             match last {
@@ -287,7 +288,24 @@ pub fn words(l: &StatusLine, now: i64, name: impl Fn(&str, &str) -> String) -> S
         },
         5 => format!("its machine is offline, since {}", clock(since, now)),
         _ => String::new(),
+    };
+    match post_ref(l) {
+        Some((r, _)) => format!("{w} · {r}"),
+        None => w,
     }
+}
+
+/// The post that set a line's wait or promise as the board writes it, "[100245]", and the link that opens it.
+pub fn post_ref(l: &StatusLine) -> Option<(String, String)> {
+    let id = &l.post.as_option()?.id;
+    Some((format!("[{}]", id.strip_prefix("post_")?), format!("pm:post:{id}")))
+}
+
+/// What a click on a line opens: the channel it's working in when that's another one, else its run, else its post.
+fn line_opens(l: &StatusLine, here: &str) -> Option<String> {
+    let run = l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty());
+    let away = elsewhere(l, here).map(|t| format!("pm:channel:{t}"));
+    away.or(run.map(|r| format!("pm:run:{r}"))).or(post_ref(l).map(|(_, link)| link))
 }
 
 /// whether a line's channel is another one than `here` (an item's owner shows in its channel wherever it works)
@@ -316,7 +334,12 @@ pub fn row_words(set: &Set, ctx: &PostCtx, end: &dyn Fn(&Run) -> Option<i64>, no
         let who = name(&at_work::line_member_id(l), &at_work::line_handle(l));
         let away = elsewhere(l, &ctx.thread);
         let label = format!("{who}, {}{}", words(l, now, &name), if away.is_some() { ", in another channel" } else { "" });
-        let hint = if away.is_some() { "Opens that channel" } else if l.run.as_option().is_some() { "Opens its run" } else { "" };
+        let hint = match line_opens(l, &ctx.thread) {
+            Some(o) if o.starts_with("pm:channel:") => "Opens that channel",
+            Some(o) if o.starts_with("pm:run:") => "Opens its run",
+            Some(_) => "Opens its post",
+            None => "",
+        };
         RowWords { label, stop: None, hint }
     });
     let runs = set.runs.iter().map(|r| {
@@ -360,20 +383,31 @@ fn status_card(d: gpui::Stateful<gpui::Div>, tone: gpui::Rgba, quiet: bool) -> g
 
 /// A line without a run row (ThreadStatusLines' row): its face, the agent's name in its own weight and then its words,
 /// two lines at most; ⓘ in the warm tint when it may need a look, and a chevron when a click opens something (the
-/// thread it's working in, when that's another one; else its run).
+/// thread it's working in, when that's another one; else its run, else its post). The post that set a wait or promise
+/// ends its words as a link to it (MB-1124).
 fn line_row(l: &StatusLine, i: usize, ctx: &Rc<PostCtx>, now: i64, p: &Palette) -> AnyElement {
     let (id, handle) = (at_work::line_member_id(l), at_work::line_handle(l));
     let who = ctx.member_name(&id, &handle);
     let away = elsewhere(l, &ctx.thread);
-    let run = l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty());
     let warm = at_work::line_warm(l);
     let rest = format!(" {}{}", words(l, now, name_of(ctx)), if away.is_some() { ", in another channel" } else { "" });
     let text = format!("{who}{rest}");
     // the agent first, then each one it's waiting for, found in its words after the agent's name (StatusLine.linked)
+    // and the post that set it, last, a link styled as they are
     let waiting: Vec<String> = l.waiting_on.iter().map(|m| ctx.member_name(&m.id, &m.name)).collect();
-    let styles = name_spans(&text, std::iter::once((0, who.as_str())).chain(waiting.iter().map(|w| (who.len(), w.as_str()))), p);
-    let open = away.map(|t| format!("pm:channel:{t}")).or(run.map(|r| format!("pm:run:{r}")));
-    let c2 = ctx.clone();
+    let post = post_ref(l);
+    let at = post.as_ref().and_then(|(r, _)| text.rfind(r.as_str()).map(|i| i..i + r.len()));
+    let names = std::iter::once((0, who.as_str())).chain(waiting.iter().map(|w| (who.len(), w.as_str())));
+    let styles = name_spans(&text, names.chain(at.clone().map(|r| (r.start, &text[r]))), p);
+    let open = line_opens(l, &ctx.thread);
+    let (c2, c3) = (ctx.clone(), ctx.clone());
+    let words = InteractiveText::new(SharedString::from(format!("status-words-{i}")), StyledText::new(text.clone()).with_highlights(styles))
+        .on_click(at.into_iter().collect(), move |_, _, cx| {
+            cx.stop_propagation();
+            if let Some((_, link)) = &post {
+                c3.emit(PostEvent::Open(link.clone()), cx)
+            }
+        });
     status_card(
         div()
             .id(SharedString::from(format!("status-{i}")))
@@ -390,7 +424,7 @@ fn line_row(l: &StatusLine, i: usize, ctx: &Rc<PostCtx>, now: i64, p: &Palette) 
     )
     .child(track(&ctx.rects, A_STATUS0 + i as u64))
     .child(member_face(ctx, &id, &handle, LINE_FACE, p))
-    .child(div().flex_1().min_w_0().typed(TypeStyle::Caption, p).text_color(p.dim).line_clamp(2).child(StyledText::new(text).with_highlights(styles)))
+    .child(div().flex_1().min_w_0().typed(TypeStyle::Caption, p).text_color(p.dim).line_clamp(2).child(words))
     .when(warm, |d| d.child(icon("exclamationmark.circle").size(TypeStyle::Caption.size()).color(p.warm)))
     .when(open.is_some(), |d| d.child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint)))
     .when_some(open, |d, link| d.cursor_pointer().on_click(move |_, _, cx| c2.emit(PostEvent::Open(link.clone()), cx)))
@@ -512,7 +546,7 @@ fn run_row(set: &Set, r: &Run, i: usize, end: Option<i64>, first: bool, ctx: &Rc
 
 /// What a press on a row's node does, as its click (VoiceOver's press): a run's Stop stops it, its terminal button asks
 /// for its agent's session (owners only); a row opens the thread it's working in when that's another one, else its
-/// run. None: nothing there, or nothing to do.
+/// run, else the post that set its wait. None: nothing there, or nothing to do.
 pub fn press(set: &Set, ctx: &PostCtx, id: u64) -> Option<PostEvent> {
     if id >= A_SESSION0 {
         let r = set.runs.get(((id - A_SESSION0) as usize).checked_sub(set.lines.len())?)?;
@@ -524,8 +558,7 @@ pub fn press(set: &Set, ctx: &PostCtx, id: u64) -> Option<PostEvent> {
         if stop {
             return None;
         }
-        let run = l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty());
-        return elsewhere(l, &ctx.thread).map(|t| format!("pm:channel:{t}")).or(run.map(|r| format!("pm:run:{r}"))).map(PostEvent::Open);
+        return line_opens(l, &ctx.thread).map(PostEvent::Open);
     }
     let r = set.runs.get(i - set.lines.len())?;
     if stop {
@@ -663,6 +696,25 @@ mod tests {
         assert_eq!(words(&no_promise, now, name), "late with what it said it'd report");
         let offline = l(serde_json::json!({"member": {"name": "a"}, "state": "STATE_OFFLINE", "since": at(now - 60)}));
         assert!(words(&offline, now, name).starts_with("its machine is offline, since "));
+    }
+
+    /// MB-1124: a wait or promise names the post that set it, as the board writes a post's ref, and opens it
+    #[test]
+    fn a_wait_names_its_post_and_opens_it() {
+        let now = 1_763_280_000;
+        let l = |v: serde_json::Value| -> StatusLine { serde_json::from_value(v).unwrap() };
+        let at = |s: i64| jiff::Timestamp::from_second(s).unwrap().to_string();
+        let waiting = l(serde_json::json!({"member": {"name": "a"}, "state": "STATE_WAITING", "since": at(now - 60),
+            "waitingOn": [{"name": "gantt"}], "post": {"id": "post_100245"}}));
+        let w = words(&waiting, now, |_, h| h.to_string());
+        assert!(w.starts_with("waiting for gantt since ") && w.ends_with(" · [100245]"), "{w}");
+        let late = l(serde_json::json!({"member": {"name": "a"}, "state": "STATE_OVERDUE", "since": at(now), "post": {"id": "post_7"}}));
+        assert_eq!(words(&late, now, |_, h| h.to_string()), "late with what it said it'd report · [7]");
+        assert_eq!(post_ref(&waiting), Some(("[100245]".into(), "pm:post:post_100245".into())));
+        assert_eq!(line_opens(&waiting, "ch_1").as_deref(), Some("pm:post:post_100245"), "nothing else to open: its post");
+        let away = l(serde_json::json!({"member": {"name": "a"}, "state": "STATE_WAITING", "channel": {"id": "ch_2"}, "post": {"id": "post_9"}}));
+        assert_eq!(line_opens(&away, "ch_1").as_deref(), Some("pm:channel:ch_2"), "the row opens its channel, the ref its post");
+        assert_eq!(post_ref(&line("b", "STATE_WAITING")), None, "no post: no ref");
     }
 
     #[test]

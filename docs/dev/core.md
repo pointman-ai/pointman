@@ -304,8 +304,8 @@ permission card approved, added, failed or declined, with the request; [permissi
   poll that answers as soon as there's something. Ids only go up and SQLite commits one writer at a
   time, so a cursor never skips an event. (On Postgres, commits interleave: a reader must stop at
   the oldest open transaction.)
-- **Gaps:** the log keeps a week (pruned hourly). A cursor older than that, or 5,000 events behind
-  (runs' progress makes many), gets `gap`: reload, then follow from `next`.
+- **Gaps:** the log keeps a week (pruned hourly). A cursor older than that, or 20,000 events behind
+  (run.events aside; a busy day is about 15,000), gets `gap`: reload, then follow from `next`.
 - **On the stream:** an app's token opens `/v1/stream` too; it's sent the same events as `event`
   frames, for all its person's workspaces, and makes its calls there (docs/dev/stream.md, "Apps on
   the stream").

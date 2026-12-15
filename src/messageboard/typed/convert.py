@@ -208,6 +208,8 @@ def status_pb(outs) -> list[conversations_pb2.StatusLine]:
             line.run.id = o.run
         if o.channel:
             line.channel.id = o.channel
+        if o.post:
+            line.post.id = o.post
         out.append(line)
     return out
 

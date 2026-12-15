@@ -370,27 +370,42 @@ fn approve_here(_server: &str) -> bool {
 }
 
 /// Offers to approve card `id` here: `sudo -k <this binary> approve <id>`, so the password is asked every time and
-/// a warm sudo is never enough, and only for a binary that only root or you can change (approve.rs). Whatever it
-/// says, the wait goes on: a device may still approve, deny, or let it expire.
+/// a warm sudo is never enough, and only for a binary that only root or you can change (approve.rs), by a sudo of
+/// root's at a fixed place, never PATH's ([`super::approve::SUDO`]). Whatever it says, the wait goes on: a device may
+/// still approve, deny, or let it expire.
 #[cfg(unix)]
 fn offer_here(id: &str) {
     // SAFETY: getuid has no preconditions
     let uid = unsafe { libc::getuid() };
     let exe = std::env::current_exe().map_err(|e| e.to_string());
-    let exe = match exe.and_then(|e| super::approve::sudo_binary(&e, uid)) {
-        Ok(exe) => exe,
-        Err(why) => return eprintln!("Not offering to approve it here ({why}): approve it on your device"),
-    };
+    let exe = exe.and_then(|e| super::approve::sudo_binary(&e, uid));
+    let sudo = super::approve::system_sudo(&super::approve::SUDO);
     // sudo drops POINTMAN_AGENT_CONFIG and XDG_CONFIG_HOME, so this command's own config goes with it
     let config = crate::config::default_config_path();
-    let line = format!("/usr/bin/sudo -k {} approve {id} --config {}", exe.display(), config.display());
+    let (sudo, exe, line) = match offered(sudo, exe, id, &config) {
+        Ok(offer) => offer,
+        Err(why) => return eprintln!("Not offering to approve it here ({why}): approve it on your device"),
+    };
     eprintln!("Or approve it here with your password. Runs: {line}");
-    let _ = std::process::Command::new("/usr/bin/sudo")
+    let _ = std::process::Command::new(&sudo)
         .arg("-k")
         .arg(&exe)
         .args(["approve", id, "--config"])
         .arg(&config)
         .status();
+}
+
+/// The sudo and binary the offer runs, and the line it shows with both in full; or why there's no offer.
+#[cfg(unix)]
+fn offered(
+    sudo: std::result::Result<std::path::PathBuf, String>,
+    exe: std::result::Result<std::path::PathBuf, String>,
+    id: &str,
+    config: &Path,
+) -> std::result::Result<(std::path::PathBuf, std::path::PathBuf, String), String> {
+    let (sudo, exe) = (sudo?, exe?);
+    let line = format!("{} -k {} approve {id} --config {}", sudo.display(), exe.display(), config.display());
+    Ok((sudo, exe, line))
 }
 
 #[cfg(not(unix))]
@@ -521,6 +536,48 @@ pub fn workspace(core: &Core) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Approving at the machine (MB-1107) is offered with sudo at its fixed place, in full in the line shown; with no
+    /// sudo of root's there, or a binary others can change, there's no offer, and it says why.
+    #[cfg(unix)]
+    #[test]
+    fn approving_here_is_offered_with_sudo_at_its_place_or_not_at_all() {
+        let (exe, config) =
+            (Path::new("/home/ada/.local/bin/pointman-node"), Path::new("/home/ada/.config/pointman/agent.toml"));
+        let (sudo, ran, line) = offered(Ok("/run/wrappers/bin/sudo".into()), Ok(exe.into()), "apr_2", config).unwrap();
+        assert_eq!((sudo.to_str(), ran.as_path()), (Some("/run/wrappers/bin/sudo"), exe));
+        assert_eq!(
+            line,
+            "/run/wrappers/bin/sudo -k /home/ada/.local/bin/pointman-node approve apr_2 --config /home/ada/.config/pointman/agent.toml"
+        );
+        let none = super::super::approve::system_sudo(&["/no/such/sudo"]);
+        assert_eq!(offered(none, Ok(exe.into()), "apr_2", config).unwrap_err(), "no sudo of root's at /no/such/sudo");
+        let theirs = Err("/home/ada/.local/bin can be changed by other users".to_string());
+        assert!(offered(Ok("/usr/bin/sudo".into()), theirs, "apr_2", config).unwrap_err().contains("other users"));
+    }
+
+    /// A `sudo` earlier on PATH (an agent running as you can put one there) is never the one offered.
+    #[cfg(unix)]
+    #[test]
+    fn a_sudo_on_path_is_never_offered() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pm-path-sudo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("sudo");
+        std::fs::write(&fake, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut dirs = vec![dir.clone()];
+        dirs.extend(std::env::split_paths(&path));
+        std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+        let got = super::super::approve::system_sudo(&super::super::approve::SUDO);
+        std::env::set_var("PATH", path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        match got {
+            Ok(sudo) => assert!(super::super::approve::SUDO.contains(&sudo.to_str().unwrap()), "{sudo:?}"),
+            Err(why) => assert!(why.starts_with("no sudo of root's at /usr/bin/sudo"), "{why}"),
+        }
+    }
 
     /// A board on your Wi-Fi (MB-1012): with agent.toml's pin, the CLI's calls go to that key alone, and another
     /// key is refused with nothing sent; no pin, or a pin for another server, and it's the system's roots as before.

@@ -253,7 +253,7 @@ class Presence(_message.Message):
     def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Presence.State, str]] = ..., doing: _Optional[str] = ..., working: _Optional[bool] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class StatusLine(_message.Message):
-    __slots__ = ("member", "state", "doing", "since", "last_active_at", "waiting_on", "expect_by", "run", "channel")
+    __slots__ = ("member", "state", "doing", "since", "last_active_at", "waiting_on", "expect_by", "run", "channel", "post")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[StatusLine.State]
@@ -277,6 +277,7 @@ class StatusLine(_message.Message):
     EXPECT_BY_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
     member: _refs_pb2.MemberRef
     state: StatusLine.State
     doing: str
@@ -286,7 +287,8 @@ class StatusLine(_message.Message):
     expect_by: _timestamp_pb2.Timestamp
     run: _refs_pb2.RunRef
     channel: _refs_pb2.ChannelRef
-    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[StatusLine.State, str]] = ..., doing: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expect_by: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
+    post: _refs_pb2.PostRef
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[StatusLine.State, str]] = ..., doing: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expect_by: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class ChannelPin(_message.Message):
     __slots__ = ("url", "title", "pinned_by", "pinned_at")

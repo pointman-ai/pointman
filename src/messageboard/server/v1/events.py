@@ -27,7 +27,8 @@ from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion
 from .needs import records_out
 
 router = APIRouter()
-GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
+GAP_AFTER = 20000     # a day away, and a busy one (14,412 in 24 h, 15 Dec), mustn't mean a reload: about 2.6 s
+                      # of core's time and 6.6 MB of JSON to replay, in pages (MB-1125)
 MAX_KINDS = 32        # in `except` and in `batch`
 POSTS = {"post.created", "post.edited", "reaction.changed", "question.updated", "permission.updated"}
 COUNTED = {"post.created", "post.deleted", "channel.read", "channel.created"}       # they change your badges

@@ -156,6 +156,26 @@ pub fn sudo_binary(exe: &Path, uid: u32) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
+/// Where the offer to approve here looks for sudo, in order: macOS's and most Linux's, then NixOS's setuid wrapper.
+/// Never on PATH: an agent running as you can put a `sudo` of its own earlier there, and be handed your password.
+pub const SUDO: [&str; 2] = ["/usr/bin/sudo", "/run/wrappers/bin/sudo"];
+
+/// The first of `places` that's there and root's (it, and the file a link names), and that nobody else can change;
+/// else why there's none.
+#[cfg(unix)]
+pub fn system_sudo(places: &[&str]) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
+    let roots = |m: &std::fs::Metadata| m.uid() == 0 && m.mode() & 0o022 == 0;
+    for place in places {
+        let (Ok(link), Ok(file)) = (std::fs::symlink_metadata(place), std::fs::metadata(place)) else { continue };
+        if (!link.file_type().is_symlink() && !roots(&link)) || !roots(&file) {
+            continue;
+        }
+        return Ok(PathBuf::from(place));
+    }
+    Err(format!("no sudo of root's at {}", places.join(" or ")))
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -315,5 +335,28 @@ mod tests {
         std::os::unix::fs::symlink(&bin, &link).unwrap();
         assert_eq!(sudo_binary(&link, uid).unwrap(), bin.canonicalize().unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sudo_is_one_of_roots_at_a_fixed_place() {
+        // the first place that's there and root's: /bin/sh stands in for sudo, root's on every machine tests run on
+        let got = system_sudo(&["/no/such/sudo", "/bin/sh"]).unwrap();
+        assert_eq!(got, PathBuf::from("/bin/sh"));
+        // none there: no sudo, and why
+        let none = system_sudo(&["/no/such/sudo", "/nor/this/sudo"]).unwrap_err();
+        assert_eq!(none, "no sudo of root's at /no/such/sudo or /nor/this/sudo");
+        // SAFETY: getuid has no preconditions
+        if unsafe { libc::getuid() } != 0 {
+            // one of yours (an agent running as you could have made it) isn't taken, though it's in the list
+            let dir = std::env::temp_dir().join(format!("pm-sudo-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let fake = dir.join("sudo");
+            std::fs::write(&fake, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let fake = fake.to_str().unwrap();
+            assert!(system_sudo(&[fake]).unwrap_err().contains("no sudo of root's"));
+            assert_eq!(system_sudo(&[fake, "/bin/sh"]).unwrap(), PathBuf::from("/bin/sh"));
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }

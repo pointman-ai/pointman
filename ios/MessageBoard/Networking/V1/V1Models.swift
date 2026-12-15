@@ -191,7 +191,7 @@ enum V1Models {
         return StatusLine(handle: who.handle ?? "", name: who.name ?? who.handle ?? "", state: BoardV1.word(l.state, "STATE_") ?? "working",
                           doing: l.doing, since: since, lastActiveAt: BoardV1.seconds(l.lastActiveAt),
                           waitingOn: waiting.map { $0.name ?? $0.handle ?? "" }, waitingOnHandles: waiting.compactMap(\.handle),
-                          expectBy: BoardV1.seconds(l.expectBy), run: l.run?.number, channel: l.channel?.number)
+                          expectBy: BoardV1.seconds(l.expectBy), run: l.run?.number, channel: l.channel?.number, post: l.post?.number)
     }
 
     static func pin(_ p: Components.Schemas.ChannelPin, linked: Linked) -> ChannelPin? {

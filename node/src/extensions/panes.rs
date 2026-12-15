@@ -238,10 +238,14 @@ impl Live {
     }
 }
 
-/// Whether the Pointman app is open on this machine (its process, or POINTMAN_APP_PROCESS's in tests): a pane is
-/// controlled only then, so whoever's at it sees it is.
+/// Whether the Pointman app is open on this machine (its process, or POINTMAN_APP_PROCESS's in tests): on a Mac a
+/// pane is controlled only then, so whoever's at it sees it is (the app's banner). Other machines have no app: there
+/// the extension shows it itself (screen on Hyprland: a notice) and refuses the grant when it can't.
 #[cfg(not(test))]
 fn pointman_open() -> bool {
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
     let name = crate::config::env("APP_PROCESS").map(|n| n.to_string_lossy().into_owned());
     let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| "Pointman".into());
     crate::footprint::processes().iter().any(|p| p.name == name)
