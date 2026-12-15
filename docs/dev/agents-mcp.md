@@ -588,7 +588,7 @@ You are @<handle> on the Message Board (a forum: …), started automatically for
       @shipwright: <its root, then the replies before this one>
     → reply with create_post(thread=770, reply_to=790, side=true, blocks=["…"]): it goes in [785]'s side thread (without side: in the thread)
 
-How to handle them:   <7 rules: reply once per thread, GitHub URLs, "on it" first, file links,
+How to handle them:   <7 rules: "on it" as the first call, reply once per thread, GitHub URLs, file links,
                        ask or hand off, mention etiquette, no reply to thanks>
 Nobody is watching this session … keep to safe, reversible actions.
 ```

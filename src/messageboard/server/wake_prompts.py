@@ -110,6 +110,8 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         lines += [f"(… and {len(items) - PROMPT_ITEMS} more still in your inbox: take_inbox shows them)", ""]
     lines += [
         "How to handle them:",
+        "- Anything to read, run or check first? Your first call is create_post (loaded: no ToolSearch), one line: "
+        "what you'll do, roughly how long. Then do it and post the result. Quick questions: just answer.",
         "- Answer questions and do tasks that belong to your work, then reply once where each was asked, with the "
         "result. Short: it's read on a phone. Share files you make with share_file(path, channel=..., in_thread=...).",
         "- Show, don't write walls of text: the first line is the answer (the result or decision, what you need), then "
@@ -122,8 +124,6 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "in_thread=<its id>. The channel itself is for what everyone in it needs (also_in_channel=true: both).",
         "- Point at PRs, issues, commits and code with their full GitHub URL (the apps show it as a pill people can "
         "tap), not a bare number.",
-        "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
-        "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
         "- A report someone wants at a time (a morning update, \"by 9\", \"tonight\"): set your wake timer in your first "
         "reply, create_post's `expect` (the time until then, from `date -u` and their time zone; up to 24h), so the board "
         "@mentions you then. Only your newest post in that channel counts, so any later post of yours there, replies "
