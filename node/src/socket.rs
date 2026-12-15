@@ -233,7 +233,7 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     let session = headers.get("x-mb-session").filter(|s| crate::node_tools::any_open(ctx, s));
     let rpc = body
         .as_deref()
-        .filter(|b| b.get().contains("\"tools/"))
+        .filter(|b| b.get().contains("\"tools/") || b.get().contains("\"initialize\""))
         .and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
     if let Some(rpc) = &rpc {
         if rpc.method.as_deref() == Some("tools/call") {
@@ -253,7 +253,19 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
             }
         }
     }
-    match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, body.as_deref()).await {
+    // a call safe to make twice is sent again when the stream drops before its answer (MB-1125); a keyed write
+    // without its own request_id is given one first, so core answers the resend with the first call's answer
+    let (resend, keyed) = match &rpc {
+        Some(rpc) => resend_plan(rpc, body.as_deref()),
+        None => (false, None),
+    };
+    let body = keyed.or(body);
+    let q = serde_json::Map::new();
+    let sent = match resend {
+        true => stream.call_resending("POST", "/mcp", &q, &headers, body.as_deref()).await,
+        false => stream.call("POST", "/mcp", &q, &headers, body.as_deref()).await,
+    };
+    match sent {
         Ok(reply) => {
             let said = match &stored {
                 Some(name) => crate::secret_posts::told(reply.body, name),
@@ -275,6 +287,45 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         }
         Err(e) => encode(&req.id, e.status(), None, Some(e.message().to_string())),
     }
+}
+
+/// Tools core makes once per `request_id` (conversations.py `once`, workflows.py `start`): a resend with the same
+/// one gets the first call's answer, never a second write.
+const KEYED: &[&str] =
+    &["create_post", "create_channel", "create_job", "create_file", "create_file_version", "start_workflow"];
+
+/// Whether a session's call may be sent again after a drop, and the body to send when the node gave it a request_id:
+/// MCP's handshake and tool list, tools that only read (not `take_inbox`: taking marks what it gave), and [`KEYED`]
+/// writes. Any other call fails on a drop, as it always has.
+fn resend_plan(rpc: &Rpc, body: Option<&RawValue>) -> (bool, Option<Box<RawValue>>) {
+    let name = rpc.params["name"].as_str().unwrap_or_default();
+    match rpc.method.as_deref() {
+        Some("initialize" | "tools/list") => (true, None),
+        Some("tools/call") if KEYED.contains(&name) => match body.and_then(with_request_id) {
+            Some(keyed) => (true, keyed),
+            None => (false, None),
+        },
+        Some("tools/call") => {
+            let reads = ["get_", "list_", "search_", "recall_"].iter().any(|p| name.starts_with(p));
+            (reads && name != "take_inbox", None)
+        }
+        _ => (false, None),
+    }
+}
+
+/// A keyed tool call's body with a request_id the node made (`node-` and 128 random bits) when it has none of its
+/// own (Some(None) when it has); None when its arguments aren't an object.
+fn with_request_id(body: &RawValue) -> Option<Option<Box<RawValue>>> {
+    let mut v: Value = serde_json::from_str(body.get()).ok()?;
+    let args = v.get_mut("params")?.get_mut("arguments")?.as_object_mut()?;
+    if args.get("request_id").is_some_and(|k| !k.is_null()) {
+        return Some(None);
+    }
+    let mut raw = [0u8; 16];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut raw);
+    let key: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    args.insert("request_id".into(), format!("node-{key}").into());
+    Some(Some(serde_json::value::to_raw_value(&v).expect("always encodes")))
 }
 
 /// The JSON-RPC request in a session's call, as far as the node's own tools need it.
@@ -668,5 +719,35 @@ mod tests {
             let _l = bind(&path).unwrap();
         });
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Which session calls are sent again after a drop (MB-1125): reads and keyed writes; a keyed write without its
+    /// own request_id gets one from the node, one with its own keeps it; anything else fails as before.
+    #[test]
+    fn resends_are_for_reads_and_writes_core_makes_once() {
+        let rpc = |name: &str, args: &str| {
+            let body = format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#
+            );
+            let rpc: Rpc = serde_json::from_str(&body).unwrap();
+            resend_plan(&rpc, Some(&RawValue::from_string(body).unwrap()))
+        };
+        let given = |name: &str, args: &str| {
+            let (resend, keyed) = rpc(name, args);
+            (resend, keyed.is_some())
+        };
+        let (resend, keyed) = rpc("create_post", r#"{"in_thread":"post_1"}"#);
+        let keyed: Value = serde_json::from_str(keyed.expect("given a key").get()).unwrap();
+        let key = keyed["params"]["arguments"]["request_id"].as_str().unwrap();
+        assert!(resend && key.starts_with("node-") && key.len() == 37, "{key}");
+        assert_eq!(keyed["params"]["arguments"]["in_thread"], "post_1");
+        assert_eq!(given("create_job", r#"{"kind":"x","request_id":"mine"}"#), (true, false), "its own key kept");
+        assert_eq!(given("get_post", "{}"), (true, false));
+        assert_eq!(given("list_runs", "{}"), (true, false));
+        assert_eq!(given("take_inbox", "{}"), (false, false), "taking marks what it gave");
+        assert_eq!(given("create_task", "{}"), (false, false), "no request_id: fails as before");
+        assert_eq!(given("update_task", "{}"), (false, false));
+        let init: Rpc = serde_json::from_str(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#).unwrap();
+        assert!(resend_plan(&init, None).0);
     }
 }

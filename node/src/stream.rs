@@ -59,6 +59,9 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const REDIAL_AFTER: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(4) };
 /// Dials open at once, at most.
 pub const MAX_DIALS: usize = 3;
+/// A call safe to make twice ([`Stream::call_resending`]) is sent again this many times at most when the stream drops
+/// before its answer.
+pub const RESENDS: u32 = 2;
 /// After a ping, how long the node waits to hear anything from core (its pong, or any frame) before it calls the
 /// stream dead: any frame counts, so a slow link that's still delivering stays up.
 pub const PONG_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(15) };
@@ -138,6 +141,9 @@ impl std::fmt::Display for CallError {
 struct State {
     /// The open connection's outgoing frames; None while there's none.
     tx: Option<mpsc::UnboundedSender<String>>,
+    /// Its fast lane: sessions' tool calls (/mcp), written before anything waiting in `tx` (run events, otlp, the
+    /// journal), so a big frame queued first doesn't hold back an agent's answer.
+    urgent: Option<mpsc::UnboundedSender<String>>,
     /// Calls handed to the connection and waiting for their replies.
     pending: HashMap<u64, oneshot::Sender<Reply>>,
     /// What the node takes, said in `hello` and `update`; `offered` counts its changes.
@@ -544,6 +550,29 @@ impl Stream {
         self.call_once(method, path, query, headers, body).await
     }
 
+    /// [`Stream::call`], sent again (at most [`RESENDS`] more times, each once the stream is back) when the stream
+    /// drops before its answer. Only for a call that's safe to make twice: one that only reads, or a write core makes
+    /// once per its request_id, whose resend core answers with the first call's answer.
+    pub async fn call_resending(
+        &self,
+        method: &str,
+        path: &str,
+        query: &Map<String, Value>,
+        headers: &BTreeMap<String, String>,
+        body: Option<&RawValue>,
+    ) -> Result<Reply, CallError> {
+        let mut lost = 0;
+        loop {
+            match self.call(method, path, query, headers, body).await {
+                Err(CallError::Lost) if lost < RESENDS => {
+                    lost += 1;
+                    info!("{method} {path}: the stream dropped before its answer; sent again once it's back ({lost} of {RESENDS})");
+                }
+                out => return out,
+            }
+        }
+    }
+
     async fn call_once(
         &self,
         method: &str,
@@ -561,7 +590,7 @@ impl Stream {
         }
         let deadline = started + self.wait;
         let rx = loop {
-            match self.hand_over(id, frame) {
+            match self.hand_over(id, frame, path == "/mcp") {
                 Ok(rx) => break rx,
                 Err(f) => frame = f,
             }
@@ -635,10 +664,10 @@ impl Stream {
         info!("calls to core in the last {} min: {total}; {}", SUMMARY_EVERY.as_secs() / 60, top.join("; "));
     }
 
-    /// Queues a call on the open connection, or gives the frame back when there's none.
-    fn hand_over(&self, id: u64, frame: String) -> Result<oneshot::Receiver<Reply>, String> {
+    /// Queues a call on the open connection (in its fast lane when `urgent`), or gives the frame back when there's none.
+    fn hand_over(&self, id: u64, frame: String, urgent: bool) -> Result<oneshot::Receiver<Reply>, String> {
         let mut st = self.state.lock().unwrap();
-        let Some(tx) = st.tx.as_ref() else { return Err(frame) };
+        let Some(tx) = st.urgent.as_ref().filter(|_| urgent).or(st.tx.as_ref()) else { return Err(frame) };
         let (otx, orx) = oneshot::channel();
         let n = frame.len();
         tx.send(frame).map_err(|e| e.0)?;
@@ -647,8 +676,18 @@ impl Stream {
         Ok(orx)
     }
 
-    /// The connection is up. If what the node takes changed since its `hello`, core hears now.
+    #[cfg(test)]
     fn attach(&self, tx: mpsc::UnboundedSender<String>, said: u64) {
+        self.attach_lanes(tx, None, said)
+    }
+
+    /// The connection is up, with its fast lane. If what the node takes changed since its `hello`, core hears now.
+    fn attach_lanes(
+        &self,
+        tx: mpsc::UnboundedSender<String>,
+        urgent: Option<mpsc::UnboundedSender<String>>,
+        said: u64,
+    ) {
         let mut st = self.state.lock().unwrap();
         self.queued.store(0, Ordering::Relaxed);
         if st.offered != said {
@@ -657,6 +696,7 @@ impl Stream {
             let _ = tx.send(frame);
         }
         st.tx = Some(tx);
+        st.urgent = urgent;
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.up.send_replace(true);
     }
@@ -665,6 +705,7 @@ impl Stream {
     fn detach(&self) -> usize {
         let mut st = self.state.lock().unwrap();
         st.tx = None;
+        st.urgent = None;
         self.queued.store(0, Ordering::Relaxed);
         self.up.send_replace(false);
         let n = st.pending.len();
@@ -828,7 +869,8 @@ impl Stream {
             warn!("core answered with protocol {}; this node speaks {PROTOCOL}", welcome.protocol);
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        self.attach(tx, said);
+        let (fast, mut urgent) = mpsc::unbounded_channel::<String>();
+        self.attach_lanes(tx, Some(fast), said);
         *welcomed = true;
         crate::members::welcomed(welcome.machine.as_option());
         info!(
@@ -860,6 +902,15 @@ impl Stream {
                     Ok(Err(e)) => bail!("writing to core: {e}"),
                     Err(_) => bail!("writing to core: stuck for {wait:?}"),
                 }
+            };
+        }
+        macro_rules! send {
+            ($frame:expr) => {
+                let frame: String = $frame;
+                let n = frame.len();
+                write!(Message::text(frame), n);
+                let less = |q: usize| Some(q.saturating_sub(n));
+                let _ = self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
             };
         }
         // a ping wants an answer: anything from core in PONG_WAIT, else the stream is dead (any frame pushes the
@@ -899,12 +950,16 @@ impl Stream {
                         None => bail!("core closed the connection"),
                     }
                 }
+                Some(frame) = urgent.recv() => {
+                    send!(frame);
+                }
                 out = rx.recv() => match out {
                     Some(frame) => {
-                        let n = frame.len();
-                        write!(Message::text(frame), n);
-                        let less = |q: usize| Some(q.saturating_sub(n));
-                        let _ = self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
+                        // what's waiting in the fast lane goes first
+                        while let Ok(first) = urgent.try_recv() {
+                            send!(first);
+                        }
+                        send!(frame);
                     }
                     None => return Ok(Ended::Lost),
                 },
@@ -1663,7 +1718,11 @@ mod tests {
         Busy,
         /// Welcomes it, then neither reads nor sends: a link gone dead under an open connection.
         Silent,
+        /// Welcomes it, then keeps the text frames it reads, in order, in [`RECORDED`].
+        Record,
     }
+
+    static RECORDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
     /// A fake core on a local port, each connection as `plan` says (the last one for the rest). It counts the
     /// connections it took and the hellos it heard.
@@ -1690,6 +1749,13 @@ mod tests {
                             ws.send(Message::text(welcome)).await.unwrap();
                             match how {
                                 Conn::Welcome => while let Some(Ok(_)) = ws.next().await {},
+                                Conn::Record => {
+                                    while let Some(Ok(m)) = ws.next().await {
+                                        if let Message::Text(t) = m {
+                                            RECORDED.lock().unwrap().push(t.to_string());
+                                        }
+                                    }
+                                }
                                 Conn::Busy => loop {
                                     if ws.send(Message::Binary(vec![0; 1000].into())).await.is_err() {
                                         return;
@@ -1812,5 +1878,90 @@ mod tests {
     fn writes_wait_for_the_slowest_link_we_keep() {
         assert_eq!(write_wait(0), Duration::from_secs(15));
         assert_eq!(write_wait(MAX_FRAME), Duration::from_secs(79));
+    }
+
+    /// A session's write (keyed by its request_id) handed to the stream when it drops is sent again, with the same
+    /// request_id, once the stream is back, and its answer comes from that resend. Core answers the resend with the
+    /// first call's answer, so the write is made once (core's half: tests/test_keyed_posts.py).
+    #[tokio::test]
+    async fn a_write_in_flight_at_a_drop_is_made_once_and_answered_after_reconnect() {
+        let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let body = raw(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_post","arguments":{"request_id":"node-7"}}}"#,
+        );
+        let c = {
+            let (s, body) = (s.clone(), body.clone());
+            tokio::spawn(
+                async move { s.call_resending("POST", "/mcp", &Map::new(), &BTreeMap::new(), Some(&body)).await },
+            )
+        };
+        let first = Stream::today_for_test(&rx.recv().await.unwrap());
+        assert_eq!(s.detach(), 1, "lost with the stream, maybe made");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let again = Stream::today_for_test(&rx.recv().await.unwrap());
+        assert_eq!((&again["path"], &again["body"]), (&first["path"], &first["body"]), "the same request_id");
+        assert!(s.answer_for_test(again["id"].as_u64().unwrap(), 200, &json!({"post": {"id": "post_9"}})));
+        assert_eq!(c.await.unwrap().unwrap().body.unwrap().get(), r#"{"post":{"id":"post_9"}}"#);
+        assert!(rx.try_recv().is_err(), "sent once a connection");
+    }
+
+    /// A read lost with the stream is sent again when it's back, at most RESENDS times; a call that isn't safe to
+    /// make twice still fails on the drop, as before (calls_fail_when_the_stream_drops).
+    #[tokio::test]
+    async fn a_read_lost_with_the_stream_is_sent_again() {
+        let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
+        let c = {
+            let s = s.clone();
+            tokio::spawn(async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
+        };
+        for _ in 0..=RESENDS {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            s.attach(tx, 0);
+            rx.recv().await.unwrap();
+            assert_eq!(s.detach(), 1);
+        }
+        assert_eq!(c.await.unwrap().unwrap_err(), CallError::Lost, "given up after RESENDS");
+
+        let c = {
+            let s = s.clone();
+            tokio::spawn(async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        rx.recv().await.unwrap();
+        s.detach();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let again = Stream::today_for_test(&rx.recv().await.unwrap());
+        s.answer_for_test(again["id"].as_u64().unwrap(), 200, &json!({"ok": true}));
+        assert_eq!(c.await.unwrap().unwrap().status, 200);
+    }
+
+    /// Big frames queued first (run events, otlp, the journal) don't hold back a session's tool call: /mcp goes in
+    /// the fast lane, written before them.
+    #[tokio::test]
+    async fn an_upload_queue_doesnt_hold_back_a_tool_call() {
+        let (link, ..) = fake_core(vec![Conn::Record]).await;
+        let (s, stop) = running(link);
+        until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+        let bulk = "x".repeat(MAX_FRAME / 2);
+        let mut answers = Vec::new();
+        for id in 1..=4 {
+            answers.push(s.hand_over(id, format!("bulk {id} {bulk}"), false).unwrap());
+        }
+        answers.push(s.hand_over(5, "mcp".into(), true).unwrap());
+        for _ in 0..100 {
+            if RECORDED.lock().unwrap().len() >= 5 {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        let order: Vec<String> =
+            RECORDED.lock().unwrap().iter().map(|f| f.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
+        assert_eq!(order, ["mcp", "bulk 1", "bulk 2", "bulk 3", "bulk 4"]);
+        stop.send_replace(true);
     }
 }
