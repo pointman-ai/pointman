@@ -3712,7 +3712,9 @@ impl Board for FixtureBoard {
             return lines.clone();
         }
         let line = |name: &str, state: &str, doing: Option<&str>, since: &str, waiting: &[&str]| -> StatusLine {
-            from(json!({"member": {"id": "mem_9", "name": name}, "state": state, "doing": doing, "since": since,
+            // a wait names the post that set it (MB-1124)
+            let post = (!waiting.is_empty()).then(|| json!({"id": "post_38506"}));
+            from(json!({"member": {"id": "mem_9", "name": name}, "state": state, "doing": doing, "since": since, "post": post,
                         "waitingOn": waiting.iter().map(|w| json!({"id": "mem_2", "name": w})).collect::<Vec<_>>()}))
         };
         match thread {
