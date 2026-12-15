@@ -131,6 +131,7 @@ struct Line {
     expect_by: Option<f64>,
     run: Option<i64>,
     channel: Option<i64>,
+    post: Option<i64>, // the post that set a wait or promise
 }
 
 /// Lines by member, in the order Python's dict keeps them: a key set again keeps its place.
@@ -172,6 +173,7 @@ fn run_line(r: &tokio_postgres::Row, now: f64) -> Line {
         expect_by: None,
         run: Some(id),
         channel: Some(channel),
+        post: None,
     }
 }
 
@@ -230,6 +232,8 @@ async fn item_people(call: &Call, ch: i64, lines: &mut Lines, now: f64) -> Resul
             lines.set_default(run_line(h, now));
         }
         let since = mine.iter().map(|h| h.get::<_, f64>(3)).fold(f64::INFINITY, f64::min);
+        let sql = "SELECT MAX(id) FROM messages WHERE channel_id = $1 AND author_id = $2 AND deleted = 0";
+        let post: Option<i64> = db.query_one(sql, &[&first.get::<_, i64>(2), &aid]).await?.get(0);
         lines.set(Line {
             member: aid,
             state: "waiting",
@@ -240,6 +244,7 @@ async fn item_people(call: &Call, ch: i64, lines: &mut Lines, now: f64) -> Resul
             expect_by: None,
             run: None,
             channel: Some(first.get(2)),
+            post,
         });
     }
     Ok(())
@@ -317,6 +322,7 @@ pub(crate) async fn status(call: &Call, ch: i64) -> Result<Vec<Value>, ApiError>
             expect_by,
             run: None,
             channel: Some(ch),
+            post: Some(p.get(0)),
         };
         match expect_by {
             Some(by) if by != 0.0 && now > by && helpers.is_empty() => {
@@ -385,6 +391,9 @@ pub(crate) async fn status(call: &Call, ch: i64) -> Result<Vec<Value>, ApiError>
             }
             if let Some(c) = l.channel.filter(|c| *c != ch) {
                 o["channel"] = json!({"id": format!("ch_{c}")});
+            }
+            if let Some(p) = l.post {
+                o["post"] = json!({"id": format!("post_{p}")});
             }
             o
         })

@@ -102,7 +102,7 @@ def status(conn, channel_id: int) -> list[dict]:
         expect_by = meta.get("expect_by")
         line = {"member_id": aid, "doing": None, "since": at, "last_active_at": at,
                 "waiting_on": list(dict.fromkeys(waiting + helpers)), "expect_by": expect_by, "run": None,
-                "channel": channel_id}
+                "channel": channel_id, "post": p["id"]}
         if expect_by and now > expect_by and not helpers:
             lines[aid] = {**line, "state": "overdue", "since": expect_by}
         elif line["waiting_on"]:
@@ -169,7 +169,9 @@ def _item_people(conn, channel_id: int, lines: dict, now: float) -> None:
         first = min(h["started_at"] for h in helpers)
         lines[aid] = {"member_id": aid, "state": "waiting", "doing": None, "since": first, "last_active_at": None,
                       "waiting_on": list(dict.fromkeys(h["member_id"] for h in helpers)), "expect_by": None,
-                      "run": None, "channel": helpers[0]["channel_id"]}
+                      "run": None, "channel": helpers[0]["channel_id"],
+                      "post": conn.execute("SELECT MAX(id) FROM messages WHERE channel_id = ? AND author_id = ? AND deleted = 0",
+                                           (helpers[0]["channel_id"], aid)).fetchone()[0]}
 
 
 def machines_seen(conn, machines: set) -> dict[str, float]:

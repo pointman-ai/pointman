@@ -412,6 +412,7 @@ class StatusLineOut(BaseModel):
     run: str | None = None
     channel: str | None = Field(None, description="where it's at work, when that's another channel (an item's "
                                                   "owner or doers, working in the channel they were spawned in)")
+    post: str | None = Field(None, description="the post that set this wait or promise")
 
 
 class ReplyQuoteOut(BaseModel):

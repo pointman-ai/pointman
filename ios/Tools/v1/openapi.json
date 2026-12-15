@@ -19889,6 +19889,10 @@
      "member": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "the post that set this wait or promise"
+     },
      "run": {
       "$ref": "#/components/schemas/RunRef"
      },
