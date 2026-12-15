@@ -1107,6 +1107,9 @@ struct Configured {
     servers: Vec<String>,
     /// Its harness's.
     spec: &'static dyn crate::harnessspec::HarnessSpec,
+    /// The node's guidance when its harness took it apart from the prompt (Claude Code's system prompt file), for
+    /// a call's system file, which takes that file's place.
+    apart: String,
 }
 
 /// A Claude Code session moved into the node (`pointman agents move`, MB-418): the agent, the folder it
@@ -1803,9 +1806,9 @@ impl Waker {
         }
         self.mcp_settled(&wake.handle).await;
         self.share_sign_in(&wake.harness).await;
-        let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
+        let (wake, folder, argv, run_env, spec, apart) = crate::runs::off_runtime(|| -> Result<_, String> {
             let c = self.configure(wake, true, false)?;
-            Ok((c.wake, c.folder, c.argv, c.env, c.spec))
+            Ok((c.wake, c.folder, c.argv, c.env, c.spec, c.apart))
         })?;
         // never one conversation in two processes, as for a wake
         if wake.resume {
@@ -1823,7 +1826,12 @@ impl Waker {
         if let (Some(status), true) = (self.status.get(), spec.hooks()) {
             status.started(&wake.session_id, &wake.handle, false);
         }
+        // the primer, the node's guidance (in it, or apart in a file this one takes the place of), the call's own
         let mut system = wake.prompt.trim().to_string();
+        if !apart.is_empty() {
+            system.push_str("\n\n");
+            system.push_str(&apart);
+        }
         if let Some(i) = j.instructions.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
             if !system.is_empty() {
                 system.push_str("\n\n");
@@ -2241,10 +2249,14 @@ impl Waker {
             asked: &asked,
             guidance: &guidance,
         })?;
-        if let Some(prompt) = line.prompt {
-            wake.prompt = prompt; // its instructions went elsewhere
-        }
-        Ok(Configured { wake, folder, argv: line.argv, env: line.env, servers, spec })
+        let apart = match line.prompt {
+            Some(prompt) => {
+                wake.prompt = prompt; // its instructions went elsewhere
+                guidance
+            }
+            None => String::new(),
+        };
+        Ok(Configured { wake, folder, argv: line.argv, env: line.env, servers, spec, apart })
     }
 
     /// A session's MCP config: the board through the relay as the agent and (for `mcp = "board"`) the project's own
