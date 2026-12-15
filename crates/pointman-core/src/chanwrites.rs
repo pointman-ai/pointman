@@ -234,6 +234,32 @@ async fn from_out(call: &Call, w: &Workspace, o: &Value) -> Result<Option<Value>
 
 /// CreateChannel: a new channel (not a guest's), you in it. With a first post (blocks) or what a post carries
 /// (needs, waiting_on, expect), Python's: that's CreatePost's whole path.
+/// A request_id's first answer, kept a day (conversations.py `once`). Read before the write, for a quick retry, and
+/// again under the writer lock: a retry sent while the first call was still writing (a node resending after its
+/// stream dropped) waited for that lock, and gets the first answer rather than making a second.
+pub(crate) async fn kept<C: deadpool_postgres::GenericClient>(
+    db: &crate::Timed<C>,
+    me: i64,
+    key: &str,
+) -> Result<Option<String>, ApiError> {
+    let sql = "SELECT response FROM idempotency WHERE member_id = $1 AND key = $2 AND created_at > $3";
+    Ok(db.query_opt(sql, &[&me, &key, &(now() - IDEMPOTENT_SECONDS)]).await?.map(|r| r.get(0)))
+}
+
+/// CreateChannel's answer from a request_id's kept one.
+async fn kept_channel(call: &Call, w: &Workspace, text: &str) -> Result<Value, ApiError> {
+    let kept: Option<Value> = serde_json::from_str(text).ok();
+    let Some(c) = (match &kept {
+        Some(o) => from_out(call, w, o).await?,
+        None => None,
+    }) else {
+        return Err(ApiError::to_python("create channel: a request_id whose first answer isn't a channel"));
+    };
+    let mut out = json!({"channel": c});
+    out["linked"] = linked(call, w, &[(&out["channel"], "pointman.v1.Channel")]).await?;
+    call.answer::<pointman_types::pb::CreateChannelResponse>(out)
+}
+
 pub async fn create_channel(mut call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pointman_types::pb::CreateChannelRequest = call.parse(given)?;
     if !req.blocks.is_empty() || !req.needs.is_empty() || !req.waiting_on.is_empty() || req.expect.as_option().is_some()
@@ -267,25 +293,23 @@ pub async fn create_channel(mut call: Call, given: Value) -> Result<Value, ApiEr
     let me = call.p.member_id;
     let key: Option<String> =
         req.request_id.as_deref().filter(|k| !k.is_empty()).map(|k| k.chars().take(200).collect());
-    if let Some(k) = &key {
-        let sql = "SELECT response FROM idempotency WHERE member_id = $1 AND key = $2 AND created_at > $3";
-        if let Some(r) = call.db.query_opt(sql, &[&me, k, &(now() - IDEMPOTENT_SECONDS)]).await? {
-            let kept: Option<Value> = serde_json::from_str(&r.get::<_, String>(0)).ok();
-            let Some(c) = (match &kept {
-                Some(o) => from_out(&call, &w, o).await?,
-                None => None,
-            }) else {
-                return Err(ApiError::to_python("create channel: a request_id whose first answer isn't a channel"));
-            };
-            let mut out = json!({"channel": c});
-            out["linked"] = linked(&call, &w, &[(&out["channel"], "pointman.v1.Channel")]).await?;
-            return call.answer::<pointman_types::pb::CreateChannelResponse>(out);
-        }
+    if let Some(text) = match &key {
+        Some(k) => kept(&call.db, me, k).await?,
+        None => None,
+    } {
+        return kept_channel(&call, &w, &text).await;
     }
     let name = channel_name(&req.name)?;
     let topic = req.topic.as_deref().map(strip).filter(|t| !t.is_empty());
     let p = call.p.clone();
     let tx = call.write().await?;
+    if let Some(text) = match &key {
+        Some(k) => kept(&tx, me, k).await?,
+        None => None,
+    } {
+        drop(tx);
+        return kept_channel(&call, &w, &text).await;
+    }
     let t = now();
     let id: i64 = tx
         .query_one(
