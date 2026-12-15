@@ -38,6 +38,10 @@ const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
 struct Index {
     v: u32,
     event: Option<String>,
+    /// threads and side threads (by root) with a read asked for or running when it was written: an event may have
+    /// asked for it, so they're read again at launch rather than taken as up to date (`Shared::reads`)
+    #[serde(default)]
+    unsure: Vec<String>,
     me: String,
     me_id: String,
     channels: Vec<Channel>,
@@ -68,16 +72,27 @@ pub(crate) fn load(dir: &Path, st: &mut State) -> Option<String> {
         return None;
     };
     (st.me, st.me_id, st.channels) = (index.me, index.me_id, index.channels);
-    for file in std::fs::read_dir(dir.join("threads")).into_iter().flatten().flatten().map(|e| e.path()) {
-        let fresh = std::fs::metadata(&file).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < KEPT_FOR));
-        let kept = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| fresh && k.v == VERSION);
+    let files: Vec<PathBuf> = std::fs::read_dir(dir.join("threads")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let read = |file: &PathBuf| {
+        let fresh = std::fs::metadata(file).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < KEPT_FOR));
+        std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| fresh && k.v == VERSION)
+    };
+    // read on every core at once: it's before the window's first paint (150 threads of 300 posts: 67 ms on one)
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let read: Vec<Option<Kept>> = std::thread::scope(|s| {
+        let parts: Vec<_> = files.chunks(files.len().div_ceil(cores).max(1)).map(|part| s.spawn(move || part.iter().map(read).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+    });
+    for (file, kept) in files.iter().zip(read) {
         let Some(k) = kept else {
-            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_file(file);
             continue;
         };
-        // stale until the stream says otherwise: with no event seen, from the start
-        if index.event.is_some() {
-            st.cached.insert(k.root.clone().unwrap_or_else(|| k.thread.clone()));
+        // up to date as of its event, which the stream goes on from; with no event, or a read on its way when it was
+        // written, it's read again by the first load
+        let key = k.root.clone().unwrap_or_else(|| k.thread.clone());
+        if index.event.is_some() && !index.unsure.contains(&key) {
+            st.cached.insert(key);
         }
         match k.root {
             Some(root) => _ = st.sides.insert(root, Side { thread: k.thread, posts: Arc::new(k.posts), activity: k.activity }),
@@ -113,7 +128,12 @@ pub(crate) fn writer(shared: &Shared, mut written: Written) {
         // held while it writes, so `forget` doesn't race a write
         let dir = shared.disk.lock().unwrap();
         let Some(dir) = dir.as_ref() else { return };
-        let what = changed(&shared.state.lock().unwrap(), &mut written);
+        let what = {
+            // the reads under the board's lock too: one landing between them would be in neither
+            let st = shared.state.lock().unwrap();
+            let unsure = shared.reads.lock().unwrap().keys().cloned().collect();
+            changed(&st, unsure, &mut written)
+        };
         if let Err(e) = write(dir, what) {
             eprintln!("pointman-next: keeping the board on this Mac: {e}");
         }
@@ -129,8 +149,8 @@ struct Changed {
     yours: Option<HashSet<String>>,
 }
 
-fn changed(st: &State, written: &mut Written) -> Changed {
-    let index = Index { v: VERSION, event: st.event.clone(), me: st.me.clone(), me_id: st.me_id.clone(), channels: st.channels.clone() };
+fn changed(st: &State, unsure: Vec<String>, written: &mut Written) -> Changed {
+    let index = Index { v: VERSION, event: st.event.clone(), unsure, me: st.me.clone(), me_id: st.me_id.clone(), channels: st.channels.clone() };
     let channels: Option<HashSet<&str>> = (st.channels_load == Some(ListLoad::Loaded)).then(|| st.channels.iter().map(|c| c.id.as_str()).collect());
     let threads = st.posts.iter().map(|(t, p)| (t, t, None, p, st.activity.get(t).map(Vec::as_slice).unwrap_or_default()));
     let sides = st.sides.iter().map(|(r, s)| (r, &s.thread, Some(r), &s.posts, s.activity.as_slice()));
@@ -285,6 +305,78 @@ mod tests {
         deleted.store(true, Ordering::Relaxed);
         let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir));
         wait_for("read again by the first load", || ids(&b) == ["post_2"]);
+    }
+
+    /// An event applied while a read it asked for hasn't landed: the copy written then has the event, but not what
+    /// the read brings. That thread is written as unsure, and the next launch reads it again, so the post is there.
+    #[test]
+    fn a_thread_with_a_read_on_its_way_when_written_is_read_again_at_launch() {
+        let dir = scratch("unsure");
+        let (hold, newer) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (h2, n2) = (hold.clone(), newer.clone());
+        let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
+            let post = |i: u32| json!({"id": format!("post_{i}"), "channel": {"id": "ch_1"}});
+            match (method, path.split('?').next().unwrap()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "one"}]})),
+                ("GET", "/v1/workspaces/ws_1/posts") => {
+                    while h2.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let posts = if n2.load(Ordering::Relaxed) { vec![post(3), post(2), post(1)] } else { vec![post(2), post(1)] };
+                    (200, json!({"posts": posts}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        kept(&dir, &url, Some("evt_41"));
+        let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir.clone()));
+        assert_eq!(ids(&b), ["post_1", "post_2"]);
+        // core has post_3 now; an event asks for ch_1 again, and its read is held back
+        (hold.store(true, Ordering::Relaxed), newer.store(true, Ordering::Relaxed));
+        b.shared.want(crate::Want::Posts("ch_1".into()));
+        let (items, events) = futures::channel::mpsc::unbounded::<Result<Heard, Error>>();
+        let shared = b.shared.clone();
+        let following = std::thread::spawn(move || crate::follow_events(shared, events));
+        items.unbounded_send(Ok(Heard::Event(serde_json::from_value(json!({"id": "evt_42", "channel": {"id": "ch_1"}})).unwrap()))).unwrap();
+        let index = || std::fs::read(dir.join("index.json")).ok().and_then(|i| serde_json::from_slice::<Index>(&i).ok()).unwrap_or_default();
+        wait_for("written with evt_42, ch_1 unsure", || index().event.as_deref() == Some("evt_42") && index().unsure == ["ch_1"]);
+        // quit before the read lands
+        drop(items);
+        drop(b);
+        following.join().unwrap();
+        hold.store(false, Ordering::Relaxed);
+        let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir.clone()));
+        assert_eq!(ids(&b), ["post_1", "post_2"], "shown from the copy at once");
+        assert!(!b.shared.state.lock().unwrap().cached.contains("ch_1"), "not taken as up to date");
+        wait_for("read again by the first load", || ids(&b) == ["post_1", "post_2", "post_3"]);
+    }
+
+    /// How long `load` takes on a copy of James's size, 150 threads of 300 posts (ignored: a timing, run in release:
+    /// `test --release -p next-live --lib load_time -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn load_time() {
+        let dir = scratch("load-time");
+        std::fs::create_dir_all(dir.join("threads")).unwrap();
+        let words = "A post of the length agents write here, with a table and a diff now and then. ".repeat(20);
+        for t in 0..150 {
+            let posts: Vec<Post> = (0..300)
+                .map(|i| serde_json::from_value(json!({"id": format!("post_{}", t * 1000 + i), "channel": {"id": format!("ch_{t}")},
+                    "author": {"id": "mem_5", "handle": "shipwright", "name": "shipwright"}, "createdAt": "2026-12-15T15:44:07.579Z",
+                    "blocks": [{"text": {"markdown": words}}, {"text": {"markdown": "**Next:** a line"}}]}))
+                .unwrap())
+                .collect();
+            let file = Kept { v: VERSION, thread: format!("ch_{t}"), root: None, posts, activity: vec![] };
+            std::fs::write(dir.join(format!("threads/ch_{t}.json")), serde_json::to_vec(&file).unwrap()).unwrap();
+        }
+        std::fs::write(dir.join("index.json"), serde_json::to_vec(&Index { v: VERSION, event: Some("evt_1".into()), ..Default::default() }).unwrap()).unwrap();
+        let bytes: u64 = std::fs::read_dir(dir.join("threads")).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+        let started = Instant::now();
+        let mut st = State::default();
+        load(&dir, &mut st);
+        println!("load_time: {} threads, {} MB, {} ms", st.posts.len(), bytes / 1_000_000, started.elapsed().as_millis());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A channel you're no longer in (left, a DM closed, removed): its thread's file goes once core's list says so.

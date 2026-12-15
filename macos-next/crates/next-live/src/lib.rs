@@ -277,8 +277,10 @@ struct State {
     /// MB-1125: threads and side threads (by root) shown from this Mac's copy, which the stream keeps up to date; a
     /// gap in it empties this, and the full load reads them again (disk.rs)
     cached: BTreeSet<String>,
-    /// the last event applied, kept with the copy so the next launch's stream goes on from it (disk.rs)
+    /// the last event applied, kept with the copy so the next launch's stream goes on from it (disk.rs); None from
+    /// a gap until the full load has read everything again (`regap`)
     event: Option<String>,
+    regap: bool,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
@@ -406,6 +408,9 @@ struct Shared {
     fill_wants: Mutex<Sender<Want>>,
     /// MB-1125: the folder this board is kept in on this Mac (disk.rs); None: not kept, or forgotten at sign-out
     disk: Mutex<Option<std::path::PathBuf>>,
+    /// MB-1125: threads and side threads (by root) with a read asked for or running, and how many: an event may have
+    /// asked for it, so the copy written meanwhile has them read again at launch (disk.rs)
+    reads: Mutex<HashMap<String, usize>>,
     /// VEL-176: when a thread's posts or a side thread were first asked for, until they're shown (open_timer.rs)
     asked_at: open_timer::AskedAt,
     /// the channels a screen shows, the first first (`load_first`): their threads come first in the first load
@@ -492,6 +497,7 @@ impl Shared {
             // first load's other channels, past the link's wait (VEL-95)
             // read again, with what's held still shown meanwhile: the fill lane (a first open comes through `want_once`)
             Want::Posts(_) | Want::Side(..) => {
+                self.reading(&w, 1);
                 let _ = self.fill_wants.lock().unwrap().send(w);
             }
             Want::Today | Want::Channel(_) | Want::Browse(_) | Want::ProjectChannels(_) | Want::Search(_) | Want::PostThread(_) => {
@@ -508,6 +514,22 @@ impl Shared {
         }
     }
 
+    /// A thread's or side thread's read asked for (`n` 1) or done (`n` minus how many asks it answered): `reads`.
+    fn reading(&self, w: &Want, n: isize) {
+        let key = match w {
+            Want::Posts(t) => t,
+            Want::Side(_, root) => root,
+            _ => return,
+        };
+        let mut reads = self.reads.lock().unwrap();
+        let left = reads.get(key).map_or(0, |c| *c as isize) + n;
+        if left > 0 {
+            reads.insert(key.clone(), left as usize);
+        } else {
+            reads.remove(key);
+        }
+    }
+
     /// Asks once while it's pending: the cache says what's been asked for and not yet loaded.
     fn want_once(&self, w: Want) {
         if self.state.lock().unwrap().asked.insert(w.clone()) {
@@ -515,6 +537,7 @@ impl Shared {
             match w {
                 // a screen waits on it: the open lane, never behind a fill (MB-1125)
                 Want::Posts(_) | Want::Side(..) | Want::OlderPosts(..) => {
+                    self.reading(&w, 1);
                     let _ = self.post_wants.lock().unwrap().send(w);
                 }
                 w => self.want(w),
@@ -589,6 +612,7 @@ impl LiveBoard {
             post_wants: Mutex::new(post_tx),
             fill_wants: Mutex::new(fill_tx),
             disk: Mutex::new(disk),
+            reads: Mutex::default(),
             asked_at: Default::default(),
             first: Mutex::default(),
             opened: Mutex::default(),
@@ -986,20 +1010,22 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
     loop {
         let Ok(first) = rx.recv() else { return };
         // what comes together is done together (an event storm is one reload)
-        let mut batch = BTreeSet::from([first]);
+        // (with how many times each was asked: `reads` counts them)
+        let mut batch = std::collections::BTreeMap::from([(first, 1)]);
         while let Ok(more) = rx.recv_timeout(wait) {
-            batch.insert(more);
+            *batch.entry(more).or_insert(0) += 1;
         }
-        if batch.contains(&Want::Stop) || shared.stopped.load(Ordering::Relaxed) {
+        if batch.contains_key(&Want::Stop) || shared.stopped.load(Ordering::Relaxed) {
             return;
         }
-        for want in batch {
+        for (want, asks) in batch {
             // (the loader the test's next read goes to: live-loader's)
             #[cfg(test)]
             if std::thread::current().name() == Some("live-loader") && shared.panic_once.swap(false, Ordering::SeqCst) {
                 panic!("a loader's panic (test): {want:?}");
             }
             let result = serve(shared, client, &want);
+            shared.reading(&want, -asks);
             let mut st = shared.state.lock().unwrap();
             st.asked.remove(&want);
             match result {
@@ -1189,7 +1215,11 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             }
             // projects' channels again when next shown (what changed meanwhile came with no event)
             project_channels::stale(shared);
-            shared.state.lock().unwrap().loaded = true;
+            {
+                let mut st = shared.state.lock().unwrap();
+                // everything read again: the copy follows the events from the next (MB-1125)
+                (st.loaded, st.regap) = (true, false);
+            }
             shared.changed();
             Ok(())
         }
@@ -1608,9 +1638,10 @@ fn follow(
             Ok(Heard::Event(event)) => {
                 let id = event.id.clone();
                 apply(&shared, event);
-                // applied: the copy kept on this Mac has it from here (disk.rs)
-                if !id.is_empty() {
-                    shared.state.lock().unwrap().event = Some(id);
+                // applied: the copy kept on this Mac has it from here (disk.rs), the reads it asked for aside (`reads`)
+                let mut st = shared.state.lock().unwrap();
+                if !id.is_empty() && !st.regap {
+                    st.event = Some(id);
                 }
             }
             Ok(Heard::Frame(frame)) => route(&shared, frame),
@@ -1623,8 +1654,12 @@ fn follow(
             }
             // behind, or reconnected: what's cached may be stale
             Err(pointman_client::Error::Gap(_)) => {
-                // what this Mac's copy showed is read again with the rest (MB-1125)
-                shared.state.lock().unwrap().cached.clear();
+                // what this Mac's copy showed is read again with the rest, and the copy follows no event till then (MB-1125)
+                {
+                    let mut st = shared.state.lock().unwrap();
+                    st.cached.clear();
+                    (st.event, st.regap) = (None, true);
+                }
                 open_timer::gap(shared.state.lock().unwrap().posts.len());
                 shared.want(Want::Everything);
                 traces::rehold(&shared);
