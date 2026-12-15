@@ -170,6 +170,17 @@ def test_long_messages_are_marked_as_cut_in_the_prompt():
     assert "cut short" not in prompt_v4("scene", [short])
 
 
+def test_the_first_rule_is_to_post_before_any_other_call():
+    """An agent's first post comes ~6x sooner when it's its first call (MB-1125: 5.2 s against 32.9 s at the
+    median, 374 woken turns): the rule leads the list, names create_post as loaded, and the prompt is no longer."""
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "why is the build red?", "length": 21, "context": []}
+    text = prompt_v4("scene", [item])
+    first = text.split("How to handle them:\n", 1)[1].splitlines()[0]
+    assert first.startswith("- Anything to read, run or check first? Your first call is create_post (loaded: no ToolSearch)")
+    assert "Quick questions: just answer." in first and "couple of minutes" not in text
+
+
 def test_a_reported_problem_goes_on_the_board_before_the_first_reply():
     """James, 14876 [16441]: a reported issue becomes a task first, and the "on it" reply links it (MB-538)."""
     item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
