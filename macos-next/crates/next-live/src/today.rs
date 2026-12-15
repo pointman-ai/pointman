@@ -209,18 +209,24 @@ mod tests {
     #[test]
     fn todays_inputs_go_to_core_and_its_section_or_its_words_come_back() {
         use next_board::today::{TodayAnswer, add, check};
-        let (url, seen) = next_device::stand_in::core(|method, path, body| {
+        // core keeps the tick: a Today read after it has it (the first load reads Today again once it's here)
+        let ticked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (url, seen) = next_device::stand_in::core(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             let item = |done: bool| json!({"id": "todo_1", "text": "Try Next on my board", "done": done});
+            let done = ticked.load(std::sync::atomic::Ordering::Relaxed);
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", r) if r.ends_with("/today") => (200, json!({"today": {"sections": [{"id": "todos", "title": "Todos",
-                    "blocks": [{"name": "todos", "input": {"checklist": {"items": [item(false)], "add": true}}}]}]}})),
+                    "blocks": [{"name": "todos", "input": {"checklist": {"items": [item(done)], "add": true}}}]}]}})),
                 ("POST", r) if r.ends_with("/today/sections/todos:input") && body["input"].get("add").is_some() => {
                     (422, json!({"error": {"code": "refused", "message": "A todo needs some words."}}))
                 }
-                ("POST", r) if r.ends_with("/today/sections/todos:input") => (200, json!({"todaySection": {"id": "todos", "title": "Todos",
-                    "blocks": [{"name": "todos", "input": {"checklist": {"items": [item(true)], "add": true}}}]}})),
+                ("POST", r) if r.ends_with("/today/sections/todos:input") => {
+                    ticked.store(true, std::sync::atomic::Ordering::Relaxed);
+                    (200, json!({"todaySection": {"id": "todos", "title": "Todos",
+                        "blocks": [{"name": "todos", "input": {"checklist": {"items": [item(true)], "add": true}}}]}}))
+                }
                 ("GET", "/v1/me/todoDays") => (200, json!({"todoDays": [{"day": {"year": 2026, "month": 12, "day": 1}, "done": 1}]})),
                 ("GET", "/v1/me/todos") => (200, json!({"day": {"year": 2026, "month": 12, "day": 1}, "done": [{"id": "todo_1", "text": "Try Next on my board"}]})),
                 _ => (200, json!({})),

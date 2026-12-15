@@ -265,6 +265,8 @@ struct State {
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
+    /// threads shown from their newest page whose older pages are coming on the fill lane (`posts_loading` says so)
+    filling: BTreeSet<String>,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
@@ -387,6 +389,9 @@ struct Shared {
     /// what a screen waits on (a thread's posts and side threads, a channel's threads, Today): a loader of their own
     /// (VEL-64, VEL-66), so they don't wait behind the first load
     post_wants: Mutex<Sender<Want>>,
+    /// MB-1125: what no one is waiting on to draw (a thread's older pages, a thread or side thread read again after an
+    /// event): a lane of its own, so a click never queues behind a long thread's history
+    fill_wants: Mutex<Sender<Want>>,
     /// VEL-176: when a thread's posts or a side thread were first asked for, until they're shown (open_timer.rs)
     asked_at: open_timer::AskedAt,
     /// the channels a screen shows, the first first (`load_first`): their threads come first in the first load
@@ -471,11 +476,16 @@ impl Shared {
         match w {
             // where a post is (GetPost, for a link) too: a link waits for it, and on the loader it waited behind the
             // first load's other channels, past the link's wait (VEL-95)
-            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Channel(_) | Want::Browse(_) | Want::ProjectChannels(_) | Want::Search(_) | Want::PostThread(_) => {
+            // read again, with what's held still shown meanwhile: the fill lane (a first open comes through `want_once`)
+            Want::Posts(_) | Want::Side(..) => {
+                let _ = self.fill_wants.lock().unwrap().send(w);
+            }
+            Want::Today | Want::Channel(_) | Want::Browse(_) | Want::ProjectChannels(_) | Want::Search(_) | Want::PostThread(_) => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {
                 let _ = self.post_wants.lock().unwrap().send(Want::Stop);
+                let _ = self.fill_wants.lock().unwrap().send(Want::Stop);
                 let _ = self.wants.lock().unwrap().send(Want::Stop);
             }
             _ => {
@@ -488,7 +498,13 @@ impl Shared {
     fn want_once(&self, w: Want) {
         if self.state.lock().unwrap().asked.insert(w.clone()) {
             open_timer::asked(self, &w);
-            self.want(w);
+            match w {
+                // a screen waits on it: the open lane, never behind a fill (MB-1125)
+                Want::Posts(_) | Want::Side(..) => {
+                    let _ = self.post_wants.lock().unwrap().send(w);
+                }
+                w => self.want(w),
+            }
         }
     }
 }
@@ -537,6 +553,7 @@ impl LiveBoard {
         iroh_path::registering(&client);
         let (tx, rx) = channel();
         let (post_tx, post_rx) = channel();
+        let (fill_tx, fill_rx) = channel();
         let (events, up) = client.stream(None);
         let (trace_tx, trace_rx) = channel();
         let (telemetry_tx, telemetry_rx) = channel();
@@ -547,6 +564,7 @@ impl LiveBoard {
             me_tries: AtomicU32::new(0),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
+            fill_wants: Mutex::new(fill_tx),
             asked_at: Default::default(),
             first: Mutex::default(),
             opened: Mutex::default(),
@@ -581,11 +599,16 @@ impl LiveBoard {
         shared.want(Want::Everything);
         // each comes back after a panic (keep.rs)
         let (s, c) = (shared.clone(), client.clone());
-        std::thread::Builder::new().name("live-loader".into()).spawn(move || keep::kept(&s, "live-loader", || load_loop(&s, &c, &rx))).unwrap();
+        std::thread::Builder::new().name("live-loader".into()).spawn(move || keep::kept(&s, "live-loader", || load_loop(&s, &c, &rx, BATCH))).unwrap();
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new()
             .name("live-posts".into())
-            .spawn(move || keep::kept(&s, "live-posts", || load_loop(&s, &c, &post_rx)))
+            .spawn(move || keep::kept(&s, "live-posts", || load_loop(&s, &c, &post_rx, Duration::ZERO)))
+            .unwrap();
+        let (s, c) = (shared.clone(), client.clone());
+        std::thread::Builder::new()
+            .name("live-fill".into())
+            .spawn(move || keep::kept(&s, "live-fill", || load_loop(&s, &c, &fill_rx, BATCH)))
             .unwrap();
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new()
@@ -927,12 +950,16 @@ fn me_again(shared: &Arc<Shared>) {
     });
 }
 
-fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
+/// How long a loader waits for more after a want, so an event storm is one reload. The open lane doesn't: a screen is
+/// waiting to draw, and `want_once` already asks once (MB-1125: 150 ms of every open).
+const BATCH: Duration = Duration::from_millis(150);
+
+fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: Duration) {
     loop {
         let Ok(first) = rx.recv() else { return };
         // what comes together is done together (an event storm is one reload)
         let mut batch = BTreeSet::from([first]);
-        while let Ok(more) = rx.recv_timeout(Duration::from_millis(150)) {
+        while let Ok(more) = rx.recv_timeout(wait) {
             batch.insert(more);
         }
         if batch.contains(&Want::Stop) || shared.stopped.load(Ordering::Relaxed) {
@@ -1302,10 +1329,20 @@ const OLDER_PAGE: i32 = 200;
 const MOST_PAGES: usize = 50;
 
 /// A thread's main stream, oldest first, and what's around its posts (VEL-64): its newest page first, then older pages
-/// back to its first post. A thread with nothing here yet shows each page as it comes, so it opens on its newest posts
-/// after one call (core takes about 2 s a page on a real board) where it waited for every page; a thread already here
-/// keeps what it shows until the whole stream has come again.
+/// back to its first post. A thread with nothing here yet is shown after its newest page (core takes about 2 s a page
+/// on a real board), and the whole stream is read again on the fill lane, so the open lane is free for the next click
+/// (MB-1125: a side thread waited 6 s behind ch_1018's eight pages); a thread already here keeps what it shows until the
+/// whole stream has come again.
 fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
+    let rest = shared.state.lock().unwrap().filling.contains(thread);
+    let read = read_posts(shared, client, thread, rest);
+    if rest {
+        shared.state.lock().unwrap().filling.remove(thread);
+    }
+    read
+}
+
+fn read_posts(shared: &Shared, client: &Client, thread: &str, rest: bool) -> Result<(), String> {
     let showing = !shared.state.lock().unwrap().posts.contains_key(thread);
     let (mut posts, mut activity): (Vec<Post>, Vec<PostActivity>) = (vec![], vec![]);
     let mut after: Option<String> = None;
@@ -1336,9 +1373,13 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
             posts::overlay(&st, &mut shown);
             st.posts.insert(thread.to_string(), Arc::new(shown));
             st.activity.insert(thread.to_string(), activity.clone());
+            st.filling.insert(thread.to_string());
             drop(st);
             shared.changed();
             open_timer::shown(shared, &Want::Posts(thread.to_string()), started, posts.len());
+            // the rest on the fill lane: no one is waiting on it to draw
+            shared.want(Want::Posts(thread.to_string()));
+            return Ok(());
         }
         match next {
             Some(n) => after = Some(n),
@@ -1354,7 +1395,7 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
     drop(st);
     // a thread of one page is shown now; one of several was at its first (said once: the first takes the entry)
     open_timer::shown(shared, &Want::Posts(thread.to_string()), started, count);
-    open_timer::read(thread, showing, started, count, calls);
+    open_timer::read(thread, showing || rest, started, count, calls);
     Ok(())
 }
 
@@ -2153,7 +2194,8 @@ impl Board for LiveBoard {
 
     /// Asked for and not all here yet: none, or older pages still coming (VEL-64).
     fn posts_loading(&self, thread: &str) -> bool {
-        self.shared.state.lock().unwrap().asked.contains(&Want::Posts(thread.to_string()))
+        let st = self.shared.state.lock().unwrap();
+        st.asked.contains(&Want::Posts(thread.to_string())) || st.filling.contains(thread)
     }
 
     fn posts_shared(&self, thread: &str) -> Arc<Vec<Post>> {
@@ -4801,6 +4843,28 @@ mod tests {
         assert_eq!(all.len(), 450);
         assert_eq!((all[0].as_str(), all[449].as_str()), ("post_1", "post_450"), "oldest first");
         assert!(all.windows(2).all(|w| w[0].trim_start_matches("post_").parse::<u32>().unwrap() + 1 == w[1].trim_start_matches("post_").parse::<u32>().unwrap()));
+    }
+
+    /// MB-1125: a thread opened while another's older pages are still coming is shown after its own first page, not
+    /// behind the other's whole stream (James's side thread waited 6 s behind ch_1018's eight pages), and the first
+    /// still ends with every post, saying it's loading till then.
+    #[test]
+    fn a_click_is_shown_after_its_own_first_page_while_another_threads_history_fills() {
+        let (url, seen) = slow_core(3, 0, 2_000, 300);
+        let b = LiveBoard::open(&url, "tok");
+        let _ = b.posts("ch_9");
+        wait_for("ch_9's newest posts", || !b.posts("ch_9").is_empty());
+        assert!(b.posts_loading("ch_9"), "its older pages are coming");
+        let clicked = std::time::Instant::now();
+        let _ = b.posts("ch_10");
+        wait_for("ch_10's newest posts", || !b.posts("ch_10").is_empty());
+        let shown = clicked.elapsed();
+        // ch_9's ten pages of 200 take 3 s on the fill lane; ch_10's one page 0.3 s on the open lane
+        assert!(shown < Duration::from_millis(1_500), "not behind ch_9's history: {shown:?}");
+        assert!(b.posts_loading("ch_9"), "ch_9 still filling meanwhile");
+        wait_for_long(|| !b.posts_loading("ch_9") && !b.posts_loading("ch_10"));
+        assert_eq!((b.posts("ch_9").len(), b.posts("ch_10").len()), (2_000, 2_000), "both end with every post");
+        assert!(posts_asked(&seen) <= 24, "a first page and one whole read each: {}", posts_asked(&seen));
     }
 
     /// The click-to-content timing for VEL-64's report, with a real board's delays (ignored: it takes a minute):

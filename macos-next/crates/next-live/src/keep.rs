@@ -21,7 +21,10 @@ pub(crate) fn kept(shared: &Shared, name: &str, body: impl FnMut()) {
 
 /// The loaders' "asked once, not yet loaded" marks: what the panicking run held is asked for again.
 fn forget_asked(shared: &Shared) {
-    shared.state.lock().unwrap().asked.clear();
+    let mut st = shared.state.lock().unwrap();
+    st.asked.clear();
+    st.filling.clear();
+    drop(st);
     shared.traces.lock().unwrap().asked.clear();
     shared.telemetry.lock().unwrap().asked.clear();
     shared.changed();
