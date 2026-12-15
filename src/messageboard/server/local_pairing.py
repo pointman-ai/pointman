@@ -10,7 +10,8 @@
    machine gets its node's token, and its own signing and vault keys are in.
    **Joining again** (MB-1131): a machine's claim with `replace` names one of this person's machines, and the Allow
    replaces its node (its old token and keys go). It's the same proof as a first join, the number typed at the
-   machine: a name alone takes nothing over, and a name that isn't this person's machine is refused at the claim.
+   machine: a name alone takes nothing over. A free name joins as a first join; a name held by anything else is
+   refused at the claim.
 4. **Poll:** the claimant asks with its secret until it's allowed. The secret is its token from then on: core keeps
    only the secret's hash, which becomes the token's, so no token is ever held in the clear or sent back.
 
@@ -102,19 +103,18 @@ def claim(conn, code: str, name: str, address: str, *, device_key: str | None = 
         if vault_key:
             vault.fingerprint(vault_key)
     replaces = None
-    if row["kind"] == "node" and replace:
+    if row["kind"] == "node":
+        # with `replace`, this person's machine of that name is replaced; a free name (a machine set up again from
+        # scratch, with nothing to replace) joins as a first join; any other name is refused
         old = machines.mine(conn, row["member_id"], name)
-        if old is None:
-            raise Refused(f"there's no machine of yours called {name} to replace: join without --force, or as "
-                          "another --node", 409, "machine_exists")
-        replaces = old["token_id"]
-    elif row["kind"] == "node":
-        try:
-            machines.free(conn, row["member_id"], name, online)
-        except machines.Refused as e:
-            hint = " (yours: `pointman join --force` replaces it)" if machines.mine(conn, row["member_id"], name) \
-                else ""
-            raise Refused(f"{e.message}{hint}", 409, e.code) from None
+        if replace and old is not None:
+            replaces = old["token_id"]
+        else:
+            try:
+                machines.free(conn, row["member_id"], name, online)
+            except machines.Refused as e:
+                hint = " (yours: `pointman join --force` replaces it)" if old is not None else ""
+                raise Refused(f"{e.message}{hint}", 409, e.code) from None
     elif replace:
         raise Refused("replace is a machine's, not a device's")
     secret = f"mb_{secrets.token_urlsafe(24)}"

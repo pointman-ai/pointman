@@ -75,21 +75,20 @@ fn unescape(s: &str) -> String {
 }
 
 /// Whether this machine may join `l`: no node yet, or one on the same board. The same board with another key asks
-/// first; a node on another board needs `--force`. True when this machine's node is on that board already: joining
-/// again, which `--force` asks to replace (MB-1131).
-fn may_join(agent_toml: &Path, l: &Link, force: bool, ask: &mut dyn FnMut(&str) -> Option<String>) -> Result<bool> {
-    let Ok(text) = std::fs::read_to_string(agent_toml) else { return Ok(false) };
-    let Ok(board) = super::board_from(&text) else { return Ok(false) }; // no server or token: nothing to keep
+/// first; a node on another board needs `--force`.
+fn may_join(agent_toml: &Path, l: &Link, force: bool, ask: &mut dyn FnMut(&str) -> Option<String>) -> Result<()> {
+    let Ok(text) = std::fs::read_to_string(agent_toml) else { return Ok(()) };
+    let Ok(board) = super::board_from(&text) else { return Ok(()) }; // no server or token: nothing to keep
     let theirs = Pin::new(&l.url, Some(&l.pin))?.context("the link's pin is empty")?;
     if !theirs.covers(&board.server) {
         if force {
-            return Ok(false);
+            return Ok(());
         }
         bail!("this machine's node is on {}: `pointman join --force '<link>'` moves it to {}", board.server, l.url);
     }
     let kept = Pin::in_file(agent_toml).ok().flatten().map(|p| p.pin);
     if kept.as_deref().is_none_or(|k| k == l.pin) {
-        return Ok(true);
+        return Ok(());
     }
     let asked = format!(
         "{} had another key when this machine joined it ({}); this link names {}. If the board's machine was set up \
@@ -99,7 +98,7 @@ fn may_join(agent_toml: &Path, l: &Link, force: bool, ask: &mut dyn FnMut(&str) 
         l.pin
     );
     match ask(&asked).as_deref().map(str::trim) {
-        Some("y" | "Y" | "yes") => Ok(true),
+        Some("y" | "Y" | "yes") => Ok(()),
         _ => bail!("not joined: {} keeps the key it had", agent_toml.display()),
     }
 }
@@ -128,6 +127,12 @@ fn claimed(l: &Link, body: &ClaimBody, said: &mut dyn FnMut(&str), every: Durati
     }
 }
 
+/// What `join` claims with. `--force` asks to replace this person's machine of that name (MB-1131), whatever this
+/// machine's agent.toml says: one set up again from scratch has none. A name no machine has joins as a first join.
+fn claim_body(l: &Link, name: &str, vault_key: String, force: bool) -> ClaimBody {
+    ClaimBody { code: l.code.clone(), name: name.into(), vault_key: Some(vault_key), replace: force, ..Default::default() }
+}
+
 /// What a machine that joined again with a new vault key is told: never re-shared by itself.
 fn secrets_stop_line(name: &str) -> String {
     format!(
@@ -147,7 +152,7 @@ pub fn run(
     let l = parse(link)?;
     let p = Places::here();
     let mut m = setup::Real;
-    let again = may_join(&p.agent_toml, &l, force, &mut |q| m.ask(q))?;
+    may_join(&p.agent_toml, &l, force, &mut |q| m.ask(q))?;
     let name = match node {
         Some(n) => setup::node_name(n)?,
         None => config::short_hostname()
@@ -157,13 +162,7 @@ pub fn run(
     // asked now, so nothing is asked once the board has let this machine in
     let root = setup::publish_root(root, &p.home, &mut m)?.display().to_string();
     let key = pointman_vault::MachineKey::load(&crate::secrets::default_key_file()).map_err(|e| anyhow!("{e}"))?;
-    let body = ClaimBody {
-        code: l.code.clone(),
-        name: name.clone(),
-        vault_key: Some(key.public_key()),
-        replace: force && again, // joining again: the number typed there replaces its node (MB-1131)
-        ..Default::default()
-    };
+    let body = claim_body(&l, &name, key.public_key(), force);
     let (token, secrets_stop) = claimed(&l, &body, &mut |line| println!("{line}"), Duration::from_secs(2))?;
     println!("{name} is in: it runs agents for that board, and opens the secrets shared with this machine");
     if secrets_stop {
@@ -187,6 +186,7 @@ mod tests {
     use super::*;
     use crate::pinned::tests::{board_with, KEY_A, KEY_B, OTHER, PIN, PINNED};
     use std::sync::{Arc, Mutex};
+    use serde_json::json;
 
     fn link(url: &str, kind: &str) -> String {
         super::super::pair::link(url.trim_start_matches("https://"), Some("studio"), "c0de_-x", PIN, kind)
@@ -230,9 +230,9 @@ mod tests {
     fn joining_asks_before_a_new_key_at_the_same_address_and_keeps_another_board() {
         let l = parse(&link("https://192.168.1.20:8443", "node")).unwrap();
         let never = &mut |_: &str| -> Option<String> { panic!("nothing to ask") };
-        assert!(!may_join(&scratch("none", None), &l, false, never).unwrap()); // a new machine
+        may_join(&scratch("none", None), &l, false, never).unwrap(); // a new machine
         let same = format!("server = \"https://192.168.1.20:8443\"\ntoken = \"t\"\npin = \"{PIN}\"\n");
-        assert!(may_join(&scratch("same", Some(&same)), &l, false, never).unwrap()); // the same board and key: again
+        may_join(&scratch("same", Some(&same)), &l, false, never).unwrap(); // the same board and key: again
                                                                             // the same address with another key: asked, and no keeps the file as it was
         let other_key = "server = \"https://192.168.1.20:8443\"\ntoken = \"t\"\npin = \"sha256/b3RoZXI=\"\n";
         let path = scratch("rekeyed", Some(other_key));
@@ -245,12 +245,12 @@ mod tests {
         assert!(e.to_string().contains("keeps the key it had"), "{e}");
         assert!(asked[0].contains("sha256/b3RoZXI=") && asked[0].contains(PIN), "{asked:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), other_key);
-        assert!(may_join(&path, &l, false, &mut |_| Some("y".into())).unwrap());
+        may_join(&path, &l, false, &mut |_| Some("y".into())).unwrap();
         // a node on another board stays there without --force
         let hosted = "server = \"https://acme.pointman.ai\"\ntoken = \"t\"\n";
         let e = may_join(&scratch("hosted", Some(hosted)), &l, false, never).unwrap_err().to_string();
         assert!(e.contains("is on https://acme.pointman.ai") && e.contains("--force"), "{e}");
-        assert!(!may_join(&scratch("hosted-force", Some(hosted)), &l, true, never).unwrap()); // moved: nothing to replace
+        may_join(&scratch("hosted-force", Some(hosted)), &l, true, never).unwrap();
     }
 
     /// A stand-in board: the claim answers `match` 4821, and each poll the next of `states`.
@@ -307,11 +307,13 @@ mod tests {
 
     #[test]
     fn joining_again_says_it_replaces_the_node_there_and_that_secrets_stop_opening() {
-        // only a replace is sent with it
-        let sent = serde_json::to_value(body()).unwrap();
+        // --force asks to replace, with or without an agent.toml here (a machine set up again has none); without it,
+        // nothing is sent
+        let l = parse(&link("https://192.168.1.20:8443", "node")).unwrap();
+        let sent = serde_json::to_value(claim_body(&l, "nixos", "dmF1bHQ=".into(), false)).unwrap();
         assert!(sent.get("replace").is_none(), "{sent}");
-        let sent = serde_json::to_value(ClaimBody { replace: true, ..body() }).unwrap();
-        assert_eq!(sent["replace"], true);
+        let sent = serde_json::to_value(claim_body(&l, "nixos", "dmF1bHQ=".into(), true)).unwrap();
+        assert_eq!((&sent["replace"], &sent["name"], &sent["code"]), (&json!(true), &json!("nixos"), &json!("c0de_-x")));
         let claim = r#"{"claim":"pair_1","secret":"mb_s3cret","match":"4821","replaces":true,"secrets_stop":true}"#;
         let (url, _) = board_claiming(PINNED, KEY_A, &["allowed"], claim);
         let l = Link { url, host: Some("studio.local".into()), code: "c".into(), pin: PIN.into() };

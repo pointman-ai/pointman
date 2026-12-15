@@ -304,12 +304,57 @@ def test_a_machine_joins_again_with_the_same_proof_and_its_old_node_is_replaced(
 def test_replace_for_a_name_thats_not_a_machine_of_yours_is_refused_at_the_claim(core, local):
     here, wifi = local
     key = register_machine(core["c"], core["mac"], "studio")
-    # a member's name, the board's own machine, and a name nothing has
-    for name in ("editor", "studio", "nobody"):
+    # a member's name, and the board's own machine
+    for name in ("editor", "studio"):
         p = open_code(here, core["mac"], key, "node").json()
         r = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": name, "vault_key": vault_public(),
                                               "replace": True})
-        assert r.status_code == 409 and "no machine of yours called" in r.text, (name, r.text)
+        assert r.status_code == 409 and "there's a machine called" in r.text, (name, r.text)
         assert "match" not in r.json()
         seen = here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()
         assert seen["state"] == "open" and seen["name"] is None             # nothing for the machine to show
+
+
+def test_a_machine_set_up_again_joins_with_force_whatever_it_remembers(core, local):
+    """`join --force` sends replace from a machine wiped since it joined (no agent.toml): a name of yours is replaced;
+    a name no machine has joins as a first join, with nothing to replace."""
+    key = register_machine(core["c"], core["mac"], "studio")
+    _, _, got = joined(core, local, key)
+    claim, seen, again = joined(core, local, key, replace=True)                     # nixos, wiped and set up again
+    assert claim["replaces"] and seen["replaces"] and again["state"] == "allowed"
+    assert core["c"].get("/v1/me", headers=bearer(got["token"])).status_code == 401
+    claim, seen, first = joined(core, local, key, name="nobody", replace=True)     # a new machine, with --force
+    assert not claim["replaces"] and not claim["secrets_stop"] and not seen["replaces"]
+    assert (first["state"], first["handle"]) == ("allowed", "nobody")
+
+
+def test_an_allow_that_cant_add_the_machine_after_removing_it_puts_it_back(core, local, monkeypatch):
+    """The replace and the add are one transaction: a refusal after the old node is removed leaves the old one."""
+    from messageboard.server import local_pairing, machines
+
+    here, wifi = local
+    key = register_machine(core["c"], core["mac"], "studio")
+    _, _, got = joined(core, local, key)
+    old = bearer(got["token"])
+    p = open_code(here, core["mac"], key, "node").json()
+    claim = wifi.post("/v1/pair/claim", json={"code": p["code"], "name": "nixos", "vault_key": vault_public(),
+                                              "replace": True}).json()
+    removed = []
+    real_remove = machines.remove
+
+    def remove(conn, member_id, machine):
+        removed.append(machine)
+        return real_remove(conn, member_id, machine)
+
+    def refuse(*a, **k):
+        raise machines.Refused("machine_limit", "refused after the remove")
+
+    monkeypatch.setattr(local_pairing.machines, "remove", remove)
+    monkeypatch.setattr(local_pairing.machines, "add", refuse)
+    r = decide(here, core["mac"], key, p["id"], match=claim["match"])
+    assert r.status_code == 409 and "refused after the remove" in r.text, r.text
+    assert removed == ["nixos"]                                          # it did get that far
+    assert core["c"].get("/v1/me", headers=old).json()["me"]["handle"] == "nixos"  # and the old node is still in
+    assert here.get(f"/v1/node/pairings/{p['id']}", headers=core["mac"]).json()["state"] == "pending"
+    keys = core["c"].get("/api/agent/machine-keys", params={"machines": "nixos"}, headers=old).json()
+    assert list(keys) == ["nixos"]                                       # its vault key too
