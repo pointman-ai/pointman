@@ -571,7 +571,7 @@ source = "node/src/cli/board/channel.rs"
 key = "POINTMAN_APP_PROCESS"
 type = "string"
 default_doc = "Pointman"
-doc = "The process that counts as the Pointman app being open on this machine (tests): a pane is controlled from another device only while it is, so whoever's at the machine sees it."
+doc = "The process that counts as the Pointman app being open on this Mac (tests): a pane is controlled from another device only while it is, so whoever's at the machine sees it. Other machines don't check it."
 source = "node/src/extensions/panes.rs"
 
 [[group.setting]]
