@@ -170,9 +170,17 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 
 Core pings every 20 s and drops a node that hasn't answered 20 s later (uvicorn's WebSocket pings, set by
 `stream.keepalive()` where core serves rather than left to uvicorn's defaults). A node pings every 20 s too, and
-treats 60 s of silence as a dead stream. We set our own timeout rather than trusting the network's, as the iroh
-spike showed (thread 1613: a dead peer took 30 s to notice with defaults). A node reconnects with a growing,
-jittered delay, so a core restart isn't met by every node at the same instant.
+treats the stream as dead when nothing at all (its pong or any frame) comes in the 15 s after a ping, or after 60 s
+of silence. Any frame counts, so a slow link that's still delivering stays up. A write may take 15 s, plus a second
+per 16 KiB (a 128 kbit/s link), before the stream is dead. We set our own timeout rather than trusting the network's,
+as the iroh spike showed (thread 1613: a dead peer took 30 s to notice with defaults). A node reconnects with a
+growing, jittered delay, so a core restart isn't met by every node at the same instant.
+
+**Dialing** (stream.rs `REDIAL_AFTER`): a dial not through in 4 s gets another beside it, up to 3 at once, each with
+its whole 15 s; the first through says the only hello, so core never hears two. A lossy link's lost packet costs one
+dial seconds of TCP retries, while a slow but working link still gets through. **A network change** (the machine's
+addresses: Wi-Fi, a VPN up or down, read every 2 s) ends the wait before a reconnect, dials again at once while
+dialing, and pings an open stream to check it, rather than dropping it.
 
 **A Mac that sleeps** (MB-577; thread 1018 [17257]: James's MacBook Air took spawn 9261 at 08:22 and ran it at
 08:53, once it woke):
