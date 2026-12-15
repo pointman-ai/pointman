@@ -211,6 +211,22 @@ The node sends it on as a `call` to `/mcp`. So a tool call costs one round trip 
 already open, never a new TLS handshake. When the node can't get an answer from core it replies itself,
 with `error` and status 503 (stream down), 502 (core failed), 504 (timed out) or 413 (too big).
 
+**A drop doesn't lose a call that's safe to make twice.** When the stream drops before the answer, the node sends
+these again once it's back (up to 2 more times), and the session gets that answer:
+
+- MCP's `initialize` and `tools/list`, and tools that only read (`get_*`, `list_*`, `search_*`, `recall_*`), but not
+  `take_inbox`, since taking marks what it gave.
+- Writes core makes once per `request_id`: `create_post`, `create_channel`, `create_job`, `create_file`,
+  `create_file_version` and `start_workflow`. A call without its own `request_id` gets one from the node (`node-` and
+  128 random bits) before it first goes, so core answers the resend with the first call's answer, never a second
+  write. Core checks the key again under its writer lock, so a resend that races a first call still running waits
+  for it.
+
+Any other call fails on a drop as before (502: it may or may not have been done).
+
+**Tool calls go first.** `/mcp` calls have their own lane on the connection, written before frames already waiting in
+the other one (run events, otlp, the journal): a big frame queued first doesn't hold back an agent's answer.
+
 Calls answer as if they came to the address the node connected to (core sets `X-Forwarded-Host` and
 `-Proto` from the stream's own request), so links in tool text say `delta.pointman.network`.
 
