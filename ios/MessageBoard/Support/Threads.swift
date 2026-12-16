@@ -245,7 +245,8 @@ struct ThreadView: View {
     /// the root, then its replies
     @State private var posts: [Message] = []
     @State private var loaded = false
-    /// where its first posts came from, for its line: memory, disk, root (its root alone, from its channel) or cold
+    /// where its first posts came from, for its line: warmed (read ahead), memory, disk, root (its root alone, from its
+    /// channel) or cold
     @State private var opening = "cold"
     @State private var failure: LoadFailure?
     @State private var text = ""
@@ -705,7 +706,11 @@ struct ThreadView: View {
     /// What it showed last, at once (MB-1125), while the read brings what's new: from memory, else its root from its
     /// channel meanwhile and its copy from disk once read (off the main thread). Only until the read lands.
     private func showHeld() {
-        if let kept = model.heldThread(root) { posts = kept.posts; opening = "memory"; return }
+        if let kept = model.heldThread(root) {
+            posts = kept.posts
+            opening = model.warmedRoots.remove(root) != nil ? "warmed" : "memory"
+            return
+        }
         if let r = model.channelCache[channel]?.posts.first(where: { $0.id == root }) { posts = [r]; opening = "root" }
         model.diskThread(root, channel: channel) { kept in
             guard let kept, !loaded, posts.count <= 1 else { return }

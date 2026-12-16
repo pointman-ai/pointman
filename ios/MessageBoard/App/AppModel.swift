@@ -297,6 +297,15 @@ final class AppModel {
     /// threads as they were last shown, the newest `heldThreadsLimit` (ThreadCopies.swift, MB-1125)
     @ObservationIgnored var heldThreads: [Int: KeptThread] = [:]
     @ObservationIgnored var heldThreadOrder: [Int] = []
+    /// threads read ahead (ScreenCache.swift's warming, MB-1125): those waiting, A (inbox, Needs you) before B (a reply in
+    /// a channel you had on screen), when each read of the last hour started, one on its way, and those read and not opened
+    @ObservationIgnored var warmLine: [WarmThread] = []
+    @ObservationIgnored var warmReads: [Date] = []
+    @ObservationIgnored var warming = false
+    @ObservationIgnored var warmWaits = false
+    @ObservationIgnored var warmedRoots: Set<Int> = []
+    /// when each channel was last on screen, for B
+    @ObservationIgnored var channelShownAt: [Int: Date] = [:]
     /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
     @ObservationIgnored var boardCommands: [BoardCommand] = []
     /// the "/" menu as last asked, and when: a reply box opening uses it rather than asking again (MB-311)
@@ -1100,6 +1109,7 @@ final class AppModel {
                         var thread = threadArrived[root] ?? []
                         if !thread.contains(where: { $0.id == post.message.id }) { thread.append(post.message) }
                         threadArrived[root] = Array(thread.suffix(LivePosts.keep))
+                        warmReply(post.message, root: root, channel: post.channel)     // its held copy, or read ahead (B)
                         if post.message.alsoInChannel != true { continue }
                     }
                     var list = arrived[post.channel] ?? []
@@ -1465,7 +1475,7 @@ final class AppModel {
     /// Needs you as core sent it: its count for the badge, and the list for its screens (Today shows
     /// it when the count moves, rather than asking again: three asks at launch were one, channel 2800).
     func keepNeedsYou(_ list: [NeedsYouItem]) {
-        if list != needsYouCache { needsYouCache = list; needsYouRev += 1 }
+        if list != needsYouCache { needsYouCache = list; needsYouRev += 1; warmThreads() }
         countNeedsYou()
     }
 
@@ -1861,6 +1871,9 @@ final class AppModel {
         prefetchTried = []
         heldThreads = [:]
         heldThreadOrder = []
+        warmLine = []
+        warmedRoots = []
+        channelShownAt = [:]
         channelMedia = [:]
         inboxCache = nil
         needsYouCache = nil
@@ -1888,6 +1901,9 @@ final class AppModel {
         prefetchTried = []
         heldThreads = [:]
         heldThreadOrder = []
+        warmLine = []
+        warmedRoots = []
+        channelShownAt = [:]
         todayStore.reset()
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")

@@ -27,6 +27,7 @@ struct MessageBoardApp: App {
                 .onAppear { delegate.model = model }
         }
         .onChange(of: phase) { _, new in
+            if new == .active { model.warmThreads() }          // in front: threads read ahead (MB-1125), never in the background
             if new == .background {
                 BackgroundRefresh.schedule()
                 // until core answers: suspended first, the send that had landed failed, and the next sent it again (MB-1125:

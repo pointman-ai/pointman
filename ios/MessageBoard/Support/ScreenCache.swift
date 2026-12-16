@@ -1,4 +1,9 @@
 import Foundation
+import Network
+import os
+#if os(iOS)
+import UIKit
+#endif
 
 // Every action answers within 100 ms (ui-rules.md, rule 1), and from Bali a round trip to the board
 // is about 220 ms: so a screen opens with what it showed last, at once, and refreshes underneath.
@@ -84,7 +89,7 @@ extension AppModel {
     func prefetchLists(inboxChanged: Bool) {
         guard let api, inboxCache == nil || inboxChanged else { return }
         Task(priority: .utility) {
-            if let i = try? await api.inbox() { inboxCache = i }
+            if let i = try? await api.inbox() { inboxCache = i; warmThreads() }
         }
     }
 }
@@ -146,5 +151,106 @@ extension AppModel {
     /// have left before them (MB-1125).
     static func landed(_ got: [Message], edited: [Message]?, removed: Set<Int>?) -> [Message] {
         ChannelPages.changed(got, edited: edited ?? [], removed: removed ?? []) ?? got
+    }
+}
+
+/// A thread to read ahead: A, a post of your inbox or Needs you in it; B, someone's reply in a channel you had on screen.
+struct WarmThread: Equatable {
+    let root: Int
+    let channel: Int
+    let why: String
+}
+
+/// Whether threads may be read ahead now: the app in front, not in Low Power Mode, and not in Low Data Mode. Cellular
+/// alone doesn't stop it: a warm read is a thread's posts gzipped, about 3 KB for a typical thread and 13 KB at p90
+/// (threads with a reply in 7 days, 16 Dec), so 30 an hour is under 0.5 MB, at most about 1.7 MB if every one were a
+/// p99 thread. Tests set `allows`.
+enum WarmGate {
+    @MainActor static var allows: () -> Bool = {
+        #if os(iOS)
+        _ = monitor
+        return UIApplication.shared.applicationState == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && !lowData.withLock { $0 }
+        #else
+        return false
+        #endif
+    }
+    private static let lowData = OSAllocatedUnfairLock(initialState: false)
+    private static let monitor: NWPathMonitor = {
+        let m = NWPathMonitor()
+        m.pathUpdateHandler = { path in lowData.withLock { $0 = path.isConstrained } }
+        m.start(queue: DispatchQueue(label: "ai.aurelio.messageboard.warm-gate", qos: .utility))
+        return m
+    }()
+}
+
+// MB-1125: threads read ahead, so their first open is from memory too. A (inbox, Needs you) before B; one read at a
+// time, at most 6 a minute and 30 an hour; only in front (WarmGate), never in the background. A read ahead never marks
+// anything read: it's the same posts read as an open's, without the read mark an open sends.
+extension AppModel {
+    static let warmPerMinute = 6
+    static let warmPerHour = 30
+
+    /// A: the threads your inbox and Needs you point into, newest first, unless held already.
+    func warmThreads() {
+        let posts = (inboxCache?.items.map(\.message) ?? []) + (needsYouCache?.map(\.message) ?? [])
+        for m in posts.sorted(by: { $0.createdAt > $1.createdAt }) {
+            if let root = m.inThread { queueWarm(WarmThread(root: root, channel: m.channelId, why: "A")) }
+        }
+        pumpWarm()
+    }
+
+    /// Someone's reply: into its held copy at once; else, in a channel you had on screen in the last day, read ahead (B).
+    func warmReply(_ m: Message, root: Int, channel: Int) {
+        if var t = heldThreads[root] {
+            if let merged = Replies.merged(t.posts, with: [m]) { t.posts = merged; heldThreads[root] = t; disk?.save(t) }
+            return
+        }
+        guard let shown = channelShownAt[channel], Date().timeIntervalSince(shown) < 86_400 else { return }
+        queueWarm(WarmThread(root: root, channel: channel, why: "B"))
+        pumpWarm()
+    }
+
+    private func queueWarm(_ w: WarmThread) {
+        guard heldThreads[w.root] == nil, !warmLine.contains(where: { $0.root == w.root }) else { return }
+        if w.why == "A", let b = warmLine.firstIndex(where: { $0.why == "B" }) { warmLine.insert(w, at: b) } else { warmLine.append(w) }
+        if warmLine.count > Self.heldThreadsLimit { warmLine.removeLast(warmLine.count - Self.heldThreadsLimit) }
+    }
+
+    /// The next read ahead, within its caps; past them, again once they allow. Logs "MARK warm read thread <root> (A|B)".
+    func pumpWarm() {
+        guard !warming, let api, let next = warmLine.first, WarmGate.allows() else { return }
+        let now = Date()
+        warmReads.removeAll { now.timeIntervalSince($0) >= 3600 }
+        let minute = warmReads.filter { now.timeIntervalSince($0) < 60 }
+        guard warmReads.count < Self.warmPerHour, minute.count < Self.warmPerMinute else {
+            let free = (warmReads.count < Self.warmPerHour ? minute.first.map { $0.addingTimeInterval(60) } : warmReads.first.map { $0.addingTimeInterval(3600) }) ?? now
+            guard !warmWaits else { return }
+            warmWaits = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(1, free.timeIntervalSince(now))))
+                self?.warmWaits = false
+                self?.pumpWarm()
+            }
+            return
+        }
+        warmLine.removeFirst()
+        guard heldThreads[next.root] == nil else { return pumpWarm() }
+        warming = true
+        warmReads.append(now)
+        Task(priority: .utility) { [weak self] in
+            do {
+                let got = try await api.thread(next.root)
+                guard let self else { return }
+                let landed = Self.landed(got, edited: edited[next.channel], removed: removed[next.channel])
+                hold(landed, channel: next.channel, root: next.root)
+                if heldThreads[next.root] != nil { warmedRoots.insert(next.root) }
+                Perf.mark("warm read thread \(next.root) (\(next.why)): \(landed.count) posts")
+            } catch {
+                Perf.mark("warm read thread \(next.root) (\(next.why)) failed: \(LoadFailure(error).message)")
+            }
+            self?.warming = false
+            self?.pumpWarm()
+        }
     }
 }

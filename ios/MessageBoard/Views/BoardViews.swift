@@ -553,6 +553,7 @@ struct ChannelView: View {
         .onAppear {
             Perf.start("channel"); Requests.shared.clicked("channel \(channelId)"); opening = model.openingFrom(channelId); showCached()
             diskRead = opening == "disk" ? "; disk " + model.diskRead : ""
+            model.channelShownAt[channelId] = Date()      // its threads' new replies are read ahead for a day (B)
             if landing.ask == 0, let focus { landing = JumpLanding(post: focus, ask: 1) }      // it opened at a post
             if openAsk == nil, focus == nil { openAsk = ChannelOpens.shared.fresh(channel: channelId) ?? pushed }   // you opened it
         }
