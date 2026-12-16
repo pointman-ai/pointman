@@ -20,7 +20,7 @@ use gpui::{
     Bounds, Context, FocusHandle, ImageSource, Keystroke, Modifiers, MouseButton, ObjectFit, Pixels, RenderImage,
     ScrollDelta, Window, canvas, div, img, prelude::*, px, rgb,
 };
-use next_board::pane_control::{Button, EscapeTwice, Pacer, Phase, mods};
+use next_board::pane_control::{Button, EscapeTwice, Pacer, Phase, controllable, mods};
 use next_board::{PaneControl, RemoteEvent, SharedBoard, VideoFeed, VideoHint, VideoPhase, unix_now};
 
 use crate::control::{self, Held};
@@ -56,6 +56,8 @@ pub struct VideoView {
 pub struct Remote {
     board: SharedBoard,
     pane: String,
+    /// its extension's id: the screen's can always be controlled, another's once its feed says so
+    ext: String,
     pacer: Pacer,
     escape: EscapeTwice,
     held: Held,
@@ -114,13 +116,14 @@ impl VideoView {
 
     // ---- dd-panes (VEL-103): a screen pane's Control
 
-    /// Its pane's Mac can be controlled from here: the switch shows (the tile's strip draws it: lib.rs).
-    pub fn with_control(mut self, board: SharedBoard, pane: String, cx: &mut Context<Self>) -> VideoView {
+    /// Its pane can be controlled from here once it says so: the switch shows then (the tile's strip draws it: lib.rs).
+    pub fn with_control(mut self, board: SharedBoard, pane: String, ext: String, cx: &mut Context<Self>) -> VideoView {
         let drawn = board.borrow().pane_control(&pane);
         let hint = control::hint(&self.machine, &next_actions::Keys::builtin().label("screen.control"));
         self.remote = Some(Remote {
             board,
             pane,
+            ext,
             pacer: Pacer::default(),
             escape: EscapeTwice::default(),
             held: Held::default(),
@@ -151,7 +154,8 @@ impl VideoView {
 
     /// Its pane's control now (None: it can't be controlled from here).
     pub fn control(&self) -> Option<PaneControl> {
-        self.remote.as_ref().map(|r| r.board.borrow().pane_control(&r.pane))
+        let r = self.remote.as_ref()?;
+        controllable(&r.ext, true, self.feed.controllable()).then(|| r.board.borrow().pane_control(&r.pane))
     }
 
     /// The switch: (on, waiting for the node, can be pressed). Off and pressable while its picture's path is live.
@@ -680,6 +684,41 @@ mod tests {
         assert!(fake.hints.lock().unwrap().last().is_some_and(|h| !h.visible), "out of sight: the node pauses it");
     }
 
+    /// EXT-219: an extension's video pane offers Control once its feed says it can (`opened`'s `control`); the
+    /// screen's always; any other, never.
+    #[gpui::test]
+    fn only_a_pane_that_says_so_or_the_screens_offers_control(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        struct Flagged(Arc<dyn VideoFeed>, bool);
+        impl VideoFeed for Flagged {
+            fn take(&self) -> Option<VideoPicture> {
+                self.0.take()
+            }
+            fn phase(&self) -> VideoPhase {
+                self.0.phase()
+            }
+            fn version(&self) -> u64 {
+                self.0.version()
+            }
+            fn hint(&self, h: VideoHint) {
+                self.0.hint(h)
+            }
+            fn controllable(&self) -> bool {
+                self.1
+            }
+        }
+        cx.update(|cx| next_theme::install(cx, "night"));
+        for (ext, flag, offered) in [("browser", false, false), ("browser", true, true), ("screen", false, true)] {
+            let board: SharedBoard = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+            let feed: Arc<dyn VideoFeed> = Arc::new(Flagged(next_board::video_feed::still(), flag));
+            let (view, cx) = cx.add_window_view(move |_, cx| {
+                VideoView::new(feed, "mac-m4".into(), cx).with_control(board, "pane_8".into(), ext.into(), cx)
+            });
+            draw(&view, cx);
+            view.read_with(cx, |v, _| assert_eq!(v.switch_state().is_some(), offered, "{ext}, control {flag}"));
+        }
+    }
+
     /// dd-panes (VEL-103): a screen pane's Control. On, the surface has the keys; a click lands where it is on the
     /// picture (0–1 of it); Esc twice lets go of what's held (the button, then the Esc) and gives the keys back.
     #[gpui::test]
@@ -691,7 +730,7 @@ mod tests {
         let board: SharedBoard = fixture.clone();
         let feed: Arc<dyn VideoFeed> = next_board::video_feed::still();
         let (view, cx) =
-            cx.add_window_view(move |_, cx| VideoView::new(feed, "mac-m4".into(), cx).with_control(board, "pane_8".into(), cx));
+            cx.add_window_view(move |_, cx| VideoView::new(feed, "mac-m4".into(), cx).with_control(board, "pane_8".into(), "screen".into(), cx));
         draw(&view, cx);
         view.read_with(cx, |v, _| assert_eq!(v.switch_state(), Some((false, false, true)), "off, and pressable: its path is live"));
         view.update_in(cx, |v, window, cx| v.toggle_control(Some(window), cx));

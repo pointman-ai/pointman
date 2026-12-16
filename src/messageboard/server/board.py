@@ -594,12 +594,19 @@ def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind:
     return [dict(r) for r in rows]
 
 
-def read_channel(conn, channel_id: int, member_id: int, through: int | None = None) -> None:
-    """They've read the channel's posts up to `through` (default: all of them), when they're in it."""
-    conn.execute(f"""UPDATE channel_members SET last_read = {db.greatest("last_read", "CAST(? AS BIGINT)")}
-                     WHERE channel_id = ? AND member_id = ?""",
-                 (through or conn.execute("SELECT COALESCE(last_post_id, 0) FROM channels WHERE id = ?",
-                                          (channel_id,)).fetchone()[0], channel_id, member_id))
+def read_channel(conn, channel_id: int, member_id: int, through: int | None = None, threads: bool = False) -> None:
+    """They've read the channel's posts up to `through` (default: all of them), when they're in it; with `threads`
+    (and no `through`), every thread of it they follow too, to its newest reply (Mark Read, MB-1138)."""
+    read = f"""UPDATE channel_members SET last_read = {db.greatest("last_read", "CAST(? AS BIGINT)")}
+               WHERE channel_id = ? AND member_id = ?"""
+    args = (through or conn.execute("SELECT COALESCE(last_post_id, 0) FROM channels WHERE id = ?",
+                                    (channel_id,)).fetchone()[0], channel_id, member_id)
+    if threads and not through:      # one statement, so the channel and its threads are read together
+        read = f"""WITH read AS ({read}) UPDATE thread_follows f
+                   SET last_read_id = {db.greatest("COALESCE(f.last_read_id, 0)", "COALESCE(m.last_reply_id, m.id)")}
+                   FROM messages m WHERE m.id = f.post_id AND m.channel_id = ? AND f.member_id = ?"""
+        args += (channel_id, member_id)
+    conn.execute(read, args)
 
 
 _MD = re.compile(r"[*_`#>~|]+|\[([^\]]*)\]\([^)]*\)")

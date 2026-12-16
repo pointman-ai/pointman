@@ -223,6 +223,8 @@ message UpdateChannelReadStateRequest {
   reserved "through";
   // Read up to this post; unset: the whole channel.
   optional PostRef read_through = 4;
+  // Its threads too: with read_through unset, every thread you follow in it is read to its newest reply.
+  optional bool threads = 5;
 }
 message UpdateChannelReadStateResponse {}
 

@@ -19,9 +19,10 @@ pub const ANSWER_WITHIN: i64 = 15;
 /// What the switch says when the node never answered.
 pub const NO_ANSWER: &str = "The Mac didn't answer. Try again.";
 
-/// A screen pane's Mac can be controlled from it: the screen extension's live video pane (v1, Swift's `controllable`).
-pub fn controllable(ext: &str, video: bool) -> bool {
-    video && ext == "screen"
+/// A video pane can be controlled from here when its `opened` says so (`control`, EXT-156; iOS's `controllable`), and
+/// the screen extension's always.
+pub fn controllable(ext: &str, video: bool, control: bool) -> bool {
+    video && (control || ext == "screen")
 }
 
 /// A pointer's phase.
@@ -548,10 +549,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_screen_extensions_video_pane_can_be_controlled() {
-        assert!(controllable("screen", true));
-        assert!(!controllable("screen", false));
-        assert!(!controllable("cam", true));
+    fn a_video_pane_can_be_controlled_when_it_says_so_or_is_the_screens() {
+        assert!(controllable("screen", true, false));
+        assert!(controllable("browser", true, true), "the browser's sign-in pane says control (EXT-219)");
+        assert!(!controllable("screen", false, true));
+        assert!(!controllable("cam", true, false), "no flag and not the screen's: no switch");
     }
 
     #[test]

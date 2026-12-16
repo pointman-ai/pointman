@@ -194,6 +194,33 @@ def test_read_states_on_both_cores(env):  # noqa: F811
 
 
 @pytest.mark.both_cores
+def test_mark_read_with_its_threads_on_both_cores(env):  # noqa: F811
+    """Mark Read (MB-1138): `threads` reads every thread of the channel you follow too, so a mention in one stops
+    counting; without it (opening a channel, posting in it) the threads stay unread."""
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    ch = ok(c.post(f"{W}/channels", headers=james, json={"name": "Reads", "blocks": [{"text": {"markdown": "Hi"}}]}),
+            201)["channel"]["id"]
+    for who in (scene, editor):
+        ok(c.post(f"{W}/channels/{ch}:join", json={}, headers=who))
+    a, b = post(c, james, ch, "first"), post(c, james, ch, "second")
+    post(c, editor, a, "look @james")
+    post(c, scene, b, "a reply")
+
+    def counts():
+        got = same(c, james, f"{W}/channels/{ch}", present_cut)["channel"]
+        return (got.get("mentions", 0), *(same(c, james, f"{W}/threads/{t}")["thread"].get("unread", 0) for t in (a, b)))
+
+    assert counts() == (1, 1, 1)
+    ok(both(c, james, "PATCH", f"{W}/channels/{ch}/readState", json={}))
+    ok(both(c, james, "PATCH", f"{W}/channels/{ch}/readState", json={"readThrough": {"id": b}, "threads": True}))
+    assert counts() == (1, 1, 1)
+    ok(both(c, james, "PATCH", f"{W}/channels/{ch}/readState", json={"threads": True}))
+    assert counts() == (0, 0, 0)
+    listed = {x["id"]: x for x in same(c, james, f"{W}/channels")["channels"]}[ch]
+    assert listed.get("mentions", 0) == 0 and listed.get("unread", 0) == 0, listed
+
+
+@pytest.mark.both_cores
 def test_read_marks_answer_while_the_board_moves(env):  # noqa: F811
     """A read mark is one UPDATE outside a transaction, which pg.py's WHILE_MOVING lets through a freeze (#402): the
     Rust core's too (MB-1088), so marking something read never shows an app an error while a board moves."""

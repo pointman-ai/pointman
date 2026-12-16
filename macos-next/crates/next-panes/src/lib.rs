@@ -362,18 +362,19 @@ impl PanesView {
             Content::Extension(p) => p.machine.as_option().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_default(),
             _ => String::new(),
         };
-        // dd-panes (VEL-103): a screen pane's Mac can be controlled from it, while the switch is on (control.rs)
-        let screen = match content {
-            Content::Extension(p) => {
-                let ext = p.extension.as_option().map(|e| e.id.as_str()).unwrap_or_default();
-                next_board::pane_control::controllable(ext, true) && control::switched_on()
-            }
-            _ => false,
+        // dd-panes (VEL-103): a video pane can be controlled from it while the switch is on (control.rs), once it says
+        // it can (the view asks its feed: its `opened` may come after the view is made)
+        let ext = match content {
+            Content::Extension(p) if control::switched_on() => p.extension.as_option().map(|e| e.id.clone()),
+            _ => None,
         };
         let board = self.board.clone();
         let v = cx.new(|cx| {
             let v = video::VideoView::new(feed, machine, cx);
-            if screen { v.with_control(board, key.to_string(), cx) } else { v }
+            match ext {
+                Some(ext) => v.with_control(board, key.to_string(), ext, cx),
+                None => v,
+            }
         });
         self.videos.borrow_mut().insert(key.to_string(), v.clone());
         Some(v)
