@@ -1706,6 +1706,8 @@ fn follow(
                 if !id.is_empty() && !st.regap {
                     st.event = Some(id);
                 }
+                // core answers: reading ahead may go on (warm.rs)
+                st.warm.down = false;
             }
             Ok(Heard::Frame(frame)) => route(&shared, frame),
             // core welcomed it again after a break (or a sign-in): live now, before any event (stream_down, above)

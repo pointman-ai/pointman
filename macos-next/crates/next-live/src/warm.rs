@@ -8,7 +8,7 @@
 //! B only has what A leaves. Newest first in each.
 //!
 //! **How much.** One read at a time, at most `PER_MINUTE` a minute and `PER_HOUR` an hour, none while a click's read is
-//! running. At most `MOST` held from warming: the oldest goes (its file with it) unless you've opened it, it has
+//! running, or after one failed till core answers again. At most `MOST` held from warming: the oldest goes (its file with it) unless you've opened it, it has
 //! something unread for you, or the Inbox still has it. A read that fails (offline: at once) isn't held, and is tried
 //! again only under the same caps. Nothing runs on a timer: each event, Inbox read and read that lands takes a step.
 
@@ -52,8 +52,11 @@ pub(crate) struct Warm {
     b: VecDeque<(String, String)>,
     /// the side thread being read now, since when (one whose loader restarted is given up after `STUCK`)
     inflight: Option<(String, Instant)>,
-    /// when each warm read went, this last hour
+    /// when each warm read went, this last hour (a failed one isn't counted)
     sent: VecDeque<Instant>,
+    /// a warm read failed: none more till a read lands or an event comes (core answers again), so a network break
+    /// doesn't spend the hour's reads
+    pub(crate) down: bool,
     /// roots held from warming and not opened since, oldest first
     held: VecDeque<String>,
     /// threads and roots read ahead (here, or by `warm` for threads): their open says `warmed`
@@ -141,9 +144,14 @@ pub(crate) fn read(st: &mut State, w: &Want, ok: bool) {
     };
     if ok {
         st.warm.read_at.insert(key.clone(), SystemTime::now());
+        st.warm.down = false;
     }
     if st.warm.inflight.as_ref().is_some_and(|(r, _)| r == key) {
         st.warm.inflight = None;
+        if !ok {
+            st.warm.sent.pop_back();
+            st.warm.down = true;
+        }
         // (a failed read isn't held: sides.rs puts it in `sides` only once it's read)
         if ok && st.sides.contains_key(key) && !st.warm.opened_sides.contains(key) {
             st.warm.warmed.insert(key.clone());
@@ -187,7 +195,7 @@ fn next(st: &mut State, reads: &HashMap<String, usize>, now: Instant) -> Option<
     // a click's read on the open lane goes first
     let clicking = st.asked.iter().any(|w| matches!(w, Want::Posts(_) | Want::Side(..) | Want::OlderPosts(..)));
     let busy = st.warm.inflight.as_ref().is_some_and(|(_, at)| now.duration_since(*at) < STUCK);
-    if !st.loaded || clicking || busy {
+    if !st.loaded || clicking || busy || st.warm.down {
         return None;
     }
     let w = &mut st.warm;
@@ -315,10 +323,23 @@ mod tests {
         st.warm.a = vec![pair("ch_1", "post_1"), pair("ch_1", "post_2")];
         assert_eq!(go(&mut st, now, false).as_deref(), Some("post_1"));
         assert!(st.warm.inflight.is_none() && st.warm.held.is_empty() && !st.sides.contains_key("post_1"), "failed: not held");
-        // tried again, under the caps
+        // tried again once core answers (any read that lands), under the caps
+        read(&mut st, &Want::Posts("ch_9".into()), true);
         assert_eq!(go(&mut st, now, true).as_deref(), Some("post_1"));
         shown(&mut st, "post_1", "ch_1", Some("post_1"), true);
         assert!(st.warm.held.is_empty(), "opened: never dropped");
+    }
+
+    #[test]
+    fn ten_failed_warms_in_a_row_send_one_read_and_spend_none_of_the_hour() {
+        let mut st = loaded();
+        st.warm.a = (0..10).map(|i| pair("ch_1", &format!("post_{}", 100 + i))).collect();
+        let now = Instant::now();
+        let sent = (0..10).filter(|_| go(&mut st, now, false).is_some()).count();
+        assert_eq!((sent, st.warm.sent.len()), (1, 0), "one read, none of the hour's");
+        // an event says core answers again
+        st.warm.down = false;
+        assert!(go(&mut st, now, true).is_some());
     }
 
     #[test]
