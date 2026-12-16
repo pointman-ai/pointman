@@ -135,11 +135,18 @@ pub struct Seen {
     pub idle: bool,
     /// the context its last model call read (MB-684), reported at the run's end
     pub context: Option<u64>,
+    /// when a background task's end came while it was idle: the turn that starts is waited for, TURN_WAIT at most
+    woke: Option<std::time::Instant>,
 }
+
+/// How long a background task's end that came while the session was idle holds its input open for the turn it
+/// starts. That turn's `init` came 36 to 95 ms after it in @tube-runtime's and @judge-a's runs (MB-1137); one that
+/// starts nothing is idle again after this.
+const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Seen {
     pub fn new(spec: &'static dyn HarnessSpec) -> Seen {
-        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None }
+        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None, woke: None }
     }
 
     /// One line of the stream. True when what it's doing changed (worth telling core).
@@ -147,9 +154,15 @@ impl Seen {
         let mut changed = false;
         for event in self.spec.events(line) {
             match event {
-                Event::Message { .. } => self.idle = false,
+                Event::Message { .. } => (self.idle, self.woke) = (false, None),
+                // the turn a task's end started: its result ends it
+                Event::Started { .. } => self.woke = None,
+                // an idle session takes a task's end as a turn of its own: its input closed before that turn's
+                // result, the session lived on deaf, refusing posts for hours (MB-1137)
+                Event::TaskEnded if self.idle => (self.idle, self.woke) = (false, Some(std::time::Instant::now())),
+                Event::TaskEnded => {}
                 Event::ToolUse { activity } => {
-                    self.idle = false;
+                    (self.idle, self.woke) = (false, None);
                     self.steps += 1;
                     if let Some(now) = activity {
                         self.activity = Some(now);
@@ -158,12 +171,12 @@ impl Seen {
                 }
                 Event::Result(r) => {
                     self.result = Some(r);
-                    self.idle = true;
+                    (self.idle, self.woke) = (true, None);
                 }
                 Event::Background { tasks } => self.background = tasks,
                 Event::Context { tokens } => self.context = Some(tokens),
                 // the account's limits are read from its log as the run ends ([`HarnessSpec::last_limits`])
-                Event::Started { .. } | Event::Limit { .. } | Event::Turn { .. } | Event::PermissionRequest { .. } => {}
+                Event::Limit { .. } | Event::Turn { .. } | Event::PermissionRequest { .. } => {}
             }
         }
         changed
@@ -174,7 +187,13 @@ impl Seen {
     /// input stays open meanwhile, and posts for it go in: closed, @resolvedoc's run 3998 lived on for 2 h
     /// refusing every post as "finished its turn", and nothing woke it (PFE-40).
     pub fn done(&self) -> bool {
-        self.result.is_some() && self.idle && self.background == 0
+        self.done_by(std::time::Instant::now())
+    }
+
+    /// [`Seen::done`] at `now`: a task's end whose turn never started stops holding it open after TURN_WAIT.
+    fn done_by(&self, now: std::time::Instant) -> bool {
+        let idle = self.idle || self.woke.is_some_and(|at| now.duration_since(at) >= TURN_WAIT);
+        self.result.is_some() && idle && self.background == 0
     }
 
     /// How it ended: (status, summary, error, cost).
@@ -1306,19 +1325,19 @@ impl Runs {
                         let _ = self.leave(run_id, "the extension that joined it is gone").await;
                     }
                 }
-                if out.is_none() && seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    // its turn is over: closing its input ends the session. After any post being written, and
-                    // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
-                    let (fifo, input) = (p("in"), input.clone());
-                    let part = input.part.load(std::sync::atomic::Ordering::SeqCst);
-                    tokio::task::spawn_blocking(move || {
-                        let _one = input.writing.lock().unwrap();
-                        let still = || input.part.load(std::sync::atomic::Ordering::SeqCst) == part;
-                        if say_whole(&fifo, END_INPUT, END_WAIT, still) != Said::In && still() {
-                            warn!("run {run_id}: couldn't close its input at its turn's end");
-                        }
-                    });
-                }
+            }
+            if out.is_none() && seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                // its turn is over: closing its input ends the session. After any post being written, and
+                // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
+                let (fifo, input) = (p("in"), input.clone());
+                let part = input.part.load(std::sync::atomic::Ordering::SeqCst);
+                tokio::task::spawn_blocking(move || {
+                    let _one = input.writing.lock().unwrap();
+                    let still = || input.part.load(std::sync::atomic::Ordering::SeqCst) == part;
+                    if say_whole(&fifo, END_INPUT, END_WAIT, still) != Said::In && still() {
+                        warn!("run {run_id}: couldn't close its input at its turn's end");
+                    }
+                });
             }
             if !more.is_empty() {
                 continue;
@@ -2038,6 +2057,63 @@ mod tests {
         seen.take(r#"{"type":"result","is_error":false,"result":"Checked the PR."}"#);
         assert!(seen.done());
         assert_eq!(seen.ending(false, ""), ("done", Some("Checked the PR.".into()), None, None));
+    }
+
+    /// MB-1137: @tube-runtime's run 50185 and @judge-a's run 49999. A background task's end comes as a
+    /// `task_notification` before the `background_tasks_changed` that empties the list, and the notification starts
+    /// a turn of its own. Closing the input at the empty list left the session going, deaf: that turn started new
+    /// background tasks, nothing closed it, and its posts were refused as "finished its turn" for 2 h.
+    #[test]
+    fn a_background_tasks_end_starts_a_turn_so_its_input_stays_open() {
+        let mut seen = Seen::new(&crate::claude::Claude);
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#);
+        seen.take(concat!(
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bupkgci7d","#,
+            r#""task_type":"local_bash","description":"npx vite preview --port 4786"}]}"#
+        ));
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Both previews are up."}"#);
+        assert!(seen.idle && !seen.done(), "a server in the background: posts still go in (PFE-40)");
+        // its 30-minute limit kills it: the notification first, then the empty list
+        seen.take(concat!(
+            r#"{"type":"system","subtype":"task_notification","task_id":"bupkgci7d","#,
+            r#""status":"stopped","summary":"npx vite preview --port 4786"}"#
+        ));
+        seen.take(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+        assert!(!seen.done(), "the notification starts a turn: its input stays open for it");
+        // that turn: the session starts, restarts the server, and ends with it going
+        seen.take(r#"{"type":"system","subtype":"init","session_id":"e4299311"}"#);
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#);
+        seen.take(concat!(
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bnau2xd8v","#,
+            r#""task_type":"local_bash","description":"npx vite preview --port 4786"}]}"#
+        ));
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Restarted it for 2 h."}"#);
+        assert!(seen.idle && !seen.done(), "a post now still goes in");
+        // a turn about a task's end that leaves nothing going ends the run at its result, as before
+        seen.take(r#"{"type":"system","subtype":"task_notification","task_id":"bnau2xd8v","status":"completed"}"#);
+        seen.take(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+        assert!(!seen.done());
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"The preview stopped."}]}}"#);
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Done."}"#);
+        assert!(seen.done());
+    }
+    /// MB-1137's guard: a task's end that starts no turn (no `init` within TURN_WAIT) holds its input open no longer.
+    #[test]
+    fn a_background_tasks_end_that_starts_no_turn_lets_its_input_close() {
+        let mut seen = Seen::new(&crate::claude::Claude);
+        seen.take(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"buow1aqgw"}]}"#);
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Watching for round 4."}"#);
+        seen.take(r#"{"type":"system","subtype":"task_notification","task_id":"buow1aqgw","status":"completed"}"#);
+        seen.take(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+        let now = std::time::Instant::now();
+        assert!(!seen.done_by(now), "its turn may still start");
+        assert!(seen.done_by(now + TURN_WAIT), "none started: its input closes");
+        // a turn that did start holds it until its result, however long it takes
+        seen.take(r#"{"type":"system","subtype":"task_notification","task_id":"b2","status":"completed"}"#);
+        seen.take(r#"{"type":"system","subtype":"init","session_id":"a7a3849a"}"#);
+        assert!(!seen.done_by(now + TURN_WAIT * 100));
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Still no round 4."}"#);
+        assert!(seen.done());
     }
 
     /// `--replay-user-messages` (MB-669) echoes each prompt into the log: it's no step, no activity and no turn, and a

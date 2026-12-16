@@ -117,6 +117,7 @@ impl HarnessSpec for Claude {
             Some("system") if v["subtype"] == "init" => {
                 vec![Event::Started { session: v["session_id"].as_str().map(str::to_string) }]
             }
+            Some("system") if v["subtype"] == "task_notification" => vec![Event::TaskEnded],
             Some("system") if v["subtype"] == "background_tasks_changed" => {
                 vec![Event::Background { tasks: v["tasks"].as_array().map_or(0, Vec::len) }]
             }
