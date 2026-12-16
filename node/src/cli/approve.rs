@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn the_approval_is_signed_as_the_apps_sign_one() {
-        let sk = SigningKey::random(&mut rand_core::OsRng);
+        let sk = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let card = json!({"id": "apr_3", "request_sha256": "ab", "machine": "studio"});
         let body = signed_approval(&sk, &card, "ws_1", "studio", 1700000000, "n1").unwrap();
         let text = body["signed"]["payload"].as_str().unwrap();
@@ -250,7 +250,7 @@ mod tests {
             }
             got
         });
-        let sk = SigningKey::random(&mut rand_core::OsRng);
+        let sk = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let core = super::super::api::Core::new(&server, "t").unwrap();
         let said = send(&core, "apr_3", "studio", &sk, |card| Ok(card["id"] == "apr_3")).unwrap();
         assert_eq!(said, "Approved on studio: pointman spawn trial");

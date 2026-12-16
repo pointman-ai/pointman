@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn what_is_signed_verifies_against_the_machines_key() {
         use p256::ecdsa::signature::Verifier;
-        let sk = p256::ecdsa::SigningKey::random(&mut rand_core::OsRng);
+        let sk = <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate();
         let (ts, nonce) = approve::fresh();
         let payload = BTreeMap::from([
             ("id", json!("pair_3")),

@@ -7,7 +7,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-age = "0.12"
+age = "0.13"
 base64 = "0.22"
 bech32 = "0.11"
 chacha20poly1305 = "0.10"
@@ -15,7 +15,7 @@ hkdf = "0.12"
 sha2 = "0.10"
 # a moved conversation, compressed before it's sealed (thread 7940 [9784])
 zstd = "0.14"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets", "getrandom"] }
 zeroize = "1"
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }

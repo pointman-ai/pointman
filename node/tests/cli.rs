@@ -321,7 +321,7 @@ fn devices_list_and_remove() {
     let b64 = base64::engine::general_purpose::STANDARD;
     let key_of = |seed: u8| {
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
-        b64.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
+        b64.encode(sk.verifying_key().to_sec1_point(false).as_bytes())
     };
     let (mac, phone, ipad) = (key_of(7), key_of(8), key_of(9));
     let fp_of = |k: &str| pointman_fingerprint(k);

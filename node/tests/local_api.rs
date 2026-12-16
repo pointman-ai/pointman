@@ -23,7 +23,7 @@ type Client = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStre
 /// A device as the apps make it: a P-256 key and its fingerprint.
 fn device() -> (SigningKey, String, String) {
     let sk = SigningKey::from_slice(&[11u8; 32]).unwrap();
-    let key = B64.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
+    let key = B64.encode(sk.verifying_key().to_sec1_point(false).as_bytes());
     let h = Sha256::digest(B64.decode(&key).unwrap());
     let hex: String = h[..8].iter().map(|b| format!("{:02X}", b)).collect();
     let fp = hex.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-");

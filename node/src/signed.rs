@@ -147,7 +147,7 @@ pub fn signature_checks(key: &str, payload: &str, signature: &str) -> bool {
     let Some(key) = B64.decode(key.trim()).ok().and_then(|k| VerifyingKey::from_sec1_bytes(&k).ok()) else { return false };
     let Some(sig) = B64.decode(signature).ok().and_then(|s| Signature::from_slice(&s).ok()) else { return false };
     // CryptoKit's S may be either half; the same signature either way
-    let sig = sig.normalize_s().unwrap_or(sig);
+    let sig = sig.normalize_s();
     key.verify(format!("{PREFIX}{payload}").as_bytes(), &sig).is_ok()
 }
 
@@ -200,7 +200,7 @@ fn check(
         .and_then(|s| Signature::from_slice(&s).ok())
         .ok_or_else(|| "a signature that isn't 64 bytes of r‖s".to_string())?;
     // CryptoKit's S may be either half; the same signature either way
-    let sig = sig.normalize_s().unwrap_or(sig);
+    let sig = sig.normalize_s();
     let payload_text = field("payload")?;
     key.verify(format!("{PREFIX}{payload_text}").as_bytes(), &sig)
         .map_err(|_| format!("the signature from {fp} doesn't verify"))?;
@@ -252,7 +252,7 @@ pub mod tests {
     /// A device for tests: its signing key and how the node pins it.
     pub fn device(seed: u8) -> (SigningKey, Device) {
         let sk = SigningKey::from_slice(&[seed; 32]).unwrap();
-        let key = B64.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
+        let key = B64.encode(sk.verifying_key().to_sec1_point(false).as_bytes());
         let fp = fingerprint(&key).unwrap();
         (
             sk,
@@ -356,14 +356,13 @@ pub mod tests {
         let at = 1_791_400_000;
         let text = serde_json::to_string(&payload(at, &format!("{:032x}", 12))).unwrap();
         let sig: Signature = sk.sign(format!("{PREFIX}{text}").as_bytes());
-        let high = match sig.normalize_s() {
-            Some(_) => sig, // it was the high one already
-            None => {
-                let (r, s) = sig.split_scalars();
-                Signature::from_scalars(r, -*s).unwrap()
-            }
+        let high = if sig.normalize_s() != sig {
+            sig // it was the high one already
+        } else {
+            let (r, s) = sig.split_scalars();
+            Signature::from_scalars(r, -*s).unwrap()
         };
-        assert!(high.normalize_s().is_some(), "it is the high one");
+        assert!(high.normalize_s() != high, "it is the high one");
         let signed = json!({"device": d.fingerprint, "payload": text, "signature": B64.encode(high.to_bytes())});
         assert!(verify_at(&signed, "session.answer", &here, &Nonces::default(), at).is_ok());
     }

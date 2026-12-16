@@ -72,7 +72,7 @@ impl MachineKey {
                 raw.try_into().map_err(|_| SecretError(format!("{} isn't a 32-byte key", path.display())))?;
             return Ok(Self { secret: StaticSecret::from(bytes) });
         }
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let secret = StaticSecret::random();
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| SecretError(format!("{}: {e}", dir.display())))?;
         }
@@ -168,6 +168,13 @@ fn secret_id_ok(secret_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// A machine's age recipient. Machines' keys are X25519 (age 0.13 deprecates these for new recipients in
+/// favour of post-quantum ones); existing machines and their sealed files keep them, so the warning is allowed here.
+#[allow(deprecated)]
+fn x25519_recipient(recipient: &str) -> Result<age::x25519::Recipient> {
+    age::x25519::Recipient::from_str(&age_recipient(recipient)?).map_err(|_| SecretError("not an X25519 public key".into()))
+}
+
 fn public_key_of(recipient: &str) -> Result<[u8; 32]> {
     B64.decode(recipient)
         .ok()
@@ -180,8 +187,7 @@ fn public_key_of(recipient: &str) -> Result<[u8; 32]> {
 pub fn seal(payload: &[u8], recipient: &str, secret_id: i64, as_age: bool) -> Result<String> {
     secret_id_ok(secret_id)?;
     if as_age {
-        let r = age::x25519::Recipient::from_str(&age_recipient(recipient)?)
-            .map_err(|_| SecretError("not an X25519 public key".into()))?;
+        let r = x25519_recipient(recipient)?;
         let sealed = age::encrypt(&r, &[bound(secret_id), payload.to_vec()].concat())
             .map_err(|_| SecretError("couldn't seal it".into()))?;
         return Ok(B64.encode(sealed));
@@ -193,7 +199,7 @@ pub fn seal(payload: &[u8], recipient: &str, secret_id: i64, as_age: bool) -> Re
         &public_key_of(recipient)?,
         INFO,
         secret_id.to_string().as_bytes(),
-        StaticSecret::random_from_rng(OsRng),
+        StaticSecret::random(),
         nonce,
     )
 }
@@ -241,7 +247,7 @@ pub fn seal_terminal_key(key: &[u8; 32], recipient: &str, machine: &str, kind: &
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
     let theirs = public_key_of(recipient)?;
-    seal_v1(key, &theirs, TERMINAL_INFO, &terminal_aad(machine, kind), StaticSecret::random_from_rng(OsRng), nonce)
+    seal_v1(key, &theirs, TERMINAL_INFO, &terminal_aad(machine, kind), StaticSecret::random(), nonce)
 }
 
 /// A terminal's key, if it was sealed to this machine's key for this machine's name and this kind.
@@ -269,7 +275,7 @@ pub fn seal_reveal(payload: &[u8], to: &str, name: &str, nonce: &str) -> Result<
     let mut aead_nonce = [0u8; 12];
     OsRng.fill_bytes(&mut aead_nonce);
     let theirs = public_key_of(to)?;
-    seal_v1(payload, &theirs, REVEAL_INFO, &reveal_aad(name, nonce), StaticSecret::random_from_rng(OsRng), aead_nonce)
+    seal_v1(payload, &theirs, REVEAL_INFO, &reveal_aad(name, nonce), StaticSecret::random(), aead_nonce)
 }
 
 /// What [`seal_reveal`] sealed, opened with the device's one-time key, as the apps open it.
@@ -313,8 +319,7 @@ fn conversation_bound(format: u32, handle: &str, session_id: &str) -> Vec<u8> {
 /// the agent and its conversation. The machine opens it with [`unseal_conversation`]; whoever carries it in
 /// between can't.
 pub fn seal_conversation(payload: &[u8], recipient: &str, handle: &str, session_id: &str) -> Result<Vec<u8>> {
-    let r = age::x25519::Recipient::from_str(&age_recipient(recipient)?)
-        .map_err(|_| SecretError("not an X25519 public key".into()))?;
+    let r = x25519_recipient(recipient)?;
     let mut plain = conversation_bound(CONVERSATION_FORMAT, handle, session_id);
     zstd::stream::copy_encode(payload, &mut plain, CONVERSATION_LEVEL)
         .map_err(|e| SecretError(format!("couldn't compress it: {e}")))?;
@@ -783,7 +788,7 @@ mod tests {
     #[test]
     fn a_conversation_in_the_old_format_says_so() {
         let key = MachineKey::from_bytes([7u8; 32]);
-        let r = age::x25519::Recipient::from_str(&age_recipient(&key.public_key()).unwrap()).unwrap();
+        let r = x25519_recipient(&key.public_key()).unwrap();
         let v1 = age::encrypt(&r, &[conversation_bound(1, "rtx-render", "fe64a1ca"), b"{}\n".to_vec()].concat());
         let e = unseal_conversation(&v1.unwrap(), &key, "rtx-render", "fe64a1ca").unwrap_err();
         assert!(e.0.contains("older node"), "{}", e.0);

@@ -34,7 +34,7 @@ impl Phone {
     fn new(seed: u8) -> Phone {
         use sha2::Digest;
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
-        let raw = sk.verifying_key().to_encoded_point(false).as_bytes().to_vec();
+        let raw = sk.verifying_key().to_sec1_point(false).as_bytes().to_vec();
         let hex: String = sha2::Sha256::digest(&raw)[..8].iter().map(|b| format!("{b:02X}")).collect();
         let fp = format!("{}-{}-{}-{}", &hex[..4], &hex[4..8], &hex[8..12], &hex[12..]);
         Phone { sk, key: B64.encode(raw), fp }
