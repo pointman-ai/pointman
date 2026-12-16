@@ -23,6 +23,7 @@ pub mod content;
 pub mod control;
 pub mod inputs;
 pub mod one;
+pub mod page_pane;
 pub mod slot;
 pub mod web;
 pub mod tiles;
@@ -92,6 +93,8 @@ pub struct PanesView {
     rects: Rects,
     focus: FocusHandle,
     native: Option<SharedHost>,
+    /// a timer moves on what the native views wait on (`NativeHost::tick`) while any shows
+    ticking: bool,
     /// something of GPUI's is drawn over the panes: native views are hidden meanwhile
     overlay: bool,
     /// the native panes the host was told of, so one that stops being drawn is removed there
@@ -192,12 +195,14 @@ impl PanesView {
                 let _ = weak.update(cx, |_, cx| cx.emit(PanesEvent::Post(e)));
             });
         });
+        let pages: SharedHost = Rc::new(RefCell::new(page_pane::PagePanes::new(board.clone())));
         PanesView {
             board,
             tiles,
             rects: Rects::default(),
             focus: cx.focus_handle(),
-            native: None,
+            native: Some(pages),
+            ticking: false,
             overlay: false,
             placed: HashSet::new(),
             available,
@@ -475,6 +480,39 @@ impl PanesView {
     pub fn set_native(&mut self, host: SharedHost, cx: &mut Context<Self>) {
         self.native = Some(host);
         cx.notify();
+    }
+
+    /// Starts the native host's timer, if it shows a view and the timer isn't going: each tick moves on what its views
+    /// wait on (a page's files and messages), and a view clicked takes its tile's focus.
+    fn tick_native(&mut self, cx: &mut Context<Self>) {
+        if self.ticking || !self.native.as_ref().is_some_and(|h| h.borrow().showing()) {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(NATIVE_TICK).await;
+                let more = this
+                    .update(cx, |v, cx| {
+                        let Some(host) = v.native.clone() else { return false };
+                        let clicked = host.borrow_mut().tick();
+                        for pane in clicked {
+                            let tile = v.tiles.leaves().iter().find(|t| matches!(&t.content, Content::Extension(p) if tiles::pane_key(p) == pane)).map(|t| t.id);
+                            if let Some(t) = tile {
+                                v.slot_took_focus(t, cx);
+                            }
+                        }
+                        let more = host.borrow().showing();
+                        v.ticking = more;
+                        more
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// A menu, popover or sheet opened (or closed) over the panes: a native view can't be covered, so it hides.
@@ -967,6 +1005,8 @@ impl PanesView {
 
 /// how often the view asks the board what came of an input, while one waits
 const POLL: Duration = Duration::from_millis(150);
+/// how often a native view's loads and messages move on while one shows (an extension's page: page_pane.rs)
+const NATIVE_TICK: Duration = Duration::from_millis(50);
 
 // ---- a blocks pane's inputs (inputs.rs draws them; here, what they do)
 impl PanesView {
@@ -2023,6 +2063,7 @@ impl Render for PanesView {
             }
         }
         self.placed = shown;
+        self.tick_native(cx);
         self.videos_seen(cx);
         div()
             .relative()
@@ -2333,7 +2374,7 @@ mod tests {
     struct Host(Rc<RefCell<Log>>);
 
     impl slot::NativeHost for Host {
-        fn place(&mut self, pane: &str, _: PaneFormat, _: gpui::Bounds<gpui::Pixels>, visible: bool) {
+        fn place(&mut self, pane: &str, _: PaneFormat, _: gpui::Bounds<gpui::Pixels>, visible: bool, _: &Window) {
             self.0.borrow_mut().placed.push((pane.into(), visible));
         }
         fn remove(&mut self, pane: &str) {

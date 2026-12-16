@@ -443,6 +443,8 @@ struct Shared {
     telemetry_asks: Mutex<Sender<telemetry::Ask>>,
     /// what's been done in panes from here, and what came of it (panes.rs)
     inputs: Mutex<panes::Inputs>,
+    /// page panes' files asked for from here and their nodes' messages (panes.rs, EXT-220)
+    pages: Mutex<panes::Pages>,
     /// the stream ended, or core turned its token down and it waits for another (pointman-client's auth.rs): nothing
     /// goes up it meanwhile
     stream_gone: AtomicBool,
@@ -650,6 +652,7 @@ impl LiveBoard {
             telemetry: Mutex::default(),
             telemetry_asks: Mutex::new(telemetry_tx),
             inputs: Mutex::default(),
+            pages: Mutex::default(),
             stream_gone: AtomicBool::new(false),
             stream_down: AtomicBool::new(false),
             key_changed: AtomicBool::new(false),
@@ -2361,6 +2364,30 @@ impl Board for LiveBoard {
 
     fn pane_answer(&self, ticket: u64) -> Option<PaneAnswer> {
         panes::answer(&self.shared, ticket)
+    }
+
+    fn page_get(&mut self, pane: &str, path: &str) -> Result<u64, String> {
+        panes::page_get(&self.shared, pane, path)
+    }
+
+    fn page_file(&mut self, req: u64) -> Option<Result<next_board::PageFile, String>> {
+        panes::page_file(&self.shared, req)
+    }
+
+    fn page_messages(&mut self, pane: &str) -> Vec<Value> {
+        panes::page_messages(&self.shared, pane)
+    }
+
+    fn page_path(&self, pane: &str) -> Option<String> {
+        panes::page_path(&self.shared, pane)
+    }
+
+    /// Up the stream unanswered, as a controlled Mac's pointer goes: a page has no blocks for an answer to change.
+    fn page_input(&mut self, pane: &str, input: Value) -> Result<(), String> {
+        if let Some(why) = self.withheld("a pane's input", None) {
+            return Err(why);
+        }
+        panes::send_unanswered(&self.shared, pane, input)
     }
 
     fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
