@@ -361,12 +361,21 @@ mod mac {
         NSAccessibilityUnignoredChildren, NSColor, NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
         NSPasteboard, NSPasteboardTypeString, NSResponder, NSView, NSWindow, NSWorkspace,
     };
-    use objc2_foundation::{NSArray, NSError, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+    use objc2_foundation::{
+        NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLErrorDomain,
+        NSURLRequest,
+    };
     use objc2_web_kit::{
         WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType,
-        WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-        WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+        WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript,
+        WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
     };
+    use objc2::{AnyThread, Message};
+    use next_board::PageFile;
+    use next_board::page_pane::Messages;
+    use serde_json::Value;
+
+    use crate::page_pane;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     use super::{KeyGoes, LinkGoes, PICK_HANDLER, PICK_SCRIPT, PICK_WORLD, Pick, Placed, Shown, failed_why, key_goes, link_goes, loads, reference};
@@ -445,11 +454,20 @@ mod mac {
             fn decide(&self, web: &WKWebView, action: &WKNavigationAction, handler: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
                 let request = unsafe { action.request() };
                 let url = request.URL();
-                let scheme = url.as_ref().and_then(|u| u.scheme());
-                let app_scheme = scheme.as_ref().is_some_and(|s| !unsafe { WKWebView::handlesURLScheme(s, self.mtm()) });
                 let new_window = unsafe { action.targetFrame() }.is_none();
                 let tapped = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
-                let goes = link_goes(app_scheme, new_window, tapped);
+                let goes = match page_of(web).and_then(|p| p.sandbox.as_ref().map(|b| b.pane.clone())) {
+                    // an extension's page: its own pane only (page_pane.rs)
+                    Some(pane) => {
+                        let to = url.as_ref().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default();
+                        page_pane::link_goes(&to, &pane, new_window, tapped)
+                    }
+                    None => {
+                        let scheme = url.as_ref().and_then(|u| u.scheme());
+                        let app_scheme = scheme.as_ref().is_some_and(|s| !unsafe { WKWebView::handlesURLScheme(s, self.mtm()) });
+                        link_goes(app_scheme, new_window, tapped)
+                    }
+                };
                 note(|| format!("{goes:?} for {}", url.as_ref().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default()));
                 match goes {
                     LinkGoes::App => {
@@ -473,6 +491,10 @@ mod mac {
                 note(|| "load started".into());
                 if let Some(p) = page_of(web) {
                     p.failed.set(None);
+                    // a new document: its listeners aren't there yet, so messages wait for it
+                    if let Some(b) = &p.sandbox {
+                        b.loaded.set(false);
+                    }
                 }
             }
 
@@ -489,6 +511,10 @@ mod mac {
             fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
                 note(|| "finished".into());
                 loaded(web, true);
+                if let Some(p) = page_of(web).filter(|p| p.sandbox.is_some()) {
+                    p.sandbox.as_ref().expect("sandbox").loaded.set(true);
+                    p.deliver(vec![]);
+                }
             }
 
             #[unsafe(method(webView:didFailNavigation:withError:))]
@@ -530,8 +556,11 @@ mod mac {
                 action: &WKNavigationAction,
                 _features: &WKWindowFeatures,
             ) -> Option<Retained<WKWebView>> {
-                if unsafe { action.targetFrame() }.is_none() {
-                    unsafe { web.loadRequest(&action.request()) };
+                let request = unsafe { action.request() };
+                let to = request.URL().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default();
+                let sandboxed = page_of(web).and_then(|p| p.sandbox.as_ref().map(|b| b.pane.clone()));
+                if unsafe { action.targetFrame() }.is_none() && sandboxed.is_none_or(|pane| page_pane::allows(&to, &pane)) {
+                    unsafe { web.loadRequest(&request) };
                 }
                 None
             }
@@ -543,6 +572,112 @@ mod mac {
             let this = PageDelegate::alloc(mtm).set_ivars(());
             unsafe { msg_send![super(this), init] }
         }
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPaneScheme"]
+        struct PaneScheme;
+
+        unsafe impl NSObjectProtocol for PaneScheme {}
+
+        // An extension's page's `pointman-pane://` loads: each waits on its page for the pane's file (`Page::answer`).
+        unsafe impl WKURLSchemeHandler for PaneScheme {
+            #[unsafe(method(webView:startURLSchemeTask:))]
+            fn start(&self, web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+                let url = unsafe { task.request() }.URL();
+                let page = page_of(web).filter(|p| p.sandbox.is_some());
+                let (Some(page), Some(url)) = (page, url) else { return fail(task) };
+                let b = page.sandbox.as_ref().expect("sandbox");
+                let to = url.absoluteString().map(|s| s.to_string()).unwrap_or_default();
+                let Some(path) = page_pane::path_of(&to, &b.pane) else { return fail(task) };
+                note(|| format!("pane file {path}"));
+                let id = b.next.get() + 1;
+                b.next.set(id);
+                b.loads.borrow_mut().push(Load { id, task: task.retain(), url, path, req: None });
+            }
+
+            #[unsafe(method(webView:stopURLSchemeTask:))]
+            fn stop(&self, web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+                if let Some(p) = page_of(web)
+                    && let Some(b) = &p.sandbox
+                {
+                    b.loads.borrow_mut().retain(|l| !std::ptr::eq(&*l.task, task));
+                }
+            }
+        }
+    );
+
+    impl PaneScheme {
+        fn new(mtm: MainThreadMarker) -> Retained<PaneScheme> {
+            let this = PaneScheme::alloc(mtm).set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPanePoster"]
+        struct PanePoster;
+
+        unsafe impl NSObjectProtocol for PanePoster {}
+
+        // What an extension's page posts (page_pane.rs's BRIDGE, as JSON), from its own main frame only: for its input.
+        unsafe impl WKScriptMessageHandler for PanePoster {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn received(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+                let Some(web) = (unsafe { message.webView() }) else { return };
+                let Some(page) = page_of(&web) else { return };
+                let Some(b) = &page.sandbox else { return };
+                let frame = unsafe { message.frameInfo() };
+                let from = unsafe { frame.request() }.URL().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default();
+                if !unsafe { frame.isMainFrame() } || !page_pane::allows(&from, &b.pane) {
+                    return;
+                }
+                let body = unsafe { message.body() };
+                if let Some(v) = body.downcast_ref::<NSString>().and_then(|j| serde_json::from_str::<Value>(&j.to_string()).ok()) {
+                    b.posted.borrow_mut().push(v);
+                }
+            }
+        }
+    );
+
+    impl PanePoster {
+        fn new(mtm: MainThreadMarker) -> Retained<PanePoster> {
+            let this = PanePoster::alloc(mtm).set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// A load that can't be answered: WebKit's "resource unavailable".
+    fn fail(task: &ProtocolObject<dyn WKURLSchemeTask>) {
+        unsafe { task.didFailWithError(&NSError::new(-1008, NSURLErrorDomain)) };
+    }
+
+    /// One of an extension's page's loads, waiting for its file.
+    struct Load {
+        id: u64,
+        task: Retained<ProtocolObject<dyn WKURLSchemeTask>>,
+        url: Retained<NSURL>,
+        path: String,
+        /// its `page_get`'s, once asked
+        req: Option<u64>,
+    }
+
+    /// What makes a page an extension's (page_pane.rs): its pane, its loads, what it posted and its node's messages.
+    struct Sandbox {
+        pane: String,
+        loads: RefCell<Vec<Load>>,
+        /// the last load's id
+        next: Cell<u64>,
+        posted: RefCell<Vec<Value>>,
+        messages: RefCell<Messages>,
+        /// its document has loaded: messages go to it at once
+        loaded: Cell<bool>,
     }
 
     /// The page whose view `web` is.
@@ -744,11 +879,30 @@ mod mac {
         painted: Cell<bool>,
         /// its first load failed before anything came (`Shown::failed`)
         failed: Cell<Option<&'static str>>,
+        /// an extension's page (EXT-220): sandboxed to its pane
+        sandbox: Option<Sandbox>,
     }
 
     impl Page {
         /// `held`: it waits for Load (`load_now`), after a launch that stopped responding while pages loaded.
         pub fn new(url: &str, held: bool) -> Rc<Page> {
+            Page::made(url, held, None)
+        }
+
+        /// An extension's page pane's page, starting at its file `path` (page_pane.rs).
+        pub fn pane(pane: &str, path: &str) -> Rc<Page> {
+            let sandbox = Sandbox {
+                pane: pane.to_string(),
+                loads: RefCell::new(vec![]),
+                next: Cell::new(0),
+                posted: RefCell::new(vec![]),
+                messages: RefCell::new(Messages::default()),
+                loaded: Cell::new(false),
+            };
+            Page::made(&page_pane::start_url(pane, path), false, Some(sandbox))
+        }
+
+        fn made(url: &str, held: bool, sandbox: Option<Sandbox>) -> Rc<Page> {
             let p = Rc::new(Page {
                 url: RefCell::new(url.to_string()),
                 views: RefCell::new(None),
@@ -766,6 +920,7 @@ mod mac {
                 hidden_n: Cell::new(0),
                 painted: Cell::new(false),
                 failed: Cell::new(None),
+                sandbox,
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -780,9 +935,25 @@ mod mac {
             monitor(mtm);
             unsafe {
                 let config = WKWebViewConfiguration::new(mtm);
-                config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
                 sso_off(&config);
-                install_picker(&config, mtm);
+                if self.sandbox.is_some() {
+                    // nothing kept; its files through its pane's frames; its posts to the app
+                    config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+                    let scheme = PaneScheme::new(mtm);
+                    config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(page_pane::SCHEME));
+                    let controller = config.userContentController();
+                    let bridge = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                        WKUserScript::alloc(mtm),
+                        &NSString::from_str(page_pane::BRIDGE),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        true,
+                    );
+                    controller.addUserScript(&bridge);
+                    controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*PanePoster::new(mtm)), &NSString::from_str(page_pane::HANDLER));
+                } else {
+                    config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
+                    install_picker(&config, mtm);
+                }
                 let web = PageWebView::new(&config, mtm);
                 web.setAllowsBackForwardNavigationGestures(true);
                 let delegate = PageDelegate::new(mtm);
@@ -979,6 +1150,85 @@ mod mac {
         /// Add to Chat's picks since last asked, each with the page it was on (the panel's poll).
         pub fn take_added(&self) -> Vec<(Pick, String)> {
             std::mem::take(&mut *self.added.borrow_mut())
+        }
+
+        /// An extension's page's loads not yet asked of its node: each one's id and file.
+        pub fn unasked(&self) -> Vec<(u64, String)> {
+            let Some(b) = &self.sandbox else { return vec![] };
+            b.loads.borrow().iter().filter(|l| l.req.is_none()).map(|l| (l.id, l.path.clone())).collect()
+        }
+
+        /// What came of asking for load `id`'s file: the `req` it comes back with, or why it can't (it fails).
+        pub fn sent(&self, id: u64, req: Result<u64, String>) {
+            let Some(b) = &self.sandbox else { return };
+            let mut loads = b.loads.borrow_mut();
+            let Some(i) = loads.iter().position(|l| l.id == id) else { return };
+            match req {
+                Ok(r) => loads[i].req = Some(r),
+                Err(why) => {
+                    let load = loads.remove(i);
+                    drop(loads);
+                    note(|| format!("pane file {} not asked: {why}", load.path));
+                    fail(&load.task);
+                }
+            }
+        }
+
+        /// The `req`s its loads wait on.
+        pub fn waiting(&self) -> Vec<u64> {
+            let Some(b) = &self.sandbox else { return vec![] };
+            b.loads.borrow().iter().filter_map(|l| l.req).collect()
+        }
+
+        /// The file `req` asked for, to the load that waits on it, with the pane's CSP; or the load fails.
+        pub fn answer(&self, req: u64, file: Result<PageFile, String>) {
+            let Some(b) = &self.sandbox else { return };
+            let load = {
+                let mut loads = b.loads.borrow_mut();
+                let Some(i) = loads.iter().position(|l| l.req == Some(req)) else { return };
+                loads.remove(i)
+            };
+            let Ok(file) = file else { return fail(&load.task) };
+            let ns = |s: &str| NSString::from_str(s);
+            let (keys, values) = (
+                [ns("Content-Security-Policy"), ns("Content-Type"), ns("Content-Length")],
+                [ns(&page_pane::policy(&b.pane)), ns(&file.content_type), ns(&file.data.len().to_string())],
+            );
+            let headers = NSDictionary::from_slices(&keys.each_ref().map(|k| &**k), &values.each_ref().map(|v| &**v));
+            let answer = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
+                NSHTTPURLResponse::alloc(),
+                &load.url,
+                file.status as isize,
+                Some(&ns("HTTP/1.1")),
+                Some(&headers),
+            );
+            let Some(answer) = answer else { return fail(&load.task) };
+            unsafe {
+                load.task.didReceiveResponse(&answer);
+                load.task.didReceiveData(&NSData::from_vec(file.data));
+                load.task.didFinish();
+            }
+        }
+
+        /// What an extension's page posted since last asked (each `{kind, block, value}` as it sent it).
+        pub fn take_posted(&self) -> Vec<Value> {
+            self.sandbox.as_ref().map(|b| std::mem::take(&mut *b.posted.borrow_mut())).unwrap_or_default()
+        }
+
+        /// Its node's messages, each a `pointman` event in the page, in order: at once once its document has loaded,
+        /// else waiting for it (the newest 64).
+        pub fn deliver(&self, data: Vec<Value>) {
+            let Some(b) = &self.sandbox else { return };
+            let mut waiting = b.messages.borrow_mut();
+            data.into_iter().for_each(|d| waiting.push(d));
+            if !b.loaded.get() || waiting.is_empty() {
+                return;
+            }
+            let Some(w) = self.web() else { return };
+            for d in waiting.take() {
+                let js = NSString::from_str(&page_pane::event_script(&d));
+                unsafe { w.evaluateJavaScript_completionHandler(&js, None) };
+            }
         }
 
         /// Where it opened, or where `navigate` last sent it.

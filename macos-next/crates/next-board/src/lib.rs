@@ -47,6 +47,7 @@ pub mod mcp_writes;
 /// Inbox and Needs you item by item, banners and the Dock's badge (VEL-82)
 pub mod notify;
 
+pub mod page_pane;
 pub mod pane_input;
 pub mod pins;
 pub mod post_copy;
@@ -102,6 +103,7 @@ pub mod health_fix;
 // ---- end of step 7
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
+pub use page_pane::PageFile;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 // dd-panes (VEL-103): a screen pane's Mac controlled from here
 pub mod pane_control;
@@ -825,6 +827,30 @@ pub trait Board {
     /// its own that leaves that block as it was settles nothing.
     fn pane_answer(&self, _ticket: u64) -> Option<PaneAnswer> {
         None
+    }
+    // EXT-220: a page pane (page_pane.rs)
+    /// Asks a page pane's node for one of its files (`paneCtl get {path, req}`): a number to ask `page_file` by. Err at
+    /// once when it can't go (no stream, the pane isn't open).
+    fn page_get(&mut self, _pane: &str, _path: &str) -> Result<u64, String> {
+        Err("This board can't show an extension's page.".into())
+    }
+    /// What came of `page_get`, given once: None while its parts are still coming; Err when the pane closed or no last
+    /// part came within 30 s.
+    fn page_file(&mut self, _req: u64) -> Option<Result<PageFile, String>> {
+        None
+    }
+    /// A page pane's messages from its node (`pane message {data}`) since last asked, oldest first.
+    fn page_messages(&mut self, _pane: &str) -> Vec<Value> {
+        Vec::new()
+    }
+    /// The file a page pane opens on, as its node's `opened` said; None: not heard here (it opens on index.html).
+    fn page_path(&self, _pane: &str) -> Option<String> {
+        None
+    }
+    /// What a page posted (`page_pane::page_input`), as the pane's next input. Nothing answers it: a page has no blocks
+    /// to change, so the next one goes at once.
+    fn page_input(&mut self, _pane: &str, _input: Value) -> Result<(), String> {
+        Err("This board can't send what's done in a pane.".into())
     }
     /// the terminals open on your machines (a shell, an agent's session), newest first; their bytes come on the
     /// stream (`term` frames), not from here

@@ -13,7 +13,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use next_board::{PaneAnswer, PaneInput, WAITS, pane_closed, pb};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use next_board::page_pane::{FILE_GONE, Messages};
+use next_board::{PageFile, PaneAnswer, PaneInput, WAITS, pane_closed, pb};
 use serde_json::{Value, json};
 
 use crate::{Shared, Want, pane_edits};
@@ -50,6 +53,97 @@ pub(crate) struct Inputs {
     resending: HashSet<String>,
     /// how long its inputs wait, if not `ANSWER_WITHIN`: only the test of lapsing shortens it
     within: Option<Duration>,
+}
+
+/// How long a page's file may take to come, all its parts (Swift's PaneSession.get).
+pub(crate) const FILE_WITHIN: Duration = Duration::from_secs(30);
+
+/// Page panes' files asked for from here and their node's messages (EXT-220, next_board::page_pane).
+#[derive(Default)]
+pub(crate) struct Pages {
+    /// the last `req` given
+    last: u64,
+    /// each page pane's first file, as its node's `opened` said
+    paths: HashMap<String, String>,
+    /// the files still coming, by `req`: the pane, the parts so far, and when it was asked for
+    coming: HashMap<u64, (String, PageFile, std::time::Instant)>,
+    /// files come, or that won't, until they're taken
+    done: HashMap<u64, Result<PageFile, String>>,
+    /// each page pane's messages from its node, until its page takes them
+    messages: HashMap<String, Messages>,
+}
+
+/// Asks `pane`'s node for its file at `path`, if the stream is there and the pane is listed open or opening: the
+/// `req` its parts come back with.
+pub(crate) fn page_get(shared: &Shared, pane: &str, path: &str) -> Result<u64, String> {
+    if shared.stream_gone.load(Ordering::Relaxed) {
+        return Err(NO_STREAM.into());
+    }
+    match shared.state.lock().unwrap().panes.iter().find(|p| p.id.as_deref() == Some(pane)) {
+        None => return Err(format!("There's no pane {pane} open here.")),
+        Some(p) if p.state != pb::pane::State::STATE_OPEN && p.state != pb::pane::State::STATE_OPENING => {
+            return Err("This pane isn't open now.".into());
+        }
+        Some(_) => {}
+    }
+    let mut pages = shared.pages.lock().unwrap();
+    pages.last += 1;
+    let req = pages.last;
+    if !shared.up.send(&json!({"paneCtl": {"pane": {"id": pane}, "get": {"path": path, "req": req.to_string()}}})) {
+        return Err(NO_STREAM.into());
+    }
+    let file = PageFile { status: 200, content_type: "application/octet-stream".into(), data: vec![] };
+    pages.coming.insert(req, (pane.to_string(), file, std::time::Instant::now()));
+    Ok(req)
+}
+
+/// What came of `req`, given once: None while its parts are coming and its time isn't up.
+pub(crate) fn page_file(shared: &Shared, req: u64) -> Option<Result<PageFile, String>> {
+    let mut pages = shared.pages.lock().unwrap();
+    if pages.coming.get(&req).is_some_and(|(_, _, since)| since.elapsed() >= FILE_WITHIN) {
+        pages.coming.remove(&req);
+        return Some(Err(FILE_GONE.into()));
+    }
+    pages.done.remove(&req)
+}
+
+pub(crate) fn page_messages(shared: &Shared, pane: &str) -> Vec<Value> {
+    shared.pages.lock().unwrap().messages.get_mut(pane).map(Messages::take).unwrap_or_default()
+}
+
+pub(crate) fn page_path(shared: &Shared, pane: &str) -> Option<String> {
+    shared.pages.lock().unwrap().paths.get(pane).cloned()
+}
+
+/// One part of a file asked for from here (`pane file`): kept until the last, in order, then done.
+fn page_part(shared: &Shared, f: &Value) {
+    let Some(req) = number(&f["req"]) else { return };
+    let mut pages = shared.pages.lock().unwrap();
+    let Some((_, file, _)) = pages.coming.get_mut(&req) else { return };
+    if let Some(d) = f["data"].as_str().and_then(|d| B64.decode(d).ok()) {
+        file.data.extend(d);
+    }
+    if let Some(s) = f["status"].as_u64().and_then(|s| u16::try_from(s).ok()) {
+        file.status = s;
+    }
+    if let Some(t) = f["contentType"].as_str() {
+        file.content_type = t.to_string();
+    }
+    if f["more"].as_bool() != Some(true) {
+        let (_, file, _) = pages.coming.remove(&req).expect("coming");
+        pages.done.insert(req, Ok(file));
+    }
+}
+
+/// A page pane's node closed it: its files won't come, and its messages go.
+fn page_closed(shared: &Shared, pane: &str) {
+    let mut pages = shared.pages.lock().unwrap();
+    let gone: Vec<u64> = pages.coming.iter().filter(|(_, (p, _, _))| p == pane).map(|(r, _)| *r).collect();
+    for req in gone {
+        pages.coming.remove(&req);
+        pages.done.insert(req, Err(FILE_GONE.into()));
+    }
+    pages.messages.remove(pane);
 }
 
 /// A stream frame's whole number: a string in protobuf's JSON, 0 left out.
@@ -169,10 +263,16 @@ fn pane_frame(shared: &Shared, f: &Value) {
         if let Some(w) = ins.waiting.get_mut(id).filter(|w| !w.is_empty()).map(|w| w.remove(0)) {
             ins.answers.insert(w.ticket, PaneAnswer::Refused(why.into()));
         }
+    } else if let Some(file) = f.get("file") {
+        drop(guard);
+        page_part(shared, file);
+        return;
+    } else if let Some(m) = f.get("message") {
+        drop(guard);
+        shared.pages.lock().unwrap().messages.entry(id.to_string()).or_default().push(m["data"].clone());
     } else {
-        return; // a page's file, or an input (not ours to hear)
+        return; // an input (not ours to hear)
     }
-    drop(guard);
     shared.changed();
 }
 
@@ -232,11 +332,15 @@ fn ctl_frame(shared: &Shared, f: &Value) {
         }
         ins.resending.remove(id);
         drop(guard);
+        page_closed(shared, id);
         // its node gone: away, to be claimed again (Swift's); else closed. Core's list says which, again.
         let now = if code == Some("node_gone") { pb::pane::State::STATE_AWAY } else { pb::pane::State::STATE_CLOSED };
         set_state(shared, id, now, code);
         shared.want(Want::Lists);
-    } else if f.get("opened").is_some() {
+    } else if let Some(opened) = f.get("opened") {
+        if let Some(path) = opened["path"].as_str() {
+            shared.pages.lock().unwrap().paths.insert(id.to_string(), path.to_string());
+        }
         set_state(shared, id, pb::pane::State::STATE_OPEN, None);
     } else {
         return;
@@ -752,6 +856,60 @@ mod tests {
         core.next_up();
         core.close("pane_8", json!({"reason": "the extension stopped"}));
         until("pane_8's", || b.pane_answer(t) == Some(PaneAnswer::Refused("The extension stopped.".into())));
+    }
+
+    /// EXT-220: a page pane's file is asked for with a `req` of this app's, its parts (base64) joined in order once the
+    /// last comes, given once; its node's messages wait in order until taken; `opened` names its first file; a close
+    /// fails what's still coming and drops what waits. A page's input goes up unanswered, so the next goes at once.
+    #[test]
+    fn a_page_panes_files_join_its_messages_wait_and_its_inputs_go_unanswered() {
+        let (core, mut b) = open();
+        let f = |seq: u64, file: Value| json!({"pane": {"pane": {"id": "pane_6"}, "seq": seq.to_string(), "file": file}});
+        let req = b.page_get("pane_6", "index.html").unwrap();
+        assert_eq!(core.next_up(), json!({"paneCtl": {"pane": {"id": "pane_6"}, "get": {"path": "index.html", "req": req.to_string()}}}));
+        core.say(f(0, json!({"req": req.to_string(), "path": "index.html", "status": 200, "contentType": "text/html; charset=utf-8",
+                             "data": B64.encode("<h1>Dr"), "more": true})));
+        core.say(f(1, json!({"req": req.to_string(), "path": "index.html", "status": 200, "contentType": "text/html; charset=utf-8",
+                             "data": B64.encode("aw</h1>"), "part": "1"})));
+        let mut got = None;
+        until("the file", || {
+            got = b.page_file(req);
+            got.is_some()
+        });
+        let want = PageFile { status: 200, content_type: "text/html; charset=utf-8".into(), data: b"<h1>Draw</h1>".to_vec() };
+        assert_eq!(got, Some(Ok(want)));
+        assert_eq!(b.page_file(req), None, "given once");
+        // a 404, in one part with no data
+        let missing = b.page_get("pane_6", "nope.js").unwrap();
+        core.next_up();
+        core.say(f(2, json!({"req": missing.to_string(), "path": "nope.js", "status": 404, "contentType": "text/plain; charset=utf-8"})));
+        until("the 404", || matches!(b.page_file(missing), Some(Ok(PageFile { status: 404, .. }))));
+        // the node's messages, in order
+        for (i, n) in [3, 4].into_iter().enumerate() {
+            core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": n.to_string(), "message": {"data": {"type": "add", "n": i}}}}));
+        }
+        let mut m = vec![];
+        until("the messages", || {
+            m.extend(b.page_messages("pane_6"));
+            m.len() == 2
+        });
+        assert_eq!(m, vec![json!({"type": "add", "n": 0}), json!({"type": "add", "n": 1})]);
+        assert!(b.page_messages("pane_6").is_empty(), "taken");
+        // inputs: two from one block, neither waiting on the other
+        let tap = json!({"kind": "tap", "fields": {"block": "change", "value": [1]}});
+        b.page_input("pane_6", tap.clone()).unwrap();
+        b.page_input("pane_6", tap.clone()).unwrap();
+        assert_eq!(core.next_up(), json!({"pane": {"input": tap, "pane": {"id": "pane_6"}, "seq": "0"}}));
+        assert_eq!(core.next_up()["pane"]["seq"], json!("1"));
+        // opened names its first file; a close fails what's coming
+        assert_eq!(b.page_path("pane_8"), None);
+        core.say(json!({"paneCtl": {"pane": {"id": "pane_8"}, "opened": {"format": "PANE_FORMAT_PAGE", "path": "app/index.html"}}}));
+        until("its path", || b.page_path("pane_8").as_deref() == Some("app/index.html"));
+        let coming = b.page_get("pane_6", "big.js").unwrap();
+        core.next_up();
+        core.close("pane_6", json!({"reason": "gone"}));
+        until("the close", || b.page_file(coming).is_some());
+        assert_eq!(b.page_get("pane_6", "index.html"), Err("This pane isn't open now.".into()));
     }
 
     /// dd-panes (VEL-103): a screen pane's control from here (pane_control.rs). Nothing goes before the node says it
