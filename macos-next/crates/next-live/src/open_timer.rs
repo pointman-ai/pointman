@@ -43,6 +43,17 @@ pub(crate) fn gap(threads: usize) {
     eprintln!("pointman-next: stream gap: everything is read again, {threads} threads' posts with it");
 }
 
+/// MB-1125: an open shown from what was held (read ahead, this Mac's copy, or an earlier read), which `shown` never
+/// says: its ids, how long ago what it shows was read, and how it came to be held. Never the posts' words.
+pub(crate) fn held_line(thread: &str, root: Option<&str>, age: Option<std::time::Duration>, source: crate::warm::Source) -> String {
+    let what = match root {
+        Some(root) => format!("side thread {root} in {thread}"),
+        None => format!("thread {thread}"),
+    };
+    let age = age.map_or("at an unknown time".to_string(), |a| format!("{} s before", a.as_secs()));
+    format!("open {what}: held, read {age} ({})", source.word())
+}
+
 fn line(want: &Want, asked: Instant, read_from: Instant, now: Instant, posts: usize) -> String {
     let ms = |from: Instant, to: Instant| to.saturating_duration_since(from).as_millis();
     let what = match want {
@@ -76,6 +87,15 @@ mod tests {
             line(&Want::Side("ch_7".into(), "post_9".into()), asked, read_from, now, 3),
             "open side thread post_9 in ch_7: 3 posts after 1050 ms (150 ms waiting for the loader, 900 ms reading from core)"
         );
+    }
+
+    #[test]
+    fn a_held_opens_line_says_its_age_and_source_and_ids_only() {
+        use crate::warm::Source;
+        let age = Some(Duration::from_millis(42_700));
+        assert_eq!(held_line("ch_7", Some("post_9"), age, Source::Warmed), "open side thread post_9 in ch_7: held, read 42 s before (warmed)");
+        assert_eq!(held_line("ch_7", None, age, Source::Disk), "open thread ch_7: held, read 42 s before (disk)");
+        assert_eq!(held_line("ch_7", None, None, Source::Opened), "open thread ch_7: held, read at an unknown time (opened)");
     }
 
     #[test]

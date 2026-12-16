@@ -61,6 +61,7 @@ mod telemetry;
 mod traces;
 mod workflow_writes;
 mod writes;
+mod warm;
 // dd-panes (VEL-103): a screen pane's Mac controlled from here
 mod pane_control;
 // dd-files: a secret stored from the app (VaultWrite)
@@ -284,6 +285,8 @@ struct State {
     /// threads and side threads (by root) whose last read failed, or that the copy showed and none has read since: as
     /// unsure as one on its way, till a read of it succeeds (disk.rs)
     failed_reads: BTreeSet<String>,
+    /// MB-1125: side threads read before they're opened, and what each open was shown from (warm.rs)
+    warm: warm::Warm,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
@@ -1047,6 +1050,7 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
             let mut st = shared.state.lock().unwrap();
             // marked failed before the count drops, under the writer's lock order (state, then reads): never in neither
             st.read_failed(&want, result.is_err());
+            warm::read(&mut st, &want, result.is_ok());
             shared.reading(&want, -asks);
             st.asked.remove(&want);
             match result {
@@ -1064,7 +1068,10 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
                     shared.me_tries.store(0, Ordering::Relaxed);
                 }
             }
+            drop(st);
             shared.changed();
+            // a read landed, a click's among them: the next side thread to read ahead may go (warm.rs)
+            warm::step(shared);
         }
     }
 }
@@ -1174,7 +1181,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             }
             // and the side threads it asked for (one whose root has gone isn't the board's failing)
             let sides: Vec<(String, String)> = {
-                let st = shared.state.lock().unwrap();
+                let mut st = shared.state.lock().unwrap();
+                // (what warming held goes, and is read again under its caps: warm.rs)
+                warm::drop_held(&mut st);
                 st.sides.iter().filter(|(root, _)| !st.cached.contains(*root)).map(|(root, s)| (s.thread.clone(), root.clone())).collect()
             };
             for (t, root) in sides {
@@ -1618,8 +1627,11 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     let mut st = shared.state.lock().unwrap();
     st.inbox = inbox_ids;
     st.needs_you = needs_ids;
+    let told = inbox.items.iter().filter_map(|i| i.post.as_option()).chain(needs.items.iter().filter_map(|i| i.post.as_option()));
+    warm::notified(&mut st, told);
     drop(st);
     warm(shared);
+    warm::step(shared);
     // item by item, with Asked of you and the records (notify.rs)
     notify::keep(shared, &inbox, &needs, more);
     // VEL-105: the cards asking to act as you, Needs you's too (approvals.rs)
@@ -1646,6 +1658,7 @@ fn warm(shared: &Shared) {
         }
         hot.into_iter().filter(|t| !st.posts.contains_key(*t) && !reads.contains_key(*t)).cloned().collect()
     };
+    shared.state.lock().unwrap().warm.warmed.extend(cold.iter().cloned());
     for t in cold {
         shared.want(Want::Posts(t));
     }
@@ -1842,9 +1855,11 @@ fn apply(shared: &Shared, event: pb::Event) {
                 // its thread's files, and the files it shows, again (files.rs)
                 files::post_moved(shared, &thread, Some(&post));
                 sign_in_cards::read_again(shared, p.activity.as_option());
+                warm::replied(&mut shared.state.lock().unwrap(), &post);
                 sides::keep(shared, post, p.activity.into_option());
             }
             shared.changed();
+            warm::step(shared);
             // the channels' counts and order, the inbox
             shared.want(Want::Lists);
             shared.want(Want::Attention);
@@ -2367,7 +2382,9 @@ impl Board for LiveBoard {
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {
-        let st = self.shared.state.lock().unwrap();
+        let mut st = self.shared.state.lock().unwrap();
+        let held = st.posts.contains_key(thread);
+        warm::shown(&mut st, thread, thread, None, held);
         match st.posts.get(thread) {
             Some(p) => p.to_vec(),
             None => {
@@ -2402,7 +2419,9 @@ impl Board for LiveBoard {
     }
 
     fn posts_shared(&self, thread: &str) -> Arc<Vec<Post>> {
-        let st = self.shared.state.lock().unwrap();
+        let mut st = self.shared.state.lock().unwrap();
+        let held = st.posts.contains_key(thread);
+        warm::shown(&mut st, thread, thread, None, held);
         match st.posts.get(thread) {
             Some(p) => p.clone(),
             None => {
@@ -2416,7 +2435,9 @@ impl Board for LiveBoard {
     /// A post's side thread, from what's loaded; the first time, it's loaded (ListPosts with `in_thread`), and meanwhile
     /// it's the root alone when the main stream has it.
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
-        let st = self.shared.state.lock().unwrap();
+        let mut st = self.shared.state.lock().unwrap();
+        let held = st.sides.contains_key(root);
+        warm::shown(&mut st, root, thread, Some(root), held);
         if let Some(side) = st.sides.get(root) {
             return side.posts.to_vec();
         }
