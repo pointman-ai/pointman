@@ -245,6 +245,8 @@ struct ThreadView: View {
     /// the root, then its replies
     @State private var posts: [Message] = []
     @State private var loaded = false
+    /// where its first posts came from, for its line: memory, disk, root (its root alone, from its channel) or cold
+    @State private var opening = "cold"
     @State private var failure: LoadFailure?
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
@@ -333,7 +335,7 @@ struct ThreadView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let r = rootPost {
                         row(r, proxy).id(r.id)
-                            .onAppear { if posts.count == 1 { opened() } }     // the root alone
+                            .onAppear { opened() }
                         HStack(spacing: Space.s) {
                             Text(replies.count == 1 ? "1 reply" : "\(replies.count) replies")
                                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -342,7 +344,7 @@ struct ThreadView: View {
                         .padding(.horizontal, Space.l).padding(.vertical, Space.s)
                         .accessibilityIdentifier("side-count")
                     }
-                    ForEach(replies) { m in row(m, proxy).id(m.id).onAppear { if m.id == posts.last?.id || m.id == landing.post { opened() } } }
+                    ForEach(replies) { m in row(m, proxy).id(m.id).onAppear { opened() } }
                     ForEach(outgoing) { post in
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
@@ -474,7 +476,7 @@ struct ThreadView: View {
         .task { if model.follows == nil { await model.loadFollows() } }
         .onAppear {                              // opened by a jump to one of its posts: it lands there
             onTop = true
-            if posts.isEmpty { Perf.start("thread-\(root)") }      // until its newest post is drawn ("PERF thread")
+            if posts.isEmpty { Perf.start("thread-\(root)"); showHeld() }      // until its newest post is drawn ("PERF thread")
             if let jump = PostJumps.shared.fresh(channel: channel, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
             if openAsk == nil { openAsk = ChannelOpens.shared.fresh(channel: channel, root: root) ?? pushed }   // you opened it
         }
@@ -484,7 +486,7 @@ struct ThreadView: View {
             if Threads.readingIn == root { Threads.readingIn = nil; readsKeys = true }
             #endif
         }
-        .onDisappear { onTop = false }
+        .onDisappear { onTop = false; if loaded { model.hold(posts, channel: channel, root: root) } }   // with what events brought
         .onAppear {
             #if os(macOS)
             if Threads.readingIn == root { Threads.readingIn = nil; readsKeys = true }
@@ -691,25 +693,45 @@ struct ThreadView: View {
         #endif
     }
 
-    /// Its newest post is drawn: "PERF thread <ms> from cold thread <root>: <n> posts" (MB-1125: until PR 2 keeps a
-    /// copy, every open waits on core).
+    /// Its first posts are drawn, wherever it opens (its newest, its first unread, a jump's post: waiting for the newest
+    /// alone kept the clock running until a scroll down, as the channel's did): "PERF thread <ms> from
+    /// <memory|disk|root|cold> thread <root>: <n> posts". The root alone from its channel isn't the thread yet: its line
+    /// ends once the read has drawn the rest.
     private func opened() {
-        Perf.end("thread-\(root)", "thread \(root): \(posts.count) posts", from: "cold", as: "thread")
+        guard opening != "root" || loaded else { return }
+        Perf.end("thread-\(root)", "thread \(root): \(posts.count) posts", from: opening, as: "thread")
+    }
+
+    /// What it showed last, at once (MB-1125), while the read brings what's new: from memory, else its root from its
+    /// channel meanwhile and its copy from disk once read (off the main thread). Only until the read lands.
+    private func showHeld() {
+        if let kept = model.heldThread(root) { posts = kept.posts; opening = "memory"; return }
+        if let r = model.channelCache[channel]?.posts.first(where: { $0.id == root }) { posts = [r]; opening = "root" }
+        model.diskThread(root, channel: channel) { kept in
+            guard let kept, !loaded, posts.count <= 1 else { return }
+            posts = kept.posts
+            opening = "disk"
+        }
     }
 
     private func load() async {
         guard let api = model.api else { return }
         do {
-            let got = try await api.thread(root)
+            let got = AppModel.landed(try await api.thread(root), edited: model.edited[channel], removed: model.removed[channel])
             if got != posts { posts = got }
+            model.hold(got, channel: channel, root: root)
             if let handle = got.first(where: { $0.id == root })?.author?.handle, model.threadRoots[root] != handle {
                 model.threadRoots[root] = handle            // its panel's name, before its channel has loaded
             }
             failure = nil
             if !loaded { markOpening() }          // its replies and what's unread, before this load marks them read
             loaded = true
+            if got.count == 1 { opened() }        // the root alone, drawn before it landed
             markRead()
-        } catch { failure = LoadFailure(error) }
+        } catch {
+            failure = LoadFailure(error)
+            if !loaded { posts = [] }              // a copy shows only while its read is on its way: this one failed
+        }
     }
 
     /// On the iPhone a thread is pushed in by you (Reply, its line, a link): an open, as an ask is elsewhere.

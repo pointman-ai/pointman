@@ -17,6 +17,7 @@
 		044CA9ACAF1A3EE331E18588 /* Threads.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E3FF37CA94A2AACAA7A622 /* Threads.swift */; };
 		0491E7808C1B8677E938753C /* Typed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 228D22253AA809F3ABC81332 /* Typed.swift */; };
 		04C82CB5C8FDA636718C8638 /* PerfLinesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C702FAC2F3C7C63FC210CB6 /* PerfLinesTests.swift */; };
+		1097FC2CB6AD47F6CDBAEE80 /* ThreadCopiesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE22013EE4A11F49E76C5C22 /* ThreadCopiesTests.swift */; };
 		04EF370A906E20B3234E6960 /* SceneLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50D9DCC8FFBE122A0AC65AB /* SceneLayers.swift */; };
 		05F93963128E9A600C23B4B1 /* PinnedTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C41C6EF38A8110451F4DC5 /* PinnedTrust.swift */; };
 		060B92E9CFC1C49C29CB4DF8 /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF20871834DEEC9D3E6EDD7E /* Pane.swift */; };
@@ -463,6 +464,7 @@
 		1BF04666313FF1892833EE27 /* CallCameraShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCameraShareTests.swift; sourceTree = "<group>"; };
 		1C1C5358A1454999232344AB /* McpServersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServersTests.swift; sourceTree = "<group>"; };
 		1C702FAC2F3C7C63FC210CB6 /* PerfLinesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfLinesTests.swift; sourceTree = "<group>"; };
+		BE22013EE4A11F49E76C5C22 /* ThreadCopiesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadCopiesTests.swift; sourceTree = "<group>"; };
 		1CB78659D3F3F93258640E0C /* KeychainPreloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainPreloadTests.swift; sourceTree = "<group>"; };
 		1CFB4D1A12065F69CE76111B /* PaneSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSession.swift; sourceTree = "<group>"; };
 		1D86DE3800D908DAA736E1C1 /* WorkflowGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGraphView.swift; sourceTree = "<group>"; };
@@ -1347,6 +1349,7 @@
 				1B8AB5E410206801BD449969 /* NotificationTests.swift */,
 				1A1767922FC5DFFC86B48803 /* PairingTests.swift */,
 				1C702FAC2F3C7C63FC210CB6 /* PerfLinesTests.swift */,
+				BE22013EE4A11F49E76C5C22 /* ThreadCopiesTests.swift */,
 				4BB5175C6050C3D050CE0DF6 /* PermissionCardTests.swift */,
 				2B876FFF448E867A254AD8D0 /* PinnedTrustTests.swift */,
 				7A1BD0A32D598498B8AABE2D /* PostPinsTests.swift */,
@@ -1890,6 +1893,7 @@
 				368B549936B73934D71BEC68 /* PaneTraceTests.swift in Sources */,
 				A1D36FA282A527AACA6B2E14 /* PanelRoomTests.swift in Sources */,
 				04C82CB5C8FDA636718C8638 /* PerfLinesTests.swift in Sources */,
+				1097FC2CB6AD47F6CDBAEE80 /* ThreadCopiesTests.swift in Sources */,
 				44DF540E42336F0CC6C8C73D /* PermissionCardTests.swift in Sources */,
 				089D9613E3E5B46DA5E7CDDB /* PinnedTrustTests.swift in Sources */,
 				79A461F199FE34CB12E76D08 /* PostPinsTests.swift in Sources */,

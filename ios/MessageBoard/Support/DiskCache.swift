@@ -13,6 +13,13 @@ import os
 // …), which is left as it is: going back to that app opens on its own (loupe, channel 2800 [77145]). Today's page, with its
 // inputs still to go, and your settings have the same shape in both and stay one file.
 
+/// A thread's posts, the root first, as it was last shown (ThreadCopies.swift).
+struct KeptThread: Codable, Equatable {
+    let channel: Int
+    let root: Int
+    var posts: [Message]
+}
+
 struct DiskCache {
     let folder: URL
     static let keepChannels = 100
@@ -63,6 +70,33 @@ struct DiskCache {
 
     func config() -> AppConfig? { read("config.json") }
     func save(config: AppConfig) { write(config, "config.json") }
+
+    static let keepThreads = 200
+
+    /// A thread as it was last shown (MB-1125), read off the main thread: nothing if it isn't kept. Its file is
+    /// named for its channel, so the channel's going takes it too (forget).
+    func thread(_ root: Int, channel: Int, _ done: @escaping @MainActor (KeptThread?) -> Void) {
+        let name = Self.threadFile(root, channel: channel)
+        Self.writes.async(qos: .userInitiated, flags: .enforceQoS) {
+            let kept: KeptThread? = read(name)
+            Task { @MainActor in done(kept) }
+        }
+    }
+    func save(_ thread: KeptThread) { write(thread, Self.threadFile(thread.root, channel: thread.channel), keep: Self.keepThreads) }
+    static func threadFile(_ root: Int, channel: Int) -> String { "flat/threads/\(channel)-\(root).json" }
+
+    /// A channel you left or can't see now: its file and its threads' go, after any writes still on their way.
+    func forget(channel: Int) {
+        let folder = folder
+        Self.writes.async {
+            let fm = FileManager.default
+            try? fm.removeItem(at: folder.appending(path: "flat/channels/\(channel).json"))
+            let threads = folder.appending(path: "flat/threads", directoryHint: .isDirectory)
+            for f in (try? fm.contentsOfDirectory(atPath: threads.path)) ?? [] where f.hasPrefix("\(channel)-") {
+                try? fm.removeItem(at: threads.appending(path: f))
+            }
+        }
+    }
 
     /// Everything kept for this board (signing out), after any writes still on their way.
     func clear() {

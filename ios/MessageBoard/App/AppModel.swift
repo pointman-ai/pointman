@@ -294,6 +294,9 @@ final class AppModel {
     @ObservationIgnored var prefetchedChannels: Set<Int> = []
     /// how the last channel read from disk went (DiskCache.timedChannel), for its open's line
     @ObservationIgnored var diskRead = ""
+    /// threads as they were last shown, the newest `heldThreadsLimit` (ThreadCopies.swift, MB-1125)
+    @ObservationIgnored var heldThreads: [Int: KeptThread] = [:]
+    @ObservationIgnored var heldThreadOrder: [Int] = []
     /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
     @ObservationIgnored var boardCommands: [BoardCommand] = []
     /// the "/" menu as last asked, and when: a reply box opening uses it rather than asking again (MB-311)
@@ -1246,8 +1249,9 @@ final class AppModel {
                 list.removeAll { $0.id == m.id }
                 list.append(m)
                 edited[channel] = Array(list.suffix(LivePosts.keep))
+                heldChanged(channel: channel, edited: m)
             case "post.deleted":
-                if let id = e.postId { removed[channel, default: []].insert(id) }
+                if let id = e.postId { removed[channel, default: []].insert(id); heldChanged(channel: channel, removed: id) }
             case "run.updated":
                 if let run = e.run {
                     var list = liveRuns[channel] ?? []
@@ -1283,7 +1287,7 @@ final class AppModel {
             if e.type == "channel.archived" || e.type == "channel.restored" { applyArchive(e) }   // here or anywhere (MB-638)
             guard let id = e.channel else { return true }
             guard let c = e.channelInfo else {
-                if e.type == "channel.updated" { channels.removeAll { $0.id == id } }   // not one you see now
+                if e.type == "channel.updated" { channels.removeAll { $0.id == id }; forgetKept(channel: id) }   // not one you see now
                 return e.type != "channel.created"
             }
             var list = channels.filter { $0.id != id }
@@ -1302,6 +1306,7 @@ final class AppModel {
                 if !channels.contains(where: { $0.id == id }) { Task { await learnChannel(id) } }
             } else {
                 channels.removeAll { $0.id == id }
+                forgetKept(channel: id)                     // what this device kept of it goes with it
             }
         case "group.updated":                               // one of yours made, changed or deleted, here or on another device
             if let gone = e.groupGone {
@@ -1854,6 +1859,8 @@ final class AppModel {
         prefetchedChannels = []
         prefetchLine = []
         prefetchTried = []
+        heldThreads = [:]
+        heldThreadOrder = []
         channelMedia = [:]
         inboxCache = nil
         needsYouCache = nil
@@ -1879,6 +1886,8 @@ final class AppModel {
         prefetchedChannels = []
         prefetchLine = []
         prefetchTried = []
+        heldThreads = [:]
+        heldThreadOrder = []
         todayStore.reset()
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")

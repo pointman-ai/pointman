@@ -88,3 +88,63 @@ extension AppModel {
         }
     }
 }
+
+// MB-1125: a thread opens with what it showed last, as a channel does. Its copy is in memory (the newest 40) and on
+// disk; the root alone, from its channel, while there's none; and it's never kept past its channel.
+extension AppModel {
+    static let heldThreadsLimit = 40
+
+    /// A thread as it was last shown, in memory.
+    func heldThread(_ root: Int) -> KeptThread? { heldThreads[root] }
+
+    /// Keep a thread as it was last shown, on disk too: only one with its root, in a channel you're in.
+    func hold(_ posts: [Message], channel: Int, root: Int) {
+        guard posts.first?.id == root, channels.isEmpty || channels.contains(where: { $0.id == channel }) else { return }
+        let t = KeptThread(channel: channel, root: root, posts: posts)
+        guard heldThreads[root] != t else { return }
+        keepHeld(t)
+        disk?.save(t)
+    }
+
+    /// From disk, off the main thread, joining memory: only while its channel is one you're in.
+    func diskThread(_ root: Int, channel: Int, _ done: @escaping @MainActor (KeptThread?) -> Void) {
+        guard let disk else { return done(nil) }
+        disk.thread(root, channel: channel) { [weak self] kept in
+            guard let self, let kept, kept.root == root,
+                  self.channels.isEmpty || self.channels.contains(where: { $0.id == channel }) else { return done(nil) }
+            self.keepHeld(kept)
+            done(kept)
+        }
+    }
+
+    private func keepHeld(_ t: KeptThread) {
+        heldThreads[t.root] = t
+        heldThreadOrder.removeAll { $0 == t.root }
+        heldThreadOrder.append(t.root)
+        while heldThreadOrder.count > Self.heldThreadsLimit { heldThreads[heldThreadOrder.removeFirst()] = nil }
+    }
+
+    /// A post edited or deleted in a channel: its held threads change too, so the next open doesn't show the old one.
+    func heldChanged(channel: Int, edited: Message? = nil, removed: Int? = nil) {
+        for (root, t) in heldThreads where t.channel == channel {
+            if removed == root { heldThreads[root] = nil; heldThreadOrder.removeAll { $0 == root }; continue }
+            if let changed = ChannelPages.changed(t.posts, edited: edited.map { [$0] } ?? [], removed: removed.map { [$0] } ?? []) {
+                heldThreads[root]?.posts = changed
+            }
+        }
+    }
+
+    /// A channel you left or can't see now: what this device kept of it, its threads too, goes.
+    func forgetKept(channel: Int) {
+        channelCache[channel] = nil
+        channelCacheOrder.removeAll { $0 == channel }
+        for (root, t) in heldThreads where t.channel == channel { heldThreads[root] = nil; heldThreadOrder.removeAll { $0 == root } }
+        disk?.forget(channel: channel)
+    }
+
+    /// A thread's read as it lands, with the edits and deletions events brought while it was on its way: the read may
+    /// have left before them (MB-1125).
+    static func landed(_ got: [Message], edited: [Message]?, removed: Set<Int>?) -> [Message] {
+        ChannelPages.changed(got, edited: edited ?? [], removed: removed ?? []) ?? got
+    }
+}
