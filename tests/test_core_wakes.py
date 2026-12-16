@@ -930,9 +930,9 @@ def test_a_session_that_starts_big_rotates_on_growth(core):
         assert big["how"] == "new"
         assert wake("two", 315_000 + waking.ROTATE_AT, start=315_000) == {"id": big["id"], "how": "resume"}
         assert wake("three", 315_000 + waking.ROTATE_AT + 1, start=315_000) == {"id": big["id"], "how": "resume"}
-        helper = wake("four", 350_000, start=70_000)                      # past 515k: fresh
+        helper = wake("four", 350_000, start=70_000)                      # a 70k start that ends at 350k
         assert helper["how"] == "new" and helper["id"] != big["id"]
-        huge = wake("five", 599_000, start=590_000)                       # a 70k start ended at 350k: fresh, as today
+        huge = wake("five", 599_000, start=590_000)                       # four is past 200k: fresh, as today
         assert huge["how"] == "new" and huge["id"] != helper["id"]
         assert wake("six", waking.CEILING + 1, start=590_000) == {"id": huge["id"], "how": "resume"}   # under CEILING
         old = wake("seven", 315_000)                                      # past CEILING, under its 790k: fresh
