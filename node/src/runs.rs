@@ -375,6 +375,12 @@ pub(crate) fn start_grace() -> std::time::Duration {
     let secs = std::env::var("POINTMAN_RUN_START_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(START_GRACE_SECS);
     std::time::Duration::from_secs(secs)
 }
+/// How long a run's input may have been closed while its session lives on before a post for it ends it, so a new run
+/// on its session takes the post (MB-1137). A run ends within 1.3 s of its turn's last result (227 runs, 15-16 Dec):
+/// one still going this long after is held up by its background tasks, and can't take a post again.
+/// `POINTMAN_DEAF_GRACE` (seconds) for tests.
+const DEAF_GRACE_SECS: u64 = 30;
+
 /// What a run that moved is told first (wake.py's CARRY_ON).
 const CARRY_ON: &str = "Your account hit its usage limit partway through this, so the node has moved this session to \
                         another account. Carry on from where you stopped, then reply as usual.";
@@ -627,6 +633,8 @@ struct Live {
     pid: Option<u32>,
     /// Until its `result`: posts can still go in.
     open: Arc<std::sync::atomic::AtomicBool>,
+    /// When its input was closed at its turn's end, and the background tasks it has going (MB-1137)
+    closed: Arc<Mutex<(Option<std::time::Instant>, usize)>>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     input: Input,
     /// A live session's: where what it says goes, and why it's leaving once it is.
@@ -1107,6 +1115,7 @@ impl Runs {
                 channel: meta.channel,
                 pid: meta.keeper,
                 open: open.clone(),
+                closed: Arc::default(),
                 stopped: stop.clone(),
                 input: input.clone(),
                 out: out.clone(),
@@ -1335,7 +1344,13 @@ impl Runs {
                     }
                 }
             }
+            if let Some(l) = self.live.lock().unwrap().get(&run_id) {
+                l.closed.lock().unwrap().1 = seen.background;
+            }
             if out.is_none() && seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if let Some(l) = self.live.lock().unwrap().get(&run_id) {
+                    l.closed.lock().unwrap().0 = Some(std::time::Instant::now());
+                }
                 // its turn is over: closing its input ends the session. After any post being written, and
                 // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
                 let (fifo, input) = (p("in"), input.clone());
@@ -1678,7 +1693,7 @@ impl Runs {
     /// New posts for the agent's run going on, from any thread: they reach the session at its next step. Once
     /// its turn is over they're refused, and core gives them back to the agent's inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open, input, spec) = {
+        let (run_id, open, input, spec, closed) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
@@ -1687,9 +1702,18 @@ impl Runs {
                 // James's pick 6 (thread 17032 [17048]): its other posts wait until the call ends
                 return Err(format!("@{handle} is in a call (run {id}): its posts wait until it ends"));
             }
-            (*id, l.open.clone(), l.input.clone(), l.spec)
+            let closed = *l.closed.lock().unwrap();
+            (*id, l.open.clone(), l.input.clone(), l.spec, closed)
         };
         if !open.load(std::sync::atomic::Ordering::SeqCst) {
+            // its input closed long ago, yet it lives on (a turn its background tasks started, after the close): it
+            // can never take this post, so it ends, and a new run on its session does (MB-1137)
+            let grace = std::env::var("POINTMAN_DEAF_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(DEAF_GRACE_SECS);
+            if let (Some(at), tasks) = (closed.0.filter(|at| at.elapsed().as_secs() >= grace), closed.1) {
+                warn!("run {run_id}: @{handle}'s input closed {} s ago and it lives on with {tasks} background task(s): \
+                       ended, so a new run takes its posts", at.elapsed().as_secs());
+                self.stop(handle);
+            }
             return Err(format!("@{handle}'s run {run_id} has finished its turn"));
         }
         // queued for its next turn (Codex's), on the blocking pool; else into its input
