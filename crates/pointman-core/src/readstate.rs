@@ -128,7 +128,7 @@ pub async fn update_thread_read_state(call: Call, given: Value) -> Result<Value,
 }
 
 /// UpdateChannelReadState: a channel's posts read up to a post, or all of them (board.py `read_channel`), when you're
-/// in it.
+/// in it; with `threads` (and no post), every thread of it you follow too, to its newest reply, in the same statement.
 pub async fn update_channel_read_state(call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pointman_types::pb::UpdateChannelReadStateRequest = call.parse(given)?;
     let mut found = vec![];
@@ -140,18 +140,23 @@ pub async fn update_channel_read_state(call: Call, given: Value) -> Result<Value
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
     let ch = channel_row(&call, &w, &req.channel.id).await?;
-    let through = match req.read_through.as_option().filter(|t| !t.id.is_empty()) {
-        Some(t) => decode("post", "post", &t.id)?,
+    let (through, threads) = match req.read_through.as_option().filter(|t| !t.id.is_empty()) {
+        Some(t) => (decode("post", "post", &t.id)?, false),
         None => {
             let sql = "SELECT COALESCE(last_post_id, 0) FROM channels WHERE id = $1";
-            call.db.query_one(sql, &[&ch]).await?.get(0)
+            (call.db.query_one(sql, &[&ch]).await?.get(0), req.threads == Some(true))
         }
     };
     let me = call.p.member_id;
-    call.mark(
-        "UPDATE channel_members SET last_read = GREATEST(last_read, $1::bigint) WHERE channel_id = $2 AND member_id = $3",
-        &[&through, &ch, &me],
-    )
-    .await?;
+    let read = "UPDATE channel_members SET last_read = GREATEST(last_read, $1::bigint) WHERE channel_id = $2 AND member_id = $3";
+    let sql = match threads {
+        true => format!(
+            "WITH read AS ({read}) UPDATE thread_follows f \
+             SET last_read_id = GREATEST(COALESCE(f.last_read_id, 0), COALESCE(m.last_reply_id, m.id)) \
+             FROM messages m WHERE m.id = f.post_id AND m.channel_id = $2 AND f.member_id = $3"
+        ),
+        false => read.to_string(),
+    };
+    call.mark(&sql, &[&through, &ch, &me]).await?;
     call.answer::<pointman_types::pb::UpdateChannelReadStateResponse>(json!({}))
 }

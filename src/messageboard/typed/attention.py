@@ -177,7 +177,7 @@ def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc
 def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> svc.UpdateChannelReadStateResponse:
     v1_conv.update_channel_read_state(req.channel.id,
                                       ReadThrough(through=req.read_through.id if req.HasField("read_through") else None),
-                                      w=x.w, p=x.p, c=x.c)
+                                      w=x.w, p=x.p, c=x.c, threads=req.threads)
     return svc.UpdateChannelReadStateResponse()
 
 

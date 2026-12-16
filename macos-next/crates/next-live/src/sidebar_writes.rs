@@ -246,16 +246,30 @@ pub(crate) fn join(shared: &Arc<Shared>, client: &Client, channel: &str) -> Resu
     put_on(shared, client, channel, "JoinChannel", sg::JOIN_REFUSED)
 }
 
-/// Its badge gone at once, then UpdateChannelReadState with no post: the whole channel.
+/// Its badge and its threads' unread gone at once, then UpdateChannelReadState with no post and `threads`: the whole
+/// channel and every thread of it you follow, so a mention in one doesn't bring the badge back (MB-1138). Opening a
+/// channel (Want::Read) leaves its threads unread.
 pub(crate) fn read(shared: &Arc<Shared>, client: &Client, channel: &str) -> Result<(), String> {
-    if let Some(c) = shared.state.lock().unwrap().channels.iter_mut().find(|c| c.id == channel) {
-        c.unread = 0;
-        c.mentions = 0;
+    {
+        let mut st = shared.state.lock().unwrap();
+        let st = &mut *st;
+        if let Some(c) = st.channels.iter_mut().find(|c| c.id == channel) {
+            c.unread = 0;
+            c.mentions = 0;
+        }
+        let sides = st.sides.values_mut().filter(|s| s.thread == channel).map(|s| &mut s.activity);
+        for a in st.activity.get_mut(channel).into_iter().chain(sides).flat_map(|l| l.iter_mut()) {
+            if let Some(t) = a.thread.as_option_mut() {
+                t.unread = 0;
+            }
+        }
     }
     shared.changed();
+    let mut req = sg::channel_request(channel);
+    req["threads"] = true.into();
     send(shared, client, Job {
         method: "UpdateChannelReadState",
-        req: sg::channel_request(channel),
+        req,
         late: None,
         back: Box::new(|_, e| Some(format!("{}: {}", sg::READ_REFUSED, words(e)))),
         took: Box::new(|_, _| {}),
@@ -291,13 +305,18 @@ mod tests {
         let sent: Sent = Arc::default();
         let seen = sent.clone();
         let yours = Mutex::new(vec!["ch_2".to_string(), "ch_3".to_string()]);
+        // ch_2 has an @ for you in a thread: core counts it until its threads are read too (MB-1138)
+        let threads_read = std::sync::atomic::AtomicBool::new(false);
         let groups = Mutex::new(vec![json!({"id": "grp_1", "name": "Work", "channels": [{"id": "ch_3"}], "folded": true})]);
         let (url, _) = next_device::stand_in::core(move |method, path, body| {
             let path = path.split('?').next().unwrap().to_string();
-            let channel = |id: &str| json!({"id": id, "kind": "KIND_CHANNEL", "name": format!("Channel {id}")});
+            let mentions = if threads_read.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 1 };
+            let channel = |id: &str| json!({"id": id, "kind": "KIND_CHANNEL", "name": format!("Channel {id}"),
+                                            "mentions": if id == "ch_2" { mentions } else { 0 }});
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => {
+                    seen.lock().unwrap().push(("GET".into(), path.clone(), Value::Null));
                     let list: Vec<Value> = yours.lock().unwrap().iter().map(|id| channel(id)).collect();
                     (200, json!({"channels": list}))
                 }
@@ -312,6 +331,9 @@ mod tests {
                         let made = json!({"id": "grp_2", "name": body["name"], "channels": [], "folded": false});
                         groups.lock().unwrap().push(made.clone());
                         (200, json!({"group": made}))
+                    } else if p.ends_with("/channels/ch_2/readState") {
+                        threads_read.store(body["threads"] == true, std::sync::atomic::Ordering::SeqCst);
+                        (200, json!({}))
                     } else if p.ends_with(":join") {
                         yours.lock().unwrap().push("ch_9".into());
                         (200, json!({"channel": channel("ch_9")}))
@@ -370,6 +392,27 @@ mod tests {
         });
         assert!(lines.iter().any(|l| l.starts_with("Couldn't rename the group")), "{lines:?}");
         wait_for("put back", || b.groups()[0].name == "Work");
+    }
+
+    #[test]
+    fn mark_read_reads_its_threads_so_the_badge_stays_gone() {
+        let (mut b, sent) = open();
+        let at = |b: &LiveBoard| b.channels().iter().find(|c| c.id == "ch_2").map(|c| c.mentions);
+        wait_for("its @", || at(&b) == Some(1));
+        b.read_channel("ch_2").unwrap();
+        assert_eq!(at(&b), Some(0), "at once");
+        let told = |n: usize| {
+            let sent = sent.lock().unwrap();
+            let read = sent.iter().position(|(_, p, x)| p.ends_with("/channels/ch_2/readState") && x["threads"] == true);
+            read.is_some_and(|i| sent[i..].iter().filter(|(m, _, _)| m == "GET").count() >= n)
+        };
+        wait_for("core told, threads too", || told(0));
+        // two loads: the second list is asked only once the first is in
+        for n in 1..=2 {
+            b.refresh();
+            wait_for("core's next list", || told(n));
+        }
+        assert_eq!(at(&b), Some(0), "still 0 after core's next lists");
     }
 
     #[test]
