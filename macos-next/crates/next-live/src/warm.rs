@@ -108,11 +108,17 @@ pub(crate) fn shown(st: &mut State, key: &str, thread: &str, root: Option<&str>,
         if st.warm.opened.get(thread).is_none_or(|at| now - at >= 60) {
             st.warm.opened.insert(thread.to_string(), now);
         }
-    } else {
+    }
+    // (once a launch: it's asked on every draw)
+    if st.warm.shown.contains(key) {
+        return;
+    }
+    st.warm.shown.insert(key.to_string());
+    if root.is_some() {
         st.warm.opened_sides.insert(key.to_string());
         st.warm.held.retain(|r| r != key);
     }
-    if !st.warm.shown.insert(key.to_string()) || !held {
+    if !held {
         return;
     }
     let source = if st.warm.warmed.contains(key) {
