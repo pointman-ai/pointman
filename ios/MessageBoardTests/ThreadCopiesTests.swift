@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MessageBoard
 
@@ -88,5 +89,45 @@ final class ThreadCopiesTests: XCTestCase {
     private func until(_ done: () -> Bool) async throws {
         for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(done(), "waited 2 s")
+    }
+
+    /// A reply that arrives while a held copy shows, before the read lands, isn't marked read: the load marks where
+    /// the thread opens (its first unread) first, then reads it.
+    func testAReplyArrivingBeforeTheReadLandsIsNotMarkedReadUntilItLoads() async throws {
+        let api = API(baseURL: URL(string: "https://copies-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        model.channels = [Channel(id: 3, kind: "channel", title: "c3", createdAt: 1, lastPostAt: 1, joined: true)]
+        model.me = Member(id: 9, handle: "james", name: "James", kind: "person", description: nil, lastSeen: nil, wake: nil)
+        let reads = Locked<[String]>([])
+        let thread = [Typed.post(10, channel: 3), Typed.post(11, channel: 3, extra: ["inThread": Typed.id("post", 10)]),
+                      Typed.post(12, channel: 3, extra: ["inThread": Typed.id("post", 10)])]
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Typed.json(Typed.me())) }
+            if method == "GET", path.contains("in_thread=post_10") {
+                try await Task.sleep(for: .seconds(1.5))                           // the read, still on its way
+                return (200, Typed.json(["posts": thread, "linked": Typed.linked(channels: [Typed.channelSummary(3)])]))
+            }
+            if method != "GET" { reads.withLock { $0.append(path) } }
+            return (200, Data("{}".utf8))
+        })
+        model.hold([post(10), reply(11)], channel: 3, root: 10)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NavigationStack { ThreadView(channel: 3, root: 10) }
+            .environment(model).environment(TouchTiles(defaults: UserDefaults(suiteName: "thread-copies")!, key: "tiles")))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(0.3))
+        model.threadArrived[10] = [reply(12)]
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertEqual(reads.withLock { $0 }.filter { $0.contains("post_10") }, [], "read before the screen loaded it")
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(reads.withLock { $0 }.filter { $0.contains("post_10") }.isEmpty, "read once it loaded")
+    }
+
+    private func reply(_ id: Int) -> Message {
+        var m = post(id)
+        m.inThread = 10
+        return m
     }
 }

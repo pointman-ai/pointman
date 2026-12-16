@@ -499,9 +499,10 @@ struct ThreadView: View {
             Task { try? await Task.sleep(for: .milliseconds(150)); nav?.replyFocus = true }
             #endif
         }
-        // others' posts as they arrive; one events couldn't draw whole (files) reloads it
+        // others' posts as they arrive; one events couldn't draw whole (files) reloads it. Marked read only once loaded:
+        // over a held copy, the load marks where it opens (its first unread) first, then reads it
         .onChange(of: model.threadArrived[root]) { _, arrived in
-            if let arrived, let merged = Replies.merged(posts, with: arrived) { posts = merged; markRead() }
+            if let arrived, let merged = Replies.merged(posts, with: arrived) { posts = merged; if loaded { markRead() } }
         }
         .reload(on: model.threadRevs[root], every: .milliseconds(1500)) { await load() }
         .onChange(of: model.edited[channel]) { _, now in
