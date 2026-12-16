@@ -348,7 +348,7 @@ mod tests {
 
     fn key(seed: u8) -> String {
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
-        base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_sec1_point(false).as_bytes())
     }
 
     fn device(seed: u8, name: &str) -> signed::Device {

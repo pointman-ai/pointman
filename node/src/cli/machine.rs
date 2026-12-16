@@ -168,7 +168,7 @@ pub fn sign_key(path: &Path, make: bool) -> Result<(SigningKey, bool)> {
             Ok((sk, false))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && make => {
-            let sk = SigningKey::random(&mut rand_core::OsRng);
+            let sk = <SigningKey as p256::elliptic_curve::Generate>::generate();
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
             }
@@ -196,7 +196,7 @@ pub fn sign_key(path: &Path, _make: bool) -> Result<(SigningKey, bool)> {
 
 /// A signing key's public half, as devices' keys are written: base64 of the uncompressed point.
 pub fn public_key(sk: &SigningKey) -> String {
-    B64.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
+    B64.encode(sk.verifying_key().to_sec1_point(false).as_bytes())
 }
 
 /// `sudo pointman machine key`: this machine's signing key, made once, and registered as one of its owner's

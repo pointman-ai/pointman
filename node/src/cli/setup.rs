@@ -2600,7 +2600,7 @@ mod tests {
         use base64::Engine;
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
         let key =
-            base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_sec1_point(false).as_bytes());
         let fp = crate::signed::fingerprint(&key).unwrap();
         let d = json!({"fingerprint": "0000-0000-0000-0000", "key": key, "name": name, "state": state,
                        "approved_by": by, "roots_on": on});
