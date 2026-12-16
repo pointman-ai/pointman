@@ -223,6 +223,9 @@ pub enum Event {
     Limit { info: Value },
     /// How many background tasks it has going now.
     Background { tasks: usize },
+    /// A background task of its ended (Claude Code's `task_notification`): an idle session takes that as a turn of
+    /// its own, so its turn isn't over until that turn's result (MB-1137).
+    TaskEnded,
     /// The context its last model call read: its input, cache reads and cache writes (MB-684). A run's last is
     /// what its session has grown to, and core starts a fresh session after one that ended too long.
     Context { tokens: u64 },
