@@ -68,6 +68,10 @@ pub trait VideoFeed: Send + Sync {
     fn pacing(&self) -> bool {
         false
     }
+    /// its `opened` said people may control it (`control`, EXT-156)
+    fn controllable(&self) -> bool {
+        false
+    }
 }
 
 /// The fixture's feed: one picture (a test card), as a live pane on this Mac would show it.
