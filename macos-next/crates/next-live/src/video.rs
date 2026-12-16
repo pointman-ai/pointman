@@ -297,6 +297,8 @@ pub(crate) struct Feed {
     stopped: AtomicBool,
     /// what the view wants changed since the path last told the node
     retell: AtomicBool,
+    /// its `opened` said people may control it (EXT-156)
+    control: AtomicBool,
     /// where its sound plays, while it's wanted and has come
     out: Mutex<Option<Arc<dyn Output>>>,
     /// what makes a player (sound.rs's; a test's fake)
@@ -351,6 +353,9 @@ impl VideoFeed for Feed {
     fn pacing(&self) -> bool {
         self.out.lock().unwrap().is_some() && !self.inner.lock().unwrap().pictures.is_empty()
     }
+    fn controllable(&self) -> bool {
+        self.control.load(Ordering::Relaxed)
+    }
 }
 
 impl Feed {
@@ -381,6 +386,7 @@ impl Feed {
             version: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
             retell: AtomicBool::new(false),
+            control: AtomicBool::new(false),
             out: Mutex::new(None),
             player,
         })
@@ -458,6 +464,7 @@ impl Feed {
 
     /// The node's `opened`: what it sends and where it can be reached. Its path starts looking.
     pub(crate) fn opened(self: &Arc<Self>, opened: &Value) {
+        self.control.store(opened["control"] == true, Ordering::Relaxed);
         let mut i = self.inner.lock().unwrap();
         let v = &opened["video"];
         if v.is_object() {

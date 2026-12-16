@@ -72,8 +72,9 @@ pub(crate) fn set(shared: &Arc<Shared>, client: &Client, pane: &str, on: bool) -
         );
         return Ok(());
     }
-    // a video pane listed open whose extension is the screen's (only those come here with on: the view's switch)
-    if !open || !next_board::pane_control::controllable(&ext, true) || machine.is_empty() {
+    // a video pane listed open that can be controlled (only those come here with on: the view's switch)
+    let flagged = crate::video::feed(shared, pane).is_some_and(|f| next_board::VideoFeed::controllable(&*f));
+    if !open || !next_board::pane_control::controllable(&ext, true, flagged) || machine.is_empty() {
         return Err(NOT_SCREEN.into());
     }
     shared.state.lock().unwrap().controls.entry(pane.to_string()).or_default().asked(unix_now());
