@@ -246,9 +246,17 @@ fn pointman_open() -> bool {
     if !cfg!(target_os = "macos") {
         return true;
     }
-    let name = crate::config::env("APP_PROCESS").map(|n| n.to_string_lossy().into_owned());
-    let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| "Pointman".into());
-    crate::footprint::processes().iter().any(|p| p.name == name)
+    let names = app_processes(crate::config::env("APP_PROCESS").map(|n| n.to_string_lossy().into_owned()));
+    crate::footprint::processes().iter().any(|p| names.contains(&p.name))
+}
+
+/// The app's process names: POINTMAN_APP_PROCESS's, else the Mac app's and Pointman Next's (`pointman-next`), which
+/// shows the same banner (EXT-219).
+fn app_processes(set: Option<String>) -> Vec<String> {
+    match set.filter(|n| !n.is_empty()) {
+        Some(n) => vec![n],
+        None => vec!["Pointman".into(), "pointman-next".into()],
+    }
 }
 
 #[cfg(test)]
@@ -1973,6 +1981,18 @@ mod tests {
         assert_eq!(controlled(after(&mut rx, || panes.on_frame(stop)).await), [json!([null, "stopped"])]);
         assert!(!live.controlled());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_mac_app_and_next_count_as_pointman_open_by_their_exact_names() {
+        let names = app_processes(None);
+        assert!(names.contains(&"Pointman".into()), "the Mac app");
+        assert!(names.contains(&"pointman-next".into()), "Pointman Next");
+        for other in ["pointman", "Pointman Next", "pointman-next-debug", "pointman-node"] {
+            assert!(!names.contains(&other.into()), "{other} isn't the app");
+        }
+        assert_eq!(app_processes(Some("Test".into())), ["Test"], "POINTMAN_APP_PROCESS's alone");
+        assert_eq!(app_processes(Some(String::new())), names, "an empty one is unset");
     }
 
     #[tokio::test]
