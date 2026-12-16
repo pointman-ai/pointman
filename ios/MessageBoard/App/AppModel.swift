@@ -292,6 +292,8 @@ final class AppModel {
     @ObservationIgnored var channelCacheOrder: [Int] = []
     /// channels in the cache because they were fetched ahead, not yet opened (openingFrom)
     @ObservationIgnored var prefetchedChannels: Set<Int> = []
+    /// how the last channel read from disk went (DiskCache.timedChannel), for its open's line
+    @ObservationIgnored var diskRead = ""
     /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
     @ObservationIgnored var boardCommands: [BoardCommand] = []
     /// the "/" menu as last asked, and when: a reply box opening uses it rather than asking again (MB-311)
@@ -2077,9 +2079,18 @@ final class AppModel {
     /// A push notification tapped: its channel, in the Board, opened from a push (the engagement log), at its post.
     func openFromPush(_ route: Route) {
         engagements.note(route, .push)
-        guard case .channel(let id, let focus?) = route else { return open(route, in: .board) }
+        Perf.start("push")                      // until its channel or thread is on screen (Perf.pushing)
+        guard case .channel(let id, let focus?) = route else {
+            if case .thread = route { Perf.pushing(from: "route", ends: "thread") } else { Perf.pushing(from: "route", ends: "channel") }
+            return open(route, in: .board)
+        }
+        let held = channelCache[id]?.posts.contains { $0.id == focus && $0.inThread == nil } == true   // place's own test
         Task {
-            guard let jump = await place(of: focus, channel: id) else { return open(.channel(id), in: .board) }
+            guard let jump = await place(of: focus, channel: id) else {
+                Perf.pushing(from: "getpost", ends: "channel")
+                return open(.channel(id), in: .board)
+            }
+            Perf.pushing(from: held ? "cache" : "getpost", ends: jump.root == nil ? "channel" : "thread")
             show(jump, in: .board)
         }
     }

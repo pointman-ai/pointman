@@ -22,6 +22,10 @@ enum Perf {
     private static var starts: [String: UInt64] = [:]
     /// the first screen with content has shown (it ends "launch")
     private static var launched = false
+    /// "launch" timed from coming to the front, not from the process's start (cameToFront)
+    private static var launchFrom: String?
+    /// a notification's open (pushing): where its post was found, and the screen whose line ends it
+    private static var push: (from: String, ends: String)?
 
     /// over this, a line ends in SLOW (a click should show its content within it; MB-306)
     static let slowMs = 100.0
@@ -79,9 +83,30 @@ enum Perf {
         log.notice("PERF \(name, privacy: .public) \(Int(ms)) ms \(source, privacy: .public)\(detail, privacy: .public)\(slow, privacy: .public)")
         Timings.record(name, ms: ms, from: from, detail: detail)
         onEnd?(name, ms, detail)
-        if name != "send", name != "launch", name != "page", name != "resume" {     // a web page isn't the app's first screen
+        if name != "send", name != "launch", name != "page", name != "resume", name != "push" {     // a web page isn't the app's first screen
             shown(name, from: from)
         }
+        if let p = push, p.ends == name {
+            push = nil
+            if let t = starts["push"], DispatchTime.now().uptimeNanoseconds - t < 60_000_000_000 {
+                end("push", "\(detail) from \(from ?? "?")", from: p.from)
+            } else { starts["push"] = nil }          // its screen never showed: a later open isn't the notification's
+        }
+    }
+
+    /// A notification's open ("PERF push", from its tap until its channel's or thread's line ends): `from` is where
+    /// its post was found, `cache` (the channel as the app had it) or `getpost` (asked core first); `ends`, "channel" or
+    /// "thread". Its detail is that line's, and the source the screen opened from.
+    static func pushing(from: String, ends: String) { push = (from, ends) }
+
+    /// The app came to the front before its first screen. A process iOS started in the background (a refresh, a
+    /// notification's Reply, prewarming) waits there until it's opened, minutes or hours later, and "launch" counted
+    /// that wait (core's app_timings, 7 days to 16 Dec: 13 launches, median 15 min). Then it's timed from here, `from
+    /// background`; a launch in front comes here within a second of starting.
+    static func cameToFront() {
+        guard !launched, let t = starts["launch"], DispatchTime.now().uptimeNanoseconds - t > 2_000_000_000 else { return }
+        start("launch")
+        launchFrom = "background"
     }
 
     /// The first screen has content (from this device's cache, or loaded): ends "launch" once it's on
@@ -89,12 +114,16 @@ enum Perf {
     /// loading the app and its static setup too).
     static func shown(_ screen: String, from: String? = nil) {
         guard !launched else { return }
+        #if os(iOS)
+        // drawn in the background (a notification's Reply sending): nobody saw it, and the launch isn't over
+        guard UIApplication.shared.applicationState != .background else { return }
+        #endif
         launched = true
         let detail = screen + (from.map { " from \($0)" } ?? "")
         #if os(iOS)
         FrameClock.next {
-            end("launch", detail)
-            mark("launch \(Int(FrameClock.sinceExec())) ms since exec")
+            end("launch", detail, from: launchFrom)
+            if launchFrom == nil { mark("launch \(Int(FrameClock.sinceExec())) ms since exec") }
             FrameClock.longest(for: 2) { mark("launch: longest frame \(Int($0)) ms in the next 2 s") }
         }
         #else
@@ -143,7 +172,7 @@ enum FrameClock {
         }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                guard wasAway else { return }
+                guard wasAway else { return Perf.cameToFront() }
                 wasAway = false
                 resuming = DispatchTime.now().uptimeNanoseconds
                 Perf.start("resume")

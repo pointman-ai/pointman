@@ -29,7 +29,14 @@ struct MessageBoardApp: App {
         .onChange(of: phase) { _, new in
             if new == .background {
                 BackgroundRefresh.schedule()
-                Task { await model.flushTimings(now: true) }
+                // until core answers: suspended first, the send that had landed failed, and the next sent it again (MB-1125:
+                // over half of app_timings' iPhone rows were copies, a whole batch again minutes later). iOS's time running
+                // out first ends it too (KeepGoing): the send fails, and its batch is kept for the next.
+                let sending = KeepGoing("timings")
+                Task {
+                    await model.flushTimings(now: true)
+                    sending.end()
+                }
             }
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {

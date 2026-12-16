@@ -26,7 +26,18 @@ struct DiskCache {
         folder = caches.appending(path: "\(PairedBoard.folder())/boards/\(key)", directoryHint: .isDirectory)
     }
 
-    func channel(_ id: Int) -> ChannelDetail? { read("flat/channels/\(id).json") }
+    func channel(_ id: Int) -> ChannelDetail? { timedChannel(id)?.detail }
+
+    /// A channel, its read and its decode timed for its open's line (MB-1125: a disk open took 214 ms at the median and a
+    /// held one 1 ms): "read <ms> ms, decode <ms> ms, <KB> KB".
+    func timedChannel(_ id: Int) -> (detail: ChannelDetail, took: String)? {
+        let start = DispatchTime.now().uptimeNanoseconds
+        guard let data = try? Data(contentsOf: folder.appending(path: "flat/channels/\(id).json")) else { return nil }
+        let read = DispatchTime.now().uptimeNanoseconds
+        guard let detail = try? JSONDecoder().decode(ChannelDetail.self, from: data) else { return nil }
+        let decoded = DispatchTime.now().uptimeNanoseconds
+        return (detail, "read \((read - start) / 1_000_000) ms, decode \((decoded - read) / 1_000_000) ms, \(data.count / 1024) KB")
+    }
     func save(_ detail: ChannelDetail) { write(detail, "flat/channels/\(detail.channel.id).json", keep: Self.keepChannels) }
 
     func inbox() -> InboxPage? { read("flat/inbox.json") }

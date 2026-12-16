@@ -333,6 +333,7 @@ struct ThreadView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let r = rootPost {
                         row(r, proxy).id(r.id)
+                            .onAppear { if posts.count == 1 { opened() } }     // the root alone
                         HStack(spacing: Space.s) {
                             Text(replies.count == 1 ? "1 reply" : "\(replies.count) replies")
                                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -341,7 +342,7 @@ struct ThreadView: View {
                         .padding(.horizontal, Space.l).padding(.vertical, Space.s)
                         .accessibilityIdentifier("side-count")
                     }
-                    ForEach(replies) { m in row(m, proxy).id(m.id) }
+                    ForEach(replies) { m in row(m, proxy).id(m.id).onAppear { if m.id == posts.last?.id || m.id == landing.post { opened() } } }
                     ForEach(outgoing) { post in
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
@@ -473,6 +474,7 @@ struct ThreadView: View {
         .task { if model.follows == nil { await model.loadFollows() } }
         .onAppear {                              // opened by a jump to one of its posts: it lands there
             onTop = true
+            if posts.isEmpty { Perf.start("thread-\(root)") }      // until its newest post is drawn ("PERF thread")
             if let jump = PostJumps.shared.fresh(channel: channel, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
             if openAsk == nil { openAsk = ChannelOpens.shared.fresh(channel: channel, root: root) ?? pushed }   // you opened it
         }
@@ -687,6 +689,12 @@ struct ThreadView: View {
         #else
         model.show(jump)
         #endif
+    }
+
+    /// Its newest post is drawn: "PERF thread <ms> from cold thread <root>: <n> posts" (MB-1125: until PR 2 keeps a
+    /// copy, every open waits on core).
+    private func opened() {
+        Perf.end("thread-\(root)", "thread \(root): \(posts.count) posts", from: "cold", as: "thread")
     }
 
     private func load() async {

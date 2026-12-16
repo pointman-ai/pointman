@@ -22,7 +22,8 @@ extension AppModel {
     /// then joins in memory.
     func cachedChannel(_ id: Int) -> ChannelDetail? {
         if let kept = channelCache[id] { return kept }
-        guard let kept = disk?.channel(id) else { return nil }
+        guard let (kept, took) = disk?.timedChannel(id) else { return nil }
+        diskRead = took
         keep(kept)
         return kept
     }

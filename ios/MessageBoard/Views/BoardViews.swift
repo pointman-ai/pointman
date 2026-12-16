@@ -319,6 +319,8 @@ struct ChannelView: View {
     @State private var status: [StatusLine] = []
     /// where its posts came from as it opened: cache, prefetched or cold (Perf, MB-199)
     @State private var opening: String?
+    /// a disk open's read and decode (DiskCache.timedChannel), for its line
+    @State private var diskRead = ""
     @State private var renaming = false
     @State private var newTitle = ""
     /// the Call button's picker (VOICE-16): its tap, and Start a Call… in the ⋯ menu
@@ -550,6 +552,7 @@ struct ChannelView: View {
         // frame late, after the empty channel had drawn, and its timing missed that frame (sprint, channel 6216)
         .onAppear {
             Perf.start("channel"); Requests.shared.clicked("channel \(channelId)"); opening = model.openingFrom(channelId); showCached()
+            diskRead = opening == "disk" ? "; disk " + model.diskRead : ""
             if landing.ask == 0, let focus { landing = JumpLanding(post: focus, ask: 1) }      // it opened at a post
             if openAsk == nil, focus == nil { openAsk = ChannelOpens.shared.fresh(channel: channelId) ?? pushed }   // you opened it
         }
@@ -712,7 +715,11 @@ struct ChannelView: View {
                              onDelete: { deleting = m })
         .equatable()
         .id(m.id)
-        .onAppear { if m.id == posts.last?.id { Perf.end("channel", PerfDrawn.channel(channelId, posts), from: opening) } }
+        .onAppear {           // where it opens: its newest, its first unread or the post it was sent to (MB-1125: the newest alone
+                              // waited for a scroll when it opened above it)
+            let at = m.id == landing.post ? "post" : m.id == firstUnread ? "first unread" : m.id == posts.last?.id ? "newest" : nil
+            if let at { Perf.end("channel", PerfDrawn.channel(channelId, posts) + ", at \(at)" + diskRead, from: opening) }
+        }
         .onDisappear {                       // scrolled out of view once it had landed: its mark goes
             if m.id == landed, Date().timeIntervalSince(landedAt) > 1 { unland() }
         }

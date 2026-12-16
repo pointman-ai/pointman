@@ -28,7 +28,7 @@ env:
     PaneBoardTests ProjectPaneTests PaneInstructionsTests WorkflowsTests WorkflowsTouchTests SecretsTests
     SecretHandlesTests SignInTests AgentVoiceTests SidebarLayoutTests NeedsActionsTests TodayBlocksTests TodayLookTests
     TodayStoreTests PaneTraceTests PanePageTests ChannelMenuTests PostPinsTests MoveTaskTests StatusPillTests
-    RepliesTests ReplyRenderTests CoreLinkedTests CallPaneTests CallRenderTests BoardRefsTests RefRowsTests
+    RepliesTests ReplyRenderTests PerfLinesTests CoreLinkedTests CallPaneTests CallRenderTests BoardRefsTests RefRowsTests
     WorkflowLinksTests MachinesTests TilesLayoutTests TrustedDevicesTests KeyPickerTests CallShareTests CallCameraTests
     CallCameraShareTests CallCameraRenderTests ChannelArchiveTests ChannelArchiveRenderTests ChannelArchiveLiveTests
     CallStartTests CallStoreTests WorkflowGraphTests WorkflowGraphLiveTests LiveEventsTests LinkTaskTests KeepAwakeTests
