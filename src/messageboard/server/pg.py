@@ -364,12 +364,13 @@ def _caller() -> str:
 _READS = re.compile(r"\s*\(*\s*(select|with)\b", re.I)
 _WRITES = re.compile(r"\b(insert|update|delete|merge|truncate|create|alter|drop)\b", re.I)
 _LOCKS = re.compile(r"\bfor\s+(?:no\s+key\s+)?update\b", re.I)
-# what a write outside a transaction may still do while the board moves: who's here and what they've read, which a
-# move may lose; everything else is refused (Connection._alone)
+# what a write outside a transaction may still do while the board moves: who's here and what they've read (a channel
+# read with its threads too: board.read_channel), which a move may lose; everything else is refused (Connection._alone)
 WHILE_MOVING = re.compile(r"\s*(?:(?:insert\s+into|update|delete\s+from)\s+(?:channel_presence|node_streams|node_status|"
                           r"needs_you_status|agents)\b|update\s+(?:tokens\s+set\s+last_used|members\s+set\s+(?:last_seen|"
                           r"inbox_cursor)|channel_members\s+set\s+last_read|thread_follows\s+set\s+last_read_id|"
-                          r"files\s+set\s+width)\b)", re.I)
+                          r"files\s+set\s+width)\b|with\s+read\s+as\s+\(\s*update\s+channel_members\s+set\s+last_read\b[^;]*\)\s*"
+                          r"update\s+thread_follows\s+f\s+set\s+last_read_id\b)", re.I)
 _WRITTEN = re.compile(r'\b(?:insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+'
                       r'(?:only\s+)?(?:\w+\.)?"?(\w+)', re.I)
 
