@@ -549,6 +549,9 @@ ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS asked_by bigint;
 -- the context its session had at its end, as its node read it (MB-684): its last model call's input, cache reads
 -- and writes. A wake after a run that ended above waking.ROTATE_AT starts its agent in a fresh session
 ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS context_tokens bigint;
+-- the context its session's first model call read, as its node read it (MB-1135): a session that started above
+-- waking.ROTATE_AT (a big CLAUDE.md) rotates on growth instead. NULL: its node didn't say (an old one, another harness)
+ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS start_tokens bigint;
 CREATE TABLE IF NOT EXISTS usage (
     machine_id bigint NOT NULL REFERENCES machines(id),
     session_id text NOT NULL,

@@ -354,6 +354,16 @@ pub fn last_context(transcript: &Path) -> Option<u64> {
     None
 }
 
+/// The context a conversation's first model call read, from its transcript's top (MB-1135): what the session started
+/// at (its prompt, tools and CLAUDE.md) before any work. Core lets one that started above 200k grow 200k past its
+/// start before the next wake starts fresh, and holds one that started small to 200k however big its first run
+/// ended. Reads its first 16 MiB. None when no such line is there.
+pub fn first_context(transcript: &Path) -> Option<u64> {
+    use std::io::{BufRead, Read};
+    let f = std::fs::File::open(transcript).ok()?;
+    std::io::BufReader::new(f.take(16 << 20)).split(b'\n').map_while(Result::ok).find_map(|l| context_line(&l))
+}
+
 /// One transcript line's context, when it's a model call of the session's own: not a subagent's (`isSidechain`), nor
 /// one Claude Code wrote itself with no usage (an interrupted turn's, all zeros).
 fn context_line(line: &[u8]) -> Option<u64> {
@@ -473,6 +483,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(last_context(&t), Some(240_506), "the session's last call, not the subagent's or the zero one");
+        // MB-1135: and its start, its first call of its own (a subagent's or a zero one before it isn't)
+        std::fs::write(
+            &t,
+            [user.clone(), zero.clone(), call(5, 7_000, true), call(10, 315_000, false), call(6, 400_000, false)]
+                .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(first_context(&t), Some(315_510));
         // its last call more than a MiB from the end: a big tool result after it
         let big = json!({"type": "user", "message": {"content": "x".repeat(3 << 20)}}).to_string();
         std::fs::write(&t, [call(6, 950_000, false), big, user].join("\n") + "\n").unwrap();
@@ -480,6 +498,8 @@ mod tests {
         std::fs::write(&t, zero + "\n").unwrap();
         assert_eq!(last_context(&t), None, "no call of its own");
         assert_eq!(last_context(&dir.join("none.jsonl")), None);
+        assert_eq!(first_context(&t), None, "no call of its own");
+        assert_eq!(first_context(&dir.join("none.jsonl")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
