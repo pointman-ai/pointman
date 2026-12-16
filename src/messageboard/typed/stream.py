@@ -423,6 +423,9 @@ def _pane(d: dict) -> Frame | None:
         f.req, f.path, f.status = _int(d["req"], "req"), _str(d["path"], "path"), _int(d["status"], "status")
         f.content_type, f.data = _str(d["type"], "type"), _bytes(d["data"], "data")
         f.part, f.more = _int(d.get("part", 0), "part"), not _bool(d.get("last", True), "last")
+    elif op == "message":
+        out.message.SetInParent()
+        out.message.data.CopyFrom(json_format.ParseDict(d.get("data"), struct_pb2.Value()))
     else:
         return None
     return Frame(pane=out)
@@ -798,6 +801,8 @@ def _pane_out(f: S.PaneFrame) -> dict | None:
     elif op == "file":
         out.update(req=x.req, path=x.path, status=x.status, type=x.content_type, data=_b64(x.data), part=x.part,
                    last=not x.more)
+    elif op == "message":
+        out["data"] = as_json(x.data) if x.HasField("data") else None
     return out
 
 

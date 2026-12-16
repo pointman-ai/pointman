@@ -162,6 +162,8 @@ final class PaneSession: Identifiable {
     private(set) var closedCode: String?
     /// a page pane's file under the pane (`opened`'s `path`)
     private(set) var pagePath: String?
+    /// the node's `message`s for a page pane's page, held until it has loaded (EXT-220)
+    @ObservationIgnored var pageInbox = PanePageInbox()
     /// a video pane's frames, on a path of their own (Panes/PaneVideo.swift)
     let video: VideoFeed?
     /// a call pane's sound and events, on a path of their own (Panes/PaneCall.swift)
@@ -250,6 +252,10 @@ final class PaneSession: Identifiable {
         } else if let refused = frame.refused {
             refusal = refused.reason.flatMap { $0.isEmpty ? nil : $0 } ?? "That didn't go through."
             revision += 1                                            // what showed early snaps back
+        } else if let message = frame.message, format == .page {
+            // data for the page, as JSON's own values (null as NSNull): only a page has one to hand it to
+            let json = (try? JSONEncoder().encode(message.data)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }
+            pageInbox.take(json ?? NSNull())
         }
     }
 

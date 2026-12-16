@@ -146,6 +146,10 @@ for line in sys.stdin:
             note("pane.closed", pane=pane(pid), reason="stopped")
         elif block == "die":
             sys.exit(3)
+        elif block in ("say", "saybig"):
+            data = "x" * (950 << 10) if block == "saybig" else {"type": "scene", "elements": [{"id": "r1", "x": 1.5, "n": 2}]}
+            note("pane.message", pane=pane(pid), data=data)
+            ok({})
         else:
             err("only + works here")
     elif meth == "pane.context":
@@ -804,4 +808,34 @@ async fn a_page_serves_its_files_in_parts() {
     }
     pane_ctl(&ctl, "pane_24", "get", json!({"req": 1, "path": "pages/index.html"}));
     assert_eq!(next(&mut core, &node, "pane_24").await["status"], 404);
+}
+
+/// EXT-220: the extension's `pane.message` goes to a page pane's apps as a `message` frame; one over 900 KiB, or for
+/// a pane that isn't a page, is dropped and logged.
+#[tokio::test]
+async fn a_page_pane_passes_its_messages_on_and_refuses_the_rest() {
+    let dir = Scratch::new("panemsg");
+    let (mut core, node, ctl) = ready(&dir).await;
+    let (page, blocks) = ("pane_30", "pane_31");
+    open(&ctl, 830, page, "page", json!({}));
+    assert_eq!(next(&mut core, &node, page).await["op"], "opened");
+    input(&ctl, page, 0, tap("say"));
+    let got = next(&mut core, &node, page).await;
+    assert_eq!(
+        got,
+        json!({"t": "pane", "id": page, "seq": 0, "op": "message",
+               "data": {"type": "scene", "elements": [{"id": "r1", "x": 1.5, "n": 2}]}})
+    );
+    input(&ctl, page, 1, tap("saybig"));
+    quiet(&mut core, page).await;
+
+    open(&ctl, 831, blocks, "counter", json!({}));
+    for _ in 0..3 {
+        next(&mut core, &node, blocks).await; // opened, its set, its title
+    }
+    input(&ctl, blocks, 0, tap("say"));
+    quiet(&mut core, blocks).await;
+    let log = node.log_text();
+    assert!(log.contains("pane.message dropped: 972802 bytes, over the 900 KiB a message"), "{log}");
+    assert!(log.contains("pane.message dropped: a blocks pane takes no pane.message"), "{log}");
 }

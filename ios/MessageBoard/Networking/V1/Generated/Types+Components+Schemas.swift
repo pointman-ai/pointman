@@ -25008,6 +25008,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PaneFrame/input`.
             internal var input: Components.Schemas.PaneInput?
+            /// Data for a page pane's page (node → app only): the app hands it to the page as a `pointman` event.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/message`.
+            internal var message: Components.Schemas.PaneFrameMessage?
             /// - Remark: Generated from `#/components/schemas/PaneFrame/pane`.
             internal var pane: Components.Schemas.PaneRef?
             /// - Remark: Generated from `#/components/schemas/PaneFrame/refused`.
@@ -25026,6 +25030,7 @@ extension Components {
             ///   - edit: Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
             ///   - file:
             ///   - input: Something done in the pane's content, for its extension.
+            ///   - message: Data for a page pane's page (node → app only): the app hands it to the page as a `pointman` event.
             ///   - pane:
             ///   - refused:
             ///   - seq: Each side counts its own from 0; core renumbers an app's inputs per pane.
@@ -25034,6 +25039,7 @@ extension Components {
                 edit: Components.Schemas.PaneFrameEdit? = nil,
                 file: Components.Schemas.PaneFrameFile? = nil,
                 input: Components.Schemas.PaneInput? = nil,
+                message: Components.Schemas.PaneFrameMessage? = nil,
                 pane: Components.Schemas.PaneRef? = nil,
                 refused: Components.Schemas.PaneFrameRefused? = nil,
                 seq: Swift.String? = nil,
@@ -25042,6 +25048,7 @@ extension Components {
                 self.edit = edit
                 self.file = file
                 self.input = input
+                self.message = message
                 self.pane = pane
                 self.refused = refused
                 self.seq = seq
@@ -25051,6 +25058,7 @@ extension Components {
                 case edit
                 case file
                 case input
+                case message
                 case pane
                 case refused
                 case seq
@@ -25135,6 +25143,23 @@ extension Components {
                 case path
                 case req
                 case status
+            }
+        }
+        /// Data only, never script: the page reads it as `window.addEventListener("pointman", e => e.detail)`. Core relays it to the pane's apps and keeps nothing; one from an app is dropped.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneFrameMessage`.
+        internal struct PaneFrameMessage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneFrameMessage/data`.
+            internal var data: OpenAPIRuntime.OpenAPIValueContainer?
+            /// Creates a new `PaneFrameMessage`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: OpenAPIRuntime.OpenAPIValueContainer? = nil) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
             }
         }
         /// The input with that seq didn't apply, and why: the app undoes what it showed early.

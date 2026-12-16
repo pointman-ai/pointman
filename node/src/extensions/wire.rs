@@ -119,6 +119,7 @@ notifications! {
     PaneAudioRequest => "pane.audio";
     PaneFlushRequest => "pane.flush";
     PaneEventRequest => "pane.event";
+    PaneMessageRequest => "pane.message";
 }
 
 /// What an extension sends the node as a notification.
@@ -138,6 +139,7 @@ pub enum Note {
     PaneAudio(PaneAudioRequest),
     PaneFlush(PaneFlushRequest),
     PaneEvent(PaneEventRequest),
+    PaneMessage(PaneMessageRequest),
 }
 
 /// What an extension asks of the node.
@@ -236,6 +238,7 @@ pub fn note(method: &str, params: Value) -> Result<Option<Note>, String> {
         "pane.audio" => Note::PaneAudio(read(method, params)?),
         "pane.flush" => Note::PaneFlush(read(method, params)?),
         "pane.event" => Note::PaneEvent(read(method, params)?),
+        "pane.message" => Note::PaneMessage(read(method, params)?),
         _ => return Ok(None),
     }))
 }
@@ -421,7 +424,7 @@ mod tests {
         assert_eq!(&serde_json::to_value(&msg).unwrap(), wire, "{what}: written back as it was read");
     }
 
-    /// Which messages a method's params and result are: every one of the 62, from the same table the node speaks.
+    /// Which messages a method's params and result are: every one of the 64, from the same table the node speaks.
     fn check(method: &str, params: &Value, result: Option<&Value>) -> bool {
         let r = |what: &str| format!("{method} {what}");
         match method {
@@ -530,6 +533,7 @@ mod tests {
             "pane.audio" => same::<PaneAudioRequest>(&r("params"), params),
             "pane.flush" => same::<PaneFlushRequest>(&r("params"), params),
             "pane.event" => same::<PaneEventRequest>(&r("params"), params),
+            "pane.message" => same::<PaneMessageRequest>(&r("params"), params),
             "secret.get" => {
                 same::<SecretGetRequest>(&r("params"), params);
                 same::<SecretGetResponse>(&r("result"), result.expect("an answer"));
@@ -621,7 +625,7 @@ mod tests {
         }
         let known: BTreeSet<String> = REQUESTS.iter().chain(NOTIFICATIONS).map(|m| m.to_string()).collect();
         assert_eq!(seen, known, "one fixture for each method");
-        assert_eq!(known.len(), 63);
+        assert_eq!(known.len(), 64);
     }
 
     #[test]

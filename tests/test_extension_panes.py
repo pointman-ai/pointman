@@ -172,6 +172,11 @@ def clock(pane):
 
 @ext.pane("page")
 def page(pane):
+    @pane.on_input
+    def said(event):                                  # the page's postMessage: answered with data for it
+        big = event.fields["block"] == "big"
+        pane.message({"type": "scene", "elements": ["x" * (1 << 20)] if big else [{"id": "r1", "x": 1.5}]})
+
     return t.PaneOpenResponse(title="A page", page=t.PaneOpenResponse.Page(path="pages/index.html"))
 
 
@@ -317,6 +322,18 @@ def test_panes_that_dont_open(panes_ext: Path, tmp_path: Path):
                                                               "A page")
         # the extension carries on
         assert value(node.open_pane("counter").block("count")) == 0
+
+
+def test_a_page_pane_sends_its_page_messages(panes_ext: Path, tmp_path: Path):
+    with StandInNode(panes_ext, state_dir=tmp_path / "state") as node:
+        page = node.open_pane("page")
+        page.input("tap", block="ready")
+        wait_for(lambda: any(m == "pane.message" for m, _ in page.frames))
+        method, msg = page.frames[-1]
+        assert msg.data == {"type": "scene", "elements": [{"id": "r1", "x": 1.5}]} and page.problems == []
+        page.input("tap", block="big")                 # over 900 KiB: the node would drop it
+        wait_for(lambda: page.problems)
+        assert page.problems[0].startswith("a message of ") and "over the 900 KiB" in page.problems[0]
 
 
 def test_edits_that_cant_apply(panes_ext: Path, tmp_path: Path):

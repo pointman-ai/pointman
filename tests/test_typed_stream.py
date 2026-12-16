@@ -42,7 +42,7 @@ def test_every_kind_and_op_has_its_fixture():
     seen = {kind: {c["today"].get("op") for c in got[kind]} for kind in ("term_ctl", "pane_ctl", "pane")}
     assert seen["term_ctl"] == ops(S.TermCtlFrame) and len(seen["term_ctl"]) == 11
     assert seen["pane_ctl"] == ops(S.PaneCtlFrame) and len(seen["pane_ctl"]) == 11
-    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 5      # set, edit, input, refused, file
+    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 6      # set, edit, input, refused, file, message
 
 
 @pytest.mark.parametrize(("kind", "case"), CASES, ids=[f"{k}: {c['name']}" for k, c in CASES])

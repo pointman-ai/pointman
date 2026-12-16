@@ -8,7 +8,8 @@ import WebKit
 // page never sees a token and has no network at all beyond its pane: every answer carries a CSP naming
 // that origin alone, and a navigation anywhere else is stopped (a link the person taps opens in the
 // browser instead). The only way out is `window.postMessage({kind, block, value})`, which becomes
-// the pane's `input`. Nothing is kept: each page view has its own non-persistent data store.
+// the pane's `input`; the way in is the node's `message` frames, each handed to the page as data (never script) in a
+// `pointman` event (EXT-220). Nothing is kept: each page view has its own non-persistent data store.
 // Shared with the Mac.
 
 enum PanePageSandbox {
@@ -70,6 +71,34 @@ enum PanePageSandbox {
       window.addEventListener('message', function (e) { if (e.source === window && e.data && e.data.kind) post(e.data); });
     })();
     """
+}
+
+/// A page's `message`s (EXT-220), in the order they came: held while its page loads (at most `most`, the oldest going
+/// past that), then handed to it, and straight on after.
+struct PanePageInbox {
+    static let most = 64
+    private(set) var waiting: [Any] = []
+    private var deliver: ((Any) -> Void)?
+
+    mutating func take(_ data: Any) {
+        if let deliver { return deliver(data) }
+        waiting.append(data)
+        if waiting.count > Self.most { waiting.removeFirst() }
+    }
+
+    /// the page has loaded: what waited goes now, in order, and the rest as it comes
+    mutating func loaded(_ deliver: @escaping (Any) -> Void) {
+        self.deliver = deliver
+        let held = waiting
+        waiting = []
+        held.forEach(deliver)
+    }
+
+    /// it's loading again, or gone: messages wait
+    mutating func unloaded() { deliver = nil }
+
+    /// A message's data as the page gets it, `e.detail`: an argument WebKit passes as data, never run as script.
+    static let dispatch = #"window.dispatchEvent(new CustomEvent("pointman", {detail: detail}));"#
 }
 
 /// Answers the web view's `pointman-pane://` loads with the pane's own frames, and the pane's CSP.
@@ -165,7 +194,7 @@ struct PaneWebView: PaneWebRepresentable {
     var keys = false
     let send: (PaneInput) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(pane: pane.id, send: send) }
+    func makeCoordinator() -> Coordinator { Coordinator(pane: pane.id, session: pane, send: send) }
 
     private func make(_ context: Context) -> WKWebView {
         let config = WKWebViewConfiguration.board()
@@ -193,25 +222,40 @@ struct PaneWebView: PaneWebRepresentable {
         DispatchQueue.main.async { web.window?.makeFirstResponder(web) }     // drawn by then
     }
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.session?.pageInbox.unloaded()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "pointman")
     }
     #else
     func makeUIView(context: Context) -> WKWebView { make(context) }
     func updateUIView(_ web: WKWebView, context: Context) { context.coordinator.send = send }
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.session?.pageInbox.unloaded()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "pointman")
     }
     #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let pane: String
+        /// where the node's `message`s for the page wait (EXT-220)
+        weak var session: PaneSession?
         var send: (PaneInput) -> Void
         /// whether its panel had the focus at the last update: the page takes the keys as it gets it
         var keys = false
 
-        init(pane: String, send: @escaping (PaneInput) -> Void) {
+        init(pane: String, session: PaneSession? = nil, send: @escaping (PaneInput) -> Void) {
             self.pane = pane
+            self.session = session
             self.send = send
+        }
+
+        @MainActor func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            session?.pageInbox.unloaded()
+        }
+
+        @MainActor func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+            session?.pageInbox.loaded { [weak web] data in
+                web?.callAsyncJavaScript(PanePageInbox.dispatch, arguments: ["detail": data], in: nil, in: .page)
+            }
         }
 
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,

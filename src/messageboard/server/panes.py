@@ -487,6 +487,10 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             if not _seq(part) or not isinstance(last, bool):
                 return None
             out.update(req=req, path=path, status=status, type=kind, data=data, part=part, last=last)
+        elif op == "message":                 # data for a page pane's page, passed on and never kept (EXT-220)
+            if "data" not in msg or depth(msg["data"]) > MAX_DEPTH:
+                return None
+            out["data"] = msg["data"]
         else:
             return None
         return pid, out
@@ -732,6 +736,8 @@ class Relay:
                 if app is not None and app.send is not None and app.member_id == p.member_id:
                     await app.send({**out, "req": asker[1]})
                 return
+            if out["op"] == "message" and p.format != "page":
+                return                    # only a page has a page to hand it to
             if not self._keep(p, out):
                 return                    # content that doesn't fit, or a patch for none: not passed on
         elif out["op"] == "opened":

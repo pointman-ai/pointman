@@ -32,7 +32,9 @@
 //!   resolved before that's checked and none followed after, no part of the path starting with `.`;
 //!   404 for anything else, 413 for a file over [`MAX_FILE`]. Files are read off the frame path a part
 //!   at a time, [`SERVES`] at once, and wait while the stream is backed up (sooner than a pane's changes
-//!   do), so the pane's patches never queue behind them.
+//!   do), so the pane's patches never queue behind them. The extension's `pane.message {data}` goes to the page
+//!   as `pane {op: "message", data}` (EXT-220): data only, at most [`MESSAGE_MAX`] as JSON; one for a pane that
+//!   isn't a page, or bigger, is dropped and logged.
 //! - **Closing:** when either side says so, when the extension stops, or when the stream drops (core
 //!   closes the pane then too). The job lasts as long as the pane, as `terminal.open`'s does. Logs say
 //!   which pane and how many frames, never what's in them.
@@ -87,6 +89,8 @@ pub const MAX_OPEN: usize = 64;
 /// A page's file, at most; and the most of one a `file` frame carries (its base64 under the frame limit).
 pub const MAX_FILE: u64 = 64 << 20;
 pub const PART: usize = 704 << 10;
+/// A page pane's `pane.message` data, as JSON, at most (EXT-220): under the frame limit, with room for the frame.
+pub const MESSAGE_MAX: usize = 900 << 10;
 /// While this much waits to go to core, a pane's changes are kept and not sent: one `set` goes once it's
 /// below (terminals' output waits at the same).
 const BACKLOG: usize = 4 << 20;
@@ -955,6 +959,20 @@ impl Panes {
         });
     }
 
+    /// Data for a page pane's page (EXT-220): passed on as it is, only for a page and at most [`MESSAGE_MAX`].
+    fn message(&self, live: &Live, data: Value) {
+        let size = serde_json::to_vec(&data).map_or(usize::MAX, |b| b.len());
+        let why = match live.format {
+            Format::Page if size <= MESSAGE_MAX => None,
+            Format::Page => Some(format!("{size} bytes, over the {} KiB a message", MESSAGE_MAX >> 10)),
+            f => Some(format!("a {} pane takes no pane.message", f.as_str())),
+        };
+        if let Some(why) = why {
+            return self.drop_one(live, "pane.message", &why);
+        }
+        self.emit(live, frame_of(&live.id, "message", json!({"data": data})));
+    }
+
     fn refused(&self, live: &Live, input: u64, reason: &str) {
         if *live.closed.borrow() {
             return;
@@ -969,6 +987,7 @@ impl Panes {
             PaneNote::Set(p) if content_pane => self.set(live, view, p.content.into_option().unwrap_or_default()),
             PaneNote::Edit(p) if content_pane => self.edit(live, view, p.edits),
             PaneNote::Title(p) => self.ctl_of(live, "title", json!({"title": short(&p.title, 200)})),
+            PaneNote::Message(p) => self.message(live, p.data.as_option().map(wire::from_value).unwrap_or(Value::Null)),
             PaneNote::Closed(p) => {
                 let reason = Some(p.reason.as_str()).filter(|r| !r.is_empty()).unwrap_or("closed");
                 self.close(&live.id, reason, true, false);
@@ -1576,6 +1595,9 @@ impl Panes {
                         "pane {}: {}'s content came before its open answer, which replaces it",
                         live.id, live.ext
                     ),
+                    Some(PaneNote::Message(_)) => {
+                        self.drop_one(live, "pane.message", "it came before the pane's open answer, with no page yet")
+                    }
                     Some(PaneNote::Stopped(why)) => return Err(why),
                     None => return Err(format!("{} stopped", live.ext)),
                 }

@@ -12,7 +12,7 @@
 //!   `files.put`, `files.list`, `files.get`, `core.call`) through [`NodeMethods`], which checks the extension's
 //!   permissions first.
 //! - **Panes** (docs/dev/panes.md): `pane.open` and `pane.input` are requests, `pane.context` and
-//!   `pane.close` notifications; the extension's `pane.set`, `pane.edit`, `pane.title` and
+//!   `pane.close` notifications; the extension's `pane.set`, `pane.edit`, `pane.title`, `pane.message` and
 //!   `pane.closed` go, in the order it sent them, to whoever watches that pane ([`Host::watch_pane`]). A video
 //!   pane's `pane.frame`s go to its slot ([`Host::watch_video`]), the newest in place of one not yet taken,
 //!   and its `pane.audio` in order, so neither holds up what the extension says after them (docs/dev/video.md).
@@ -152,6 +152,7 @@ pub enum PaneNote {
     Edit(ext::PaneEditRequest),
     Title(ext::PaneTitleRequest),
     Closed(ext::PaneClosedRequest),
+    Message(ext::PaneMessageRequest),
     /// The answer to the `pane.open` asked with [`Host::ask_pane`]
     Answer(Result<ext::PaneOpenResponse, HostError>),
     Stopped(String),
@@ -890,6 +891,7 @@ impl Host {
             Note::PaneEdit(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Edit(p)),
             Note::PaneTitle(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Title(p)),
             Note::PaneClosed(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Closed(p)),
+            Note::PaneMessage(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Message(p)),
             Note::Event(e) => {
                 self.event(e);
                 None

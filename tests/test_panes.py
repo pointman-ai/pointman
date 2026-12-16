@@ -307,6 +307,32 @@ def test_a_pages_files_come_through_its_frames_to_the_app_that_asked(core):
         assert next_of(mac, "pane", "pane_ctl")["op"] == "title"
 
 
+def test_a_pages_messages_go_to_its_apps_and_never_back(core):
+    """EXT-220: a node's `message` is data for a page pane's page, passed on to its apps as it came and kept nowhere;
+    one from an app, or for a pane that isn't a page, goes nowhere."""
+    c, james = core["c"], core["james"]
+    scene = {"type": "add", "version": 4, "elements": [{"id": "r1", "type": "rectangle", "x": 1.5, "label": None}]}
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["pane"]["id"]
+        next_of(node, "command")
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "Draw", "path": "index.html"})
+        next_of(app, "pane_ctl")
+        node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "message", "data": scene})
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "message", "data": "cleared"})
+        assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "message", "data": scene}
+        assert next_of(app, "pane")["data"] == "cleared"
+        app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "message", "data": scene})      # an app's: dropped
+        app.send_json({"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "tap", "block": "ready"}})
+        assert next_of(node, "pane", "pane_ctl")["op"] == "input"
+        assert c.get(f"/v1/workspaces/ws_1/panes/{pid}", headers=james).json()["pane"].get("content") is None
+
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)                          # a blocks pane: no page to hand it to
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "message", "data": scene})
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "after"})
+        assert next_of(app, "pane", "pane_ctl")["op"] == "title"
+
+
 def test_frames_that_dont_check_are_dropped(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
