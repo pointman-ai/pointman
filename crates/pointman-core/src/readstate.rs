@@ -151,9 +151,9 @@ pub async fn update_channel_read_state(call: Call, given: Value) -> Result<Value
     let read = "UPDATE channel_members SET last_read = GREATEST(last_read, $1::bigint) WHERE channel_id = $2 AND member_id = $3";
     let sql = match threads {
         true => format!(
-            "WITH read AS ({read}) UPDATE thread_follows f \
-             SET last_read_id = GREATEST(COALESCE(f.last_read_id, 0), COALESCE(m.last_reply_id, m.id)) \
-             FROM messages m WHERE m.id = f.post_id AND m.channel_id = $2 AND f.member_id = $3"
+            "WITH read AS ({read}) UPDATE thread_follows f SET last_read_id = COALESCE(m.last_reply_id, m.id) \
+             FROM messages m WHERE m.id = f.post_id AND m.channel_id = $2 AND f.member_id = $3 \
+             AND COALESCE(f.last_read_id, 0) < COALESCE(m.last_reply_id, m.id)"
         ),
         false => read.to_string(),
     };

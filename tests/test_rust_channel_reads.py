@@ -245,5 +245,11 @@ def test_read_marks_answer_while_the_board_moves(env):  # noqa: F811
                         "(SELECT id FROM members WHERE handle = 'scene')") > 0
         seen = ok(both(c, james, "PATCH", f"{W}/inbox/readState", json={"through": {"id": oldest}}))["readState"]
         assert seen["through"]["id"] == oldest, seen
+        # Mark Read with its threads too (MB-1138): one statement, let through the same
+        sql(env, "UPDATE thread_follows SET last_read_id = 0 WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')")
+        ok(both(c, scene, "PATCH", f"{W}/channels/{ch}/readState", json={"threads": True}))
+        assert one(env, "SELECT COUNT(*) FROM thread_follows f JOIN messages m ON m.id = f.post_id WHERE f.member_id = "
+                        f"(SELECT id FROM members WHERE handle = 'scene') AND m.channel_id = {ch[3:]} "
+                        "AND COALESCE(f.last_read_id, 0) < COALESCE(m.last_reply_id, m.id)") == 0
     finally:
         move(env["data"], "unfreeze")

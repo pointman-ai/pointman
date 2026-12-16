@@ -602,9 +602,9 @@ def read_channel(conn, channel_id: int, member_id: int, through: int | None = No
     args = (through or conn.execute("SELECT COALESCE(last_post_id, 0) FROM channels WHERE id = ?",
                                     (channel_id,)).fetchone()[0], channel_id, member_id)
     if threads and not through:      # one statement, so the channel and its threads are read together
-        read = f"""WITH read AS ({read}) UPDATE thread_follows f
-                   SET last_read_id = {db.greatest("COALESCE(f.last_read_id, 0)", "COALESCE(m.last_reply_id, m.id)")}
-                   FROM messages m WHERE m.id = f.post_id AND m.channel_id = ? AND f.member_id = ?"""
+        read = f"""WITH read AS ({read}) UPDATE thread_follows f SET last_read_id = COALESCE(m.last_reply_id, m.id)
+                   FROM messages m WHERE m.id = f.post_id AND m.channel_id = ? AND f.member_id = ?
+                     AND COALESCE(f.last_read_id, 0) < COALESCE(m.last_reply_id, m.id)"""
         args += (channel_id, member_id)
     conn.execute(read, args)
 
