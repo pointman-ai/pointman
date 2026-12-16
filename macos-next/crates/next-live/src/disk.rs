@@ -45,6 +45,9 @@ struct Index {
     me: String,
     me_id: String,
     channels: Vec<Channel>,
+    /// channel -> when you last opened it (epoch seconds), this last day: who's replied there is read ahead (warm.rs)
+    #[serde(default)]
+    opened: HashMap<String, i64>,
 }
 
 /// A thread's posts, or a side thread's (`root`), oldest first.
@@ -71,28 +74,31 @@ pub(crate) fn load(dir: &Path, st: &mut State) -> Option<String> {
         let _ = std::fs::remove_dir_all(dir);
         return None;
     };
-    (st.me, st.me_id, st.channels) = (index.me, index.me_id, index.channels);
+    (st.me, st.me_id, st.channels, st.warm.opened) = (index.me, index.me_id, index.channels, index.opened);
     let files: Vec<PathBuf> = std::fs::read_dir(dir.join("threads")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    // (with when it was written: how old an open shown from it is, warm.rs)
     let read = |file: &PathBuf| {
-        let fresh = std::fs::metadata(file).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < KEPT_FOR));
-        std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| fresh && k.v == VERSION)
+        let at = std::fs::metadata(file).and_then(|m| m.modified()).ok()?;
+        let fresh = at.elapsed().is_ok_and(|e| e < KEPT_FOR);
+        std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| fresh && k.v == VERSION).map(|k| (k, at))
     };
     // read on every core at once: it's before the window's first paint (150 threads of 300 posts: 67 ms on one)
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     // (each file with what was read of it: a part that panics loses only its own)
-    let read: Vec<(&PathBuf, Option<Kept>)> = std::thread::scope(|s| {
+    let read: Vec<(&PathBuf, Option<(Kept, std::time::SystemTime)>)> = std::thread::scope(|s| {
         let parts: Vec<_> =
             files.chunks(files.len().div_ceil(cores).max(1)).map(|part| s.spawn(move || part.iter().map(|f| (f, read(f))).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
     });
     for (file, kept) in read {
-        let Some(k) = kept else {
+        let Some((k, at)) = kept else {
             let _ = std::fs::remove_file(file);
             continue;
         };
         // up to date as of its event, which the stream goes on from; with no event, or a read on its way when it was
         // written, it's read again by the first load
         let key = k.root.clone().unwrap_or_else(|| k.thread.clone());
+        st.warm.read_at.insert(key.clone(), at);
         if index.event.is_some() && !index.unsure.contains(&key) {
             st.cached.insert(key);
         } else {
@@ -155,7 +161,9 @@ struct Changed {
 }
 
 fn changed(st: &State, unsure: Vec<String>, written: &mut Written) -> Changed {
-    let index = Index { v: VERSION, event: st.event.clone(), unsure, me: st.me.clone(), me_id: st.me_id.clone(), channels: st.channels.clone() };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let opened = st.warm.opened.iter().filter(|(_, at)| now - **at < crate::warm::OPENED_FOR).map(|(c, at)| (c.clone(), *at)).collect();
+    let index = Index { v: VERSION, event: st.event.clone(), unsure, me: st.me.clone(), me_id: st.me_id.clone(), channels: st.channels.clone(), opened };
     let channels: Option<HashSet<&str>> = (st.channels_load == Some(ListLoad::Loaded)).then(|| st.channels.iter().map(|c| c.id.as_str()).collect());
     let threads = st.posts.iter().map(|(t, p)| (t, t, None, p, st.activity.get(t).map(Vec::as_slice).unwrap_or_default()));
     let sides = st.sides.iter().map(|(r, s)| (r, &s.thread, Some(r), &s.posts, s.activity.as_slice()));
