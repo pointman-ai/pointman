@@ -662,7 +662,7 @@ async fn signed_in(
         return Err(ApiError::bad("signed.signature: base64 of the raw r‖s, 64 bytes"));
     }
     let key = B64.decode(row.get::<_, &str>(0)).ok().and_then(|k| VerifyingKey::from_sec1_bytes(&k).ok());
-    let sig = Signature::from_slice(&sig).ok().map(|s| s.normalize_s().unwrap_or(s)); // either S, as cryptography takes
+    let sig = Signature::from_slice(&sig).ok().map(|s| s.normalize_s()); // either S, as cryptography takes
     let ok =
         matches!((key, sig), (Some(k), Some(g)) if k.verify(format!("{PREFIX}{}", s.payload).as_bytes(), &g).is_ok());
     if !ok {
