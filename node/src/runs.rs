@@ -137,6 +137,9 @@ pub struct Seen {
     pub context: Option<u64>,
     /// when a background task's end came while it was idle: the turn that starts is waited for, TURN_WAIT at most
     woke: Option<std::time::Instant>,
+    /// a task ended during its turn and no tool result of its own has come since to carry it: the session takes it as
+    /// a turn of its own after this one's result
+    unread: bool,
 }
 
 /// How long a background task's end that came while the session was idle holds its input open for the turn it
@@ -146,7 +149,7 @@ const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Seen {
     pub fn new(spec: &'static dyn HarnessSpec) -> Seen {
-        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None, woke: None }
+        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None, woke: None, unread: false }
     }
 
     /// One line of the stream. True when what it's doing changed (worth telling core).
@@ -159,8 +162,12 @@ impl Seen {
                 Event::Started { .. } => self.woke = None,
                 // an idle session takes a task's end as a turn of its own: its input closed before that turn's
                 // result, the session lived on deaf, refusing posts for hours (MB-1137)
-                Event::TaskEnded if self.idle => (self.idle, self.woke) = (false, Some(std::time::Instant::now())),
-                Event::TaskEnded => {}
+                // (or while one is still awaited: no turn is going, so it waits afresh)
+                Event::TaskEnded if self.idle || self.woke.is_some() => {
+                    (self.idle, self.woke) = (false, Some(std::time::Instant::now()))
+                }
+                Event::TaskEnded => self.unread = true,
+                Event::ToolResult => self.unread = false,
                 Event::ToolUse { activity } => {
                     (self.idle, self.woke) = (false, None);
                     self.steps += 1;
@@ -171,7 +178,9 @@ impl Seen {
                 }
                 Event::Result(r) => {
                     self.result = Some(r);
-                    (self.idle, self.woke) = (true, None);
+                    // a task's end its turn never read starts the next turn: waited for, as one that came while idle
+                    let unread = std::mem::take(&mut self.unread);
+                    (self.idle, self.woke) = (!unread, unread.then(std::time::Instant::now));
                 }
                 Event::Background { tasks } => self.background = tasks,
                 Event::Context { tokens } => self.context = Some(tokens),
@@ -2113,6 +2122,40 @@ mod tests {
         seen.take(r#"{"type":"system","subtype":"init","session_id":"a7a3849a"}"#);
         assert!(!seen.done_by(now + TURN_WAIT * 100));
         seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Still no round 4."}"#);
+        assert!(seen.done());
+    }
+
+    /// A task that ends during a turn reaches the session with its next tool result. With none before the turn's
+    /// result (a subagent's report as the turn's last words: run 43474's lines 346-352), the session takes it as a
+    /// turn of its own right after: that turn is waited for, as one a task's end starts while idle (MB-1137).
+    #[test]
+    fn a_tasks_end_its_turn_never_read_starts_the_next_turn() {
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]},"parent_tool_use_id":null}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"parent_tool_use_id":null}"#;
+        let ended = r#"{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}"#;
+        let none = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#;
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Round 1 is in."}]},"parent_tool_use_id":null}"#;
+        let over = r#"{"type":"result","subtype":"success","is_error":false,"result":"Round 1 is in."}"#;
+        // read in its turn: a tool result came after it, so the turn's result ends it at once, as before
+        let mut seen = Seen::new(&crate::claude::Claude);
+        for line in [tool, ended, none, result, said, over] {
+            seen.take(line);
+        }
+        assert!(seen.done());
+        // a subagent's tool result carries nothing to the session's own turn
+        let mut seen = Seen::new(&crate::claude::Claude);
+        let theirs = result.replace(r#""parent_tool_use_id":null"#, r#""parent_tool_use_id":"t0""#);
+        for line in [tool, result, ended, none, &theirs, said, over] {
+            seen.take(line);
+        }
+        let now = std::time::Instant::now();
+        assert!(!seen.done_by(now), "its turn for the task's end may still start");
+        assert!(seen.done_by(now + TURN_WAIT), "none started: its input closes");
+        // and the turn it starts holds it until that turn's result
+        seen.take(r#"{"type":"system","subtype":"init","session_id":"s1"}"#);
+        assert!(!seen.done_by(now + TURN_WAIT * 100));
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Noted."}]},"parent_tool_use_id":null}"#);
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Noted."}"#);
         assert!(seen.done());
     }
 
