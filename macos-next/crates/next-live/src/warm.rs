@@ -207,7 +207,10 @@ fn next(st: &mut State, reads: &HashMap<String, usize>, now: Instant) -> Option<
         return None;
     }
     // A first, always: B has only what A leaves
-    let (thread, root) = w.a.iter().chain(&w.b).find(|(_, r)| !st.sides.contains_key(r) && !reads.contains_key(r)).cloned()?;
+    let waiting: Vec<&(String, String)> = w.a.iter().chain(&w.b).filter(|(_, r)| !st.sides.contains_key(r) && !reads.contains_key(r)).collect();
+    let (thread, root) = (*waiting.first()?).clone();
+    let which = if w.a.iter().any(|(_, r)| *r == root) { "A" } else { "B" };
+    let queued = waiting.iter().map(|(_, r)| r).collect::<HashSet<_>>().len() - 1;
     // room for it: the oldest held that's neither unread for you nor one you were told about (opened ones aren't held)
     let mut dropped = false;
     if st.warm.held.len() >= MOST {
@@ -224,7 +227,13 @@ fn next(st: &mut State, reads: &HashMap<String, usize>, now: Instant) -> Option<
     w.b.retain(|(_, r)| *r != root);
     w.inflight = Some((root.clone(), now));
     w.sent.push_back(now);
+    eprintln!("pointman-next: {}", sent_line(&thread, &root, which, queued));
     Some((Want::Side(thread, root), dropped))
+}
+
+/// A warm read's log line: ids, which rule it came from, and how many more wait (no words of posts).
+fn sent_line(thread: &str, root: &str, which: &str, queued: usize) -> String {
+    format!("warm read {root} in {thread} ({which}), {queued} queued")
 }
 
 #[cfg(test)]
@@ -286,6 +295,7 @@ mod tests {
         assert_eq!(go(&mut st, now, true).as_deref(), Some("post_10"), "A first");
         assert_eq!(go(&mut st, now, true).as_deref(), Some("post_20"), "then B");
         assert_eq!(go(&mut st, now, true), None, "both held: nothing more");
+        assert_eq!(sent_line("ch_2", "post_20", "B", 3), "warm read post_20 in ch_2 (B), 3 queued");
         assert!(st.warm.held.contains(&"post_10".to_string()) && st.warm.warmed.contains("post_20"));
     }
 
