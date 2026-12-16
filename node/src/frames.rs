@@ -725,6 +725,7 @@ pub fn pane(v: &Value) -> Option<pb::PaneFrame> {
             ..Default::default()
         }
         .into(),
+        "message" => p::Message { data: pb_value(d.get("data")?).into(), ..Default::default() }.into(),
         _ => return None,
     };
     out.op = Some(op);
@@ -1245,6 +1246,7 @@ fn pane_out(f: &pb::PaneFrame) -> Option<Value> {
             json!({"req": x.req, "path": x.path, "status": x.status, "type": x.content_type,
                                        "data": B64.encode(&x.data), "part": x.part, "last": !x.more}),
         ),
+        Op::Message(x) => ("message", json!({"data": x.data.as_option().map_or(Value::Null, plain)})),
     };
     out.insert("op".into(), word.into());
     out.extend(fields.as_object()?.clone());

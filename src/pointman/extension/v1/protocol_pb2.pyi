@@ -363,6 +363,14 @@ class PaneTitleRequest(_message.Message):
     title: str
     def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., title: _Optional[str] = ...) -> None: ...
 
+class PaneMessageRequest(_message.Message):
+    __slots__ = ("pane", "data")
+    PANE_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    pane: _refs_pb2.PaneRef
+    data: _struct_pb2.Value
+    def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., data: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+
 class PaneClosedRequest(_message.Message):
     __slots__ = ("pane", "reason")
     PANE_FIELD_NUMBER: _ClassVar[int]

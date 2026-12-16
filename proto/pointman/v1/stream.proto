@@ -403,8 +403,15 @@ message PaneFrame {
     File file = 7;
     // Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
     Edit edit = 8;
+    // Data for a page pane's page (node → app only): the app hands it to the page as a `pointman` event.
+    Message message = 9;
   }
 
+  // Data only, never script: the page reads it as `window.addEventListener("pointman", e => e.detail)`. Core relays
+  // it to the pane's apps and keeps nothing; one from an app is dropped.
+  message Message {
+    google.protobuf.Value data = 1;
+  }
   message Edit {
     repeated PaneEdit edits = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
   }

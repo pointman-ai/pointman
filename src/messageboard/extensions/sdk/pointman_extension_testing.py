@@ -53,6 +53,7 @@ PROTOCOL = types.Protocol.PROTOCOL_TYPED
 SDK = Path(__file__).resolve().parent         # where pointman_extension is, put on the extension's path
 ENV_KEEP = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PYTHONUTF8")
 FRAME_MAX = 1 << 20                            # a pane's frame, as the stream's limit: 1 MiB
+MESSAGE_MAX = 900 << 10                        # a page pane's message's data, as JSON (EXT-220)
 
 
 class ExtensionFailed(Exception):
@@ -219,6 +220,12 @@ class PaneView:
                     self._check(self.content)
             elif method == "pane.title":
                 self.title = msg.title
+            elif method == "pane.message":                   # as the node refuses them
+                size = len(json.dumps(msg.data, separators=(",", ":")).encode())
+                if self.format != types.PaneFormat.PANE_FORMAT_PAGE:
+                    self.problems.append("pane.message for a pane that isn't a page")
+                elif size > MESSAGE_MAX:
+                    self.problems.append(f"a message of {size} bytes is over the {MESSAGE_MAX >> 10} KiB a message")
             elif method in ("pane.closed", "closed"):
                 self.closed = msg.reason or "closed"
             self._changed.notify_all()

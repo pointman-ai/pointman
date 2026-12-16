@@ -675,6 +675,11 @@ class Pane:
     def set_title(self, title: str) -> None:
         self._send(types.PaneTitleRequest(title=title))
 
+    def message(self, data: Any) -> None:
+        """Data (any JSON, at most 900 KiB) for a `page` pane's page, which gets it as
+        `window.addEventListener("pointman", e => e.detail)`. The node drops one for any other pane."""
+        self._send(types.PaneMessageRequest(data=copy.deepcopy(data)))
+
     def send(self, message: Message) -> None:
         """Any of the pane notifications the node takes (a video's PaneFrameRequest, a call's
         PaneAudioRequest), with this pane's id; held until its open is answered."""

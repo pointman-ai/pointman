@@ -130,6 +130,7 @@ from the node to the opener's apps and back, exactly like `term` frames. Each fr
 {"pane": {"id": {"value": "pane_12"}, "seq": "4", "edit": {"edits": [{"replace": {"block": {"name": "h", "text": {"markdown": "PR 42 · merged"}}}}]}}}
 {"pane": {"id": {"value": "pane_12"}, "seq": "5", "input": {"kind": "tap", "fields": {"block": "approve", "value": null}}}}   // app → node
 {"pane": {"id": {"value": "pane_12"}, "seq": "6", "refused": {"input": "5", "reason": "Linear decides when parents close"}}}  // node → app
+{"pane": {"id": {"value": "pane_12"}, "seq": "7", "message": {"data": {"type": "add", "elements": []}}}}  // node → app, a page's
 {"paneCtl": {"id": {"value": "pane_12"}, "opened": {"format": "PANE_FORMAT_BLOCKS", "title": "PR 42 · Fix the keeper"}}}
 {"paneCtl": {"id": {"value": "pane_12"}, "context": {"context": {"thread": {"value": "thr_4159"}}}}}  // app → node
 {"paneCtl": {"id": {"value": "pane_12"}, "close": {"reason": "closed"}}}
@@ -151,6 +152,11 @@ The rest of this file writes a frame as the relays check it, `{"t": "pane", "op"
 - **Numbers:** finite and within ±2^53, as everything on the stream. `seq`, `req` and `part` are whole
   numbers from 0 to 2^53, and an image (a `files` block's file) is 1 to 4096 px wide and high. Core drops a frame
   that breaks one, a `set` or an `edit`.
+- **`message`** (EXT-220): data for a `page` pane's page, any JSON, node → app only. Core passes it to the pane's apps
+  as it passes `set`, keeps nothing of it, and drops one from an app or for a pane that isn't a page. The app hands
+  each to the page as `window.dispatchEvent(new CustomEvent("pointman", {detail: data}))`; ones that come while the
+  page loads wait, in order (at most 64, the oldest going), and go once it has. The page's way back is unchanged:
+  `postMessage` → `input`.
 - **`refused`:** the input with that `seq` didn't apply, and why. The app undoes what it showed early
   (a card snaps back) and shows the reason. An input that worked needs no answer: its edit is the
   answer.
@@ -626,6 +632,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | `pane.context` | node | `{pane, context}` | nothing |
 | `pane.close` | node | `{pane, reason}` | nothing |
 | `pane.set` / `pane.edit` / `pane.title` | extension (notification) | `{pane, content: PaneContent}` / `{pane, edits: [PaneEdit]}` / `{pane, title}` | — |
+| `pane.message` | extension (notification) | `{pane, data}`: any JSON for a `page` pane's page, at most 900 KiB as JSON | — |
 | `pane.closed` | extension (notification) | `{pane, reason}` | — |
 
 - The node checks every `set` and `edit` against blocks.proto's rules (or the board's shape) and the size limits before
@@ -637,8 +644,10 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   404 for a file that isn't there, only regular files under the pane's folder (symlinks resolved first),
   413 for one over 64 MiB; the node sends 704 KiB of data a part, so a frame stays under 1 MiB. Core numbers the `req`s itself,
   so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
-  reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
-- SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `edit`, `on_input`.
+  reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`. The other way,
+  `pane.message {pane, data}` becomes a `message` frame, the page's `pointman` event; the node drops one for a pane
+  that isn't a page, or over 900 KiB, and says so in its log.
+- SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `edit`, `on_input`, and `message(data)` for a page.
 - **In Today:** a `blocks` pane can also be a section of Today, with `[[today]]` naming it
   ([today.md](today.md#extensions-sections)). It opens as any pane does, on the section's `target`, and
   Today shows its first screen.
@@ -690,7 +699,8 @@ answers `pane.control`.
 - **Core routes and keeps snapshots, and does nothing else.** It checks frames' shape and size, relays
   them by id only to the pane's opener and its node, and audits opens and closes, never content.
 - **Pages are sandboxed.** No navigation away, no network beyond their pane, no access to the app or its
-  token.
+  token. A `message` reaches a page as data only, an argument of the app's one fixed `dispatchEvent` call, never as
+  script the app runs.
 - **Agents arrange; they don't read.** The pane tools move panes about for the person an agent works
   for, and see titles and places only. Every change is audited, shows who made it, and can be undone.
 

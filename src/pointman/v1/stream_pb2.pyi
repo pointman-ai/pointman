@@ -417,7 +417,12 @@ class TermCtlFrame(_message.Message):
     def __init__(self, terminal: _Optional[_Union[_refs_pb2.TerminalRef, _Mapping]] = ..., resize: _Optional[_Union[TermCtlFrame.Resize, _Mapping]] = ..., keys: _Optional[_Union[TermCtlFrame.Keys, _Mapping]] = ..., close: _Optional[_Union[TermCtlFrame.Close, _Mapping]] = ..., reattach: _Optional[_Union[TermCtlFrame.Reattach, _Mapping]] = ..., opened: _Optional[_Union[TermCtlFrame.Opened, _Mapping]] = ..., closed: _Optional[_Union[TermCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[TermCtlFrame.Direct, _Mapping]] = ..., driver: _Optional[_Union[TermCtlFrame.Driver, _Mapping]] = ..., resumed: _Optional[_Union[TermCtlFrame.Resumed, _Mapping]] = ..., resume: _Optional[_Union[TermCtlFrame.Resume, _Mapping]] = ..., away: _Optional[_Union[TermCtlFrame.Away, _Mapping]] = ...) -> None: ...
 
 class PaneFrame(_message.Message):
-    __slots__ = ("pane", "seq", "set", "input", "refused", "file", "edit")
+    __slots__ = ("pane", "seq", "set", "input", "refused", "file", "edit", "message")
+    class Message(_message.Message):
+        __slots__ = ("data",)
+        DATA_FIELD_NUMBER: _ClassVar[int]
+        data: _struct_pb2.Value
+        def __init__(self, data: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
     class Edit(_message.Message):
         __slots__ = ("edits",)
         EDITS_FIELD_NUMBER: _ClassVar[int]
@@ -454,6 +459,7 @@ class PaneFrame(_message.Message):
     REFUSED_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
     EDIT_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
     pane: _refs_pb2.PaneRef
     seq: int
     set: _panes_pb2.PaneContent
@@ -461,7 +467,8 @@ class PaneFrame(_message.Message):
     refused: PaneFrame.Refused
     file: PaneFrame.File
     edit: PaneFrame.Edit
-    def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ...) -> None: ...
+    message: PaneFrame.Message
+    def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ..., message: _Optional[_Union[PaneFrame.Message, _Mapping]] = ...) -> None: ...
 
 class PaneCtlFrame(_message.Message):
     __slots__ = ("pane", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")

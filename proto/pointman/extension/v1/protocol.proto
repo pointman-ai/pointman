@@ -141,6 +141,8 @@ service ExtensionHostService {
   rpc PaneFlush(PaneFlushRequest) returns (google.protobuf.Empty);
   // Something for a call pane's app to show, sealed to it.
   rpc PaneEvent(PaneEventRequest) returns (google.protobuf.Empty);
+  // Data for a page pane's page, which gets it as a `pointman` event.
+  rpc PaneMessage(PaneMessageRequest) returns (google.protobuf.Empty);
 
   // A secret its permissions.secrets name, opened with the machine's key.
   rpc SecretGet(SecretGetRequest) returns (SecretGetResponse);
@@ -450,6 +452,12 @@ message PaneEditRequest {
 message PaneTitleRequest {
   pointman.v1.PaneRef pane = 1;
   string title = 2 [(buf.validate.field).string.max_len = 200];
+}
+
+// Data for a page pane's page, which gets it as a `pointman` event: at most 900 KiB as JSON, and only for a page pane.
+message PaneMessageRequest {
+  pointman.v1.PaneRef pane = 1;
+  google.protobuf.Value data = 2;
 }
 
 message PaneClosedRequest {

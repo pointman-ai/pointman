@@ -1562,6 +1562,16 @@ class PaneTitleRequest(Message):
 
 
 @dataclass(kw_only=True)
+class PaneMessageRequest(Message):
+    """Data for a page pane's page, which gets it as a `pointman` event: at most 900 KiB as JSON, and only for a
+    page pane.
+    """
+
+    pane: PaneRef | None = None
+    data: Any | None = None
+
+
+@dataclass(kw_only=True)
 class PaneClosedRequest(Message):
 
     pane: PaneRef | None = None
@@ -2418,6 +2428,7 @@ PaneMicRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('seq
 PaneSetRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('content', 'content', 'message', PaneContent, 'opt', None))
 PaneEditRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('edits', 'edits', 'message', PaneEdit, 'rep', None))
 PaneTitleRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('title', 'title', 'string', None, 'one', None))
+PaneMessageRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('data', 'data', 'value', None, 'opt', None))
 PaneClosedRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('reason', 'reason', 'string', None, 'one', None))
 PaneFrameRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('width', 'width', 'int32', None, 'one', None), ('height', 'height', 'int32', None, 'one', None), ('jpeg', 'jpeg', 'bytes', None, 'one', None))
 PaneAudioRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('aac', 'aac', 'bytes', None, 'opt', 'sound'), ('opus', 'opus', 'bytes', None, 'opt', 'sound'))
@@ -2557,6 +2568,7 @@ METHODS: dict[str, Method] = {
     'pane.audio': Method('pane.audio', 'PaneAudio', 'node', PaneAudioRequest, None),
     'pane.flush': Method('pane.flush', 'PaneFlush', 'node', PaneFlushRequest, None),
     'pane.event': Method('pane.event', 'PaneEvent', 'node', PaneEventRequest, None),
+    'pane.message': Method('pane.message', 'PaneMessage', 'node', PaneMessageRequest, None),
     'secret.get': Method('secret.get', 'SecretGet', 'node', SecretGetRequest, SecretGetResponse),
     'secret.list': Method('secret.list', 'SecretList', 'node', SecretListRequest, SecretListResponse),
     'files.publish': Method('files.publish', 'FilesPublish', 'node', FilesPublishRequest, FilesPublishResponse),

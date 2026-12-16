@@ -146,6 +146,33 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertEqual(got, PaneSession.File(status: 200, type: "application/octet-stream", data: Data([1, 2, 3])))
     }
 
+    /// EXT-220: a page's `message`s wait in order while it loads (at most 64, the oldest going), then go straight on.
+    func testAPagesMessagesWaitForItToLoadThenGoInOrder() throws {
+        let pane = open(Sent())
+        pane.receive(PaneFrames.opened("pane_12", "page", ["path": "index.html"]))
+        for n in 0..<70 {
+            pane.receive(PaneFrames.pane("pane_12", seq: UInt64(n), "message", ["data": ["type": "add", "n": n]]))
+        }
+        XCTAssertEqual(pane.pageInbox.waiting.count, 64)
+        var got: [Int] = []
+        pane.pageInbox.loaded { got.append((($0 as? [String: Any])?["n"] as? Int) ?? -1) }
+        XCTAssertEqual(got, Array(6..<70))                              // the oldest 6 went, the rest in order
+        XCTAssertTrue(pane.pageInbox.waiting.isEmpty)
+        pane.receive(PaneFrames.pane("pane_12", seq: 70, "message", ["data": "cleared"]))
+        pane.receive(PaneFrames.pane("pane_12", seq: 71, "message", [:]))
+        XCTAssertEqual(got.count, 66)                                   // straight on once loaded
+        pane.pageInbox.unloaded()                                       // loading again: they wait
+        pane.receive(PaneFrames.pane("pane_12", seq: 72, "message", ["data": [1, 2]]))
+        XCTAssertEqual(got.count, 66)
+        XCTAssertEqual(pane.pageInbox.waiting.first as? [Int], [1, 2])
+        XCTAssertEqual(PanePageInbox.dispatch, #"window.dispatchEvent(new CustomEvent("pointman", {detail: detail}));"#)
+
+        let blocks = open(Sent())                                       // a blocks pane has no page: nothing waits
+        blocks.receive(PaneFrames.opened("pane_12", "blocks"))
+        blocks.receive(PaneFrames.pane("pane_12", seq: 0, "message", ["data": "x"]))
+        XCTAssertTrue(blocks.pageInbox.waiting.isEmpty)
+    }
+
     func testAFileStillComingFailsWhenThePaneCloses() async {
         let pane = open(Sent())
         pane.receive(PaneFrames.opened("pane_12", "page", ["path": "index.html"]))
