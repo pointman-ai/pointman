@@ -60,6 +60,14 @@ pub(crate) fn in_thread(shared: &Shared, client: &Client, thread: &str, root: &s
     Ok(())
 }
 
+/// A root held in its channel's posts whose line says no replies: its side thread is the root alone (MB-1125).
+pub(crate) fn alone(st: &State, thread: &str, root: &str) -> bool {
+    st.posts.get(thread).is_some_and(|ps| ps.iter().any(|p| p.id == root))
+        && !st.activity.get(thread).into_iter().flatten().any(|a| {
+            a.post.as_option().is_some_and(|p| p.id == root) && a.thread.as_option().is_some_and(|t| t.replies > 0)
+        })
+}
+
 /// The side thread a post is in: its root's id; None for a main-stream post.
 pub(crate) fn root_of(post: &Post) -> Option<&str> {
     post.in_thread.as_option().map(|r| r.id.as_str()).filter(|r| !r.is_empty())
@@ -324,6 +332,65 @@ mod tests {
         // what's around the side thread's replies is the thread's too (post_5's reaction)
         let around = b.activity("ch_1");
         assert!(around.iter().any(|a| a.post.as_option().is_some_and(|p| p.id == "post_5") && a.reactions.len() == 1), "{around:?}");
+    }
+
+    /// MB-1125: a root with no replies yet opens as itself at once, before core has answered its read, and is
+    /// logged as held (`root`); the read still runs behind it, and a reply that lands during it shows once. Nothing
+    /// is marked read.
+    #[test]
+    fn a_root_with_no_replies_opens_at_once_and_a_reply_during_its_read_shows_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let (open, reads) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let (gate, count) = (open.clone(), reads.clone());
+        let mut reply = side("post_8", "mem_4", "First!", "2026-11-07T09:10:00Z", false);
+        reply["inThread"] = json!({"id": "post_2"});
+        let later = reply.clone();
+        let (url, seen) = next_device::stand_in::core_parallel(move |method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", r) if r.ends_with("/posts") && query.contains("in_thread=post_2") => {
+                    // the first read began before the reply: it hasn't got it, and answers once the reply has landed
+                    let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+                    while first && !gate.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let mut posts = vec![post("post_2", "mem_2", "On it.", "2026-11-07T08:00:00Z")];
+                    if !first {
+                        posts.push(later.clone());
+                    }
+                    (200, json!({"posts": posts, "page": {}}))
+                }
+                ("GET", r) if r.ends_with("/posts") => (200, crate::in_asked_order(query, json!({
+                    "posts": [post("post_1", "mem_2", "Start.", "2026-11-07T07:00:00Z"),
+                              post("post_2", "mem_2", "On it.", "2026-11-07T08:00:00Z")],
+                    "activity": [{"post": {"id": "post_1"}, "thread": {"post": {"id": "post_1"}, "replies": 1}}],
+                    "page": {}}))),
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        until("the main stream", || b.posts("ch_1").len() == 2);
+        {
+            let st = b.shared.state.lock().unwrap();
+            assert!(super::alone(&st, "ch_1", "post_2"), "no line, no replies");
+            assert!(!super::alone(&st, "ch_1", "post_1"), "a line with a reply: not alone");
+            assert!(!super::alone(&st, "ch_1", "post_77"), "not held: not alone");
+        }
+        // the open: the root, at once, with core's read still unanswered, and no open's wait timed
+        assert_eq!(ids(&b.side_posts("ch_1", "post_2")), ["post_2"]);
+        until("its read asked", || reads.load(Ordering::SeqCst) == 1);
+        assert!(b.shared.asked_at.lock().unwrap().is_empty(), "held: its read isn't an open's wait");
+        // a reply lands while the read is out, then the read answers without it
+        apply(&b.shared, created(reply));
+        open.store(true, Ordering::SeqCst);
+        until("the reply, after the read", || b.side_posts("ch_1", "post_2").len() == 2);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(ids(&b.side_posts("ch_1", "post_2")), ["post_2", "post_8"], "once, not lost or doubled");
+        let writes: Vec<String> = seen.lock().unwrap().iter().filter(|(m, _, _)| m != "GET").map(|(m, p, _)| format!("{m} {p}")).collect();
+        assert!(writes.is_empty(), "nothing marked read: {writes:?}");
     }
 
     #[test]

@@ -2466,13 +2466,20 @@ impl Board for LiveBoard {
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
         let mut st = self.shared.state.lock().unwrap();
         let held = st.sides.contains_key(root);
-        warm::shown(&mut st, root, thread, Some(root), held);
+        // MB-1125: a root with no replies yet is all its side thread has: an open of it is held, and says so
+        let alone = !held && sides::alone(&st, thread, root);
+        warm::shown(&mut st, root, thread, Some(root), held || alone);
         if let Some(side) = st.sides.get(root) {
             return side.posts.to_vec();
         }
         let meanwhile: Vec<Post> = st.posts.get(thread).and_then(|ps| ps.iter().find(|p| p.id == root).cloned()).into_iter().collect();
         drop(st);
-        self.shared.want_once(Want::Side(thread.to_string(), root.to_string()));
+        let want = Want::Side(thread.to_string(), root.to_string());
+        self.shared.want_once(want.clone());
+        if alone {
+            // (read behind it all the same, for a reply that came meanwhile; its read isn't an open's wait)
+            self.shared.asked_at.lock().unwrap().remove(&want);
+        }
         meanwhile
     }
 

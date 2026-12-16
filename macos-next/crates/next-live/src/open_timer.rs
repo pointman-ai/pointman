@@ -96,6 +96,7 @@ mod tests {
         assert_eq!(held_line("ch_7", Some("post_9"), age, Source::Warmed), "open side thread post_9 in ch_7: held, read 42 s before (warmed)");
         assert_eq!(held_line("ch_7", None, age, Source::Disk), "open thread ch_7: held, read 42 s before (disk)");
         assert_eq!(held_line("ch_7", None, None, Source::Opened), "open thread ch_7: held, read at an unknown time (opened)");
+        assert_eq!(held_line("ch_7", Some("post_9"), None, Source::Root), "open side thread post_9 in ch_7: held, read at an unknown time (root)");
     }
 
     #[test]

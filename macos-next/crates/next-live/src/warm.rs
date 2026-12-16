@@ -34,6 +34,8 @@ pub(crate) enum Source {
     Warmed,
     Disk,
     Opened,
+    /// a side thread's root with no replies yet, held in its channel's posts (`sides::alone`)
+    Root,
 }
 
 impl Source {
@@ -42,6 +44,7 @@ impl Source {
             Source::Warmed => "warmed",
             Source::Disk => "disk",
             Source::Opened => "opened",
+            Source::Root => "root",
         }
     }
 }
@@ -126,7 +129,9 @@ pub(crate) fn shown(st: &mut State, key: &str, thread: &str, root: Option<&str>,
     if !held {
         return;
     }
-    let source = if st.warm.warmed.contains(key) {
+    let source = if root.is_some() && !st.sides.contains_key(key) {
+        Source::Root
+    } else if st.warm.warmed.contains(key) {
         Source::Warmed
     } else if st.cached.contains(key) {
         Source::Disk
