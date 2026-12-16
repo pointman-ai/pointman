@@ -1162,10 +1162,11 @@ def done_needs_you(post: str, body: NeedDone | None = None, w: Workspace = Depen
 
 @router.post("/workspaces/{ws}/channels/{ch}/read", status_code=204, tags=["attention"])
 def update_channel_read_state(ch: str, body: ReadThrough | None = None, w: Workspace = Depends(workspace),
-                              p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Mark a channel's posts read, up to a post or all of them (when you're in it)."""
+                              p=Depends(actor), c: sqlite3.Connection = Depends(conn), threads: bool = False):
+    """Mark a channel's posts read, up to a post or all of them (when you're in it), and its threads too."""
     row = channel_row(c, w, p, ch)
-    board.read_channel(c, row["id"], p.member_id, decode("post", body.through) if body and body.through else None)
+    board.read_channel(c, row["id"], p.member_id, decode("post", body.through) if body and body.through else None,
+                       threads)
     return Response(status_code=204)
 
 

@@ -108,14 +108,16 @@ class UpdateThreadReadStateResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class UpdateChannelReadStateRequest(_message.Message):
-    __slots__ = ("workspace", "channel", "read_through")
+    __slots__ = ("workspace", "channel", "read_through", "threads")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
+    THREADS_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     channel: _refs_pb2.ChannelRef
     read_through: _refs_pb2.PostRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    threads: bool
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., threads: _Optional[bool] = ...) -> None: ...
 
 class UpdateChannelReadStateResponse(_message.Message):
     __slots__ = ()
