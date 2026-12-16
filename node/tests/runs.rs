@@ -1311,8 +1311,9 @@ async fn a_run_that_lives_on_with_its_input_closed_is_ended_for_a_post() {
     assert!(report["body"]["result"]["reason"].is_null(), "{report}");
     assert!(!node.log_text().contains("lives on with"), "{}", node.log_text());
 
-    // past it: the run is ended, and the refusal says so
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // past it: the run is ended, and the refusal says so. Its input closed before that refusal came, so a wait of
+    // the grace and a second from here is past it, however long the refusal took
+    tokio::time::sleep(Duration::from_secs(6 + 1)).await;
     ctl.send(Ctl::Send(json!({"t": "command", "id": 93, "kind": "agent.prompt",
                               "params": {"handle": "scene", "run_id": 9, "text": "And this."}})))
         .unwrap();
@@ -1320,8 +1321,13 @@ async fn a_run_that_lives_on_with_its_input_closed_is_ended_for_a_post() {
     assert_eq!(report["body"]["status"], "failed", "{report}");
     assert_eq!(report["body"]["result"], json!({"reason": "run_ended"}), "{report}\n{}", node.log_text());
     let end = core.seen(0, 10.0, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["status"].is_string()).await;
-    assert!(end.is_some(), "run 9's end");
+    let end = body_of(&end.expect("run 9's end"));
+    // nobody stopped it, and its turn finished: done, with that turn's result, not "stopped from the app"
+    assert_eq!(end["status"], "done", "{end}");
+    assert_eq!(end["summary"], "Serving.", "{end}");
+    assert!(end["error"].is_null(), "{end}");
     let log = node.log_text();
+    assert!(!log.contains("run 9: stopped"), "{log}");
     assert!(log.contains("run 9: @scene's input closed") && log.contains("lives on with 1 background task(s)"), "{log}");
 }
 

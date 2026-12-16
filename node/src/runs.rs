@@ -1693,7 +1693,7 @@ impl Runs {
     /// New posts for the agent's run going on, from any thread: they reach the session at its next step. Once
     /// its turn is over they're refused, and core gives them back to the agent's inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open, input, spec, closed) = {
+        let (run_id, open, input, spec, closed, pid) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
@@ -1703,16 +1703,18 @@ impl Runs {
                 return Err(format!("@{handle} is in a call (run {id}): its posts wait until it ends"));
             }
             let closed = *l.closed.lock().unwrap();
-            (*id, l.open.clone(), l.input.clone(), l.spec, closed)
+            (*id, l.open.clone(), l.input.clone(), l.spec, closed, l.pid)
         };
         if !open.load(std::sync::atomic::Ordering::SeqCst) {
             // its input closed long ago, yet it lives on (a turn its background tasks started, after the close): it
-            // can never take this post, so it ends, and a new run on its session does (MB-1137)
+            // can never take this post, so it ends, and a new run on its session does (MB-1137). Its process group
+            // only, not a stop (nobody stopped it): its turn did finish, so it ends by its last result
             let grace = std::env::var("POINTMAN_DEAF_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(DEAF_GRACE_SECS);
-            if let (Some(at), tasks) = (closed.0.filter(|at| at.elapsed().as_secs() >= grace), closed.1) {
+            if let (Some(at), tasks, Some(pid)) = (closed.0.filter(|at| at.elapsed().as_secs() >= grace), closed.1, pid)
+            {
                 warn!("run {run_id}: @{handle}'s input closed {} s ago and it lives on with {tasks} background task(s): \
                        ended, so a new run takes its posts", at.elapsed().as_secs());
-                self.stop(handle);
+                end_group(pid);
             }
             return Err(format!("@{handle}'s run {run_id} has finished its turn"));
         }
