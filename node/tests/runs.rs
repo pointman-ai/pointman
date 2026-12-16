@@ -1222,6 +1222,15 @@ sleep 2
 
 /// A node with the stand-in `claude` `script`, taking agents' runs: core, its control and the folder.
 async fn run_node(dir: &Scratch, script: &str) -> (Mock, Node, tokio::sync::mpsc::UnboundedSender<Ctl>, String) {
+    run_node_with(dir, script, &[]).await
+}
+
+/// [`run_node`], with the node's environment set too.
+async fn run_node_with(
+    dir: &Scratch,
+    script: &str,
+    env: &[(&str, &std::path::Path)],
+) -> (Mock, Node, tokio::sync::mpsc::UnboundedSender<Ctl>, String) {
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let claude = dir.path("bin/claude");
@@ -1252,7 +1261,7 @@ async fn run_node(dir: &Scratch, script: &str) -> (Mock, Node, tokio::sync::mpsc
             "--agents-dir",
             agents.to_str().unwrap(),
         ],
-        &[],
+        env,
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     (core, node, ctl, folder.to_string_lossy().into_owned())
@@ -1262,6 +1271,64 @@ fn wake_of(run: i64, folder: &str, prompt: &str) -> Value {
     json!({"run_id": run, "handle": "scene", "channel": 9, "folder": folder, "harness": "claude", "mcp": "board",
            "permission_mode": "auto", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
            "prompt": prompt, "resident": false})
+}
+
+/// A stand-in `claude` that ends its turn with nothing in the background, then lives on after its input closes, as a
+/// session does whose background task's end started a turn that left new tasks going (MB-1137).
+const DEAF: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+IFS= read -r line
+printf '%s\n' "$line" >> "$here/input"
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"vite preview"}}]}}'
+echo '{"type":"result","is_error":false,"result":"Serving.","total_cost_usd":0.01}'
+while IFS= read -r line; do printf '%s\n' "$line" >> "$here/input"; done
+echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash"}]}'
+sleep 60
+"#;
+
+/// A run whose input closed at its turn's end but whose session lives on can't take a post. Within the grace (a run
+/// that's simply ending) the post is refused as before; past it, the run is ended and the refusal says `run_ended`,
+/// so core wakes the agent with the post in a new run on its session (MB-1137).
+#[tokio::test]
+async fn a_run_that_lives_on_with_its_input_closed_is_ended_for_a_post() {
+    let dir = Scratch::new("deafrun");
+    let (mut core, node, ctl, folder) =
+        run_node_with(&dir, DEAF, &[("POINTMAN_DEAF_GRACE", std::path::Path::new("6"))]).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake",
+                              "params": wake_of(9, &folder, "You are @scene. Serve the preview.")})))
+        .unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["activity"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 9 isn't working:\n{}", node.log_text()));
+    tokio::time::sleep(Duration::from_millis(500)).await; // its turn's over and its input closed; it lives on
+
+    // within the grace: refused, and the run goes on
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 92, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 9, "text": "Also this."}})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/92").await.expect("the first prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "{report}");
+    assert!(report["body"]["result"]["reason"].is_null(), "{report}");
+    assert!(!node.log_text().contains("lives on with"), "{}", node.log_text());
+
+    // past it: the run is ended, and the refusal says so. Its input closed before that refusal came, so a wait of
+    // the grace and a second from here is past it, however long the refusal took
+    tokio::time::sleep(Duration::from_secs(6 + 1)).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 93, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 9, "text": "And this."}})))
+        .unwrap();
+    let report = core.call(15.0, |f| f["path"] == "/v1/node/requests/93").await.expect("the second prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "{report}");
+    assert_eq!(report["body"]["result"], json!({"reason": "run_ended"}), "{report}\n{}", node.log_text());
+    let end = core.seen(0, 10.0, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["status"].is_string()).await;
+    let end = body_of(&end.expect("run 9's end"));
+    // nobody stopped it, and its turn finished: done, with that turn's result, not "stopped from the app"
+    assert_eq!(end["status"], "done", "{end}");
+    assert_eq!(end["summary"], "Serving.", "{end}");
+    assert!(end["error"].is_null(), "{end}");
+    let log = node.log_text();
+    assert!(!log.contains("run 9: stopped"), "{log}");
+    assert!(log.contains("run 9: @scene's input closed") && log.contains("lives on with 1 background task(s)"), "{log}");
 }
 
 /// Core sends a wake for an agent whose run is still going (it took the run for over): while the run's turn

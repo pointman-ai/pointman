@@ -226,6 +226,8 @@ pub enum Event {
     /// A background task of its ended (Claude Code's `task_notification`): an idle session takes that as a turn of
     /// its own, so its turn isn't over until that turn's result (MB-1137).
     TaskEnded,
+    /// A tool's result in the session's own turn (not a subagent's): a task's end during that turn reaches it there.
+    ToolResult,
     /// The context its last model call read: its input, cache reads and cache writes (MB-684). A run's last is
     /// what its session has grown to, and core starts a fresh session after one that ended too long.
     Context { tokens: u64 },

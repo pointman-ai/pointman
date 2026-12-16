@@ -137,6 +137,9 @@ pub struct Seen {
     pub context: Option<u64>,
     /// when a background task's end came while it was idle: the turn that starts is waited for, TURN_WAIT at most
     woke: Option<std::time::Instant>,
+    /// a task ended during its turn and no tool result of its own has come since to carry it: the session takes it as
+    /// a turn of its own after this one's result
+    unread: bool,
 }
 
 /// How long a background task's end that came while the session was idle holds its input open for the turn it
@@ -146,7 +149,7 @@ const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Seen {
     pub fn new(spec: &'static dyn HarnessSpec) -> Seen {
-        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None, woke: None }
+        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None, woke: None, unread: false }
     }
 
     /// One line of the stream. True when what it's doing changed (worth telling core).
@@ -159,8 +162,12 @@ impl Seen {
                 Event::Started { .. } => self.woke = None,
                 // an idle session takes a task's end as a turn of its own: its input closed before that turn's
                 // result, the session lived on deaf, refusing posts for hours (MB-1137)
-                Event::TaskEnded if self.idle => (self.idle, self.woke) = (false, Some(std::time::Instant::now())),
-                Event::TaskEnded => {}
+                // (or while one is still awaited: no turn is going, so it waits afresh)
+                Event::TaskEnded if self.idle || self.woke.is_some() => {
+                    (self.idle, self.woke) = (false, Some(std::time::Instant::now()))
+                }
+                Event::TaskEnded => self.unread = true,
+                Event::ToolResult => self.unread = false,
                 Event::ToolUse { activity } => {
                     (self.idle, self.woke) = (false, None);
                     self.steps += 1;
@@ -171,7 +178,9 @@ impl Seen {
                 }
                 Event::Result(r) => {
                     self.result = Some(r);
-                    (self.idle, self.woke) = (true, None);
+                    // a task's end its turn never read starts the next turn: waited for, as one that came while idle
+                    let unread = std::mem::take(&mut self.unread);
+                    (self.idle, self.woke) = (!unread, unread.then(std::time::Instant::now));
                 }
                 Event::Background { tasks } => self.background = tasks,
                 Event::Context { tokens } => self.context = Some(tokens),
@@ -366,6 +375,12 @@ pub(crate) fn start_grace() -> std::time::Duration {
     let secs = std::env::var("POINTMAN_RUN_START_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(START_GRACE_SECS);
     std::time::Duration::from_secs(secs)
 }
+/// How long a run's input may have been closed while its session lives on before a post for it ends it, so a new run
+/// on its session takes the post (MB-1137). A run ends within 1.3 s of its turn's last result (227 runs, 15-16 Dec):
+/// one still going this long after is held up by its background tasks, and can't take a post again.
+/// `POINTMAN_DEAF_GRACE` (seconds) for tests.
+const DEAF_GRACE_SECS: u64 = 30;
+
 /// What a run that moved is told first (wake.py's CARRY_ON).
 const CARRY_ON: &str = "Your account hit its usage limit partway through this, so the node has moved this session to \
                         another account. Carry on from where you stopped, then reply as usual.";
@@ -618,6 +633,8 @@ struct Live {
     pid: Option<u32>,
     /// Until its `result`: posts can still go in.
     open: Arc<std::sync::atomic::AtomicBool>,
+    /// When its input was closed at its turn's end, and the background tasks it has going (MB-1137)
+    closed: Arc<Mutex<(Option<std::time::Instant>, usize)>>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     input: Input,
     /// A live session's: where what it says goes, and why it's leaving once it is.
@@ -1098,6 +1115,7 @@ impl Runs {
                 channel: meta.channel,
                 pid: meta.keeper,
                 open: open.clone(),
+                closed: Arc::default(),
                 stopped: stop.clone(),
                 input: input.clone(),
                 out: out.clone(),
@@ -1326,7 +1344,13 @@ impl Runs {
                     }
                 }
             }
+            if let Some(l) = self.live.lock().unwrap().get(&run_id) {
+                l.closed.lock().unwrap().1 = seen.background;
+            }
             if out.is_none() && seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if let Some(l) = self.live.lock().unwrap().get(&run_id) {
+                    l.closed.lock().unwrap().0 = Some(std::time::Instant::now());
+                }
                 // its turn is over: closing its input ends the session. After any post being written, and
                 // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
                 let (fifo, input) = (p("in"), input.clone());
@@ -1669,7 +1693,7 @@ impl Runs {
     /// New posts for the agent's run going on, from any thread: they reach the session at its next step. Once
     /// its turn is over they're refused, and core gives them back to the agent's inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open, input, spec) = {
+        let (run_id, open, input, spec, closed, pid) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
@@ -1678,9 +1702,20 @@ impl Runs {
                 // James's pick 6 (thread 17032 [17048]): its other posts wait until the call ends
                 return Err(format!("@{handle} is in a call (run {id}): its posts wait until it ends"));
             }
-            (*id, l.open.clone(), l.input.clone(), l.spec)
+            let closed = *l.closed.lock().unwrap();
+            (*id, l.open.clone(), l.input.clone(), l.spec, closed, l.pid)
         };
         if !open.load(std::sync::atomic::Ordering::SeqCst) {
+            // its input closed long ago, yet it lives on (a turn its background tasks started, after the close): it
+            // can never take this post, so it ends, and a new run on its session does (MB-1137). Its process group
+            // only, not a stop (nobody stopped it): its turn did finish, so it ends by its last result
+            let grace = std::env::var("POINTMAN_DEAF_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(DEAF_GRACE_SECS);
+            if let (Some(at), tasks, Some(pid)) = (closed.0.filter(|at| at.elapsed().as_secs() >= grace), closed.1, pid)
+            {
+                warn!("run {run_id}: @{handle}'s input closed {} s ago and it lives on with {tasks} background task(s): \
+                       ended, so a new run takes its posts", at.elapsed().as_secs());
+                end_group(pid);
+            }
             return Err(format!("@{handle}'s run {run_id} has finished its turn"));
         }
         // queued for its next turn (Codex's), on the blocking pool; else into its input
@@ -2113,6 +2148,40 @@ mod tests {
         seen.take(r#"{"type":"system","subtype":"init","session_id":"a7a3849a"}"#);
         assert!(!seen.done_by(now + TURN_WAIT * 100));
         seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Still no round 4."}"#);
+        assert!(seen.done());
+    }
+
+    /// A task that ends during a turn reaches the session with its next tool result. With none before the turn's
+    /// result (a subagent's report as the turn's last words: run 43474's lines 346-352), the session takes it as a
+    /// turn of its own right after: that turn is waited for, as one a task's end starts while idle (MB-1137).
+    #[test]
+    fn a_tasks_end_its_turn_never_read_starts_the_next_turn() {
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]},"parent_tool_use_id":null}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"parent_tool_use_id":null}"#;
+        let ended = r#"{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}"#;
+        let none = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#;
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Round 1 is in."}]},"parent_tool_use_id":null}"#;
+        let over = r#"{"type":"result","subtype":"success","is_error":false,"result":"Round 1 is in."}"#;
+        // read in its turn: a tool result came after it, so the turn's result ends it at once, as before
+        let mut seen = Seen::new(&crate::claude::Claude);
+        for line in [tool, ended, none, result, said, over] {
+            seen.take(line);
+        }
+        assert!(seen.done());
+        // a subagent's tool result carries nothing to the session's own turn
+        let mut seen = Seen::new(&crate::claude::Claude);
+        let theirs = result.replace(r#""parent_tool_use_id":null"#, r#""parent_tool_use_id":"t0""#);
+        for line in [tool, result, ended, none, &theirs, said, over] {
+            seen.take(line);
+        }
+        let now = std::time::Instant::now();
+        assert!(!seen.done_by(now), "its turn for the task's end may still start");
+        assert!(seen.done_by(now + TURN_WAIT), "none started: its input closes");
+        // and the turn it starts holds it until that turn's result
+        seen.take(r#"{"type":"system","subtype":"init","session_id":"s1"}"#);
+        assert!(!seen.done_by(now + TURN_WAIT * 100));
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Noted."}]},"parent_tool_use_id":null}"#);
+        seen.take(r#"{"type":"result","subtype":"success","is_error":false,"result":"Noted."}"#);
         assert!(seen.done());
     }
 

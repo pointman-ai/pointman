@@ -141,6 +141,12 @@ impl HarnessSpec for Claude {
                 }
                 out
             }
+            Some("user")
+                if v["parent_tool_use_id"].is_null()
+                    && v["message"]["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_result")) =>
+            {
+                vec![Event::ToolResult]
+            }
             Some("rate_limit_event") => vec![Event::Limit { info: v["rate_limit_info"].clone() }],
             Some("result") => vec![Event::Result(Outcome::of(&v))],
             _ => Vec::new(),
