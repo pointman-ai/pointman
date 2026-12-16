@@ -32,12 +32,10 @@ enum PanePageSandbox {
     }
 
     /// Only the pane's own origin, for everything; inline script and style, since pages are built that way.
-    static func policy(pane: String) -> String {
-        let me = "\(scheme)://\(pane)"
-        return "default-src \(me); script-src \(me) 'unsafe-inline'; style-src \(me) 'unsafe-inline'; "
-            + "img-src \(me) data: blob:; media-src \(me) blob:; font-src \(me) data:; connect-src \(me); "
-            + "frame-src 'none'; form-action 'none'; base-uri 'none'"
-    }
+    /// `'self'`, not `pointman-pane://pane_12`: a CSP host can't hold `_`, so WebKit dropped that source and every script.
+    static let policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        + "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; "
+        + "frame-src 'none'; form-action 'none'; base-uri 'none'"
 
     /// May the web view go there? Its own pane only.
     static func allows(_ url: URL?, pane: String) -> Bool {
@@ -119,7 +117,7 @@ final class PanePageLoader: NSObject, WKURLSchemeHandler {
             do {
                 let file = try await pane.get(path)
                 guard !Task.isCancelled else { return }
-                let headers = ["Content-Security-Policy": PanePageSandbox.policy(pane: pane.id), "Content-Type": file.type,
+                let headers = ["Content-Security-Policy": PanePageSandbox.policy, "Content-Type": file.type,
                                "Content-Length": String(file.data.count)]
                 let answer = HTTPURLResponse(url: url, statusCode: file.status, httpVersion: "HTTP/1.1", headerFields: headers)
                     ?? URLResponse(url: url, mimeType: file.type, expectedContentLength: file.data.count, textEncodingName: nil)

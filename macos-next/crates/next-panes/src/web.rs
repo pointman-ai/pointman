@@ -1192,7 +1192,7 @@ mod mac {
             let ns = |s: &str| NSString::from_str(s);
             let (keys, values) = (
                 [ns("Content-Security-Policy"), ns("Content-Type"), ns("Content-Length")],
-                [ns(&page_pane::policy(&b.pane)), ns(&file.content_type), ns(&file.data.len().to_string())],
+                [ns(page_pane::POLICY), ns(&file.content_type), ns(&file.data.len().to_string())],
             );
             let headers = NSDictionary::from_slices(&keys.each_ref().map(|k| &**k), &values.each_ref().map(|v| &**v));
             let answer = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(

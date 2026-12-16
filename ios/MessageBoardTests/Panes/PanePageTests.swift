@@ -23,9 +23,9 @@ final class PanePageTests: XCTestCase {
         XCTAssertFalse(PanePageSandbox.allows(URL(string: "pointman-pane://pane_13/"), pane: "pane_12"))
         XCTAssertFalse(PanePageSandbox.allows(URL(string: "https://board.example/v1/stream"), pane: "pane_12"))
         XCTAssertFalse(PanePageSandbox.allows(nil, pane: "pane_12"))
-        let csp = PanePageSandbox.policy(pane: "pane_12")
-        XCTAssertTrue(csp.hasPrefix("default-src pointman-pane://pane_12;"))
-        XCTAssertTrue(csp.contains("connect-src pointman-pane://pane_12;"))
+        let csp = PanePageSandbox.policy
+        XCTAssertTrue(csp.hasPrefix("default-src 'self';"))
+        XCTAssertTrue(csp.contains("connect-src 'self';"))
     }
 
     func testPostMessageBecomesAnInput() {

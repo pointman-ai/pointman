@@ -45,13 +45,10 @@ pub fn path_of(url: &str, pane: &str) -> Option<String> {
 }
 
 /// Only the pane's own origin, for everything; inline script and style, since pages are built that way (iOS's).
-pub fn policy(pane: &str) -> String {
-    let me = format!("{SCHEME}://{pane}");
-    format!(
-        "default-src {me}; script-src {me} 'unsafe-inline'; style-src {me} 'unsafe-inline'; img-src {me} data: blob:; \
-         media-src {me} blob:; font-src {me} data:; connect-src {me}; frame-src 'none'; form-action 'none'; base-uri 'none'"
-    )
-}
+/// `'self'`, not `pointman-pane://pane_12`: a CSP host can't hold `_`, so WebKit dropped that source and every script.
+pub const POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; \
+    form-action 'none'; base-uri 'none'";
 
 /// May the page go there? Its own pane only (and about:blank).
 pub fn allows(url: &str, pane: &str) -> bool {
@@ -201,9 +198,9 @@ mod tests {
 
     #[test]
     fn its_policy_names_its_own_origin_alone() {
-        let p = policy("pane_12");
-        assert!(p.starts_with("default-src pointman-pane://pane_12;"));
-        assert!(p.contains("connect-src pointman-pane://pane_12;"), "no network beyond the pane");
+        let p = POLICY;
+        assert!(p.starts_with("default-src 'self';"));
+        assert!(p.contains("connect-src 'self';"), "no network beyond the pane");
         assert!(p.contains("frame-src 'none'") && p.contains("form-action 'none'") && p.contains("base-uri 'none'"));
         assert!(!p.contains("http"));
     }
