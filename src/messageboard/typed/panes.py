@@ -308,18 +308,18 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, ws: int =
 def open_pane(x: Call, *, device: str | None = None, at: str | None = None, split: str = "h",
               new_tab: str | None = None, **what) -> dict:
     """open_pane: a pane on a screen of the person the agent works for, beside `at` or the channel it's working in.
-    {address, version, handle, device, open_now, spec}."""
+    {address, version, handle, device, open_now, already_open, spec}."""
     person, ws, handle = for_person(x)
     on, (at,) = on_device(x, person, device, at)
     working = pane_agents.working_in(x.c, x.p.member_id)
     spec = spec_of(x, person, handle, working, ws=ws, **what)
     try:
-        version, address = pane_agents.open_pane(x.c, x.p, person, ws, pane=spec, at=at, split=split, channel=working,
+        version, address, already = pane_agents.open_pane(x.c, x.p, person, ws, pane=spec, at=at, split=split, channel=working,
                                                  tab=new_tab, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
     return {"address": address, "version": version, "person": person, "handle": handle, "device": on,
-            "open_now": seen(x, person, on), "spec": spec}
+            "open_now": seen(x, person, on), "already_open": already, "spec": spec}
 
 
 def move_pane(x: Call, *, address: str, to: str, split: str = "h") -> dict:
@@ -439,7 +439,8 @@ def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
         page=req.page or None, shell=shell, trace=refs.number(req.trace.id) if req.HasField("trace") else None,
         machine=req.machine.name if req.HasField("machine") and shell is None else None)
     out = panes_service_pb2.OpenPaneResponse(address=got["address"], version=got["version"],
-                                             person=person_ref(got["person"]), open_now=got["open_now"])
+                                             person=person_ref(got["person"]), open_now=got["open_now"],
+                                             already_open=got["already_open"])
     if got["device"]:
         out.device.CopyFrom(device_ref(got["device"]))
     return link(x, out)

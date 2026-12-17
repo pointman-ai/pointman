@@ -233,6 +233,26 @@ def test_a_page_opened_again_is_the_pane_it_has_already(woken):
     assert audit == ["layout.opened"] + ["layout.reused"] * 3
 
 
+def test_an_extension_pane_open_in_any_tab_is_that_pane_and_another_target_is_new(woken):
+    """EXT-225: Next shows one panel per extension pane, so the same Draw pane opened again was never seen, and
+    closing that one closed the first."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
+    pr = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
+    text, err = call(c, scene, "open_pane", extension="github", open="view", target=pr)
+    assert not err and line(text, "address") == "w1:t1:p2" and "already_open" not in text, text
+    text, err = call(c, scene, "open_pane", project="MB", new_tab="Board")             # another tab in front
+    assert not err, text
+    version, windows = saved(woken)
+    text, err = call(c, scene, "open_pane", extension="github", open="view", target=pr, at="w1:t2:p1")
+    assert not err and line(text, "address") == "w1:t1:p2" and line(text, "already_open") == "true", text
+    assert saved(woken) == (version, windows)                                         # nothing added
+    text, err = call(c, scene, "open_pane", extension="github", open="view", target={"item": "MB-344"},
+                     at="w1:t2:p1")
+    assert not err and line(text, "address") == "w1:t2:p2" and "already_open" not in text, text
+
+
 def test_a_page_with_another_query_is_the_same_page_and_another_page_is_new(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
     ch = f"ch_{woken['general']}"

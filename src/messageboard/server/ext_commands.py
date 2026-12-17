@@ -612,7 +612,7 @@ def open_answer_pane(conn, o: dict) -> str | None:
         opener = SimpleNamespace(handle=person["handle"], member_id=person["id"], token_id=device["token_id"],
                                  token_kind="app")
         try:
-            _, address = pane_agents.open_pane(conn, opener, person["id"], o["workspace_id"], pane=o["spec"],
+            _, address, _ = pane_agents.open_pane(conn, opener, person["id"], o["workspace_id"], pane=o["spec"],
                                                channel=o["channel"], device=device)
         except (pane_agents.Refused, panes.Refused) as e:
             why = e.message

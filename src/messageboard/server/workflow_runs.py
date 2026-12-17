@@ -290,7 +290,7 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
 
         def open_it() -> dict:      # after the step's transaction: the layout's save is a transaction of its own
             try:
-                _, address = pane_agents.open_pane(conn, opener, who["id"], ws, pane=spec)
+                _, address, _ = pane_agents.open_pane(conn, opener, who["id"], ws, pane=spec)
             except Exception as e:  # noqa: BLE001 - its layout refused it
                 raise StepError(getattr(e, "message", str(e))) from None
             return {"gave": {"pane": address}, "did": f"opened a pane at {address} for @{who['handle']}"}

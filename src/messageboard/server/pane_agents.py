@@ -409,13 +409,26 @@ def _page_place(layout: dict, url) -> tuple[int, int, str] | None:
                  if pane.get("kind") == "page" and _page_key(pane.get("url")) == key), None)
 
 
+def _extension_place(layout: dict, spec: dict) -> tuple[int, int, str] | None:
+    """Where the same extension pane is open in any tab, if it is: its extension, open, target and machine, as the
+    apps tell one from another (Next's next_panes::one::same_spec)."""
+    def what(p: dict) -> list:
+        return [p.get(k) or None for k in ("extension", "open", "target", "machine")]
+    if not spec.get("extension"):
+        return None
+    return next(((wi, ti, path) for wi, win in enumerate(layout["windows"]) for ti, tab in enumerate(win["tabs"])
+                 for path, pane in tree_panes(tab.get("root")) if what(pane) == what(spec)), None)
+
+
 def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: str | None = None,
               channel: str | None = None, split: str = "h", tab: str | None = None,
-              device: dict | None = None) -> tuple[int, str]:
+              device: dict | None = None) -> tuple[int, str, bool]:
     """Puts a pane in the person's layout on `device`: in a new tab called `tab`; else beside `at` (a pane,
     or into a whole tab); else beside `channel` (ch_N), the one the agent is working in; else beside everything in
-    the front tab. (new version, its address). A page that's open already in a front tab is that pane, left as
-    it is: (the version, its address), nothing saved (MB-1065: the same pages opened again piled up)."""
+    the front tab. (new version, its address, False). A page that's open already in a front tab, or an extension's
+    pane open in any tab, is that pane, left as it is: (the version, its address, True), nothing saved (MB-1065: the
+    same pages opened again piled up; EXT-225: the apps show one panel per extension pane, so a second was never
+    seen, and closing it closed the first)."""
     pane = {**pane, "opened_by": agent.handle}
     if pane.get("kind") == "terminal" and (pane.get("terminal") or {}).get("kind") == "shell":
         # the app opens it at once, signed by its device, with the agent let type in it (agent-terminals.md;
@@ -423,9 +436,10 @@ def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: st
         pane["terminal"] = {**pane["terminal"], "driver": agent.handle}
         pane["ref"] = secrets.token_urlsafe(12)
     version, layout = current(conn, person, workspace_id, device)
-    if pane.get("kind") == "page" and (found := _page_place(layout, pane.get("url"))) is not None:
-        _audit(conn, person, workspace_id, agent, "reused", {"pane": "page"}, device)
-        return version, address_of(layout, *found, device)
+    found = _page_place(layout, pane.get("url")) if pane.get("kind") == "page" else _extension_place(layout, pane)
+    if found is not None:
+        _audit(conn, person, workspace_id, agent, "reused", {"pane": _label(pane)}, device)
+        return version, address_of(layout, *found, device), True
     layout = copy.deepcopy(layout)
     if tab is not None:
         win = layout["windows"][0]
@@ -443,7 +457,7 @@ def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: st
         t["root"] = insert(t.get("root"), pane, beside, split=split)
         path = next(p for p, x in reversed(tree_panes(t["root"])) if x is pane or x == pane)
     new = _save(conn, person, workspace_id, version, layout, agent, "opened", {"pane": _label(pane)}, device)
-    return new, address_of(layout, wi, ti, path, device)
+    return new, address_of(layout, wi, ti, path, device), False
 
 
 def close_pane(conn, agent, person: int, workspace_id: int, address: str, device: dict | None = None) -> int:
