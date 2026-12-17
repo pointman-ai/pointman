@@ -198,6 +198,63 @@ def test_a_client_that_stops_reading_is_dropped_within_a_ping(door):
         assert gone.wait(15), "the Rust core kept a stream whose client takes nothing"
 
 
+def bare_client(url: str, token: str) -> socket.socket:
+    """A client on a bare socket: its handshake sent, and it never answers a ping (it reads nothing)."""
+    port = int(url.split(":")[2].split("/")[0])
+    client = socket.create_connection(("127.0.0.1", port))
+    client.sendall((f"GET /v1/stream HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+                    "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                    f"Sec-WebSocket-Version: 13\r\nAuthorization: {token}\r\n\r\n").encode())
+    return client
+
+
+def text_frame(text: str) -> bytes:
+    """One masked text frame, as a client sends it (under 126 bytes)."""
+    data, mask = text.encode(), os.urandom(4)
+    return bytes([0x81, 0x80 | len(data)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+def test_any_frame_after_the_hello_answers_a_ping_and_nothing_before_it_does(door):
+    """MB-1140: on a lossy link a node's pong waits behind what it's sending, so anything from a node that has said its
+    hello keeps its stream, as the node counts anything from core. A node that sends nothing, or nothing past what
+    comes before its hello, is closed when a ping goes unanswered, as before: within two pings."""
+    ping = 1.0
+
+    def run(hello: bool, sending: float) -> float:
+        gone = threading.Event()
+
+        def until_closed(ws):
+            try:
+                for _ in ws:
+                    pass
+            except ConnectionClosed:
+                pass
+            gone.set()
+
+        _, url = door["open"](until_closed, MB_STREAM_PING=str(ping))
+        with bare_client(url, door["mac"]["Authorization"]) as client:
+            t0 = time.monotonic()
+            if hello:
+                client.sendall(text_frame('{"nodeHello": {"machine": {"name": "studio"}}}'))
+            while time.monotonic() - t0 < sending and not gone.is_set():
+                client.sendall(text_frame('{"x": 1}'))
+                time.sleep(0.2)
+            still_up = not gone.is_set()
+            assert gone.wait(10), "a silent node was kept"
+            return (time.monotonic() - t0) if still_up else -(time.monotonic() - t0)
+
+    # past its hello, frames every 0.2 s keep it up through 4 pings it never answers; once quiet, it goes in two
+    took = run(hello=True, sending=4 * ping)
+    assert took > 0, "closed while the node was still sending"
+    assert took < 4 * ping + 2 * ping + 1, f"kept {took:.1f} s"
+    # frames with no hello before them count for nothing: closed within two pings, while still sending
+    took = run(hello=False, sending=4 * ping)
+    assert took < 0 and -took < 2 * ping + 1, f"{took:.1f} s"
+    # a node that sends nothing after its hello: within two pings, as before
+    took = run(hello=True, sending=0)
+    assert took < 2 * ping + 1, f"{took:.1f} s"
+
+
 def test_stopping_the_rust_core_drops_its_streams_and_doesnt_wait_for_them(door):
     python, url = door["open"](lambda ws: [None for _ in ws])
     with connect(url, additional_headers=door["mac"]) as ws:

@@ -59,11 +59,13 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const REDIAL_AFTER: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(4) };
 /// Dials open at once, at most.
 pub const MAX_DIALS: usize = 3;
-/// A call safe to make twice ([`Stream::call_resending`]) is sent again this many times at most when the stream drops
-/// before its answer.
-pub const RESENDS: u32 = 2;
-/// After a ping, how long the node waits to hear anything from core (its pong, or any frame) before it calls the
-/// stream dead: any frame counts, so a slow link that's still delivering stays up.
+/// A call safe to make twice ([`Stream::call_resending`]) is sent again each time the stream drops before its answer,
+/// waiting for the stream as long as it takes, for this long from its first send (MB-1140: a hotspot's link dropped
+/// every 36 s for 20 minutes, and two resends 30 s apart lost agents' posts). Core keeps a request_id's answer a day.
+pub const RESEND_FOR: Duration = Duration::from_secs(300);
+/// After a network change, how long the node waits to hear anything from core (its pong, or any frame) before it calls
+/// the stream dead: any frame counts. Only then: a regular ping waits for `dead` silence, since on a lossy link
+/// (a phone's hotspot) answers stall behind lost packets for 30 s and more, then arrive (MB-1140).
 pub const PONG_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(15) };
 /// A write to core may take this long plus a second for each [`SLOWEST_LINK`] bytes, before the stream is dead.
 pub const WRITE_WAIT: Duration = Duration::from_secs(15);
@@ -95,6 +97,9 @@ pub enum CallError {
     TimedOut,
     /// Over [`MAX_FRAME`]: never sent.
     TooBig,
+    /// Sent, lost with the stream, and sent again until [`RESEND_FOR`] (`secs`) was up with no answer: core may or may
+    /// not have done it.
+    GaveUp { secs: u32 },
 }
 
 impl CallError {
@@ -102,13 +107,13 @@ impl CallError {
     pub fn status(self) -> u16 {
         match self {
             CallError::NotConnected => 503,
-            CallError::Lost => 502,
+            CallError::Lost | CallError::GaveUp { .. } => 502,
             CallError::TimedOut => 504,
             CallError::TooBig => 413,
         }
     }
 
-    pub fn message(self) -> &'static str {
+    pub fn message(self) -> String {
         match self {
             CallError::NotConnected => "The node isn't connected to core (it's reconnecting). Try again in a minute.",
             CallError::Lost => {
@@ -122,7 +127,14 @@ impl CallError {
                 "The request is too big for the stream (over 1 MiB), so it wasn't sent. Big files go to the \
                  bucket: share them as files."
             }
+            CallError::GaveUp { secs } => {
+                return format!(
+                    "The node's connection to core kept dropping, and it sent this again for {secs} s without \
+                     getting the answer. It may or may not have been done: check before trying again."
+                )
+            }
         }
+        .into()
     }
 }
 
@@ -133,6 +145,7 @@ impl std::fmt::Display for CallError {
             CallError::Lost => "stream lost before the reply",
             CallError::TimedOut => "no reply in time",
             CallError::TooBig => "over the stream's frame limit, not sent",
+            CallError::GaveUp { secs } => return write!(f, "no answer in {secs} s of sending it again"),
         })
     }
 }
@@ -274,6 +287,8 @@ pub struct Stream {
     run_steps: Mutex<BTreeSet<i64>>,
     /// Counts this machine's network changes ([`Stream::watch_network`]).
     net: watch::Sender<u64>,
+    /// True once [`Stream::run`] has stopped (the node is stopping): calls waiting to be sent again end at once.
+    stopped: watch::Sender<bool>,
 }
 
 /// A run step this node holds: each hello names it until this is dropped.
@@ -318,6 +333,7 @@ impl Stream {
             hosted: Mutex::new(None),
             run_steps: Mutex::default(),
             net: watch::Sender::new(0),
+            stopped: watch::Sender::new(false),
         })
     }
 
@@ -537,9 +553,22 @@ impl Stream {
         headers: &BTreeMap<String, String>,
         body: Option<&RawValue>,
     ) -> Result<Reply, CallError> {
+        self.call_waiting(self.wait, method, path, query, headers, body).await
+    }
+
+    /// [`Stream::call`], waiting up to `wait` for the stream when it's down.
+    async fn call_waiting(
+        &self,
+        wait: Duration,
+        method: &str,
+        path: &str,
+        query: &Map<String, Value>,
+        headers: &BTreeMap<String, String>,
+        body: Option<&RawValue>,
+    ) -> Result<Reply, CallError> {
         let own_token = !headers.keys().any(|k| k.eq_ignore_ascii_case("authorization"));
         for _ in 1..MOVING_TRIES {
-            match self.call_once(method, path, query, headers, body).await {
+            match self.call_once(wait, method, path, query, headers, body).await {
                 Ok(r) if own_token && moving(&r) => {
                     info!("{method} {path}: the board is moving to another core; sent again in {MOVING_WAIT:?}");
                     sleep(MOVING_WAIT).await;
@@ -547,12 +576,14 @@ impl Stream {
                 out => return out,
             }
         }
-        self.call_once(method, path, query, headers, body).await
+        self.call_once(wait, method, path, query, headers, body).await
     }
 
-    /// [`Stream::call`], sent again (at most [`RESENDS`] more times, each once the stream is back) when the stream
-    /// drops before its answer. Only for a call that's safe to make twice: one that only reads, or a write core makes
-    /// once per its request_id, whose resend core answers with the first call's answer.
+    /// [`Stream::call`], sent again each time the stream drops before its answer, once it's back, for [`RESEND_FOR`]
+    /// from the first send; it waits for the stream all that while. Only for a call that's safe to make twice: one that
+    /// only reads, or a write core makes once per its request_id, whose resend core answers with the first call's
+    /// answer. It ends at once, lost, when `gone` turns true (the session that asked went: its run stopped) or the node
+    /// stops.
     pub async fn call_resending(
         &self,
         method: &str,
@@ -560,21 +591,47 @@ impl Stream {
         query: &Map<String, Value>,
         headers: &BTreeMap<String, String>,
         body: Option<&RawValue>,
+        mut gone: watch::Receiver<bool>,
     ) -> Result<Reply, CallError> {
-        let mut lost = 0;
+        let started = Instant::now();
+        let until = started + RESEND_FOR;
+        let mut stopped = self.stopped.subscribe();
+        let mut sent = 0u32;
         loop {
-            match self.call(method, path, query, headers, body).await {
-                Err(CallError::Lost) if lost < RESENDS => {
-                    lost += 1;
-                    info!("{method} {path}: the stream dropped before its answer; sent again once it's back ({lost} of {RESENDS})");
+            let wait = until.saturating_duration_since(Instant::now());
+            let out = tokio::select! {
+                out = self.call_waiting(wait, method, path, query, headers, body) => out,
+                _ = turned_true(&mut gone) => {
+                    info!("{method} {path}: its session went; not sent again");
+                    return Err(CallError::Lost);
                 }
+                _ = turned_true(&mut stopped) => {
+                    info!("{method} {path}: the node is stopping; not sent again");
+                    return Err(CallError::Lost);
+                }
+            };
+            let secs = started.elapsed().as_secs_f64();
+            match out {
+                Err(CallError::Lost) if Instant::now() < until => {
+                    sent += 1;
+                    info!("{method} {path}: the stream dropped before its answer; sent again once it's back ({sent} so far, {secs:.0} s of {RESEND_FOR:?})");
+                }
+                // sent at least once, so core may have done it (a call never sent stays NotConnected: core never saw it)
+                Err(CallError::Lost) => return Err(self.gave_up(method, path, secs)),
+                Err(CallError::NotConnected) if sent > 0 => return Err(self.gave_up(method, path, secs)),
                 out => return out,
             }
         }
     }
 
+    fn gave_up(&self, method: &str, path: &str, secs: f64) -> CallError {
+        warn!("{method} {path}: no answer in {secs:.0} s of sending it again; given up");
+        CallError::GaveUp { secs: secs.round() as u32 }
+    }
+
     async fn call_once(
         &self,
+        wait: Duration,
         method: &str,
         path: &str,
         query: &Map<String, Value>,
@@ -588,7 +645,7 @@ impl Stream {
             warn!("{method} {path}: {} bytes, over the stream's {MAX_FRAME}; not sent", frame.len());
             return Err(CallError::TooBig);
         }
-        let deadline = started + self.wait;
+        let deadline = started + wait;
         let rx = loop {
             match self.hand_over(id, frame, path == "/mcp") {
                 Ok(rx) => break rx,
@@ -597,7 +654,7 @@ impl Stream {
             debug!("{method} {path}: waiting for the stream");
             let mut up = self.up.subscribe();
             if timeout_at(deadline, up.wait_for(|u| *u)).await.is_err() {
-                warn!("{method} {path}: the stream didn't come up in {:?}", self.wait);
+                warn!("{method} {path}: the stream didn't come up in {wait:?}");
                 return Err(CallError::NotConnected);
             }
         };
@@ -758,6 +815,18 @@ impl Stream {
         self: Arc<Self>,
         link: Link,
         orders: mpsc::UnboundedSender<Order>,
+        shutdown: watch::Receiver<bool>,
+    ) {
+        self.clone().keep_up(link, orders, shutdown).await;
+        // calls waiting to be sent again end now, rather than with the process (the stream itself isn't detached:
+        // terminals hand their shells on as it stops)
+        self.stopped.send_replace(true);
+    }
+
+    async fn keep_up(
+        self: Arc<Self>,
+        link: Link,
+        orders: mpsc::UnboundedSender<Order>,
         mut shutdown: watch::Receiver<bool>,
     ) {
         let mut backoff = Backoff::new(Duration::from_millis(500), Duration::from_secs(30));
@@ -913,13 +982,14 @@ impl Stream {
                 let _ = self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
             };
         }
-        // a ping wants an answer: anything from core in PONG_WAIT, else the stream is dead (any frame pushes the
-        // deadline back to `dead`, so a busy, slow link isn't taken for a dead one)
+        // a ping after a network change wants an answer: anything from core in PONG_WAIT, else the stream is dead
+        // (any frame pushes the deadline back to `dead`); a regular one leaves the deadline at `dead` of silence, so
+        // a lossy link whose answers stall behind lost packets isn't hung up on mid-answer (MB-1140)
         macro_rules! ping {
-            () => {
+            ($answer_soon:expr) => {
                 write!(Message::Ping(Vec::new().into()), 0);
                 let by = Instant::now() + PONG_WAIT;
-                if silence.deadline() > by {
+                if $answer_soon && silence.deadline() > by {
                     silence.as_mut().reset(by);
                 }
             };
@@ -969,12 +1039,12 @@ impl Stream {
                               quiet.as_secs_f64());
                         return Ok(Ended::Lost);
                     }
-                    ping!();
+                    ping!(false);
                 }
                 Ok(()) = net.changed() => {
                     // the connection may have gone with the old network, or not: a ping tells, in PONG_WAIT
                     info!("the network changed: checking the stream");
-                    ping!();
+                    ping!(true);
                 }
                 _ = &mut silence => {
                     warn!("nothing from core for {:.0} s: the stream is dead", last.elapsed().as_secs_f64());
@@ -1200,6 +1270,13 @@ impl Heard {
 /// Returns once `shutdown` turns true (or its sender is gone).
 async fn stop_requested(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|s| *s).await;
+}
+
+/// Returns once `flag` turns true; never, if its sender goes without saying so.
+async fn turned_true(flag: &mut watch::Receiver<bool>) {
+    if flag.wait_for(|f| *f).await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 fn close_text(c: &Option<CloseFrame>) -> String {
@@ -1718,11 +1795,20 @@ mod tests {
         Busy,
         /// Welcomes it, then neither reads nor sends: a link gone dead under an open connection.
         Silent,
+        /// Welcomes it, says nothing for [`STALL`] (past a ping and its PONG_WAIT, short of `dead`), then is [`Conn::Busy`]:
+        /// a lossy link whose answers stalled behind lost packets, then came (MB-1140).
+        Stall,
         /// Welcomes it, then keeps the text frames it reads, in order, in [`RECORDED`].
         Record,
     }
 
     static RECORDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// The fake core's ping interval (its welcome says 5 s), and so its `dead`: three of them.
+    const FAKE_PING: Duration = Duration::from_secs(5);
+    const FAKE_DEAD: Duration = Duration::from_secs(15);
+    /// How long [`Conn::Stall`] says nothing: past the first ping and its PONG_WAIT (6 s), short of FAKE_DEAD.
+    const STALL: Duration = Duration::from_secs(11);
 
     /// A fake core on a local port, each connection as `plan` says (the last one for the rest). It counts the
     /// connections it took and the hellos it heard.
@@ -1756,12 +1842,17 @@ mod tests {
                                         }
                                     }
                                 }
-                                Conn::Busy => loop {
-                                    if ws.send(Message::Binary(vec![0; 1000].into())).await.is_err() {
-                                        return;
+                                Conn::Busy | Conn::Stall => {
+                                    if how == Conn::Stall {
+                                        sleep(STALL).await;
                                     }
-                                    sleep(Duration::from_millis(300)).await;
-                                },
+                                    loop {
+                                        if ws.send(Message::Binary(vec![0; 1000].into())).await.is_err() {
+                                            return;
+                                        }
+                                        sleep(Duration::from_millis(300)).await;
+                                    }
+                                }
                                 _ => sleep(Duration::from_secs(60)).await,
                             }
                         });
@@ -1838,17 +1929,21 @@ mod tests {
         let _ = stop.send(true);
     }
 
-    /// PONG_WAIT: a link gone dead under an open connection is dropped one PONG_WAIT after a ping, not after three
-    /// silent pings; and a network change asks at once rather than at the next ping.
+    /// A link gone dead under an open connection, with no network change, is dropped after `dead` of silence (60 s
+    /// at core's 20 s ping), not at the first ping's PONG_WAIT (MB-1140: that hung up on a hotspot's late answers).
     #[tokio::test]
-    async fn a_ping_with_no_answer_ends_the_stream_in_pong_wait() {
+    async fn a_regular_ping_waits_for_dead_silence() {
         let (link, _, _) = fake_core(vec![Conn::Silent]).await;
         let (s, stop) = running(link);
         until_up(&s, true, Duration::from_secs(5)).await.expect("up");
-        let gone = until_up(&s, false, Duration::from_secs(14)).await.expect("down before 3 pings (15 s)");
-        assert!(gone >= Duration::from_secs(5) && gone < Duration::from_secs(5) + PONG_WAIT * 2, "{gone:?}");
+        let gone = until_up(&s, false, FAKE_DEAD + FAKE_PING).await.expect("down once `dead` is up");
+        assert!(gone >= FAKE_DEAD - Duration::from_millis(100), "hung up before `dead`: {gone:?}");
         let _ = stop.send(true);
+    }
 
+    /// A ping after a network change still wants an answer in PONG_WAIT, as before MB-1140.
+    #[tokio::test]
+    async fn a_network_change_ping_wants_an_answer_in_pong_wait() {
         let (link, _, _) = fake_core(vec![Conn::Silent]).await;
         let (s, stop) = running(link);
         until_up(&s, true, Duration::from_secs(5)).await.expect("up");
@@ -1858,10 +1953,16 @@ mod tests {
         let _ = stop.send(true);
     }
 
-    /// A slow link that still delivers (frames keep coming, its pongs never do) isn't taken for a dead one, and a
-    /// working one stays up past several pings, a network change included.
+    /// A lossy link whose answers stall past a ping and its PONG_WAIT, then come, keeps its stream (MB-1140), as do a
+    /// slow link that keeps delivering and a working one, past several pings and a network change.
     #[tokio::test]
-    async fn a_slow_or_working_link_stays_up_past_pong_wait() {
+    async fn a_stalled_slow_or_working_link_stays_up() {
+        let (link, took, _) = fake_core(vec![Conn::Stall]).await;
+        let (s, stop) = running(link);
+        until_up(&s, true, Duration::from_secs(5)).await.expect("up");
+        assert!(until_up(&s, false, STALL + FAKE_PING * 2).await.is_none(), "hung up on a stalled link");
+        assert_eq!(took.load(Ordering::SeqCst), 1);
+        let _ = stop.send(true);
         for how in [Conn::Busy, Conn::Welcome] {
             let (link, took, _) = fake_core(vec![how]).await;
             let (s, stop) = running(link);
@@ -1893,9 +1994,9 @@ mod tests {
         );
         let c = {
             let (s, body) = (s.clone(), body.clone());
-            tokio::spawn(
-                async move { s.call_resending("POST", "/mcp", &Map::new(), &BTreeMap::new(), Some(&body)).await },
-            )
+            tokio::spawn(async move {
+                s.call_resending("POST", "/mcp", &Map::new(), &BTreeMap::new(), Some(&body), open()).await
+            })
         };
         let first = Stream::today_for_test(&rx.recv().await.unwrap());
         assert_eq!(s.detach(), 1, "lost with the stream, maybe made");
@@ -1908,26 +2009,69 @@ mod tests {
         assert!(rx.try_recv().is_err(), "sent once a connection");
     }
 
-    /// A read lost with the stream is sent again when it's back, at most RESENDS times; a call that isn't safe to
-    /// make twice still fails on the drop, as before (calls_fail_when_the_stream_drops).
-    #[tokio::test]
-    async fn a_read_lost_with_the_stream_is_sent_again() {
-        let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
-        let c = {
-            let s = s.clone();
-            tokio::spawn(async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
-        };
-        for _ in 0..=RESENDS {
+    /// A connection that never closes, for [`Stream::call_resending`].
+    fn open() -> watch::Receiver<bool> {
+        watch::channel(false).1
+    }
+
+    /// A keyed post (create_post with a request_id) handed to the stream, as a session's resending call.
+    fn keyed_post(s: &Arc<Stream>, gone: watch::Receiver<bool>) -> tokio::task::JoinHandle<Result<Reply, CallError>> {
+        let s = s.clone();
+        let body = raw(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_post","arguments":{"request_id":"node-7"}}}"#,
+        );
+        tokio::spawn(
+            async move { s.call_resending("POST", "/mcp", &Map::new(), &BTreeMap::new(), Some(&body), gone).await },
+        )
+    }
+
+    /// RESEND_FOR (MB-1140): a keyed post lost with the stream lands once, the same request_id sent again, after a 90 s
+    /// outage (past WAIT_FOR_STREAM's 30 s, where it used to give up) and after three outages in a row.
+    #[tokio::test(start_paused = true)]
+    async fn a_keyed_post_lands_after_a_long_outage_and_after_three_in_a_row() {
+        for outages in [vec![Duration::from_secs(90)], vec![Duration::from_secs(40); 3]] {
+            let s = Stream::new(Offer::default());
+            let c = keyed_post(&s, open());
+            let mut first = None;
+            for outage in &outages {
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                s.attach(tx, 0);
+                let sent = Stream::today_for_test(&rx.recv().await.unwrap());
+                assert_eq!(&sent["body"], &first.get_or_insert_with(|| sent.clone())["body"], "the same request_id");
+                assert_eq!(s.detach(), 1);
+                sleep(*outage).await;
+                assert!(!c.is_finished(), "given up after {outage:?}");
+            }
             let (tx, mut rx) = mpsc::unbounded_channel();
             s.attach(tx, 0);
-            rx.recv().await.unwrap();
-            assert_eq!(s.detach(), 1);
+            let again = Stream::today_for_test(&rx.recv().await.unwrap());
+            assert!(s.answer_for_test(again["id"].as_u64().unwrap(), 200, &json!({"post": {"id": "post_9"}})));
+            assert_eq!(c.await.unwrap().unwrap().body.unwrap().get(), r#"{"post":{"id":"post_9"}}"#);
         }
-        assert_eq!(c.await.unwrap().unwrap_err(), CallError::Lost, "given up after RESENDS");
+    }
+
+    /// Past RESEND_FOR a lost call gives up, saying how long it tried and that it may have been done; a call that was
+    /// never sent is NotConnected, as before. A read is sent again as a keyed write is.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_call_gives_up_after_resend_for_saying_it_may_have_been_done() {
+        let s = Stream::new(Offer::default());
+        let c = keyed_post(&s, open());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        rx.recv().await.unwrap();
+        s.detach();
+        let err = c.await.unwrap().unwrap_err();
+        assert_eq!(err, CallError::GaveUp { secs: RESEND_FOR.as_secs() as u32 });
+        assert!(err.message().contains("for 300 s") && err.message().contains("may or may not have been done"));
+
+        let s = Stream::new(Offer::default());
+        assert_eq!(keyed_post(&s, open()).await.unwrap().unwrap_err(), CallError::NotConnected, "never sent");
 
         let c = {
             let s = s.clone();
-            tokio::spawn(async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
+            tokio::spawn(
+                async move { s.call_resending("GET", "/x", &Map::new(), &BTreeMap::new(), None, open()).await },
+            )
         };
         let (tx, mut rx) = mpsc::unbounded_channel();
         s.attach(tx, 0);
@@ -1938,6 +2082,36 @@ mod tests {
         let again = Stream::today_for_test(&rx.recv().await.unwrap());
         s.answer_for_test(again["id"].as_u64().unwrap(), 200, &json!({"ok": true}));
         assert_eq!(c.await.unwrap().unwrap().status, 200);
+    }
+
+    /// A call waiting to be sent again ends at once, lost, when its session goes (agent.stop ends the run, and its
+    /// socket connection with it) or the node stops.
+    #[tokio::test]
+    async fn a_resend_wait_ends_when_its_session_goes_or_the_node_stops() {
+        let s = Stream::new(Offer::default());
+        let (gone_tx, gone) = watch::channel(false);
+        let c = keyed_post(&s, gone);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        rx.recv().await.unwrap();
+        s.detach();
+        sleep(Duration::from_millis(100)).await;
+        let t = Instant::now();
+        gone_tx.send_replace(true);
+        assert_eq!(c.await.unwrap().unwrap_err(), CallError::Lost);
+        assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
+
+        let (link, _, _) = fake_core(vec![Conn::Drop]).await;
+        let s = Stream::new(Offer::default());
+        let (stop, shutdown) = watch::channel(false);
+        let (orders, _) = mpsc::unbounded_channel();
+        tokio::spawn(s.clone().run(link, orders, shutdown));
+        let c = keyed_post(&s, open());
+        sleep(Duration::from_millis(300)).await;
+        let t = Instant::now();
+        let _ = stop.send(true);
+        assert_eq!(c.await.unwrap().unwrap_err(), CallError::Lost);
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
     }
 
     /// Big frames queued first (run events, otlp, the journal) don't hold back a session's tool call: /mcp goes in

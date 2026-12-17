@@ -15,7 +15,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::value::RawValue;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::ipc::{UnixListener, UnixStream};
@@ -138,6 +138,8 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     let mut n = 0u64;
     // the card a command that acts as you asked for on this connection, and only on it (approvals.rs)
     let person = Arc::new(crate::approvals::Conn::from(peer).telling(tx.clone()));
+    // true once the session has gone (its run stopped, MB-1140): its calls waiting to be sent again end then
+    let (gone_tx, gone) = watch::channel(false);
     loop {
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => {}
@@ -146,10 +148,11 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
                 let ctx = ctx.clone();
                 let tx = tx.clone();
                 let person = person.clone();
+                let gone = gone.clone();
                 tokio::spawn(async move {
                     let mut out = match person.answer(&line, &ctx.stream, &ctx.machine).await {
                         Some(out) => out,
-                        None => answer(&line, &ctx).await,
+                        None => answer_while(&line, &ctx, gone).await,
                     };
                     out.push('\n');
                     let _ = tx.send(out);
@@ -163,6 +166,7 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
         }
     }
     debug!("socket connection closed after {n} request(s)");
+    gone_tx.send_replace(true);
     // a card it asked for ends with it
     person.close(&ctx.stream, &ctx.machine).await;
     drop(person); // it holds a sender for its `pending` lines: the writer ends once every sender's gone
@@ -171,8 +175,14 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     let _ = writer.await;
 }
 
-/// One socket line in, one out.
+/// One socket line in, one out (for tests: a connection's lines go to [`answer_while`]).
+#[cfg(test)]
 pub async fn answer(line: &str, ctx: &Ctx) -> String {
+    answer_while(line, ctx, watch::channel(false).1).await
+}
+
+/// [`answer`], for a line on a connection that's closed when `gone` turns true.
+async fn answer_while(line: &str, ctx: &Ctx, gone: watch::Receiver<bool>) -> String {
     let (stream, vault) = (&ctx.stream, &ctx.vault);
     #[derive(serde::Deserialize)]
     struct Op {
@@ -262,7 +272,7 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     let body = keyed.or(body);
     let q = serde_json::Map::new();
     let sent = match resend {
-        true => stream.call_resending("POST", "/mcp", &q, &headers, body.as_deref()).await,
+        true => stream.call_resending("POST", "/mcp", &q, &headers, body.as_deref(), gone).await,
         false => stream.call("POST", "/mcp", &q, &headers, body.as_deref()).await,
     };
     match sent {
@@ -348,9 +358,8 @@ struct Call {
 
 impl Call {
     fn of(r: SocketCallRequest) -> Call {
-        let json = |v: Option<&buffa_types::google::protobuf::Value>| {
-            v.map(socketwire::json_of).filter(|v| !v.is_null())
-        };
+        let json =
+            |v: Option<&buffa_types::google::protobuf::Value>| v.map(socketwire::json_of).filter(|v| !v.is_null());
         Call {
             id: json(r.id.as_option()).unwrap_or_default(),
             headers: r.headers.into_iter().collect(),
@@ -376,7 +385,8 @@ fn update_line(id: Value, change: SocketOfferChange, ctx: &Ctx) -> String {
     let extensions = crate::frames::offer_of(&serde_json::json!({"extensions": offer.extensions}))
         .map(|o| o.extensions)
         .unwrap_or_default();
-    let body = socketwire::update_body(&SocketUpdateBody { kinds: offer.kinds, extensions, sent, ..Default::default() });
+    let body =
+        socketwire::update_body(&SocketUpdateBody { kinds: offer.kinds, extensions, sent, ..Default::default() });
     let body = RawValue::from_string(body).expect("an offer is JSON");
     encode(&id, 200, Some(&body), None)
 }
@@ -503,7 +513,9 @@ fn change_kinds(change: OfferChange, ctx: &Ctx) -> (Offer, bool) {
     let own = clean_kinds(kinds.into_iter().chain(ctx.added_kinds.iter().cloned()));
     match &ctx.extensions {
         Some(x) => x.set_base_kinds(own),
-        None => ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions, harnesses: None }),
+        None => {
+            ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions, harnesses: None })
+        }
     }
 }
 

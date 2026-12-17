@@ -168,10 +168,13 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 
 ## Liveness
 
-Core pings every 20 s and drops a node that hasn't answered 20 s later (uvicorn's WebSocket pings, set by
-`stream.keepalive()` where core serves rather than left to uvicorn's defaults). A node pings every 20 s too, and
-treats the stream as dead when nothing at all (its pong or any frame) comes in the 15 s after a ping, or after 60 s
-of silence. Any frame counts, so a slow link that's still delivering stays up. A write may take 15 s, plus a second
+Core pings every 20 s and drops a node that hasn't answered 20 s later. The Rust core, which serves every stream,
+counts any frame from a node past its hello as an answer, not only its pong (MB-1140: on a lossy link the pong
+waits behind what the node is sending). Python's core, serving only while Rust is down, counts pongs alone
+(uvicorn's WebSocket pings, set by `stream.keepalive()` rather than left to uvicorn's defaults). A node pings every
+20 s too, and treats the stream as dead after 60 s with nothing at all from core (its pong or any frame); after a
+network change, after 15 s with nothing. Any frame counts, so a slow link that's still delivering stays up: on a
+phone's hotspot answers stall 30 s and more behind lost packets, then arrive (MB-1140). A write may take 15 s, plus a second
 per 16 KiB (a 128 kbit/s link), before the stream is dead. We set our own timeout rather than trusting the network's,
 as the iroh spike showed (thread 1613: a dead peer took 30 s to notice with defaults). A node reconnects with a
 growing, jittered delay, so a core restart isn't met by every node at the same instant.

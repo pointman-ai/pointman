@@ -475,39 +475,46 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
     let mut machine: Option<String> = None;
     let code = loop {
         tokio::select! {
-            m = from_client.next() => match m {
-                Some(Ok(Message::Text(t))) => {
-                    // (only frames before the welcome are read for it: the hello is one of them)
-                    if let Some(said) = (machine.is_none() && !welcomed).then(|| hello(&t)).flatten() {
-                        if stream.serves("pushes") {
-                            let (core, token) = (stream.core.clone(), stream.token.clone());
-                            pushes = Some(tokio::spawn(crate::pushes::push(core, token, said.clone(), replies.clone())));
+            m = from_client.next() => {
+                // any frame from a node that has said its hello answers the ping, not only its pong (MB-1140): on a
+                // lossy link the pong waits behind what the node is sending, while that still arrives
+                if machine.is_some() && matches!(m, Some(Ok(_))) {
+                    unanswered = false;
+                }
+                match m {
+                    Some(Ok(Message::Text(t))) => {
+                        // (only frames before the welcome are read for it: the hello is one of them)
+                        if let Some(said) = (machine.is_none() && !welcomed).then(|| hello(&t)).flatten() {
+                            if stream.serves("pushes") {
+                                let (core, token) = (stream.core.clone(), stream.token.clone());
+                                pushes = Some(tokio::spawn(crate::pushes::push(core, token, said.clone(), replies.clone())));
+                            }
+                            machine = Some(said.unwrap_or_default());
                         }
-                        machine = Some(said.unwrap_or_default());
+                        match stream.call(&t).filter(|_| welcomed) {
+                            Some(call) => stream.run(call, &replies),
+                            None if to_leg.send(tungstenite::Message::text(t.as_str())).await.is_err() => break RESTART,
+                            None => {}
+                        }
                     }
-                    match stream.call(&t).filter(|_| welcomed) {
-                        Some(call) => stream.run(call, &replies),
-                        None if to_leg.send(tungstenite::Message::text(t.as_str())).await.is_err() => break RESTART,
-                        None => {}
+                    Some(Ok(Message::Binary(b))) => {
+                        if to_leg.send(tungstenite::Message::binary(b)).await.is_err() {
+                            break RESTART;
+                        }
                     }
-                }
-                Some(Ok(Message::Binary(b))) => {
-                    if to_leg.send(tungstenite::Message::binary(b)).await.is_err() {
-                        break RESTART;
+                    Some(Ok(Message::Pong(_))) => unanswered = false,
+                    Some(Ok(Message::Ping(_))) => {}          // answered by axum
+                    Some(Ok(Message::Close(f))) => {
+                        let f = f.map(|f| tungstenite::protocol::CloseFrame {
+                            code: CloseCode::from(f.code),
+                            reason: f.reason.as_str().into(),
+                        });
+                        let _ = to_leg.send(tungstenite::Message::Close(f)).await;
+                        break 0;
                     }
+                    Some(Err(_)) | None => break 0,
                 }
-                Some(Ok(Message::Pong(_))) => unanswered = false,
-                Some(Ok(Message::Ping(_))) => {}          // answered by axum
-                Some(Ok(Message::Close(f))) => {
-                    let f = f.map(|f| tungstenite::protocol::CloseFrame {
-                        code: CloseCode::from(f.code),
-                        reason: f.reason.as_str().into(),
-                    });
-                    let _ = to_leg.send(tungstenite::Message::Close(f)).await;
-                    break 0;
-                }
-                Some(Err(_)) | None => break 0,
-            },
+            }
             m = from_leg.next() => match m {
                 Some(Ok(tungstenite::Message::Text(t))) => {
                     if !welcomed && (t.starts_with("{\"nodeWelcome\"") || t.starts_with("{\"appWelcome\"")) {
