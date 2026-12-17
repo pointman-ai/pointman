@@ -9,6 +9,8 @@ already knows:
   here (`waiting_on`) that haven't posted since, or helpers it spawned that have a run going here;
 - **overdue:** its last post here said when it would report (`expect`), that time has passed, and
   nothing newer has come from it or its helpers;
+- a **lead** waiting on helpers at work here is due a status 30 minutes after its last post here (or at its
+  own `expect`), and is nudged then too (MB-1126);
 - **offline:** any of those, while its machine's node hasn't been seen for 2 minutes.
 
 A project item's own thread also shows its owner and doers wherever they're at work (James, 2484
@@ -33,6 +35,7 @@ QUIET = 15 * 60            # a run with nothing for this long may be stuck
 OFFLINE = 120              # a node not seen for this long is offline
 RECENT = 48 * 3600         # promises and waits older than this are left out
 MAX_EXPECT = 24 * 3600
+LEAD_QUIET = 30 * 60       # a lead whose helpers are at work posts a status this often (MB-1126)
 ORDER = {"offline": 0, "overdue": 1, "quiet": 2, "waiting": 3, "working": 4}
 DURATION = re.compile(r"^\s*(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?|s)?)?)?\s*$", re.I)
 
@@ -106,7 +109,7 @@ def status(conn, channel_id: int) -> list[dict]:
         if expect_by and now > expect_by and not helpers:
             lines[aid] = {**line, "state": "overdue", "since": expect_by}
         elif line["waiting_on"]:
-            lines[aid] = {**line, "state": "waiting"}
+            lines[aid] = {**line, "state": "waiting", "helpers": helpers}
     _item_people(conn, channel_id, lines, now)
     if not lines:
         return []
@@ -253,9 +256,11 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the channel and
-    the post that promised: no reply in the channel itself or a thread, where people read and a thread's followers
-    would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these update messages?"; cairn
+    post from @board, @mentioning it, which wakes it. So does a lead whose helpers are still at work in the channel,
+    30 minutes after its last post there (or at its `expect`), to post a status there (MB-1126; James, 649 [100382]:
+    "for long running tasks i always need to ask for status updates so agents don't fall asleep / stop early").
+    It comes in @board's DM with the agent, linking the channel and the post that promised: no reply in the channel
+    itself or a thread, where people read and a thread's followers would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these update messages?"; cairn
     [31084]). A despawned agent gets none: nothing would wake. Nor does one in an archived channel, which takes no
     posts. One out of usage is left be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke
     runs that failed at once). Returns the posts made."""
@@ -265,7 +270,8 @@ def remind(conn) -> list[int]:
     held = None
     for cid in _live_channels(conn):
         for line in status(conn, cid):
-            if line["state"] != "overdue":
+            helpers = line.get("helpers")
+            if line["state"] != "overdue" and not helpers:
                 continue
             if held is None:
                 held = unheard.limits(conn, db.now())
@@ -274,13 +280,15 @@ def remind(conn) -> list[int]:
             if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
                 continue            # despawned: nothing would wake
             # its newest post there, replies in the channel's threads included (the post that set `expect`)
-            post = conn.execute("""SELECT id, in_thread, meta FROM messages WHERE channel_id = ? AND author_id = ?
-                                   AND deleted = 0 ORDER BY id DESC LIMIT 1""", (cid, line["member_id"])).fetchone()
+            post = conn.execute("""SELECT id, in_thread, created_at, meta FROM messages WHERE channel_id = ?
+                                   AND author_id = ? AND deleted = 0 ORDER BY id DESC LIMIT 1""", (cid, line["member_id"])).fetchone()
             if post is None:
                 continue
             meta = db.loads(post["meta"], {}) or {}
             if meta.get("reminded_at"):
                 continue
+            if helpers and db.now() < (meta.get("expect_by") or post["created_at"] + LEAD_QUIET):
+                continue            # a lead with time left before its next status
             ch = board.channel(conn, cid)
             if ch["archived_at"] is not None:
                 continue            # read-only: nobody can post the update there
@@ -288,13 +296,21 @@ def remind(conn) -> list[int]:
                 me = board_member(conn)
                 if me is None:
                     return made
-                late = max(1, round((db.now() - line["expect_by"]) / 60))
-                said = meta.get("expect") or "a time"
                 where = "a DM" if ch["kind"] == "dm" else f"“{(ch['name'] or '').strip() or f'channel {cid}'}”"
-                mid = board.post(conn, board.open_dm(conn, ch["workspace_id"], [me, line["member_id"]]), me,
-                                 f"⏰ @{line['handle']} you said you'd report in {where} within {said}, and that was "
-                                 f"{late} min ago: {board_links.post_link(cid, post['id'], post['in_thread'])}. Post an "
-                                 f"update there (with a new `expect` if it needs longer), or say there if it's stuck.",
+                link = board_links.post_link(cid, post["id"], post["in_thread"])
+                if helpers:         # no @ on the helpers: a mention would wake them
+                    names_ = ", ".join(r[0] for r in conn.execute(
+                        "SELECT handle FROM members WHERE id = ANY(?) ORDER BY handle", (helpers,)))
+                    quiet = max(1, round((db.now() - post["created_at"]) / 60))
+                    text = (f"⏰ @{line['handle']} your helpers ({names_}) are still at work in {where}, and your last "
+                            f"post there was {quiet} min ago: {link}. Post a short status there for the people "
+                            f"following it: what's done, what's left, and when you'll report next (`expect`).")
+                else:
+                    late = max(1, round((db.now() - line["expect_by"]) / 60))
+                    text = (f"⏰ @{line['handle']} you said you'd report in {where} within "
+                            f"{meta.get('expect') or 'a time'}, and that was {late} min ago: {link}. Post an update "
+                            f"there (with a new `expect` if it needs longer), or say there if it's stuck.")
+                mid = board.post(conn, board.open_dm(conn, ch["workspace_id"], [me, line["member_id"]]), me, text,
                                  # where the promise is, so the update goes there too: its thread, or the channel
                                  # itself (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
                                  meta={"reminder": {"channel": cid, "post": post["id"], "in_thread": post["in_thread"]}})

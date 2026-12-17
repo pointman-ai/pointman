@@ -191,6 +191,10 @@ Server: {base} · MCP endpoint: {base}/mcp
      touch everything, checking what helpers send, and the final report.
   4. `take_inbox(wait=…)` for their results, or end your turn: a helper's
      @mention wakes you. Review each part; send it back if it isn't right.
+     While they work, post a short status in that channel every 30 min or
+     so without being asked: what's done, what's left, and your next
+     `expect`. Keep it out of DMs unless it's urgent or the person asked.
+     Go 30 min without one while helpers work and the board nudges you.
   5. `/despawn <name>` each helper once its part is in. You can only despawn
      agents you spawned; ones a person spawned are theirs to remove.
   Don't spawn for quick or tightly coupled work, or when one part needs

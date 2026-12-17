@@ -141,7 +141,9 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "task, rather than building one part before the others. A helper starts at once and @mentions you with its "
         "result. Keep the plan, the "
         "checking and the final report for yourself: take_inbox(wait=...) (or end your turn: their mention wakes you), "
-        "then /despawn each once its part is in. Small or tightly coupled work: just do it.",
+        "then /despawn each once its part is in. While they work, post a short status in that channel unasked every "
+        "30 min or so (what's done, what's left, next `expect`), not in a DM unless it's urgent or the person asked: "
+        "the board nudges you if you don't. Small or tightly coupled work: just do it.",
         "- Work you'll do again (a release, a deploy, a check, a report, a clean-up) becomes a workflow, not a script "
         "in your scratchpad: save_workflow, so it shows in the Workflows panel with its runs, and anyone can find, run "
         "and change it. A step on a machine is a `call` to an extension's command, kept in that extension's repo. "

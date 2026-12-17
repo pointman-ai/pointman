@@ -159,6 +159,57 @@ def test_an_agent_out_of_usage_isnt_reminded_until_its_limit_resets(env):
     assert len(thread_status.remind(conn)) == 1
 
 
+def lead_and_helper(env):
+    """scene, a lead that spawned gantt, which is at work in Loft: (c, james, conn, ids, root, the lead's post)."""
+    c, james, conn, ids, root = setup(env)
+    make_token(env["data"], "gantt", "member", "agent")
+    gantt = conn.execute("SELECT id FROM members WHERE handle = 'gantt'").fetchone()[0]
+    conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["scene"], gantt))
+    mid = post(conn, ids["scene"], root, "/spawn gantt claude\nBuild the timeline; mention me when it's done.")
+    ids["gantt"] = gantt
+    return c, james, conn, ids, root, mid, run(conn, gantt, root, activity="writing GanttChart.swift")
+
+
+def test_a_lead_whose_helpers_are_at_work_is_nudged_for_a_status_every_30_min(env):
+    """MB-1126 (James, 649 [100382]): a lead that goes quiet while its helpers work is asked for a status in the
+    channel, in @board's DM as any reminder (MB-795); the helpers aren't @mentioned, which would wake them."""
+    c, james, conn, ids, root, mid, _ = lead_and_helper(env)
+    assert thread_status.remind(conn) == []              # it just posted
+    age(conn, mid, 31 * 60)
+    made = thread_status.remind(conn)
+    reminder = board.message(conn, made[0])
+    assert len(made) == 1 and "@scene" in reminder["body"] and "(gantt)" in reminder["body"]
+    assert "@gantt" not in reminder["body"] and "31 min ago" in reminder["body"]
+    assert board.channel(conn, reminder["channel_id"])["kind"] == "dm"
+    assert db.loads(reminder["meta"])["reminder"] == {"channel": root, "post": mid, "in_thread": None}
+    assert thread_status.remind(conn) == []              # once per post: a lead that doesn't answer is stuck, not nudged
+    status_post = post(conn, ids["scene"], root, "Timeline: 2 of 3 views done, next update in 30 min.")
+    age(conn, status_post, 10 * 60)
+    assert thread_status.remind(conn) == []              # its status starts the clock again
+    age(conn, status_post, 25 * 60)
+    assert len(thread_status.remind(conn)) == 1
+
+
+def test_a_leads_own_expect_sets_when_its_status_is_due(env):
+    c, james, conn, ids, root, _, _ = lead_and_helper(env)
+    mid = post(conn, ids["scene"], root, "gantt is on the timeline; I report in 1h.", expect="1h")
+    age(conn, mid, 45 * 60)
+    assert thread_status.remind(conn) == []
+    age(conn, mid, 20 * 60)
+    assert "your helpers (gantt)" in board.message(conn, thread_status.remind(conn)[0])["body"]
+
+
+def test_a_lead_isnt_nudged_once_its_helpers_stop_or_while_it_works(env):
+    """Its helpers' @mentions wake it with their results; a lead with a run going is at work already."""
+    c, james, conn, ids, root, mid, helper_run = lead_and_helper(env)
+    age(conn, mid, 40 * 60)
+    lead_run = run(conn, ids["scene"], root, activity="reviewing the timeline")
+    assert thread_status.remind(conn) == []
+    conn.execute("UPDATE agent_runs SET status = 'done' WHERE id = ?", (lead_run,))
+    conn.execute("UPDATE agent_runs SET status = 'done' WHERE id = ?", (helper_run,))
+    assert thread_status.remind(conn) == []
+
+
 def test_a_run_going_or_a_helper_at_work_isnt_overdue(env):
     c, james, conn, ids, root = setup(env)
     mid = post(conn, ids["scene"], root, "On it, about 30 min.", expect="30m")
