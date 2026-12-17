@@ -17,7 +17,6 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use next_board::secrets::Phase;
 use next_device::DeviceKey;
 use pointman_client::{Client, Error};
-use rand_core::OsRng;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -162,7 +161,7 @@ pub fn value(payload: &[u8], name: &str) -> Result<String, Failure> {
 /// Asks core for `name`'s value, signed by `device`, in `ws`, and opens the answer. The key it's sealed to is made
 /// here and let go when this returns.
 pub fn reveal(client: &Client, ws: &str, device: &DeviceKey, name: &str) -> Result<String, Failure> {
-    let key = StaticSecret::random_from_rng(OsRng);
+    let key = StaticSecret::random();
     let to = B64.encode(PublicKey::from(&key).as_bytes());
     let nonce = next_device::nonce();
     let asked = payload(name, &to, ws, next_device::now(), &nonce);
@@ -185,7 +184,7 @@ pub(crate) mod tests {
     /// The node's side (pointman-vault's reveal seal), for the tests: `payload` sealed to `to` for `name` and `nonce`.
     pub(crate) fn node_seals(payload: &[u8], to: &str, name: &str, nonce: &str) -> String {
         let theirs: [u8; 32] = B64.decode(to).unwrap().try_into().unwrap();
-        let eph = StaticSecret::random_from_rng(OsRng);
+        let eph = StaticSecret::random();
         let mine = PublicKey::from(&eph);
         let shared = eph.diffie_hellman(&PublicKey::from(theirs));
         let salt = [mine.as_bytes().as_slice(), &theirs].concat();
@@ -318,14 +317,14 @@ pub(crate) mod tests {
     /// testTheAnswerOpensForItsRevealOnly: this reveal's key, for this name and nonce only.
     #[test]
     fn the_answer_opens_for_its_reveal_only() {
-        let key = StaticSecret::random_from_rng(OsRng);
+        let key = StaticSecret::random();
         let to = B64.encode(PublicKey::from(&key).as_bytes());
         let payload = env(json!({"K": "v"}));
         let sealed = node_seals(&payload, &to, "K", "n1");
         assert_eq!(open(&sealed, &key, "K", "n1").unwrap().as_slice(), payload.as_slice());
         assert!(open(&sealed, &key, "K", "n2").is_err(), "another reveal's");
         assert!(open(&sealed, &key, "J", "n1").is_err(), "another secret's");
-        assert!(open(&sealed, &StaticSecret::random_from_rng(OsRng), "K", "n1").is_err(), "another device's");
+        assert!(open(&sealed, &StaticSecret::random(), "K", "n1").is_err(), "another device's");
         assert!(open("c2hvcnQ=", &key, "K", "n1").is_err());
         assert!(open("not base64!", &key, "K", "n1").is_err());
     }

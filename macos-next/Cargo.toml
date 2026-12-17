@@ -74,4 +74,8 @@ next-extensions = { path = "crates/next-extensions" }
 # gpui 0.2.2 with local fixes, speed-ups and frame marks: each is listed in vendor/gpui/PATCHES.md, which a gpui bump
 # carries over (or checks upstream for) before replacing the copy
 gpui = { path = "vendor/gpui" }
+# gpui_util 0.2.2 without git2 (RUSTSEC-2026-0183/0184): it was only in its test-support feature, for one test helper
+# that now runs `git init`. Every Cargo.lock lists optional deps, so the feature alone kept git2 there. Drop with gpui 0.3,
+# whose gpui_util has no git2.
+gpui_util = { path = "patches/gpui_util" }
 xattr = { path = "patches/xattr" }

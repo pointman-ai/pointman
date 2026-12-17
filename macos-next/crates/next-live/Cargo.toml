@@ -22,7 +22,7 @@ sha2 = "0.10"
 zeroize = "1"
 serde.workspace = true
 next-device.workspace = true
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets", "getrandom"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tungstenite = "0.30"
 # a pane's path away from home (iroh_path.rs): the node's iroh (node/Cargo.toml), on our relays only, no portmapper;

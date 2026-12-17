@@ -4,6 +4,18 @@ This is gpui 0.2.2 from crates.io, with the changes below. Bumping gpui means ca
 that upstream now does the same, before this copy is replaced. `diff -ru` against the crate in
 `~/.cargo/registry/src/*/gpui-0.2.2` shows them all; nothing else differs.
 
+## Dependencies (a bump that drops one brings an advisory back)
+
+| File | Change | Why |
+|---|---|---|
+| `Cargo.toml` | taffy `=0.9.0` → `=0.16.1` (gpui 0.3.0's) | taffy 0.9 pulls grid 0.18.0 (CVE-2026-42199); 0.16 has no grid dependency |
+| `src/taffy.rs`, `TaffyLayoutEngine::compute_layout` | The measure closure takes taffy 0.16's `LayoutInput` and wraps the same measuring in `taffy::compute_leaf_layout` | taffy 0.16's measure function lays the leaf out itself; `compute_leaf_layout` is what 0.9 ran around it. gpui 0.3.0 does the same |
+| `src/taffy.rs`, `to_taffy` for `Style` | `align_items`, `align_content` and `justify_content` are `unwrap_or_default()` | taffy 0.16 has no `None` there: its default (`NORMAL`) resolves as 0.9's `None` did. gpui 0.3.0 does the same |
+| `src/style.rs`, `From<AlignItems>`, `From<AlignContent>` | Taffy's alignment constants (`Self::START`) for its old variants (`Self::Start`) | taffy 0.16 made them structs with constants. gpui 0.3.0 does the same |
+
+gpui_util 0.2.2 is patched too, at `macos-next/patches/gpui_util`, with git2 taken out (RUSTSEC-2026-0183/0184). Both go
+when this copy moves to gpui 0.3.0, whose gpui_util has no git2 and whose taffy is 0.16.1.
+
 ## Fixes (behaviour: a bump that drops one brings the bug back)
 
 | File | Change | Why | Commit | Test that catches it |

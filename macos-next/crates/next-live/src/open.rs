@@ -87,7 +87,7 @@ pub struct Opened {
 pub fn seal_terminal_key(key: &[u8; 32], machine_key: &str, machine: &str, kind: &str) -> Result<String, String> {
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
-    seal_with(key, machine_key, machine, kind, StaticSecret::random_from_rng(OsRng), nonce)
+    seal_with(key, machine_key, machine, kind, StaticSecret::random(), nonce)
 }
 
 fn seal_with(key: &[u8; 32], machine_key: &str, machine: &str, kind: &str, eph: StaticSecret, nonce: [u8; 12]) -> Result<String, String> {
@@ -100,7 +100,7 @@ fn seal_with(key: &[u8; 32], machine_key: &str, machine: &str, kind: &str, eph: 
 pub(crate) fn seal_bytes(payload: &[u8], machine_key: &str, info: &[u8], aad: &[u8]) -> Result<String, String> {
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
-    seal_core(payload, machine_key, info, aad, StaticSecret::random_from_rng(OsRng), nonce).map_err(|e| e.unwrap_or("couldn't seal it").to_string())
+    seal_core(payload, machine_key, info, aad, StaticSecret::random(), nonce).map_err(|e| e.unwrap_or("couldn't seal it").to_string())
 }
 
 /// The seal: an ephemeral X25519 key agreed with the machine's, HKDF-SHA256 (salt: both public keys, `info`), then
