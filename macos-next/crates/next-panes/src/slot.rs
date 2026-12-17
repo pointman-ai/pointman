@@ -18,8 +18,9 @@ use std::rc::Rc;
 pub trait NativeHost {
     /// Called with each frame's bounds (window points) of a pane's slot. `visible` is false while something of GPUI's
     /// is drawn over the panes (an overlay), or the tile isn't on screen (another is zoomed): hide the view then, and
-    /// show it again when it's true.
-    fn place(&mut self, pane: &str, format: PaneFormat, bounds: Bounds<Pixels>, visible: bool, window: &Window);
+    /// show it again when it's true. `frame`: the edge (points) of the frame the slot sits inside, so its corners are
+    /// concentric with the frame's, and whether its top is the frame's too (no strip over it).
+    fn place(&mut self, pane: &str, format: PaneFormat, bounds: Bounds<Pixels>, frame: (f32, bool), visible: bool, window: &Window);
     /// The pane's slot is gone (its tile closed): drop the view.
     fn remove(&mut self, pane: &str);
     /// A tile's chrome was clicked or keyed: take the key view back to GPUI's window.
@@ -40,13 +41,13 @@ pub trait NativeHost {
 pub type SharedHost = Rc<RefCell<dyn NativeHost>>;
 
 /// the slot's canvas: it takes its bounds in prepaint and tells the host in paint, every frame
-pub fn canvas(host: Option<SharedHost>, pane: String, format: PaneFormat, visible: bool) -> impl gpui::IntoElement {
+pub fn canvas(host: Option<SharedHost>, pane: String, format: PaneFormat, frame: (f32, bool), visible: bool) -> impl gpui::IntoElement {
     use gpui::prelude::*;
     gpui::canvas(
         move |b, _, _| b,
         move |_, b, window, _| {
             if let Some(h) = &host {
-                h.borrow_mut().place(&pane, format, b, visible, window);
+                h.borrow_mut().place(&pane, format, b, frame, visible, window);
             }
         },
     )

@@ -529,7 +529,7 @@ impl Render for PagePanel {
                         #[cfg(target_os = "macos")]
                         if let Some(gv) = web::gpui_view(window) {
                             let was_hidden = page.is_hidden();
-                            page.place(gv, bounds, clip, radius);
+                            page.place(gv, bounds, clip, radius, false);
                             // GPUI's focus came to the panel: the page takes AppKit's keys; it left: GPUI's view has them.
                             // Shown again with the focus (hiding gave the keys back): it takes them again.
                             if focused != had.get() || (focused && was_hidden) {

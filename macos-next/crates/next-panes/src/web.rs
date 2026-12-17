@@ -60,13 +60,15 @@ pub fn key_goes(chars: &str, key_code: u16, cmd: bool, ctrl: bool, opt: bool) ->
 }
 
 /// Where a page sits, as AppKit wants it: GPUI's bounds and clip (window points, top-left), the height of GPUI's
-/// view (AppKit counts up from its bottom unless it's flipped), and its bottom corners' radius (points).
+/// view (AppKit counts up from its bottom unless it's flipped), and its bottom corners' radius (points), its top ones'
+/// too when its top is its frame's (`top`: no bar over it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub bounds: Bounds<Pixels>,
     pub clip: Bounds<Pixels>,
     pub parent_h: f64,
     pub radius: f32,
+    pub top: bool,
 }
 
 fn f(p: Pixels) -> f64 {
@@ -84,12 +86,13 @@ pub fn inside_edge(slot: Bounds<Pixels>, edge: f32) -> Bounds<Pixels> {
 }
 
 impl Placed {
-    /// the radius its clip rounds its bottom corners with: none unless its bottom and both sides show (cut off
-    /// there, a corner would round somewhere inside the page), and never more than half the part that shows
+    /// the radius its clip rounds its corners with: none unless its bottom and both sides show, its top too when that's
+    /// rounded (cut off there, a corner would round somewhere inside the page), and never more than half what shows
     pub fn corner(&self) -> f64 {
         let (v, b) = (self.visible(), self.bounds);
         let near = |a: Pixels, b: Pixels| (f(a) - f(b)).abs() < 0.01;
-        if !self.shows() || !near(v.bottom(), b.bottom()) || !near(v.left(), b.left()) || !near(v.right(), b.right()) {
+        let cut = !near(v.bottom(), b.bottom()) || !near(v.left(), b.left()) || !near(v.right(), b.right());
+        if !self.shows() || cut || (self.top && !near(v.top(), b.top())) {
             return 0.;
         }
         (self.radius as f64).min(f(v.size.width) / 2.).min(f(v.size.height) / 2.).max(0.)
@@ -404,20 +407,21 @@ mod mac {
         NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
     }
 
-    /// The page's clip rounds its two bottom corners by `radius` (0: square), through its layer, which clips the web
-    /// view WebKit draws in its own process (Swift's PageHost.round). An unflipped view's layer counts y up, so the
-    /// bottom two are the MinY ones. Left alone when it's already so.
-    fn round(clip: &NSView, radius: f64) {
+    /// The page's clip rounds its two bottom corners by `radius` (0: square), all four with `top`, through its layer,
+    /// which clips the web view WebKit draws in its own process (Swift's PageHost.round). An unflipped view's layer
+    /// counts y up, so the bottom two are the MinY ones. Left alone when it's already so.
+    fn round(clip: &NSView, radius: f64, top: bool) {
         // SAFETY: an NSView's `layer` and CALayer's corner setters, on the main thread (as every frame's place is)
         unsafe {
             let layer: Option<Retained<AnyObject>> = msg_send![clip, layer];
             let Some(layer) = layer else { return };
-            let now: f64 = msg_send![&*layer, cornerRadius];
-            if now == radius {
+            // kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner, and the MaxY two with `top`
+            let corners: usize = if top { 15 } else { 3 };
+            let (now, had): (f64, usize) = (msg_send![&*layer, cornerRadius], msg_send![&*layer, maskedCorners]);
+            if now == radius && had == corners {
                 return;
             }
-            // kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner
-            let _: () = msg_send![&*layer, setMaskedCorners: 3usize];
+            let _: () = msg_send![&*layer, setMaskedCorners: corners];
             let _: () = msg_send![&*layer, setCornerRadius: radius];
             let _: () = msg_send![&*layer, setMasksToBounds: radius > 0.];
         }
@@ -977,8 +981,8 @@ mod mac {
         }
 
         /// At `bounds` (window points, top-left), clipped to `clip`, over `gpui`, its bottom corners rounded by `radius`
-        /// (points): the panel's paint, each frame.
-        pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, radius: f32) {
+        /// (points), its top ones too with `top`: the panel's paint, each frame.
+        pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, radius: f32, top: bool) {
             if self.held.get() {
                 return;
             }
@@ -987,7 +991,7 @@ mod mac {
                 *self.views.borrow_mut() = made;
             }
             self.drawn.set(FRAME.with(|f| f.get()));
-            self.placed.set(Some(Placed { bounds, clip, parent_h: gpui.bounds().size.height, radius }));
+            self.placed.set(Some(Placed { bounds, clip, parent_h: gpui.bounds().size.height, radius, top }));
             self.apply();
         }
 
@@ -1023,7 +1027,7 @@ mod mac {
             let flipped = v.gpui.isFlipped();
             v.clip.setFrame(rect(now.clip_frame(flipped)));
             v.web.setFrame(rect(now.page_frame(flipped)));
-            round(&v.clip, now.corner());
+            round(&v.clip, now.corner(), now.top);
             v.clip.setHidden(false);
             if self.shown_n.get() == 0 {
                 note(|| "on screen".into());
@@ -1735,14 +1739,14 @@ mod tests {
     #[test]
     fn a_page_sits_in_its_clip_counted_from_the_bottom_unless_flipped() {
         // a 400×300 page at (100, 50), its top 20 under the panel's strip: 280 of it shows, in an 800-high window
-        let p = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 70., 800., 730.), parent_h: 800., radius: 0. };
+        let p = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 70., 800., 730.), parent_h: 800., radius: 0., top: false };
         assert!(p.shows());
         assert_eq!(p.visible(), b(100., 70., 400., 280.));
         assert_eq!(p.clip_frame(false), (100., 800. - 350., 400., 280.), "AppKit counts up from the bottom");
         assert_eq!(p.page_frame(false), (0., 0., 400., 300.), "the whole page, its top past the clip's");
         assert_eq!(p.clip_frame(true), (100., 70., 400., 280.));
         assert_eq!(p.page_frame(true), (0., -20., 400., 300.));
-        let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800., radius: 0. };
+        let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800., radius: 0., top: false };
         assert!(!gone.shows(), "scrolled out of its clip");
     }
 
@@ -1752,7 +1756,7 @@ mod tests {
         let page = super::inside_edge(b(100., 50., 400., 300.), 1.5);
         assert_eq!(page, b(101.5, 50., 397., 298.5));
         // all of it shows: its bottom corners take the panel's inner radius
-        let whole = Placed { bounds: page, clip: b(0., 0., 800., 800.), parent_h: 800., radius: 10.5 };
+        let whole = Placed { bounds: page, clip: b(0., 0., 800., 800.), parent_h: 800., radius: 10.5, top: false };
         assert_eq!(whole.corner(), 10.5);
         // its top under something: still its own bottom, so still rounded
         let top_cut = Placed { clip: b(0., 70., 800., 730.), ..whole };
@@ -1762,12 +1766,22 @@ mod tests {
         assert_eq!(Placed { clip: b(200., 0., 600., 800.), ..whole }.corner(), 0., "left cut");
         assert_eq!(Placed { clip: b(0., 0., 300., 800.), ..whole }.corner(), 0., "right cut");
         // a sliver: never more than half of it
-        let thin = Placed { bounds: super::inside_edge(b(0., 0., 12., 300.), 1.), clip: b(0., 0., 800., 800.), parent_h: 800., radius: 11. };
+        let thin = Placed { bounds: super::inside_edge(b(0., 0., 12., 300.), 1.), clip: b(0., 0., 800., 800.), parent_h: 800., radius: 11., top: false };
         assert_eq!(thin.corner(), 5.);
         // nothing left inside the edge: no size below zero, nothing shows, no corner
         let none = super::inside_edge(b(0., 0., 2., 1.), 1.5);
         assert_eq!((f32::from(none.size.width), f32::from(none.size.height)), (0., 0.));
-        assert_eq!(Placed { bounds: none, clip: b(0., 0., 800., 800.), parent_h: 800., radius: 10.5 }.corner(), 0.);
+        assert_eq!(Placed { bounds: none, clip: b(0., 0., 800., 800.), parent_h: 800., radius: 10.5, top: false }.corner(), 0.);
+    }
+
+    #[test]
+    fn a_page_with_no_bar_over_it_rounds_its_top_corners_too() {
+        // a panel of its own with no bar: its page's top is the panel's, so all four corners round while it all shows
+        let whole = Placed { bounds: b(1., 1., 398., 298.), clip: b(0., 0., 800., 800.), parent_h: 800., radius: 11., top: true };
+        assert_eq!(whole.corner(), 11.);
+        // its top cut off: square, or its top corners would round inside the page; under a bar, only its bottom rounds
+        assert_eq!(Placed { clip: b(0., 70., 800., 730.), ..whole }.corner(), 0., "top cut");
+        assert_eq!(Placed { clip: b(0., 70., 800., 730.), top: false, ..whole }.corner(), 11., "a bar over it");
     }
 
     #[test]

@@ -2282,7 +2282,11 @@ impl Root {
             // EXT-197: Sign in yourself's pane, its bar over it (secret_form.rs)
             Some(Panel::Pane(v, _)) => {
                 let (title, pane) = (v.read(cx).title(), v.clone().into_any_element());
-                match self.sign_in_bar(id, cx) {
+                // what it shows sits inside the panel's edge, its top too with no bar over it (none above its body)
+                let bar = self.sign_in_bar(id, cx);
+                let top = bar.is_none() && self.look.bar != PaneBar::Always;
+                v.update(cx, |v, _| v.set_frame(edge_width(marked), top));
+                match bar {
                     Some(bar) => (title, div().flex().flex_col().size_full().child(bar).child(div().flex_1().min_h_0().child(pane)).into_any_element()),
                     None => (title, pane),
                 }

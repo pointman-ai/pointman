@@ -97,7 +97,7 @@ impl PagePanes {
 }
 
 impl NativeHost for PagePanes {
-    fn place(&mut self, pane: &str, format: PaneFormat, bounds: Bounds<Pixels>, visible: bool, window: &Window) {
+    fn place(&mut self, pane: &str, format: PaneFormat, bounds: Bounds<Pixels>, (edge, top): (f32, bool), visible: bool, window: &Window) {
         if format != PaneFormat::PANE_FORMAT_PAGE {
             return;
         }
@@ -109,13 +109,15 @@ impl NativeHost for PagePanes {
                 paths.insert(pane.to_string(), path.clone());
                 crate::web::Page::pane(pane, &path)
             });
+            // its corners concentric with its frame's: the frame's radius less its edge
+            let radius = (f32::from(next_theme::tokens::pt(next_theme::tokens::Radius::CARD).to_pixels(window.rem_size())) - edge).max(0.);
             match crate::web::gpui_view(window) {
-                Some(gv) if visible => page.place(gv, bounds, window.content_mask().bounds, 0.),
+                Some(gv) if visible => page.place(gv, bounds, window.content_mask().bounds, radius, top),
                 _ => page.hide(),
             }
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = (pane, bounds, visible, window);
+        let _ = (pane, bounds, edge, top, visible, window);
     }
 
     fn remove(&mut self, pane: &str) {

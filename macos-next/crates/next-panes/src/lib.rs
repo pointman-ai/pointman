@@ -129,6 +129,9 @@ pub struct PanesView {
     /// a panel of its own showing one pane (VEL-89, one.rs): its spec as kept, with the pane's id once found. None: the
     /// Extensions panel, its bar and tiles
     one: Option<serde_json::Map<String, serde_json::Value>>,
+    /// as a panel of its own: its panel's edge (points), drawn over what it shows, and whether no bar is over its top
+    /// (`set_frame`)
+    frame: (f32, bool),
     /// what came of asking the board to open the spec's pane while none it lists is it: None, not asked
     asked: Option<Result<(), String>>,
     /// the panes' ids the board listed when it was asked: the one that comes after is the spec's (one::newly_opened)
@@ -220,6 +223,7 @@ impl PanesView {
             polling: false,
             seen_version: 0,
             one: None,
+            frame: (1., false),
             asked: None,
             before: vec![],
             call: None,
@@ -255,6 +259,12 @@ impl PanesView {
     /// A call's panel's view, when it's one (dd-calls).
     pub fn call_view(&self) -> Option<Entity<next_call::pane::CallView>> {
         self.call.clone()
+    }
+
+    /// As a panel of its own, its panel's edge (points) and whether its top is the panel's (no bar): what it shows sits
+    /// inside that edge, since a page's web view covers whatever GPUI draws where it is.
+    pub fn set_frame(&mut self, edge: f32, top: bool) {
+        self.frame = (edge, top);
     }
 
     /// Its spec as a layout keeps it (one.rs), with the pane's id once it's found; None for the Extensions panel.
@@ -755,6 +765,8 @@ impl PanesView {
         let alone = self.tiles.count() == 1;
         // a panel of its own (VEL-89): the panel's bar names it and its frame marks the keys, so no strip or frame here
         let lone = self.one.is_some();
+        // the frame it sits inside: its panel's, or its own edge (the keys' while focused), under its strip
+        let (edge, top) = if lone { self.frame } else { (if focused { Parts::KEYS_EDGE } else { 1. }, false) };
         let (title, note, body) = match &t.content {
             Content::Empty | Content::Host(_) => ("New pane".to_string(), None, None),
             Content::Extension(pane) => {
@@ -935,7 +947,7 @@ impl PanesView {
                 main = main
                     .p_0()
                     .child(track(&self.rects, base + T_SLOT))
-                    .child(slot::canvas(self.native.clone(), key, fmt, !self.overlay))
+                    .child(slot::canvas(self.native.clone(), key, fmt, (edge, top), !self.overlay))
                     .children(self.native.is_none().then(|| {
                         div()
                             .size_full()
@@ -977,12 +989,10 @@ impl PanesView {
             .overflow_hidden()
             // as a panel (PanelsView.swift's PanelFrame): rounded 12, its own sky, the theme's edge, or the keys' mark in
             // the chrome at 1.5
-            .when(!lone, |d| {
-                d.rounded(pt(Radius::CARD))
-                    .bg(sky(&p))
-                    .border(px(if focused { Parts::KEYS_EDGE } else { 1. }))
-                    .border_color(if focused { p.chrome } else { p.edge })
-            })
+            // alone in its panel, a clear edge the panel's is drawn over, so what it shows sits inside it as in a tile
+            .border(px(edge))
+            .when(lone && !top, |d| d.border_t_0())
+            .when(!lone, |d| d.rounded(pt(Radius::CARD)).bg(sky(&p)).border_color(if focused { p.chrome } else { p.edge }))
             .child(track(&self.rects, base + T_TILE))
             .when(!lone, |d| d.child(header))
             .child(main)
@@ -2374,7 +2384,7 @@ mod tests {
     struct Host(Rc<RefCell<Log>>);
 
     impl slot::NativeHost for Host {
-        fn place(&mut self, pane: &str, _: PaneFormat, _: gpui::Bounds<gpui::Pixels>, visible: bool, _: &Window) {
+        fn place(&mut self, pane: &str, _: PaneFormat, _: gpui::Bounds<gpui::Pixels>, _: (f32, bool), visible: bool, _: &Window) {
             self.0.borrow_mut().placed.push((pane.into(), visible));
         }
         fn remove(&mut self, pane: &str) {
