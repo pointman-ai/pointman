@@ -135,6 +135,26 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     assert audit == ["layout.opened", "layout.opened", "layout.opened", "layout.moved", "layout.closed"]
 
 
+def test_an_extension_pane_opens_as_its_catalogue_declares_it(woken):
+    """EXT-224: with no pane named, an extension without a view opens its own; a name it doesn't declare is refused
+    here, rather than its node refusing it while the person's app waits."""
+    from tests.conftest import put_in_catalogue
+    from tests.test_ext_commands import TALLY
+
+    put_in_catalogue(woken["data"] / "board.db",
+                     {"extension.toml": TALLY + '[[panes]]\nid = "counters"\ntitle = "Counters"\nformat = "blocks"\n'})
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    c.patch("/v1/workspaces/ws_1/layout", headers=james,
+            json={"version": 0, "windows": layout(T(f"ch_{woken['general']}"))["windows"]})
+    opens = lambda: {x["extension"]: x["open"] for x in pane_agents.places(kept(saved(woken)[1])) if "extension" in x}  # noqa: E731
+    text, err = call(c, scene, "open_pane", extension="tally")
+    assert not err and opens() == {"tally": "counters"}, text
+    text, err = call(c, scene, "open_pane", extension="tally", open="view")
+    assert err and "'view' isn't one of tally's panes: counters" in text, text
+    text, err = call(c, scene, "open_pane", extension="github")      # not in the catalogue: as asked, its view
+    assert not err and opens() == {"tally": "counters", "github": "view"}, text
+
+
 def test_read_pane_layout_names_the_roadmap(woken):
     """A Project pane on every project's plan reads as the Roadmap, not a project being picked (thread 2141 [16126])."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]

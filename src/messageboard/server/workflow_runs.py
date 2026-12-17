@@ -39,7 +39,7 @@ from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 
-from . import audit, board, db, decisions, names, needs, pane_agents
+from . import audit, board, db, decisions, ext_commands, names, needs, pane_agents
 from . import workflow_graph as graph
 from . import workflows as wf
 
@@ -278,7 +278,12 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
         elif a.get("page") is not None:
             spec = {"kind": "page", "url": a["page"]}
         else:
-            spec = {"extension": str(a["extension"]).lower(), "open": str(a.get("pane") or "view").lower(), "target": {}}
+            ext = str(a["extension"]).lower()
+            try:   # (no registry: a core service's name never reaches a workspace's catalogue)
+                pane = ext_commands.pane_named(None, conn, ws, ext, str(a.get("pane") or "").lower())
+            except ValueError as e:
+                raise StepError(str(e)) from None
+            spec = {"extension": ext, "open": pane, "target": {}}
         if a.get("instructions"):
             spec["instructions"] = a["instructions"][:wf.MAX_TEXT]
         opener = SimpleNamespace(handle="board", member_id=board_id)
