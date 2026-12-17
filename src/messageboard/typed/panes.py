@@ -8,7 +8,7 @@ from google.protobuf import json_format, struct_pb2
 
 from pointman.v1 import blocks_pb2, common_pb2, panes_pb2, panes_service_pb2, refs_pb2
 
-from ..server import board, db, pane_agents, sessions, terminals
+from ..server import board, db, ext_commands, pane_agents, sessions, terminals
 from ..server import panes as relay
 from ..server.v1 import panes as v1_panes
 from ..server.v1.common import ApiError, encode
@@ -243,7 +243,20 @@ def seen(x: Call, person: int, device: dict | None) -> bool:
     return device["token_id"] in now if device is not None else bool(now)
 
 
-def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension=None, pane="view", target=None,
+def pane_of(x: Call, ws: int, extension: str, pane: str | None) -> str:
+    """Which of the extension's panes to open: the one named, else its view, else its first. One its catalogue doesn't
+    declare is 422, saying which it has, rather than a pane its node refuses while the app waits on it (EXT-224). An
+    extension the catalogue doesn't know (a node's own folder) opens as asked."""
+    m = ext_commands.manifests(x.ctx.registry, x.c, ws).get(extension)
+    ids = [d.id for d in m.panes] if m else []
+    if not pane:
+        return ids[0] if ids and "view" not in ids else "view"
+    if ids and pane not in ids:
+        raise ApiError(422, "invalid_request", f"{pane!r} isn't one of {extension}'s panes: {', '.join(ids)}")
+    return pane
+
+
+def spec_of(x: Call, person: int, handle: str, working: str | None, *, ws: int = 0, extension=None, pane=None, target=None,
             channel_id=None, terminal_of=None, project=None, list_=None, page=None, shell=None, machine=None,
             trace=None) -> dict:
     """How to open what the agent asks for, as a layout keeps it."""
@@ -251,7 +264,8 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension
         raise ApiError(422, "invalid_request", "machine names a shell's machine, or which node opens an extension's "
                                                "pane: give shell or extension too")
     if extension:
-        spec = {"extension": extension.strip().lower(), "open": (pane or "view").strip().lower(), "target": target or {}}
+        extension = extension.strip().lower()
+        spec = {"extension": extension, "open": pane_of(x, ws, extension, (pane or "").strip().lower()), "target": target or {}}
         if machine:
             if not sessions.MACHINE_NAME.fullmatch(name := machine.strip()):
                 raise ApiError(422, "invalid_request", f"machine: {machine!r} isn't a machine's name (letters, digits, "
@@ -303,7 +317,7 @@ def open_pane(x: Call, *, device: str | None = None, at: str | None = None, spli
     person, ws, handle = for_person(x)
     on, (at,) = on_device(x, person, device, at)
     working = pane_agents.working_in(x.c, x.p.member_id)
-    spec = spec_of(x, person, handle, working, **what)
+    spec = spec_of(x, person, handle, working, ws=ws, **what)
     try:
         version, address = pane_agents.open_pane(x.c, x.p, person, ws, pane=spec, at=at, split=split, channel=working,
                                                  tab=new_tab, device=on)
@@ -421,7 +435,7 @@ def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
     got = open_pane(
         x, device=device_of(req), at=req.at if req.HasField("at") else None, split=split_of(req),
         new_tab=req.new_tab if req.HasField("new_tab") else None,
-        extension=req.extension.id if req.HasField("extension") else None, pane=req.open or "view",
+        extension=req.extension.id if req.HasField("extension") else None, pane=req.open or None,
         target=json_format.MessageToDict(req.target) if req.HasField("target") else None,
         channel_id=refs.number(req.channel.id) if req.HasField("channel") else None,
         terminal_of=req.terminal_of.name if req.HasField("terminal_of") else None,

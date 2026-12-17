@@ -448,6 +448,11 @@ pub fn closed_words(p: &Pane) -> Option<String> {
     is_closed(p).then(|| next_board::pane_closed(p.close_reason.as_deref()))
 }
 
+/// What a pane with nothing to draw says: why it closed (its node refused it, say), else that it waits (EXT-224).
+pub fn nothing_words(p: &Pane) -> String {
+    closed_words(p).unwrap_or_else(|| "Waiting for its extension…".into())
+}
+
 pub fn is_opening(p: &Pane) -> bool {
     p.state == next_board::pb::pane::State::STATE_OPENING
 }
@@ -455,6 +460,15 @@ pub fn is_opening(p: &Pane) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_with_nothing_to_draw_waits_until_it_closes_then_says_why() {
+        let mut p = Pane::default();
+        assert_eq!(nothing_words(&p), "Waiting for its extension…");
+        p.state = next_board::pb::pane::State::STATE_CLOSED.into();
+        p.close_reason = Some("\"view\" isn't one of draw's panes".into());
+        assert_eq!(nothing_words(&p), "\"view\" isn't one of draw's panes.", "the node's refusal, as a sentence");
+    }
 
     #[test]
     fn a_board_is_a_column_per_category_with_the_items_in_them() {

@@ -977,7 +977,8 @@ impl PanesView {
                 main = main.child(note_text(&p, format!("The {what} pane comes in a later wave.")));
             }
             Some((_, Body::Nothing, _)) => {
-                main = main.child(note_text(&p, "Waiting for its extension…".into()));
+                let Content::Extension(pane) = &t.content else { unreachable!("only a pane has a body") };
+                main = main.child(note_text(&p, content::nothing_words(pane)));
             }
         }
         div()
