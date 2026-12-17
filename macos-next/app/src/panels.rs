@@ -3668,9 +3668,22 @@ impl Root {
                 r.open_pane_panel(spec, None, window, cx);
             }
             next_panes::PanesEvent::Post(post) => r.pane_post(post, cx),
+            next_panes::PanesEvent::Clicked => r.native_clicked(r.pane_tile_of(v), window, cx),
         })
         .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// A click in a panel's page, a native view GPUI never hears (a web page's, an extension pane's): the panel takes the
+    /// focus, as a click anywhere else in it does (EXT-223).
+    pub(super) fn native_clicked(&mut self, tile: Option<TileId>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tile) = tile
+            && self.panels.tiles.focused != tile
+        {
+            self.panels.tiles.focus(tile);
+            self.enter_panel(false, window, cx);
+            cx.notify();
+        }
     }
 
     /// VEL-103: a pane's row link or file tile, opened as a post's (a profile's posts do the same: task_panels.rs).

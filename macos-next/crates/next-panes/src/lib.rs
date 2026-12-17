@@ -160,7 +160,8 @@ pub enum PanesEvent {
     Panel(serde_json::Map<String, serde_json::Value>),
     /// VEL-103: what a pane's lists and files say, as a post's: a row's link (`Open`), a file tile (`OpenFile`). The
     /// window opens it as it opens a post's
-    Post(PostEvent),
+    Post(PostEvent),    /// EXT-223: the person clicked in a tile's page, a native view GPUI never hears: its panel takes the focus
+    Clicked,
 }
 
 impl gpui::EventEmitter<PanesEvent> for PanesView {}
@@ -536,6 +537,7 @@ impl PanesView {
     /// A native view took a click: the tiles' focus follows it.
     pub fn slot_took_focus(&mut self, tile: TileId, cx: &mut Context<Self>) {
         self.tiles.focus(tile);
+        cx.emit(PanesEvent::Clicked);
         cx.notify();
     }
 
@@ -2978,6 +2980,21 @@ mod tests {
         assert!(all.iter().all(|c| c.role != Role::Status), "and say nothing (no Done, Sent or refusal): {all:?}");
         assert_eq!(ctl(&all, "Screenshots").toggled, Some(false), "the tick goes back");
         assert_eq!(ctl(&all, "Note").value.as_deref(), Some("ship it"), "the typing is kept to send again");
+    }
+
+    #[gpui::test]
+    fn a_click_in_a_tiles_page_focuses_it_and_tells_its_panel(cx: &mut TestAppContext) {
+        let (v, _fx, cx) = release(cx);
+        let heard = Rc::new(RefCell::new(Vec::<PanesEvent>::new()));
+        let h = heard.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &PanesEvent, _| h.borrow_mut().push(e.clone())).detach());
+        v.update(cx, |v, cx| {
+            let t = v.tiles.focused;
+            v.slot_took_focus(t, cx);
+        });
+        cx.run_until_parked();
+        // EXT-223: the window's panel takes the focus too (panels.rs), as a click anywhere else in it does
+        assert_eq!(*heard.borrow(), vec![PanesEvent::Clicked]);
     }
 
     #[gpui::test]

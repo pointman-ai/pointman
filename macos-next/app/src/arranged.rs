@@ -259,13 +259,7 @@ impl Root {
             }
             PageEvent::Clicked => {
                 let tile = r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(p)) if p == v)).map(|t| t.id);
-                if let Some(tile) = tile
-                    && r.panels.tiles.focused != tile
-                {
-                    r.panels.tiles.focus(tile);
-                    r.enter_panel(false, window, cx);
-                    cx.notify();
-                }
+                r.native_clicked(tile, window, cx);
             }
         })
         .detach();
