@@ -365,7 +365,7 @@ mod mac {
         NSPasteboard, NSPasteboardTypeString, NSResponder, NSView, NSWindow, NSWorkspace,
     };
     use objc2_foundation::{
-        NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLErrorDomain,
+        NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSMutableArray, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLErrorDomain,
         NSURLRequest,
     };
     use objc2_web_kit::{
@@ -495,9 +495,12 @@ mod mac {
                 note(|| "load started".into());
                 if let Some(p) = page_of(web) {
                     p.failed.set(None);
-                    // a new document: its listeners aren't there yet, so messages wait for it
+                    // a new document: its listeners aren't there yet, so messages wait for it; and no white of WebKit's
+                    // own till it's loaded: its files come from its node, so it shows (at commit) well before it paints,
+                    // and the white would show at its first 100×100 frame till then (EXT-221)
                     if let Some(b) = &p.sandbox {
                         b.loaded.set(false);
+                        let _: () = unsafe { msg_send![web, setValue: &*NSNumber::new_bool(false), forKey: &*NSString::from_str("drawsBackground")] };
                     }
                 }
             }
@@ -517,6 +520,8 @@ mod mac {
                 loaded(web, true);
                 if let Some(p) = page_of(web).filter(|p| p.sandbox.is_some()) {
                     p.sandbox.as_ref().expect("sandbox").loaded.set(true);
+                    // its own CSS paints first now: a page with no background of its own gets WebKit's white again
+                    let _: () = unsafe { msg_send![web, setValue: &*NSNumber::new_bool(true), forKey: &*NSString::from_str("drawsBackground")] };
                     p.deliver(vec![]);
                 }
             }
