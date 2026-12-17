@@ -282,6 +282,9 @@ message OpenPaneResponse {
   // Whether their app is open there now, so they see it at once; else it's there the next time they open it.
   bool open_now = 5;
   Linked linked = 6;
+  // The same pane was open there already (a page, or an extension's pane with the same open, target and machine): its
+  // address, and nothing was added. Their app shows one panel for it, so move_pane or set_pane that one.
+  bool already_open = 7;
 }
 
 message MovePaneRequest {

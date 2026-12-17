@@ -202,20 +202,22 @@ class ShellPane(_message.Message):
     def __init__(self, folder: _Optional[str] = ..., command: _Optional[str] = ...) -> None: ...
 
 class OpenPaneResponse(_message.Message):
-    __slots__ = ("address", "version", "person", "device", "open_now", "linked")
+    __slots__ = ("address", "version", "person", "device", "open_now", "linked", "already_open")
     ADDRESS_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     OPEN_NOW_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
+    ALREADY_OPEN_FIELD_NUMBER: _ClassVar[int]
     address: str
     version: int
     person: _refs_pb2.MemberRef
     device: _refs_pb2.DeviceRef
     open_now: bool
     linked: _common_pb2.Linked
-    def __init__(self, address: _Optional[str] = ..., version: _Optional[int] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., open_now: _Optional[bool] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    already_open: bool
+    def __init__(self, address: _Optional[str] = ..., version: _Optional[int] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., open_now: _Optional[bool] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., already_open: _Optional[bool] = ...) -> None: ...
 
 class MovePaneRequest(_message.Message):
     __slots__ = ("workspace", "address", "to", "split")
