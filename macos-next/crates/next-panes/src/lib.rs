@@ -160,7 +160,8 @@ pub enum PanesEvent {
     Panel(serde_json::Map<String, serde_json::Value>),
     /// VEL-103: what a pane's lists and files say, as a post's: a row's link (`Open`), a file tile (`OpenFile`). The
     /// window opens it as it opens a post's
-    Post(PostEvent),    /// EXT-223: the person clicked in a tile's page, a native view GPUI never hears: its panel takes the focus
+    Post(PostEvent),
+    /// EXT-223: the person clicked in a tile's page, a native view GPUI never hears: its panel takes the focus
     Clicked,
 }
 
