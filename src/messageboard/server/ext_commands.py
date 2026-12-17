@@ -564,6 +564,19 @@ def said(conn, request, message: str) -> None:
     blockrows.rewrite(conn, request["post_id"], [])
 
 
+def pane_named(registry, conn, workspace_id: int, extension: str, pane: str | None) -> str:
+    """Which of the extension's panes to open: the one named, else its view, else its first. ValueError for one its
+    catalogue doesn't declare, saying which it has, rather than a pane its node refuses while the app waits on it
+    (EXT-224). An extension the catalogue doesn't know (a node's own folder) opens as asked."""
+    m = manifests(registry, conn, workspace_id).get(extension)
+    ids = [d.id for d in m.panes] if m else []
+    if not pane:
+        return ids[0] if ids and "view" not in ids else "view"
+    if ids and pane not in ids:
+        raise ValueError(f"{pane!r} isn't one of {extension}'s panes: {', '.join(ids)}")
+    return pane
+
+
 def answer_pane(value, m, machine: str) -> dict:
     """An answer's `pane: {open, target}` as the pane to open on `machine`, or ValueError saying what's wrong: one of
     the extension's own [[panes]] that a /command opens, with a target of an object no bigger than any pane's. A pane

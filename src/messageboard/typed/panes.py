@@ -244,16 +244,11 @@ def seen(x: Call, person: int, device: dict | None) -> bool:
 
 
 def pane_of(x: Call, ws: int, extension: str, pane: str | None) -> str:
-    """Which of the extension's panes to open: the one named, else its view, else its first. One its catalogue doesn't
-    declare is 422, saying which it has, rather than a pane its node refuses while the app waits on it (EXT-224). An
-    extension the catalogue doesn't know (a node's own folder) opens as asked."""
-    m = ext_commands.manifests(x.ctx.registry, x.c, ws).get(extension)
-    ids = [d.id for d in m.panes] if m else []
-    if not pane:
-        return ids[0] if ids and "view" not in ids else "view"
-    if ids and pane not in ids:
-        raise ApiError(422, "invalid_request", f"{pane!r} isn't one of {extension}'s panes: {', '.join(ids)}")
-    return pane
+    """ext_commands.pane_named's pane, 422 for one the extension doesn't have."""
+    try:
+        return ext_commands.pane_named(x.ctx.registry, x.c, ws, extension, pane)
+    except ValueError as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
 
 
 def spec_of(x: Call, person: int, handle: str, working: str | None, *, ws: int = 0, extension=None, pane=None, target=None,

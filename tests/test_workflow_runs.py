@@ -324,6 +324,28 @@ panel = { person = "james", page = "https://example.com/{{ event.path }}", instr
             panes.check_layout(tab({"kind": "page", "url": "https://x.dev", "instructions": bad}))
 
 
+def test_a_panel_steps_extension_pane_is_one_its_catalogue_declares(env):
+    """EXT-224: a pane the extension doesn't have fails the step, saying which it has, rather than a pane its node
+    refuses while the person's app waits on it."""
+    from tests.conftest import put_in_catalogue
+    from tests.test_ext_commands import TALLY
+
+    put_in_catalogue(env["data"] / "board.db",
+                     {"extension.toml": TALLY + '[[panes]]\nid = "counters"\ntitle = "Counters"\nformat = "blocks"\n'})
+    save(env, "count", '''name = "Count"
+on = true
+[trigger]
+kind = "webhook"
+[[step]]
+id = "p"
+panel = { person = "james", extension = "tally", pane = "view" }
+''')
+    rid = fire(env, "count", {})
+    workflow_runs.run_ready(env["conn"])
+    run = run_of(env, rid)
+    assert run["state"] == "failed" and "'view' isn't one of tally's panes: counters" in run["error"], run
+
+
 def test_an_events_text_never_mentions_anyone(env):
     # patchbay's review (#security 18010 [18471]): "urgent @shipwright …" in a webhook's text, or ``` ending the
     # wake's fence, woke agents and made deciders
