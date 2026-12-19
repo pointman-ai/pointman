@@ -222,6 +222,27 @@ struct Live {
     too_big: AtomicBool,
     /// Who controls it now, until when (EXT-58).
     control: Mutex<Option<Grant>>,
+    /// What became of control's input since the last grant began (EXT-219): logged when it ends.
+    tally: Mutex<Tally>,
+}
+
+/// Control's input under one grant (EXT-219): how many went to the extension, how many it refused and its last why,
+/// and how many came while control was off. Without it a refusal is seen nowhere: core doesn't pass a video pane's
+/// `refused` on to the apps.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Tally {
+    passed: u64,
+    refused: u64,
+    off: u64,
+    why: Option<String>,
+}
+
+impl Tally {
+    fn line(&self) -> String {
+        let why = self.why.as_deref().map(|w| format!(" (last: {w})")).unwrap_or_default();
+        let (passed, refused, off) = (self.passed, self.refused, self.off);
+        format!("{passed} inputs went to the extension, {refused} refused{why}, {off} came with control off")
+    }
 }
 
 /// A grant to control a pane, as its node keeps it.
@@ -988,6 +1009,20 @@ impl Panes {
         self.emit(live, frame_of(&live.id, "refused", json!({"input": input, "reason": short(reason, 200)})));
     }
 
+    /// The extension turned an input down: the app hears why, and control's input is counted and logged at info
+    /// (at most every [`WARN_EVERY`]), since a video pane's app never hears it (EXT-219).
+    fn input_refused(&self, live: &Live, input: u64, control: bool, reason: &str) {
+        if control {
+            {
+                let mut t = live.tally.lock().unwrap();
+                t.refused += 1;
+                t.why = Some(short(reason, 200));
+            }
+            self.warn(live, || format!("{} refused control's input {input}: {reason}", live.ext));
+        }
+        self.refused(live, input, reason);
+    }
+
     /// One notification from the extension, in the order it sent them.
     fn note(&self, live: &Live, view: &mut View, note: PaneNote) {
         let content_pane = !matches!(live.format, Format::Page | Format::Video | Format::Call);
@@ -1047,15 +1082,19 @@ impl Panes {
                 *last = Some(seq);
             }
             if control_input && !live.controlled() {
+                live.tally.lock().unwrap().off += 1;
                 self.refused(&live, seq, "control is off");
                 return;
             }
             live.inputs.fetch_add(1, Ordering::Relaxed);
+            if control_input {
+                live.tally.lock().unwrap().passed += 1;
+            }
             let event = wire::input_of(&f["event"].take());
             // asked now, in the order inputs came; answered whenever the extension does, or not at all
             // once the pane's closed
             match live.host.ask(&input_request(&id, seq, event)) {
-                Err(e) => self.refused(&live, seq, &e.message),
+                Err(e) => self.input_refused(&live, seq, control_input, &e.message),
                 Ok(asked) => {
                     let me = self.clone();
                     tokio::spawn(async move {
@@ -1063,7 +1102,7 @@ impl Panes {
                         tokio::select! {
                             answer = live.host.answer(asked, INPUT_WAIT) => {
                                 if let Err(e) = answer {
-                                    me.refused(&live, seq, &e.message);
+                                    me.input_refused(&live, seq, control_input, &e.message);
                                 }
                             }
                             _ = closed.wait_for(|c| *c) => {}
@@ -1154,6 +1193,7 @@ impl Panes {
         info!("pane {}: controlled by {by} from {} until {until}", live.id, g.device);
         let shown = json!({"person": by, "device": g.device});
         *live.control.lock().unwrap() = Some(Grant { until, by, device: g.device, n });
+        *live.tally.lock().unwrap() = Tally::default();
         self.ctl(&live.id, "controlled", json!({"until": until, "by": shown}));
         // its end, unless a stop, another grant or the pane's close comes first
         let me = self.clone();
@@ -1181,7 +1221,8 @@ impl Panes {
             }
         };
         if let Some(g) = ended {
-            info!("pane {}: control by {} ended: {reason}", live.id, g.by);
+            let tally = live.tally.lock().unwrap().line();
+            info!("pane {}: control by {} ended: {reason}; {tally}", live.id, g.by);
             let ask = control_request(&live.id, None, &g.by, &g.device);
             if let Ok(asked) = live.host.ask(&ask) {
                 let host = live.host.clone();
@@ -1545,6 +1586,7 @@ impl Panes {
             call: OnceLock::new(),
             too_big: AtomicBool::new(false),
             control: Mutex::new(None),
+            tally: Mutex::new(Tally::default()),
         });
         map.insert(id.to_string(), live.clone());
         Ok((live, notes))
