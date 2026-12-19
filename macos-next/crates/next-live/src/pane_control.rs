@@ -28,6 +28,25 @@ pub(crate) fn payload(ext: &str, pane: &str, machine: &str, ws: &str, until: i64
     next_device::payload(ws, Some(machine), &fields, ts, nonce)
 }
 
+/// What each controlled pane's input came to since its switch went on (EXT-219): how many went up to core, and the
+/// last reason one didn't, so next.log says where a click went. Nothing else on this path is logged.
+static TALLY: std::sync::Mutex<Option<std::collections::HashMap<String, (u64, Option<String>)>>> = std::sync::Mutex::new(None);
+
+fn tally(pane: &str, f: impl FnOnce(&mut (u64, Option<String>))) {
+    let mut t = TALLY.lock().unwrap_or_else(|p| p.into_inner());
+    f(t.get_or_insert_with(Default::default).entry(pane.to_string()).or_default());
+}
+
+/// The tally's line, and the tally gone (the switch went off).
+fn tally_taken(pane: &str) -> String {
+    let mut t = TALLY.lock().unwrap_or_else(|p| p.into_inner());
+    let (sent, why) = t.get_or_insert_with(Default::default).remove(pane).unwrap_or_default();
+    match why {
+        Some(why) => format!("{sent} inputs sent, and some not: {why}"),
+        None => format!("{sent} inputs sent"),
+    }
+}
+
 /// The pane's control as it is now (off for one never asked).
 pub(crate) fn control(shared: &Shared, pane: &str) -> PaneControl {
     shared.state.lock().unwrap().controls.get(pane).cloned().unwrap_or_default()
@@ -52,6 +71,7 @@ pub(crate) fn set(shared: &Arc<Shared>, client: &Client, pane: &str, on: bool) -
         return Err(format!("There's no pane {pane} open here."));
     };
     if !on {
+        eprintln!("pointman-next: pane {pane}: control given back: {}", tally_taken(pane));
         let was = control(shared, pane);
         shared.state.lock().unwrap().controls.remove(pane);
         shared.changed();
@@ -116,6 +136,8 @@ pub(crate) fn ctl(shared: &Shared, pane: &str, f: &Value) {
     let mut st = shared.state.lock().unwrap();
     if let Some(c) = f.get("controlled") {
         let (until, person, device, reason) = next_board::pane_control::controlled_of(c);
+        // the node's word, as read here: a grant that holds turns the picture's surface on (EXT-219)
+        eprintln!("pointman-next: pane {pane}: its node says controlled until {until:?} by {person:?} ({})", reason.as_deref().unwrap_or("-"));
         let ctl = st.controls.entry(pane.to_string()).or_default();
         ctl.controlled(until, person, device, reason, unix_now());
     } else if f.get("closed").is_some() {
@@ -127,10 +149,22 @@ pub(crate) fn ctl(shared: &Shared, pane: &str, f: &Value) {
 
 /// One input to the controlled Mac, as the pane's next input: only while its grant holds and the stream is there.
 pub(crate) fn send(shared: &Arc<Shared>, pane: &str, event: RemoteEvent) -> Result<(), String> {
-    if !control(shared, pane).on(unix_now()) {
-        return Err("control is off".into());
-    }
-    crate::panes::send_unanswered(shared, pane, event.typed())
+    let sent = if control(shared, pane).on(unix_now()) {
+        crate::panes::send_unanswered(shared, pane, event.typed())
+    } else {
+        Err("control is off".into())
+    };
+    tally(pane, |(n, last)| match &sent {
+        Ok(()) => *n += 1,
+        Err(why) => {
+            // each new reason once, not each input
+            if last.as_deref() != Some(why.as_str()) {
+                eprintln!("pointman-next: pane {pane}: an input not sent: {why}");
+                *last = Some(why.clone());
+            }
+        }
+    });
+    sent
 }
 
 #[cfg(test)]

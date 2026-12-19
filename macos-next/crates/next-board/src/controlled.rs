@@ -95,16 +95,36 @@ impl Controlled {
     }
 }
 
-/// "James is controlling this Mac from James's iPad": their name if it's known, else @handle, else Someone.
+/// What a grant controls, as the banner names it: the screen's pane controls this Mac; any other pane only its own
+/// extension's (EXT-219: the browser's sign-in pane is Pointman's browser, not the Mac).
+pub fn what(g: &Grant) -> String {
+    match g.ext.as_str() {
+        "" | "screen" => "this Mac".into(),
+        "browser" => "Pointman's browser".into(),
+        ext => format!("Pointman's {ext} pane"),
+    }
+}
+
+/// The banner window's title for VoiceOver: "This Mac is being controlled", "Pointman's browser is being controlled".
+pub fn title(g: &Grant) -> String {
+    let what = what(g);
+    let mut c = what.chars();
+    let first = c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default();
+    format!("{first} is being controlled")
+}
+
+/// "James is controlling this Mac from James's iPad": their name if it's known, else @handle, else Someone; what's
+/// controlled as [`what`] names it.
 pub fn words(g: &Grant, name: Option<&str>) -> String {
     let who = name
         .filter(|n| !n.is_empty())
         .map(str::to_string)
         .or_else(|| g.person.as_ref().map(|h| format!("@{h}")))
         .unwrap_or_else(|| "Someone".into());
+    let what = what(g);
     match g.device.as_deref().filter(|d| !d.is_empty()) {
-        Some(device) => format!("{who} is controlling this Mac from {device}"),
-        None => format!("{who} is controlling this Mac"),
+        Some(device) => format!("{who} is controlling {what} from {device}"),
+        None => format!("{who} is controlling {what}"),
     }
 }
 
@@ -180,6 +200,21 @@ mod tests {
         assert!(c.here(Some("air"), None, NOW).is_empty(), "ended: no until");
         c.take(&event(json!({"name": "air"}), "pane_31", Some(until)), NOW);
         assert!(c.here(None, None, NOW).is_empty(), "no node here: never");
+    }
+
+    /// EXT-219: the banner names what's controlled: the Mac for the screen's pane, Pointman's browser for its sign-in
+    /// pane, else the extension's own pane.
+    #[test]
+    fn the_banner_names_what_is_controlled() {
+        let mut g = Grant { pane: "pane_1058".into(), machine: "mac-m4".into(), machine_id: String::new(), ext: "screen".into(),
+            person: Some("james".into()), person_id: None, device: Some("James's MacBook Pro (3)".into()), until: NOW + 60 };
+        assert_eq!(words(&g, Some("James")), "James is controlling this Mac from James's MacBook Pro (3)");
+        assert_eq!(title(&g), "This Mac is being controlled");
+        g.ext = "browser".into();
+        assert_eq!(words(&g, Some("James")), "James is controlling Pointman's browser from James's MacBook Pro (3)");
+        assert_eq!(title(&g), "Pointman's browser is being controlled");
+        g.ext = "cam".into();
+        assert_eq!(title(&g), "Pointman's cam pane is being controlled");
     }
 
     /// Core names the machine by its name; should an id come too (or alone), it's matched against this Mac's id.

@@ -840,4 +840,30 @@ mod tests {
         assert!(matches!(tail[2], RemoteEvent::Key { code: control::ESCAPE, down: false, .. }), "and the Esc: {tail:?}");
         assert_eq!(tail.len(), 3, "and the second Esc stayed here: {tail:?}");
     }
+
+    /// EXT-219: a real click in the window, not a call to remote_press: with control on, the press and its release over
+    /// the picture go to the Mac.
+    #[gpui::test]
+    fn a_click_in_the_window_goes_to_the_mac_while_control_is_on(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().screen.shown = true;
+        let board: SharedBoard = fixture.clone();
+        let feed: Arc<dyn VideoFeed> = next_board::video_feed::still();
+        let (view, cx) =
+            cx.add_window_view(move |_, cx| VideoView::new(feed, "mac-m4".into(), cx).with_control(board, "pane_8".into(), "screen".into(), cx));
+        draw(&view, cx);
+        view.update_in(cx, |v, window, cx| v.toggle_control(Some(window), cx));
+        draw(&view, cx);
+        cx.run_until_parked();
+        let at = view.read_with(cx, |v, _| {
+            let b = v.area.get().expect("drawn");
+            gpui::point(b.origin.x + b.size.width * 0.5, b.origin.y + b.size.height * 0.5)
+        });
+        cx.simulate_click(at, Modifiers::default());
+        let sent: Vec<RemoteEvent> = fixture.borrow().screen.sent.iter().map(|(_, e)| e.clone()).collect();
+        assert!(sent.iter().any(|e| matches!(e, RemoteEvent::Pointer { phase: Phase::Down, .. })), "the press went: {sent:?}");
+        assert!(sent.iter().any(|e| matches!(e, RemoteEvent::Pointer { phase: Phase::Up, .. })), "and its release: {sent:?}");
+    }
 }
