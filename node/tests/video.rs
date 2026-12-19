@@ -152,7 +152,11 @@ for line in sys.stdin:
         if ev.get("kind") == "hint" and "audio" in ev:
             muted[p["pane"]["id"]] = not ev["audio"]
         log("input %s %d %s" % (p["pane"]["id"], int(p.get("seq", 0)), json.dumps(ev, sort_keys=True)))
-        ok({})
+        if ev.get("kind") == "key" and ev.get("code") == 99:
+            why = "key code 99 isn't one the pane knows"
+            send({"jsonrpc": "2.0", "id": i, "error": {"code": -32000, "message": why}})
+        else:
+            ok({})
     elif meth == "pane.close":
         targets.pop(p["pane"]["id"], None)
         log("close %s %s" % (p["pane"]["id"], p["reason"]))
@@ -667,16 +671,32 @@ async fn a_signed_grant_lets_control_in_until_its_stopped() {
     let pointed =
         r#"input pane_41 1 {"button": "left", "clicks": 1, "kind": "pointer", "phase": "down", "x": 0.5, "y": 0.5}"#;
     assert!(heard(&dir, pointed).await, "{}", ext_log(&dir));
+    // one the extension turns down (EXT-219): counted, and its why logged, since a video pane's app never hears it
+    let key = json!({"t": "pane", "id": p, "seq": 3, "op": "input",
+                     "event": {"kind": "key", "code": 99, "phase": "down"}});
+    ctl.send(Ctl::Send(key)).unwrap();
+    assert!(heard(&dir, r#"input pane_41 3 {"code": 99, "kind": "key", "phase": "down"}"#).await, "{}", ext_log(&dir));
+    let refused = "demo refused control's input 3: key code 99 isn't one the pane knows";
+    for _ in 0..50 {
+        if node.log_text().contains(refused) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(node.log_text().contains(refused), "{}", node.log_text());
 
     // stopped: the extension and core hear it, and input stops again
     ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": p, "op": "control", "signed": null}))).unwrap();
     let said = ctl_frame(&mut core, &node, p, "controlled", 5.0).await;
     assert_eq!((said["until"].clone(), said["reason"].clone()), (Value::Null, json!("stopped")), "{said}");
     assert!(heard(&dir, "control pane_41 None james phone").await, "{}", ext_log(&dir));
-    ctl.send(Ctl::Send(pointer(2))).unwrap();
+    let ended = "pane pane_41: control by james ended: stopped; 2 inputs went to the extension, 1 refused (last: key \
+                 code 99 isn't one the pane knows), 0 came with control off";
+    assert!(node.log_text().contains(ended), "{}", node.log_text());
+    ctl.send(Ctl::Send(pointer(4))).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let log = ext_log(&dir);
-    assert!(!log.contains("input pane_41 0 ") && !log.contains("input pane_41 2 "), "{log}");
+    assert!(!log.contains("input pane_41 0 ") && !log.contains("input pane_41 4 "), "{log}");
     assert!(node.log_text().contains("pane pane_41: controlled by james from phone until"));
 }
 
