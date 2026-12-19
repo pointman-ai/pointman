@@ -842,28 +842,57 @@ mod tests {
     }
 
     /// EXT-219: a real click in the window, not a call to remote_press: with control on, the press and its release over
-    /// the picture go to the Mac.
+    /// the picture go to the Mac. The screen's pane, and the bug's own: a browser sign-in pane opened with `control`.
     #[gpui::test]
     fn a_click_in_the_window_goes_to_the_mac_while_control_is_on(cx: &mut TestAppContext) {
         use std::cell::RefCell;
+        struct Controllable(Arc<dyn VideoFeed>);
+        impl VideoFeed for Controllable {
+            fn take(&self) -> Option<VideoPicture> {
+                self.0.take()
+            }
+            fn phase(&self) -> VideoPhase {
+                self.0.phase()
+            }
+            fn version(&self) -> u64 {
+                self.0.version()
+            }
+            fn hint(&self, h: VideoHint) {
+                self.0.hint(h)
+            }
+            fn controllable(&self) -> bool {
+                true
+            }
+        }
         cx.update(|cx| next_theme::install(cx, "night"));
-        let fixture = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
-        fixture.borrow_mut().screen.shown = true;
-        let board: SharedBoard = fixture.clone();
-        let feed: Arc<dyn VideoFeed> = next_board::video_feed::still();
-        let (view, cx) =
-            cx.add_window_view(move |_, cx| VideoView::new(feed, "mac-m4".into(), cx).with_control(board, "pane_8".into(), "screen".into(), cx));
-        draw(&view, cx);
-        view.update_in(cx, |v, window, cx| v.toggle_control(Some(window), cx));
-        draw(&view, cx);
-        cx.run_until_parked();
-        let at = view.read_with(cx, |v, _| {
-            let b = v.area.get().expect("drawn");
-            gpui::point(b.origin.x + b.size.width * 0.5, b.origin.y + b.size.height * 0.5)
-        });
-        cx.simulate_click(at, Modifiers::default());
-        let sent: Vec<RemoteEvent> = fixture.borrow().screen.sent.iter().map(|(_, e)| e.clone()).collect();
-        assert!(sent.iter().any(|e| matches!(e, RemoteEvent::Pointer { phase: Phase::Down, .. })), "the press went: {sent:?}");
-        assert!(sent.iter().any(|e| matches!(e, RemoteEvent::Pointer { phase: Phase::Up, .. })), "and its release: {sent:?}");
+        for ext in ["screen", "browser"] {
+            let fixture = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+            fixture.borrow_mut().screen.shown = true;
+            let board: SharedBoard = fixture.clone();
+            let feed: Arc<dyn VideoFeed> = match ext {
+                "browser" => Arc::new(Controllable(next_board::video_feed::still())),
+                _ => next_board::video_feed::still(),
+            };
+            let (view, cx) = cx.add_window_view(move |_, cx| {
+                let v = VideoView::new(feed, "mac-m4".into(), cx);
+                // the sign-in pane as lib.rs builds it: its words for a window, unused since `opened` said `control`
+                let v = if ext == "browser" { v.sign_in(next_board::agents_writes::in_window("mac-m4", true)) } else { v };
+                v.with_control(board, "pane_8".into(), ext.into(), cx)
+            });
+            draw(&view, cx);
+            view.read_with(cx, |v, _| assert!(!v.in_window(), "{ext}: video, not the window's words"));
+            view.update_in(cx, |v, window, cx| v.toggle_control(Some(window), cx));
+            draw(&view, cx);
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| assert_eq!(v.switch_state().map(|s| s.0), Some(true), "{ext}: control on"));
+            let at = view.read_with(cx, |v, _| {
+                let b = v.area.get().expect("drawn");
+                gpui::point(b.origin.x + b.size.width * 0.5, b.origin.y + b.size.height * 0.5)
+            });
+            cx.simulate_click(at, Modifiers::default());
+            let sent: Vec<RemoteEvent> = fixture.borrow().screen.sent.iter().map(|(_, e)| e.clone()).collect();
+            assert!(sent.iter().any(|e| matches!(e, RemoteEvent::Pointer { phase: Phase::Down, .. })), "{ext}: the press went: {sent:?}");
+            assert!(sent.iter().any(|e| matches!(e, RemoteEvent::Pointer { phase: Phase::Up, .. })), "{ext}: and its release: {sent:?}");
+        }
     }
 }
