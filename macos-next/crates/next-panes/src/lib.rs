@@ -385,9 +385,21 @@ impl PanesView {
             Content::Extension(p) if control::switched_on() => p.extension.as_option().map(|e| e.id.clone()),
             _ => None,
         };
+        // EXT-219: the browser's sign-in may be in a visible window on its machine, and then says so in place of video
+        let window = match content {
+            Content::Extension(p) if p.extension.as_option().is_some_and(|e| next_board::agents_writes::browser_sign_in(&e.id, &p.open)) => {
+                let here = self.board.borrow().this_machine().is_some_and(|m| m == machine);
+                Some(next_board::agents_writes::in_window(&machine, here))
+            }
+            _ => None,
+        };
         let board = self.board.clone();
         let v = cx.new(|cx| {
             let v = video::VideoView::new(feed, machine, cx);
+            let v = match window {
+                Some(words) => v.sign_in(words),
+                None => v,
+            };
             match ext {
                 Some(ext) => v.with_control(board, key.to_string(), ext, cx),
                 None => v,

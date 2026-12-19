@@ -382,7 +382,9 @@ impl Root {
             }
         };
         if now.in_pane() && !sg.opened {
-            if let Some(spec) = now.pane_spec(&form.ext, &form.machine) {
+            // EXT-219: on this Mac's own node, the extension may open a visible window to sign in, not video
+            let here = self.board.borrow().this_machine().is_some_and(|m| m == form.machine);
+            if let Some(spec) = now.pane_spec(&form.ext, &form.machine, here) {
                 // the form steps aside, kept as it is for Cancel; the keys go to the window, and so to the pane
                 if let Some(s) = self.sheet.as_mut() {
                     s.aside = true;
