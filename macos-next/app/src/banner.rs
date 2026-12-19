@@ -66,10 +66,10 @@ impl Root {
     /// grant that runs out goes within half a second, without a word from core.
     pub(super) fn sync_banner(&mut self, cx: &mut Context<Self>) {
         let want = self.banner_want();
-        let line = want.as_ref().map(|(l, _)| l.clone());
+        let line = want.as_ref().map(|(l, _, _)| l.clone());
         if line == self.banner_line {
             // the same words: Stop's pane and its problem as they are now
-            if let (Some(w), Some((_, pane))) = (self.banner, want) {
+            if let (Some(w), Some((_, pane, _))) = (self.banner, want) {
                 let problem = self.banner_problem.clone();
                 let _ = w.update(cx, |b, _, cx| {
                     if b.pane != pane || b.problem != problem {
@@ -84,20 +84,20 @@ impl Root {
             let _ = w.update(cx, |_, window, _| window.remove_window());
         }
         self.banner_line = line;
-        let Some((line, pane)) = want else {
+        let Some((line, pane, title)) = want else {
             // gone: what kept it is over
             self.banner_problem = None;
             return;
         };
-        match open(line, pane, self.banner_problem.clone(), cx.entity().downgrade(), cx) {
+        match open(line, pane, title, self.banner_problem.clone(), cx.entity().downgrade(), cx) {
             Ok(w) => self.banner = Some(w),
             Err(e) => self.status = format!("This Mac's banner: {e}"),
         }
     }
 
-    /// The banner's line for this Mac's grants that hold now, and the pane Stop ends; None: none, or no node set up
-    /// here.
-    fn banner_want(&self) -> Option<(String, String)> {
+    /// The banner's line for this Mac's grants that hold now, the pane Stop ends, and the window's title (what's
+    /// controlled: this Mac, or Pointman's browser); None: none, or no node set up here.
+    fn banner_want(&self) -> Option<(String, String, String)> {
         let b = self.board.borrow();
         let all = b.controlled();
         let here = self.machine_here.as_deref()?;
@@ -110,13 +110,13 @@ impl Root {
         let first = grants.first()?;
         let members = b.members();
         let name = controlled::member(first, &members).map(|m| m.name.clone()).filter(|n| !n.is_empty());
-        Some((controlled::line(first, name.as_deref(), grants.len() - 1), first.pane.clone()))
+        Some((controlled::line(first, name.as_deref(), grants.len() - 1), first.pane.clone(), controlled::title(first)))
     }
 }
 
 /// Opens the banner's window: across the top of the screen with the menu bar, just under it, as wide as its words
 /// need (at least 420, at most the screen less 40). A panel that doesn't activate the app or take the keys.
-fn open(line: String, pane: String, problem: Option<String>, root: WeakEntity<Root>, cx: &mut App) -> Result<WindowHandle<Banner>, String> {
+fn open(line: String, pane: String, title: String, problem: Option<String>, root: WeakEntity<Root>, cx: &mut App) -> Result<WindowHandle<Banner>, String> {
     let (bounds, display_id) = place(words_width(&line, cx), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -135,7 +135,7 @@ fn open(line: String, pane: String, problem: Option<String>, root: WeakEntity<Ro
         #[cfg(target_os = "macos")]
         native::as_banner(window);
         let view = cx.new(|_| Banner { line, pane, problem, root, rects: Rects::default() });
-        next_ui::a11y::attach(window, cx, "This Mac is being controlled");
+        next_ui::a11y::attach(window, cx, &title);
         next_ui::a11y::add_screen(cx, &view);
         view
     })
