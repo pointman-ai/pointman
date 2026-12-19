@@ -206,10 +206,14 @@ impl FormSignIn {
         self.pane.is_some() && self.state == "code"
     }
 
-    /// The pane to open, as a layout's spec: the form's extension, on the form's machine.
-    pub fn pane_spec(&self, ext: &str, machine: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    /// The pane to open, as a layout's spec: the form's extension, on the form's machine. `here`: that machine is this
+    /// Mac, so the extension may open a visible window on it instead of video (EXT-219: `window` in its target).
+    pub fn pane_spec(&self, ext: &str, machine: &str, here: bool) -> Option<serde_json::Map<String, serde_json::Value>> {
         let (open, target) = self.pane.clone()?;
-        let target = if target.is_object() { target } else { serde_json::json!({}) };
+        let mut target = if target.is_object() { target } else { serde_json::json!({}) };
+        if here {
+            target["window"] = serde_json::json!(true);
+        }
         let spec = serde_json::json!({"extension": ext, "open": open, "target": target, "machine": machine});
         spec.as_object().cloned()
     }
@@ -217,6 +221,17 @@ impl FormSignIn {
 
 /// What Save sends as a sign-in's code (EXT-156 §3): the extension keeps its session as the value.
 pub const SAVE: &str = "save";
+
+/// EXT-219: a browser sign-in pane whose `opened` came without `control` is in a visible Chrome window on its machine:
+/// the pane says so, in place of video and Control. An extension from before still says `control`, and stays video.
+pub fn in_window(machine: &str, here: bool) -> String {
+    if here { "Sign in in the Chrome window on this Mac".into() } else { format!("Sign in in the Chrome window on {machine}") }
+}
+
+/// Whether a pane is the browser extension's sign-in (`/browser add` › Sign in yourself).
+pub fn browser_sign_in(ext: &str, open: &str) -> bool {
+    ext == "browser" && open == "signin"
+}
 
 /// The Sign-in page as Sign in yourself takes it (Swift's `ExtensionSignIn.start`): an https link with a host, without
 /// the whitespace around it.
@@ -383,9 +398,17 @@ mod tests {
         let s = FormSignIn::of(&json!({"id": "sgn_4", "state": "STATE_CODE", "pane": {"open": "signin", "target": {"session": "s"}}}));
         assert_eq!((s.id.as_str(), s.state.as_str(), s.in_pane(), s.finished()), ("sgn_4", "code", true, false));
         assert_eq!(
-            s.pane_spec("browser", "mac-m4").map(serde_json::Value::Object),
+            s.pane_spec("browser", "mac-m4", false).map(serde_json::Value::Object),
             Some(json!({"extension": "browser", "open": "signin", "target": {"session": "s"}, "machine": "mac-m4"}))
         );
+        // EXT-219: on this Mac, the extension may open a visible window in place of video
+        assert_eq!(
+            s.pane_spec("browser", "mac-m4", true).map(serde_json::Value::Object),
+            Some(json!({"extension": "browser", "open": "signin", "target": {"session": "s", "window": true}, "machine": "mac-m4"}))
+        );
+        assert_eq!(in_window("mac-m4", true), "Sign in in the Chrome window on this Mac");
+        assert_eq!(in_window("studio", false), "Sign in in the Chrome window on studio");
+        assert!(browser_sign_in("browser", "signin") && !browser_sign_in("screen", "signin") && !browser_sign_in("browser", "other"));
         let done = FormSignIn::of(&json!({"id": "sgn_4", "state": "STATE_DONE", "secret": {"name": "browser.x"}, "version": 2, "note": "Kept cookies only"}));
         assert_eq!((done.finished(), done.item.as_deref(), done.version, done.note.as_deref()), (true, Some("browser.x"), Some(2), Some("Kept cookies only")));
         assert_eq!(start_page(" https://spacesheep.dev/login \n").as_deref(), Some("https://spacesheep.dev/login"));

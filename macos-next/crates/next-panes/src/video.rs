@@ -48,6 +48,8 @@ pub struct VideoView {
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// a screen pane's Control, when its switch shows (control.rs)
     remote: Option<Remote>,
+    /// EXT-219: a browser sign-in's words for when its `opened` comes without `control`: it's in a visible window
+    window: Option<String>,
 }
 
 /// A screen pane's Control from this view (Swift's RemoteCaptureView): the board it asks, its pane, and what the
@@ -111,7 +113,22 @@ impl VideoView {
             picture: None,
             area: Rc::default(),
             remote: None,
+            window: None,
         }
+    }
+
+    /// EXT-219: a browser sign-in pane. Opened without `control`, its extension signs the person in in a visible
+    /// Chrome window on its machine, so it says `words` in place of video (and no Control switch shows).
+    pub fn sign_in(mut self, words: String) -> VideoView {
+        self.window = Some(words);
+        self
+    }
+
+    /// Its sign-in is in a visible window: opened (not still opening, nor closed) without `control`.
+    pub fn in_window(&self) -> bool {
+        self.window.is_some()
+            && !self.feed.controllable()
+            && !matches!(self.feed.phase(), VideoPhase::Opening | VideoPhase::Closed(_))
     }
 
     // ---- dd-panes (VEL-103): a screen pane's Control
@@ -416,6 +433,9 @@ impl VideoView {
     /// What it says over the picture (Swift's `status`): how the path's going while there's none, nothing while
     /// pictures come.
     pub fn status(&self) -> Option<String> {
+        if self.in_window() {
+            return self.window.clone();
+        }
         let machine = &self.machine;
         match self.feed.phase() {
             VideoPhase::NoPath { machine } => Some(format!("No direct path to {machine} · trying again")),
@@ -716,6 +736,61 @@ mod tests {
             });
             draw(&view, cx);
             view.read_with(cx, |v, _| assert_eq!(v.switch_state().is_some(), offered, "{ext}, control {flag}"));
+        }
+    }
+
+    /// EXT-219: a browser sign-in opened without `control` is in a visible window on its machine: it says so in place
+    /// of video, with no Control switch. Still opening, it says it's connecting; with `control` (an older extension,
+    /// or a headed start that failed), it's today's video and Control.
+    #[gpui::test]
+    fn a_sign_in_in_a_window_says_so_in_place_of_video_and_control(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        struct Flagged(Arc<Fake>, bool);
+        impl VideoFeed for Flagged {
+            fn take(&self) -> Option<VideoPicture> {
+                self.0.take()
+            }
+            fn phase(&self) -> VideoPhase {
+                self.0.phase()
+            }
+            fn version(&self) -> u64 {
+                self.0.version()
+            }
+            fn hint(&self, h: VideoHint) {
+                self.0.hint(h)
+            }
+            fn controllable(&self) -> bool {
+                self.1
+            }
+        }
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let words = next_board::agents_writes::in_window("mac-m4", true);
+        for flag in [false, true] {
+            let fake = Arc::new(Fake { phase: Mutex::new(VideoPhase::Opening), next: Mutex::new(None), version: Mutex::new(0), hints: Mutex::new(vec![]) });
+            let board: SharedBoard = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+            let feed: Arc<dyn VideoFeed> = Arc::new(Flagged(fake.clone(), flag));
+            let w = words.clone();
+            let (view, cx) = cx.add_window_view(move |_, cx| {
+                VideoView::new(feed, "mac-m4".into(), cx).sign_in(w).with_control(board, "pane_8".into(), "browser".into(), cx)
+            });
+            draw(&view, cx);
+            view.read_with(cx, |v, _| assert_eq!(v.status().as_deref(), Some("Connecting to mac-m4…"), "control {flag}: not opened yet"));
+            *fake.phase.lock().unwrap() = VideoPhase::Attaching;
+            fake.moved();
+            later(&view, cx);
+            view.read_with(cx, |v, _| {
+                assert_eq!(v.in_window(), !flag, "control {flag}");
+                assert_eq!(v.switch_state().is_some(), flag, "control {flag}: a switch only with control");
+                if flag {
+                    assert_eq!(v.status().as_deref(), Some("Connecting to mac-m4…"), "today's video");
+                } else {
+                    assert_eq!(v.status().as_deref(), Some("Sign in in the Chrome window on this Mac"));
+                }
+            });
+            *fake.phase.lock().unwrap() = VideoPhase::Closed("Signed in".into());
+            fake.moved();
+            later(&view, cx);
+            view.read_with(cx, |v, _| assert_eq!(v.status().as_deref(), Some("Signed in"), "closed says why"));
         }
     }
 
