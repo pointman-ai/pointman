@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 # the apps' own sources (their tests and tools print errors for us, not for people)
-SWIFT = [p for d in ("ios/MessageBoard", "macos/MessageBoardMac") for p in sorted((REPO / d).rglob("*.swift"))
+SWIFT = [p for p in sorted((REPO / "ios/MessageBoard").rglob("*.swift"))
          if "/Generated/" not in p.as_posix()]
 # the one place an error's own description is read, to be put in words
 WORDS = REPO / "ios" / "MessageBoard" / "Support" / "LoadStates.swift"

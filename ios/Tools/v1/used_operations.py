@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The API operations the hand-written Swift in ios/ and macos/ uses, written as the generator's `filter`.
+"""The API operations the hand-written Swift in ios/ uses, written as the generator's `filter`.
 
   used_operations.py openapi.json generator-config.yaml [root ...]
 
@@ -72,7 +72,7 @@ def swift_files(roots):
 def main(argv):
     spec, config = Path(argv[1]), Path(argv[2])
     repo = Path(__file__).resolve().parents[3]
-    roots = argv[3:] or [repo / "ios", repo / "macos"]
+    roots = argv[3:] or [repo / "ios"]
     doc = json.load(open(spec))
     ops = sorted({o["operationId"] for item in doc["paths"].values()
                   for o in item.values() if isinstance(o, dict) and "operationId" in o})

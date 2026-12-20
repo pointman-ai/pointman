@@ -48,7 +48,6 @@ NAMES = [   # what names cut code without its path, as extended regexps: an impo
 ALLOWED = {   # (tip file, text on its line): why it may name a cut path
     (".gitignore", "bench/results/transcripts/"): "the bench writes transcripts there at runtime: kept out of git",
     ("ios/MessageBoardTests/RenderTests.swift", "unless deploy/router changed"): "a post's text in a fixture",
-    ("macos/MessageBoardMacTests/MacAppTests.swift", "unless deploy/router changed"): "a post's text in a fixture",
     ("bench/agents/harness.py", "bench/results/transcripts/"): "where it writes its transcripts at runtime",
     ("bench/agents/spawning.py", "bench/results/transcripts/"): "where it writes its transcripts at runtime",
     ("src/messageboard/server/github_evidence.py", '"title": "deploy/push.sh"'):

@@ -12,7 +12,7 @@
 //! - **Next's own channel:** Next's releases are tagged `next-<marketing>-<build>` with `Pointman-Next-<marketing>-<build>.dmg`
 //!   in them; the Mac app's are `mac-<marketing>-<build>` with `Pointman-<marketing>-<build>.dmg`. Each reads only its
 //!   own tags (`Channel`): Swift's `version(of:)` takes `mac-` alone, so it never offers Next's, and Next never offers
-//!   the Mac app's. `fixtures/swift_picks.sh` runs Swift's own code on the fixtures to show it.
+//!   the Mac app's. `fixtures/swift_picks.txt` is what Swift's own code picked from the fixtures, before it was retired.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -510,7 +510,7 @@ mod tests {
         assert!(limited.starts_with("GitHub's list of releases didn't read:"), "{limited}");
     }
 
-    /// The Mac app's own code (MacUpdates.swift, compiled by fixtures/swift_picks.sh) picked what swift_picks.txt says
+    /// The Mac app's own code (MacUpdates.swift, run before the Swift app was retired) picked what swift_picks.txt says
     /// from each list: Next's reading of the Mac's channel picks the same, and Swift never picked a next- tag.
     #[test]
     fn the_mac_channel_picks_what_the_mac_app_picks_and_never_nexts() {

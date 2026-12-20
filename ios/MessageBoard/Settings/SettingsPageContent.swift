@@ -167,12 +167,9 @@ struct SignOutSection: View {
 
 // MARK: - General
 
-/// Settings › General: where web links open, Today's sections, and (on the Mac) the app's zoom.
+/// Settings › General: where web links open and Today's sections.
 struct GeneralSection: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    @AppStorage(AppZoom.key) private var zoom = 1.0
-    #endif
 
     var body: some View {
         Section {
@@ -187,21 +184,8 @@ struct GeneralSection: View {
             })
             .accessibilityIdentifier("general-links")
             TodaySectionsRow()
-            #if os(macOS)
-            let now = AppZoom.clamped(zoom)
-            Picker("Zoom", selection: Binding(get: { AppZoom.steps.min { abs($0 - now) < abs($1 - now) } ?? 1 },
-                                              set: { zoom = $0 })) {
-                ForEach(AppZoom.steps, id: \.self) { Text($0, format: .percent.precision(.fractionLength(0))).tag($0) }
-            }
-            .settingStop(SettingsItem.zoom.id, change: { by in if let next = AppZoom.step(by, from: now) { zoom = next } })
-            .accessibilityIdentifier("general-zoom")
-            #endif
         } footer: {
-            #if os(macOS)
-            Text("Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it.")
-            #else
             Text("Agents open web pages in a pane to show you, unless they open in your browser.")
-            #endif
         }
     }
 }
