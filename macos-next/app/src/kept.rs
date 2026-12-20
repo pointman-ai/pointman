@@ -559,7 +559,7 @@ mod defaults {
 mod tests {
     use super::*;
 
-    /// written by the Mac app's own types and JSONEncoder (tests/fixtures/make_swift_panels.sh)
+    /// written by the Mac app's own types and JSONEncoder (before the Swift app was retired, MB-1145)
     const SWIFT: &[u8] = include_bytes!("../tests/fixtures/swift_panels.json");
 
     /// PaneInstructions.init: the text and who opened the pane, none for spaces, cut to core's most

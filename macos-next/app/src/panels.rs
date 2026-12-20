@@ -5674,7 +5674,7 @@ mod tests {
         });
     }
 
-    /// The Mac app's window, as it kept it (written by its own types: tests/fixtures/make_swift_panels.sh), opens in Next
+    /// The Mac app's window, as it kept it (written by its own types, before it was retired), opens in Next
     /// as it was: the same panels in the same places and sizes, each with its id, the focus on the same one, its terminal
     /// panel offering to open its shell again. Kept again with nothing changed, it's what Swift wrote, field for field; a divider dragged is
     /// written once it's let go, and a window opened from that has it.
@@ -5847,7 +5847,7 @@ mod tests {
         let f = file.clone();
         cx2.update(|window, cx| again.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
         cx2.update(|_, cx| again.update(cx, |r, cx| assert_eq!(r.saved_panels(cx), written)));
-        // NEXT_PANELS_OUT=<folder>: what Next wrote, for make_swift_panels.sh <file> to read with Swift's decoder
+        // NEXT_PANELS_OUT=<folder>: what Next wrote, to compare by hand
         if let Ok(out) = std::env::var("NEXT_PANELS_OUT") {
             let _ = std::fs::copy(&file, std::path::Path::new(&out).join("next_kept.json"));
         }

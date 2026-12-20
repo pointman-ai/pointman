@@ -1,6 +1,6 @@
 # The apps' own settings: what each iPhone, iPad and Mac keeps for itself in UserDefaults, not in core
 # (MB-384; docs/dev/config.md, "Settings docs come from the code"). The Settings page is built from this file
-# (docs/dev/tools/settings.py), and tests/test_app_settings.py fails when the Swift in ios/ or macos/ reads a
+# (docs/dev/tools/settings.py), and tests/test_app_settings.py fails when the Swift in ios/ reads a
 # key (@AppStorage, UserDefaults, the environment) that isn't here, or this lists one nothing reads.
 #
 # Each [[group.setting]]: key (a <placeholder> stands for any text), type, default (a literal, or default_doc
@@ -27,36 +27,17 @@ extensionMachines = "the machines whose nodes run each extension, for a video pa
 "machinePicks.last" = "the machine last picked for each extension command, so its picker starts there"
 "panels.touch.v2" = "the iPad's panels as they were left"
 "panels.touch.tests" = "the panels the app's tests leave"
-"panels.window.v1" = "the Mac's panels as they were left"
-"panels.window.tests" = "the panels the app's tests leave"
 terminalFolders = "the last folder a terminal opened in, per machine"
 "sideSplit.h" = "where a side thread beside its thread, inside the thread's panel, was split from it (MB-592)"
 "sideSplit.v" = "where a side thread under its thread, in a narrow panel, was split from it (MB-592)"
 settingsPage = "the Settings page last open: the Mac's window opens on it again"
 "settingsPage.tests" = "the Settings page the app's tests leave"
-settingsFromTheSandbox = "the Mac's settings carried over once from the App Sandbox's container (LeftTheSandbox)"
-nodeRegisteredForBuild = "the Mac app's build that last registered its node's job: a new build registers it again at launch (ThisMacNode, MB-557)"
 themesEarned = "themes earned so far (core counts them)"
 backgroundMigrated = "the first backgrounds' settings moved once"
 lookBrandV2 = "set once brand v1's Dawn-and-Pulse pin has moved to Night and Day (brand v2, MB-800), so a pair picked later stays"
 catppuccin = "Catppuccin's flavour before theme files: moved once into `look` as catppuccin-<flavour> (MB-380)"
-callShareScreenExplained = "Share Screen's words, shown once before macOS's picker asks for the screen (VOICE-35)"
 "backgroundOn.catppuccin-<flavour>" = "each Catppuccin flavour's Background switch, set once from the old shared one (MB-380)"
-KEYS_SMOKE_STALL = "keys-smoke's environment, not the apps': a shorter stall to sample, in seconds, to see what one is in"
-KEYS_SMOKE_ONLY = "keys-smoke's environment, not the apps': `drop` runs only the panel-drop check, `media` only the media zoom checks"
-KEYS_SMOKE_SCENES = "keys-smoke's environment, not the apps': the Keep awake states its renders draw, as a comma list (`working,schedule,list`); all of them when unset"
-KEYS_SMOKE_SHOTS = "keys-smoke's environment, not the apps': a folder the media checks keep their captures in, as PNGs"
 "workflows.make_shows" = "a workflow's Make as its graph or its step cards, on this device, as last picked (FLOW-12)"
-KEYS_SMOKE_GRAPH_CORE = "keys-smoke's environment, not the apps': a scratch core the graph set talks to, in place of its stand-in (FLOW-12)"
-KEYS_SMOKE_GRAPH_TOKEN = "keys-smoke's environment, not the apps': that scratch core's token"
-RENDER_BENCH_POSTS = "render-bench's environment, not the apps': the posts fixture it opens (MB-713)"
-RENDER_BENCH_OPENS = "render-bench's environment, not the apps': how many times it opens the thread"
-RENDER_BENCH_KEY = "render-bench's environment, not the apps': set, its window is made key, as the one you use"
-RENDER_BENCH_FLOOR = "render-bench's environment, not the apps': set, it measures SwiftUI's bare-row floor instead of the app (MB-716)"
-RENDER_BENCH_LEVEL = "render-bench's environment, not the apps': with RENDER_BENCH_FLOOR, the one level to run (MB-716)"
-RENDER_BENCH_ONLY = "render-bench's environment, not the apps': which suite to run (latency, opens)"
-RENDER_BENCH_RUNS = "render-bench's environment, not the apps': how many runs each latency interaction gets"
-RENDER_BENCH_JSON = "render-bench's environment, not the apps': a file the latency suite writes its figures to"
 XCTestConfigurationFilePath = "XCTest's environment, not the apps': set in a test host, so the Mac app keeps its Keychain in memory (MB-740)"
 
 [[group]]
@@ -101,39 +82,6 @@ type = "bool"
 default = true
 doc = "Whether a theme's scene moves (its file's `[scene] motion`). Even when on, it stays still while Reduce Motion or Low Power Mode is on, to save battery. A Mac whose Low Power Mode is \"Only on Battery\" (System Settings › Battery) stills it the moment it's unplugged, and moves it again once it's plugged in: Settings › Theme › Motion then reads \"Still in Low Power Mode\". It moves at most 30 frames a second, and only while it's on screen."
 source = "ios/MessageBoard/Support/Backdrops.swift"
-
-[[group]]
-id = "app-mac"
-title = "Mac settings"
-emoji = "💻"
-path = "UserDefaults on the Mac"
-how = "Pointman › Settings (⌘,)"
-
-[[group.setting]]
-key = "notify"
-type = "bool"
-default = true
-doc = "Banners for mentions, DMs and replies in threads you follow."
-source = "macos/MessageBoardMac/App/Notifier.swift"
-platforms = ["Mac"]
-
-[[group.setting]]
-key = "appZoom"
-type = "enum"
-default = 1
-values = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
-doc = "The whole app's zoom, as a browser's: View › Actual Size (⌘0), Zoom In (⌘+) and Zoom Out (⌘−). The window's content is laid out narrower and drawn bigger, and reflows; the toolbar stays as it is. A terminal's or a web page's own text isn't zoomed: the same keys change its font or its page zoom while it has the focus, and a project's timeline while it shows."
-source = "macos/MessageBoardMac/App/AppZoom.swift"
-platforms = ["Mac"]
-
-[[group.setting]]
-key = "terminalApp"
-type = "enum"
-default = "pointman"
-values = ["pointman", "ghostty", "iterm2", "terminal", "wezterm", "kitty"]
-doc = "Where terminals open: in a Pointman pane, or your own terminal app. Only installed ones are offered, and it goes back to `pointman` when the app has gone."
-source = "macos/MessageBoardMac/Support/TerminalApps.swift"
-platforms = ["Mac"]
 
 [[group]]
 id = "app-views"

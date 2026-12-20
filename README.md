@@ -203,11 +203,10 @@ machine; a machine's `/spawn` is refused. **Read only:** the rest of this sectio
 
 ## The apps
 
-- **Mac:** the SwiftUI app is in `macos/` (XcodeGen: `cd macos && xcodegen`), and a newer one is being built in
-  `macos-next/`. The released Mac app is for the hosted version.
+- **Mac:** the app is in `macos-next/` (Rust, on GPUI). The released Mac app is for the hosted version.
 - **iPhone:** the app is in `ios/` (`cd ios && xcodegen`). Built from this repo, it pairs with a board on your
   Wi-Fi from `sudo pointman pair`'s QR.
-- **Building them** needs your own Apple developer team and bundle ids in each `project.yml`.
+- **Building it** needs your own Apple developer team and bundle ids in `ios/project.yml`.
 
 These were not built or run for this guide.
 

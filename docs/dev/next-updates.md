@@ -18,8 +18,8 @@ A release is offered when it's published (not a draft, not a prerelease), has it
 number is newer than the running build's: compared number by number (`202611071030`, `1.10` over `1.9`), and a build
 that isn't numbers is never newer. Of two with the same build, the first listed is kept.
 
-`crates/next-updates/fixtures/swift_picks.sh` compiles `MacUpdates.swift` itself and runs its `newest(in:)` on the
-fixtures, which mix both apps' releases; `swift_picks.txt` holds what it picked. next-updates' tests check that Next's
+`crates/next-updates/fixtures/swift_picks.txt` holds what `MacUpdates.swift`'s own `newest(in:)` picked from the
+fixtures, which mix both apps' releases (run before the Swift app was retired, MB-1145). next-updates' tests check that Next's
 reading of the Mac's channel picks the same, that Swift never picked a `next-` tag, and that Next never picks a `mac-`
 one.
 

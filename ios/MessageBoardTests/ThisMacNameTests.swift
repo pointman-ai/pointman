@@ -14,10 +14,10 @@ final class ThisMacNameTests: XCTestCase {
         XCTAssertNil(ThisMacName.host(gethostname: { nil }))
         XCTAssertFalse((ThisMacName.systemHostName() ?? "").isEmpty, "this machine's own hostname")
 
-        // the three places and the helper never name a call that looks the Mac up
+        // the places and the helper never name a call that looks the Mac up
         let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         for path in ["MessageBoard/Support/ThisMacName.swift", "MessageBoard/Support/Pairing.swift",
-                     "MessageBoard/Support/DeviceKey.swift", "../macos/MessageBoardMac/Support/ThisMacNode.swift"] {
+                     "MessageBoard/Support/DeviceKey.swift"] {
             let code = try String(contentsOf: ios.appendingPathComponent(path), encoding: .utf8)
                 .split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
             XCTAssertFalse(code.contains("Host.current()"), "\(path) looks the Mac up")

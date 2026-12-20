@@ -10,7 +10,7 @@ from functools import cache
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SWIFT = [p for d in ("ios", "macos") for p in sorted((REPO / d).rglob("*.swift"))
+SWIFT = [p for p in sorted((REPO / "ios").rglob("*.swift"))
          if "Tests" not in p.parent.as_posix() and "/Generated/" not in p.as_posix() and "UITests" not in p.as_posix()]
 SETTINGS = tomllib.loads((REPO / "ios" / "settings.toml").read_text(encoding="utf-8"))
 
@@ -104,8 +104,8 @@ def known(key: str, keys, unlisted) -> bool:
 
 def test_the_scan_sees_reads():
     found = {k for _, _, ks in every_read() for k in ks or []}
-    assert {"look", "lookDay", "backgroundOn.*", "notify", "terminalApp", "ganttDays", "DailiesToken",
-            "panels.window.v1", "MB_TESTS_USE_PAIRED_BOARD"} <= found
+    assert {"look", "lookDay", "backgroundOn.*", "ganttDays", "DailiesToken",
+            "MB_TESTS_USE_PAIRED_BOARD"} <= found
 
 
 def test_every_key_the_apps_read_is_listed():
