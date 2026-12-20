@@ -366,7 +366,7 @@ pub fn label(text: &str) -> String {
     text.to_uppercase()
 }
 
-/// Brand v2's typefaces (Type.swift `Typeface`), built in from ios/Fonts.
+/// Brand v2's typefaces (Type.swift `Typeface`), built in from fonts/.
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 
@@ -440,16 +440,16 @@ pub trait Typed: Styled + Sized {
 
 impl<T: Styled + Sized> Typed for T {}
 
-/// Geist and Geist Mono, each in Regular, Medium, SemiBold and Bold (ios/Fonts, which both Swift apps bundle).
+/// Geist and Geist Mono, each in Regular, Medium, SemiBold and Bold (fonts/, under the OFL; the iPhone app has its own copy).
 const FACES: [&[u8]; 8] = [
-    include_bytes!("../../../../ios/Fonts/Geist-Regular.ttf"),
-    include_bytes!("../../../../ios/Fonts/Geist-Medium.ttf"),
-    include_bytes!("../../../../ios/Fonts/Geist-SemiBold.ttf"),
-    include_bytes!("../../../../ios/Fonts/Geist-Bold.ttf"),
-    include_bytes!("../../../../ios/Fonts/GeistMono-Regular.ttf"),
-    include_bytes!("../../../../ios/Fonts/GeistMono-Medium.ttf"),
-    include_bytes!("../../../../ios/Fonts/GeistMono-SemiBold.ttf"),
-    include_bytes!("../../../../ios/Fonts/GeistMono-Bold.ttf"),
+    include_bytes!("../fonts/Geist-Regular.ttf"),
+    include_bytes!("../fonts/Geist-Medium.ttf"),
+    include_bytes!("../fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../fonts/Geist-Bold.ttf"),
+    include_bytes!("../fonts/GeistMono-Regular.ttf"),
+    include_bytes!("../fonts/GeistMono-Medium.ttf"),
+    include_bytes!("../fonts/GeistMono-SemiBold.ttf"),
+    include_bytes!("../fonts/GeistMono-Bold.ttf"),
 ];
 
 struct FontsLoaded;
