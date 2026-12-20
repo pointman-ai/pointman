@@ -1,11 +1,7 @@
 import CryptoKit
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Terminals from the apps (MB-265; Support/Terminals.swift, Support/QuestionCard.swift): frames and
 /// the sealed key as the node reads them (vectors made with core's own vault.py and `cryptography`),
@@ -364,12 +360,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(target?.title, "nvim . on studio · ~/x")
         XCTAssertEqual(PanelLayoutBridge.terminalSpec(target!, keeping: core), core, "back to core as it came")
         XCTAssertEqual(PanelLayoutBridge.terminalTarget(PanelLayoutBridge.terminalSpec(.shell(on: "studio", in: "~/x")))?.command, nil)
-        #if os(macOS)
-        XCTAssertEqual(PanelTitles.title(PanelContent(kind: .terminal, pane: core), model: AppModel()), "nvim . · studio",
-                       "the panel's header, before it's open too")
-        #else
         XCTAssertEqual(TileTitles.title(PanelContent(kind: .terminal, pane: core), model: AppModel()), "nvim . on studio")
-        #endif
     }
 
     /// The node closes the terminal when its program exits: a clean exit is an end, which on_exit follows; a failed
@@ -531,7 +522,6 @@ final class TerminalTests: XCTestCase {
         XCTAssertNil(TerminalTarget.session("panels", on: "mac-m4").refForOpen().paneRef)
     }
 
-    #if os(iOS)
     /// Several terminals on one iPhone or iPad keep a Ghostty view each, since the screen lives in the surface:
     /// switching to another in the sheet and back gives the same view (the same bytes), and a terminal done
     /// with lets its view go (loupe, 6653 [7842]).
@@ -553,7 +543,6 @@ final class TerminalTests: XCTestCase {
         TerminalViewCache.forget(a.id)
         TerminalViewCache.forget(b.id)
     }
-    #endif
 
     /// A shell you opened takes the keys as it opens; one an agent's pane opened by itself waits for a click
     /// or tap, so a reply being typed doesn't go into it; a session waits for Take the keys.

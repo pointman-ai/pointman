@@ -37,11 +37,7 @@ enum CodeBoxes {
         return from...to
     }
 
-    #if os(macOS)
-    static let font = Font.mono(.callout).weight(.regular)
-    #else
     static let font = Font.mono(.footnote).weight(.regular)
-    #endif
 }
 
 // MARK: - what the boxes draw

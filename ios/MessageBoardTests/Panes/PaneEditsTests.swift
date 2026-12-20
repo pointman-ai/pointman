@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Pane edits (TYPES-12): every case in proto/fixtures/panes/edits.json, the cases core's pane_edits.py and the node
 /// pass too. A case with `after` gives that content, as protobuf's JSON writes it; a `refused` one throws, saying which

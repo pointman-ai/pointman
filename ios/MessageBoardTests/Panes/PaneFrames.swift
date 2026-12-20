@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// A pane's frames as the tests write them: stream.proto's Frame in protobuf's JSON, as the wire has it (StreamFrames).
 enum PaneFrames {

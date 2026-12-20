@@ -35,11 +35,7 @@ struct DecisionCard: View {
     private enum Writing { case answer, settle }
 
     /// How tall your own words' field grows before it scrolls: as each app's reply box (MB-853)
-    #if os(macOS)
-    private static let lines = 1...10
-    #else
     private static let lines = 1...6
-    #endif
 
     /// What a tap sends: an answer or a settling, an option's number or your own words.
     private struct Tap: Equatable {
@@ -109,10 +105,7 @@ struct DecisionCard: View {
             Button { signingIn = SecretDraft(form: form) } label: {
                 Label("Sign in to \(model.extensions?.first { $0.id == s.ext }?.name ?? s.ext)", systemImage: "person.badge.key")
             }
-            .inkButton().clickable()
-            #if os(macOS)
-            .controlSize(.large)
-            #endif
+            .inkButton()
             .padding(.leading, 8)
             .accessibilityIdentifier("decision-sign-in")
             .task { if model.extensions == nil { await model.refreshExtensions() } }   // its name, not its id
@@ -188,12 +181,10 @@ struct DecisionCard: View {
                 Label(a.how == "asked_again" ? "See the new question" : a.how == "reply" ? "See the reply" : "See where",
                       systemImage: "arrow.turn.down.right")
                     .font(.caption.weight(.semibold))
-                    #if os(iOS)
                     .frame(minHeight: 44, alignment: .leading)
-                    #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new)
             .padding(.leading, 8)
         }
     }
@@ -206,7 +197,7 @@ struct DecisionCard: View {
         if canAnswer {
             // a tap chooses it; what its words name opens from its menu (MB-660)
             Button { Task { await answer(choice: n) } } label: { optionRow(n, label, d, chosen: false, live: true) }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
                 .disabled(sending != nil)
                 .accessibilityLabel("Option \(n): \(label)\(n == d.pick ? ", recommended" : "")")
                 .contextMenu { RefMenuItems(RefTargets.links(in: RefText.attributed(label))) }
@@ -239,9 +230,7 @@ struct DecisionCard: View {
             if sending == n { MarkLoader().controlSize(.small) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        #if os(iOS)
         .frame(minHeight: 44)
-        #endif
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .fill(chosen ? Tone.done.opacity(Fill.chip) : live ? Color.primary.opacity(0.05) : .clear))
         .contentShape(Rectangle())
@@ -268,22 +257,11 @@ struct DecisionCard: View {
                     .lineLimit(Self.lines)
                     .textFieldStyle(.roundedBorder)
                     .focused($wordsFocused)
-                    #if os(macOS)
-                    .onSubmit { send() }
-                    .onKeyPress(.return, phases: .down) { press in
-                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option),
-                              let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor
-                        else { return .ignored }
-                        editor.insertNewlineIgnoringFieldEditor(nil)
-                        return .handled
-                    }
-                    .help("↩ sends, ⇧↩ starts a new line")
-                    #endif
                 if sending == 0 {
                     MarkLoader().controlSize(.small)
                 } else {
                     Button(writing == .settle ? "Save" : "Send") { send() }
-                        .inkButton().clickable()
+                        .inkButton()
                         .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -296,7 +274,7 @@ struct DecisionCard: View {
             layout {
                 Button { writing = .answer } label: { wordsLabel("Other…") }
                     .onAppear { if writing == nil, !Drafts.text("decision-\(message.id)").isEmpty { writing = .answer } }   // your words, still there
-                    .buttonStyle(.plain).clickable()
+                    .buttonStyle(.plain)
                 Menu {
                     ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
                         Button { Task { await settle(choice: i + 1) } } label: { Text(verbatim: "\(i + 1). \(label)") }
@@ -305,7 +283,7 @@ struct DecisionCard: View {
                 } label: {
                     wordsLabel("Already decided")
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().clickable()
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .accessibilityHint("Say which option was decided in the channel, or what")
             }
             .disabled(sending != nil)
@@ -315,9 +293,7 @@ struct DecisionCard: View {
 
     private func wordsLabel(_ title: String) -> some View {
         Text(title).font(.callout.weight(.medium)).foregroundStyle(Tone.new)
-            #if os(iOS)
             .frame(minHeight: 44)
-            #endif
             .contentShape(Rectangle())
     }
 

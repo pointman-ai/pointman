@@ -1,11 +1,7 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
 import SwiftUI
 import UIKit
-#endif
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342): the tree's changes, core's layout adopted
 /// keeping panels' ids, kept between launches, the stack's order, and the badge rule for a pane an agent
@@ -111,7 +107,6 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(tall.tree.shape, "v50(channel,terminal)", "where there's room: below a tall tile")
     }
 
-    #if os(iOS)
     /// The iPad's columns: a terminal shown with no tile holding it (an agent's session from its profile, the banner's
     /// Show) goes in a tile, with no sheet, and the profile over the tiles steps aside. Each tile's terminal is its own,
     /// not only the newest (James, 1018 [10056]).
@@ -144,7 +139,6 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertNil(TerminalTile.session(Panel(content: .channel(649)), in: model))
         XCTAssertNil(TerminalTile.session(Panel(content: PanelContent(kind: .terminal, session: "gone")), in: model))
     }
-    #endif
 
     func testTheLastPanelStays() {
         let t = tiles()
@@ -246,7 +240,6 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.count, 3)
     }
 
-    #if os(iOS)
     /// The iPad's columns: a project's row and the Roadmap's open their tiles every time, the row picked while it shows
     /// (James, 2141 [15646], [16126]).
     func testTheColumnsOpenAProjectInATile() {
@@ -270,7 +263,6 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(model.detailRoot, .roadmap)
         XCTAssertEqual(model.detailPath, [], "no screen pushed")
     }
-    #endif
 
     func testEachChangeIsToldOnceAndFocusIsnt() {
         let t = tiles()
@@ -624,7 +616,6 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(left, [pane], "its tile closed")
     }
 
-    #if os(iOS)
     /// A video pane's tile pinched closed (James, 12433 [12440]) goes as ✕ closes it: its slot is told, so its stream
     /// stops. A small pinch springs back, and two fingers moving it keep it and its stream. A slice of the ring opens
     /// a tile beside it; let go in the hub, nothing.
@@ -684,7 +675,6 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertNil(t.tree.panel(pane), "pinched closed")
         XCTAssertEqual(left, [pane], "its slot told once, so its stream stops")
     }
-    #endif
 
     /// Core's layout followed: a pane it keeps (matched, or moved) stays; one it hasn't goes.
     func testCoresLayoutWithoutAPaneTellsItsSlot() {

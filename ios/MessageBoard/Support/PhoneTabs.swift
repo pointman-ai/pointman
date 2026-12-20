@@ -26,7 +26,6 @@ struct PhoneTabs: Equatable {
     var list: [JSONValue] { items.map(JSONValue.string) }
 }
 
-#if os(iOS)
 extension PhoneTabs {
     /// The tabs: what's set, less what the phone hasn't (Telemetry); with nothing left, Home alone.
     var tabs: [Tab] {
@@ -59,4 +58,3 @@ extension PhoneTabs {
             .filter { !tabs.contains($0) && !home.contains($0) }
     }
 }
-#endif

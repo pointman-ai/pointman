@@ -538,7 +538,6 @@ extension TouchTiles {
         return present.contains { $0.handle == agent && $0.until > now }
     }
 
-    #if os(iOS)
     /// The iPad's columns, which have no terminal sheet: the terminal the app would show in it goes in a tile
     /// (placeTerminal), and a profile or file open over the tiles steps aside for it (SplitView).
     func placeShownTerminal(_ model: AppModel) {
@@ -548,12 +547,10 @@ extension TouchTiles {
         if !model.detailPath.isEmpty { model.detailPath = [] }
         placeTerminal(session.id.uuidString, target: session.target)
     }
-    #endif
 
     /// Hooks these panels up to the app: who you are, and where you are.
     func connect(_ model: AppModel) {
         me = { [weak model] in model?.me?.handle }
-        #if os(iOS)
         // the iPad's sidebar, Today's rings and ⌘1/⌘3: the lists as tiles (James, channel 5179 [12954])
         model.openTile = { [weak self] tab in
             switch tab {
@@ -568,18 +565,13 @@ extension TouchTiles {
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])
         model.openExtension = { [weak self] page in self?.openExtensions(page) }   // pointman://extension/ID (MB-660)
-        #endif
         inChannel = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }
             let viewing: Int?
             if self.stackShown {
                 viewing = self.focusedPanel?.content?.kind == .channel ? self.focusedPanel?.content?.channel : nil
             } else {
-                #if os(iOS)
                 viewing = model.paths[model.listSheet ?? model.tab]?.last?.channelID      // a list's sheet is in front
-                #else
-                viewing = model.paths[model.tab]?.last?.channelID
-                #endif
             }
             return Self.inAgentsChannel(agent, beside: beside, viewing: viewing, present: viewing.flatMap { model.channelPresent[$0] } ?? [])
         }

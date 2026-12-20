@@ -142,10 +142,6 @@ struct TraceNavigator: View {
     var shown: (channel: Int, trace: PaneTrace)? = nil
 
     @Environment(AppModel.self) private var model: AppModel?
-    #if os(macOS)
-    @Environment(\.panelFocused) private var panelFocused
-    @Environment(\.isEnabled) private var isEnabled
-    #endif
     @State private var query = ""
     @State private var agent: String?
     @State private var machine: String?
@@ -173,10 +169,6 @@ struct TraceNavigator: View {
     var body: some View {
         let items = listed
         let sel = items.first { $0.id == selected }?.id ?? items.first?.id
-        #if os(macOS)
-        let _ = TraceProbe.noteNavigator(items.map(\.id), selected: sel, opened: opened,
-                                         keys: keysInTrace ? "trace" : focus.map { $0 == .list ? "list" : "search" })
-        #endif
         Group {
             if wide {
                 HStack(spacing: 0) {
@@ -192,7 +184,7 @@ struct TraceNavigator: View {
                 VStack(spacing: 0) {                                    // a phone: the trace takes the pane, with Back
                     HStack {
                         Button { close() } label: { Label("Traces", systemImage: "chevron.backward") }
-                            .buttonStyle(.plain).foregroundStyle(Tone.working).clickable()
+                            .buttonStyle(.plain).foregroundStyle(Tone.working)
                         Spacer()
                     }
                     .padding(Space.s)
@@ -205,16 +197,6 @@ struct TraceNavigator: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { if let shown, opened == nil { opened = shown.channel } }
         .task { await checkProjects() }
-        #if os(macOS)
-        .onKeyPress(phases: [.down, .repeat]) { key($0, items, selected: sel) }
-        .task(id: panelFocused && isEnabled && !keysInTrace) {        // the list's keys while its panel has the focus (MB-619)
-            let want = panelFocused && isEnabled && !keysInTrace
-            if !want { if focus == .list { focus = nil }; return }
-            if focus == nil { focus = .list }
-            try? await Task.sleep(for: .milliseconds(120))
-            if !Task.isCancelled, focus == nil, !keysInTrace { focus = .list }
-        }
-        #endif
         .accessibilityIdentifier("trace-navigator")
     }
 
@@ -237,7 +219,6 @@ struct TraceNavigator: View {
                                     .contentShape(Rectangle())
                                     .onTapGesture { selected = item.id; open(item) }
                                     .contextMenu { RefMenuItems(Self.refs(item)) }    // its channel, agents, machines (MB-660)
-                                    .refTargets(item.title.isEmpty ? "This trace" : item.title, Self.refs(item), live: item.id == sel)
                             }
                         }
                         if items.isEmpty && link == nil {
@@ -248,7 +229,7 @@ struct TraceNavigator: View {
                         }
                         if summaries.more, link == nil {
                             Button("Older traces") { older() }
-                                .buttonStyle(.bordered).controlSize(.small).font(.smallControl).clickable()
+                                .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
                                 .frame(maxWidth: .infinity).padding(Space.m)
                                 .onAppear { older() }                     // reached the end: the next page
                         }
@@ -256,11 +237,6 @@ struct TraceNavigator: View {
                 }
                 .onChange(of: sel) { _, id in if let id { proxy.scrollTo(id) } }
             }
-            #if os(macOS)
-            .focusable()
-            .focusEffectDisabled()
-            .focused($focus, equals: .list)
-            #endif
         }
     }
 
@@ -272,13 +248,6 @@ struct TraceNavigator: View {
                     .textFieldStyle(.plain)
                     .focused($focus, equals: .search)
                     .onSubmit { leaveSearch(opening: true) }
-                    #if os(macOS)
-                    .onKeyPress(.escape) {
-                        if query.isEmpty { leaveSearch(opening: false) } else { query = "" }
-                        return .handled
-                    }
-                    .onKeyPress(.downArrow) { leaveSearch(opening: false); return .handled }
-                    #endif
                     .accessibilityIdentifier("trace-search")
                 if summaries.loading { MarkLoader().controlSize(.small) }
             }
@@ -303,12 +272,7 @@ struct TraceNavigator: View {
     }
 
     private static var searchPrompt: String {
-        #if os(macOS)
-        let k = Keys.shared.symbols("trace.filter")
-        return k.isEmpty ? "Search traces, or paste a link" : "Search traces, or paste a link   \(k)"
-        #else
         return "Search traces, or paste a link"
-        #endif
     }
 
     /// A chip: its name, or what's picked, and a menu of choices and Any.
@@ -388,7 +352,7 @@ struct TraceNavigator: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.m)
         }
-        .buttonStyle(.plain).foregroundStyle(Tone.working).clickable()
+        .buttonStyle(.plain).foregroundStyle(Tone.working)
         .accessibilityIdentifier("trace-link")
     }
 
@@ -400,13 +364,8 @@ struct TraceNavigator: View {
                 if wide {                                           // a phone has Back instead
                     HStack(spacing: Space.s) {
                         Spacer()
-                        #if os(macOS)
-                        Button { popOut(opened) } label: { Label("Open in a Panel", systemImage: "rectangle.portrait.and.arrow.right") }
-                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).clickable()
-                            .help("Open in a panel of its own (⌥↩)")
-                        #endif
                         Button { close() } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).clickable()
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
                             .help("Close (Esc)")
                     }
                     .padding(.horizontal, Space.m).padding(.top, Space.s)
@@ -419,9 +378,6 @@ struct TraceNavigator: View {
                     }
                 }
                 .id(opened)
-                #if os(macOS)
-                .environment(\.panelFocused, panelFocused && keysInTrace)    // the keys go in with ↩, out with Esc
-                #endif
             }
             .accessibilityIdentifier("trace-opened")
         }
@@ -455,21 +411,7 @@ struct TraceNavigator: View {
     private func close() {
         opened = nil
         keysInTrace = false
-        #if os(macOS)
-        focus = .list
-        #endif
     }
-
-    #if os(macOS)
-    /// A channel's trace into a panel of its own, where there's room (PanelsView's openPanel), and gone from the right.
-    private func popOut(_ channel: Int?) {
-        guard let channel else { return }
-        let content = PanelContent(kind: .pane, pane: CoreTrace.channel(channel).spec)
-        if TraceProbe.on { TraceProbe.popped = content }
-        NotificationCenter.default.post(name: Notification.Name("mb.openPanel"), object: content)
-        close()
-    }
-    #endif
 
     private func openLink(_ link: (channel: Int?, post: Int?)) async {
         var channel = link.channel
@@ -502,50 +444,9 @@ struct TraceNavigator: View {
     // MARK: keys
 
     private func leaveSearch(opening: Bool) {
-        #if os(macOS)
-        focus = .list
-        #endif
         if opening, let link { Task { await openLink(link) } }
     }
 
-    #if os(macOS)
-    /// keys.toml's trace.*: j/k and gg/G move, ↩ opens on the right (and gives it the keys), ⌥↩ pops it out, / searches,
-    /// Esc gives the keys back from the trace, then closes it, then clears the search.
-    private func key(_ press: KeyPress, _ items: [PaneTraceSummaries.Item], selected sel: String?) -> KeyPress.Result {
-        if keysInTrace {                        // the trace's own keys come first; of what it lets through, Esc and ⌥↩
-            guard press.key == .escape || press.key == .return && press.modifiers.contains(.option) else { return .ignored }
-            switch Keys.shared.pressed(in: "trace") {
-            case .act("trace.close"): keysInTrace = false; focus = .list
-            case .act("trace.pop_out"): popOut(opened)
-            default: return .ignored
-            }
-            return .handled
-        }
-        // the trace gave the keys back, so the list has them unless the search does: not `focus == .list`, which
-        // AppKit makes true a moment after `focus = .list` (on a busy Mac over 0.2 s), and a second Esc that
-        // came sooner was lost, leaving the trace open (MB-779)
-        guard focus != .search else { return .ignored }
-        let at = items.firstIndex { $0.id == sel } ?? 0
-        func pick(_ i: Int) { if items.indices.contains(i) { selected = items[i].id } }
-        switch Keys.shared.pressed(in: "trace") {
-        case .act("trace.next"): pick(min(at + 1, items.count - 1))
-        case .act("trace.previous"): pick(max(at - 1, 0))
-        case .act("trace.first"): pick(0)
-        case .act("trace.last"): pick(items.count - 1)
-        case .act("trace.card"), .act("trace.unfold"):
-            if let link { Task { await openLink(link) } } else if items.indices.contains(at) { open(items[at], keys: true) }
-        case .act("trace.pop_out"): if items.indices.contains(at) { popOut(items[at].channel) }
-        case .act("trace.filter"): focus = .search
-        case .act("trace.close"):
-            if opened != nil { close() } else if !query.isEmpty || agent != nil || machine != nil || project != nil {
-                query = ""; agent = nil; machine = nil; project = nil
-            } else { return .ignored }
-        case .hold: return .handled
-        default: return .ignored
-        }
-        return .handled
-    }
-    #endif
 }
 
 /// A running trace's agents' bars, as the Live list drew them (TraceAgentBars), under its line in the navigator.

@@ -235,8 +235,6 @@ struct PaneGroupView: View {
         }
         .saturation(enabled ? 1 : 0)
         .opacity(enabled ? 1 : 0.6)
-        .refTargets("This pane's machines", panes.compactMap(\.machine).map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) },
-                    level: .header)                     // ⌥⌘L on the Mac (MB-660)
         .accessibilityIdentifier("pane-group")
     }
 

@@ -531,9 +531,6 @@ struct WorkflowGraphBar: View {
             if state.zoomed {
                 Button { state.zoomed = false } label: { Label("Fit", systemImage: "arrow.down.right.and.arrow.up.left") }
                     .buttonStyle(.borderless).font(.caption)
-                    #if os(macOS)
-                    .help(Keys.shared.hint("The whole graph in view", "graph.fit"))
-                    #endif
                     .accessibilityIdentifier("graph-fit")
             }
         }
@@ -549,9 +546,6 @@ struct WorkflowGraphBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
-        #if os(macOS)
-        .help(Keys.shared.hint(on ? "Only the picked node's wires' values" : "Every wire's value", key))
-        #endif
     }
 
     /// The types this graph's data ports carry, in the key's order.
@@ -575,9 +569,6 @@ struct WorkflowGraphBar: View {
         .accessibilityAddTraits(on.wrappedValue ? .isSelected : [])
         .accessibilityLabel("\(title) wires")
         .accessibilityValue(on.wrappedValue ? "shown" : "hidden")
-        #if os(macOS)
-        .help(Keys.shared.hint(on.wrappedValue ? "Hide the \(title.lowercased()) wires" : "Show the \(title.lowercased()) wires", key))
-        #endif
     }
 
     private func passes(_ count: Int) -> some View {
@@ -592,9 +583,6 @@ struct WorkflowGraphBar: View {
                 .accessibilityLabel("The next time")
         }
         .buttonStyle(.borderless)
-        #if os(macOS)
-        .help(Keys.shared.hint("Each time through the loop", "graph.next_pass"))
-        #endif
     }
 }
 
@@ -761,13 +749,9 @@ struct WorkflowGraphPanel: View {
     @State private var pinch: CGFloat = 1
     /// the inspector's column beside the canvas
     static let inspector: CGFloat = 300
-    #if os(iOS)
     /// a phone's width (or an iPad's narrow window): the details go under the canvas
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var side: Bool { beside && sizeClass != .compact && (width == 0 || width >= 720) }
-    #else
-    private var side: Bool { beside && (width == 0 || width >= 720) }
-    #endif
 
     /// The canvas's size: the nodes', and the value labels' past them (Fit takes them in).
     private func size(_ layout: WorkflowGraphLayout) -> CGSize {
@@ -798,11 +782,6 @@ struct WorkflowGraphPanel: View {
                 canvas(layout)
                 if let node = shownNode { details(node) }
             }
-            #if os(macOS)
-            if focused {
-                Text(hints).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("graph-hints")
-            }
-            #endif
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: focused) { _, now in keys(now) }
@@ -831,10 +810,6 @@ struct WorkflowGraphPanel: View {
             Text("Pick a node").font(.headline)
             Text("Its ports show here: each one's type, what fills it, and in a run what it carried.")
                 .font(.callout).foregroundStyle(.secondary)
-            #if os(macOS)
-            Text("\(Keys.shared.symbols("workflows.graph")) gives the graph the keys, then \(Keys.shared.symbols("graph.details")).")
-                .font(.caption).foregroundStyle(.tertiary)
-            #endif
         }
         .padding(Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -853,9 +828,6 @@ struct WorkflowGraphPanel: View {
                 ZStack(alignment: .topLeading) {
                     WorkflowGraphCanvas(graph: drawn, kinds: kinds, layout: layout, run: run, problems: problems, diff: diff, state: state) { _ in
                         state.details = true
-                        #if os(macOS)
-                        focused = true
-                        #endif
                     }
                     .scaleEffect(scale(layout), anchor: .topLeading)
                     .frame(width: size(layout).width * scale(layout), height: size(layout).height * scale(layout), alignment: .topLeading)
@@ -871,7 +843,6 @@ struct WorkflowGraphPanel: View {
                 }
             }
             .frame(height: min(size(layout).height * scale(layout), maxHeight))
-            #if os(iOS)
             .simultaneousGesture(MagnifyGesture()
                 .onChanged { g in
                     if !state.zoomed { zoom = scale(layout); state.zoomed = true }
@@ -881,17 +852,10 @@ struct WorkflowGraphPanel: View {
                     zoom = min(1.5, max(0.3, zoom * pinch))
                     pinch = 1
                 })
-            #endif
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { canvasWidth = $0 }
             .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.card))
             .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(focused ? Tone.working : Color.secondary.opacity(Fill.edge)))
-            #if os(macOS)
-            .focusable()
-            .focusEffectDisabled()
-            .focused($focused)
-            .onKeyPress(phases: [.down, .repeat]) { _ in key(layout) }
-            #endif
             .onChange(of: state.selected) { _, id in
                 guard let id else { return }
                 // moved in this time: the scroll waits for the new size to be laid out
@@ -923,37 +887,6 @@ struct WorkflowGraphPanel: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.secondary.opacity(Fill.edge)))
     }
 
-    #if os(macOS)
-    private var hints: String {
-        [("graph.next", "next node"), ("graph.down", "below"), ("graph.details", "ports and values"),
-         ("graph.order_wires", "run order"), ("graph.data_wires", "data")]
-            .map { "\(Keys.shared.symbols($0.0)) \($0.1)" }.joined(separator: " · ")
-    }
-
-    /// keys.toml's graph.*, while the canvas has the keys.
-    private func key(_ layout: WorkflowGraphLayout) -> KeyPress.Result {
-        switch Keys.shared.pressed(in: "graph") {
-        case .act("graph.next"): state.move(.next, in: layout)
-        case .act("graph.previous"): state.move(.previous, in: layout)
-        case .act("graph.down"): state.move(.down, in: layout)
-        case .act("graph.up"): state.move(.up, in: layout)
-        case .act("graph.first"): state.move(.first, in: layout)
-        case .act("graph.last"): state.move(.last, in: layout)
-        case .act("graph.details"):
-            if state.selected == nil { state.move(.first, in: layout) }
-            state.details.toggle()
-        case .act("graph.order_wires"): state.showOrder.toggle()
-        case .act("graph.data_wires"): state.showData.toggle()
-        case .act("graph.next_pass"): state.step(1, passes: run?.passes(in: drawn) ?? 0)
-        case .act("graph.previous_pass"): state.step(-1, passes: run?.passes(in: drawn) ?? 0)
-        case .act("graph.all_values"): state.allValues.toggle()
-        case .act("graph.fit"): state.zoomed = false
-        case .act, .pass: return .ignored
-        case .hold: return .handled
-        }
-        return .handled
-    }
-    #endif
 }
 
 /// What keys-smoke reads of the graph on screen, since it has no accessibility tree: the last panel drawn, its picked

@@ -251,9 +251,7 @@ struct SignInCardView: View {
                     Text(SignInCard.forLine(rows)).font(.subheadline).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                #if os(iOS)
                 .frame(minHeight: 44)
-                #endif
                 .accessibilityIdentifier("sign-in-fold")
             }
             if let problem {
@@ -350,9 +348,7 @@ struct SignInCardView: View {
             Button { Task { await signIn(r) } } label: {
                 Text("Open the page again").font(.subheadline).underline()
                     .fixedSize(horizontal: false, vertical: true)
-                    #if os(iOS)
                     .frame(minHeight: 44)
-                    #endif
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)

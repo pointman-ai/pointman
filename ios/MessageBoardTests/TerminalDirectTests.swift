@@ -2,11 +2,7 @@ import CryptoKit
 import IrohLib
 import Network
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Direct paths and resume (Support/TerminalDirect.swift; docs/dev/terminals.md, "Direct paths" and
 /// "Resume"; channel 6653): the attach as the node checks it (vectors from Python's hmac and hashlib), the
@@ -55,13 +51,7 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertEqual(info.port, 7744)
         XCTAssertEqual(info.lan.map(\.absoluteString), ["ws://192.168.1.20:7744/term", "ws://[fd7a::1]:7744/term"],
                        "addresses only: no names, no zones")
-        #if os(macOS)
-        XCTAssertEqual(info.loopback(mine: ["192.168.1.20"])?.absoluteString, "ws://127.0.0.1:7744/term", "the machine is this Mac")
-        XCTAssertNil(info.loopback(mine: ["192.168.1.30"]), "another machine's terminal doesn't knock here first")
-        XCTAssertNotNil(DirectInfo(port: 7744, addrs: []).loopback(mine: []), "named none: it may be this one")
-        #else
         XCTAssertNil(info.loopback(mine: ["192.168.1.20"]), "no node listens on a phone")
-        #endif
         XCTAssertTrue(LocalAddresses.mine().contains("127.0.0.1"), "this device's own addresses")
         XCTAssertNil(DirectInfo(nil), "none: frames stay with core")
         XCTAssertNil(DirectInfo(.init(addrs: ["10.0.0.2"], port: 70000)))
@@ -130,25 +120,16 @@ final class TerminalDirectTests: XCTestCase {
         let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
         net.set("192.168.1.20", .attaches(after: .milliseconds(300)))   // slower: loses the race, then closed
         net.set("fd7a::1", .attaches())
-        #if os(macOS)
-        net.set("127.0.0.1", .attaches())
-        let expected = TermPath.thisMac
-        #else
         let expected = TermPath.home
-        #endif
         let (session, wire) = try await open(net, addrs: ["192.168.1.20", "fd7a::1"])
         try await waitFor { session.path == expected }
         XCTAssertEqual(session.path, expected)
         XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains(" · \(expected.label) · "), "the header says which way")
         let link = try XCTUnwrap(net.attached.first)
-        #if os(macOS)
-        XCTAssertEqual(net.dialed.map(\.host), ["127.0.0.1"], "this Mac first: the addresses aren't needed")
-        #else
         XCTAssertEqual(Set(net.dialed.map(\.host)), ["192.168.1.20", "fd7a::1"], "tried together")
         XCTAssertEqual(link.host, "fd7a::1")
         try await waitFor { net.dialed.first { $0.host == "192.168.1.20" }?.closed == true }
         XCTAssertEqual(net.dialed.first { $0.host == "192.168.1.20" }?.closed, true, "the slower one let go")
-        #endif
 
         let before = wire.sent.count
         session.send(Data("ls\r".utf8))
@@ -680,9 +661,6 @@ final class TerminalDirectTests: XCTestCase {
     /// `pointman/term/1`, and the app's IrohLink attaching over the stream after its empty first line. Both
     /// bound as IrohPaths binds the app's, n0's nothing: the Minimal preset, a key of its own, no relay listed.
     func testIrohForReal() async throws {
-        #if os(macOS)
-        throw XCTSkip("A real iroh endpoint is a UDP bind past loopback: macOS asks to find devices on local networks (MB-788)")
-        #endif
         func endpoint(_ alpns: [Data]) async throws -> Endpoint {
             let builder = EndpointBuilder()
             builder.applyMinimal()
@@ -1019,36 +997,12 @@ final class TerminalDirectTests: XCTestCase {
         while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
     }
 
-    // MB-788: a harness dials 127.0.0.1 and core only; the shipped app is unchanged.
-    func testOnlyTheSignedPointmanAppReachesBeyondThisMac() {
-        let team = "ABCDE12345"
-        XCTAssertTrue(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: team), "Pointman")
-        XCTAssertTrue(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macDev, underTests: false, team: team), "its Debug build")
-        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: true, team: team), "tests, any id")
-        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: nil), "ad hoc")
-        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: ""), "ad hoc")
-        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: "ai.aurelio.keyssmoke.app.56ddbb2c", underTests: false, team: team), "keys-smoke")
-        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: "ai.aurelio.renderbench.app.1234", underTests: false, team: team), "the bench")
-        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: nil, underTests: false, team: team))
-        #if os(macOS)
-        XCTAssertFalse(DirectNetwork.reachesBeyondThisMac, "this test host")
-        #endif
-    }
-
     func testAHarnessDialsLoopbackAddressesOnly() {
         XCTAssertTrue(DirectInfo.isLoopback("127.0.0.1"))
         XCTAssertTrue(DirectInfo.isLoopback("[::1]"))
         XCTAssertFalse(DirectInfo.isLoopback("192.168.1.20"))
         XCTAssertFalse(DirectInfo.isLoopback("fd7a::1"))
     }
-
-    #if os(macOS)
-    func testATestBuildListsNoLanPlaceUnlessATestSaysSo() {
-        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
-        XCTAssertFalse(TermAttach.network(), "fails closed under tests")
-        TermAttach.network = { true }
-    }
-    #endif
 
     func testRaceWithoutTheNetworkTriesNeitherALanAddressNorIroh() async {
         let dialed = NSLock()

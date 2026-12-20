@@ -2,11 +2,7 @@ import CryptoKit
 import ImageIO
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Shares in a call (Support/CallShares.swift, Panes/PaneCall.swift's directions 6 and 7, Panes/PaneCallStage.swift;
 /// docs/dev/call-video.md; VOICE-35): share frames as the page's known answers have them, the `share` event and its

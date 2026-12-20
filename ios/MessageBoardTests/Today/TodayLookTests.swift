@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// James's rule (channel 7945 [7955]): Today keeps its look now that it's made of sections of blocks. The same
 /// day drawn as Today drew it before (TodayBefore.swift, main 01a9c587) and as it draws core's sections now
@@ -100,11 +96,7 @@ final class TodayLookTests: XCTestCase {
     }
 
     private var looks: [Look] {
-        #if os(macOS)
-        let widths: [(String, CGFloat)] = [("mac", 760)]
-        #else
         let widths: [(String, CGFloat)] = [("iphone", 402), ("ipad", 1032)]
-        #endif
         return widths.flatMap { device, width in
             [(ColorScheme.light, DynamicTypeSize.large), (.dark, .large), (.light, .accessibility5), (.dark, .accessibility5)].map { scheme, size in
                 Look(name: "\(device)-\(scheme == .dark ? "dark" : "light")\(size == .large ? "" : "-largest")", scheme: scheme, size: size, width: width)
@@ -134,12 +126,7 @@ final class TodayLookTests: XCTestCase {
 
     private func write(_ image: CGImage, _ name: String) throws {
         let url = Self.folder.appending(path: "\(name).png")
-        #if os(macOS)
-        let rep = NSBitmapImageRep(cgImage: image)
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
-        #else
         try XCTUnwrap(UIImage(cgImage: image).pngData()).write(to: url)
-        #endif
     }
 
     /// Each pixel, as RGBA bytes.
@@ -206,7 +193,6 @@ final class TodayLookTests: XCTestCase {
         }
     }
 
-    #if os(iOS)
     /// Today as the screen draws it, in a window (ImageRenderer can't draw the todos' add field): its title,
     /// its menu, the page read from a core, light and dark, on the simulator it runs on. For the channel.
     func testTodayOnScreen() async throws {
@@ -237,7 +223,6 @@ final class TodayLookTests: XCTestCase {
         }
         XCTAssertFalse(core.reads.isEmpty, "Today read its page from core")
     }
-    #endif
 
     /// Today with todos (new, so there's no before): drawn for the channel.
     func testTodayWithTodos() throws {

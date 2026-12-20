@@ -224,7 +224,6 @@ struct ShowAll: View {
         Button(all ? "Show fewer" : "Show all \(count)") { withAnimation(.snappy) { all.toggle() } }
             .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
             .frame(minHeight: 44)
-            .hoverTarget()
     }
 }
 
@@ -240,11 +239,9 @@ private struct SwipeActions: ViewModifier {
         for a in actions {
             out = AnyView(out.accessibilityAction(named: a.title) { act(a) })
         }
-        #if os(iOS)
         if let first = actions.first {
             out = AnyView(out.modifier(SwipeToDone(tint: first.tone?.color ?? Tone.done, symbol: TodayText.symbol(first.id)) { act(first) }))
         }
-        #endif
         return out
     }
 }
@@ -304,9 +301,6 @@ struct PaneChecklist: View {
                     .textFieldStyle(.plain).font(.subheadline)
                     .focused($focus, equals: .edit(item.id))
                     .onSubmit { commit(item) }
-                    #if os(macOS)
-                    .onExitCommand { editing = nil; focus = .row(item.id) }
-                    #endif
             } else {
                 let shown = TodoText.attributed(item.text, model: model)
                 let text = Text(shown).font(.subheadline)
@@ -339,16 +333,7 @@ struct PaneChecklist: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: item.done ? "Not done" : "Done") { tick(item) }
         .accessibilityAction(named: "Delete") { delete(item) }
-        #if os(iOS)
         .modifier(SwipeToDone(on: enabled && editing != item.id, tint: Tone.needsYou, symbol: "trash") { delete(item) })
-        #endif
-        #if os(macOS)
-        .focusable(editing != item.id)
-        .focused($focus, equals: .row(item.id))
-        .onKeyPress(keys: [.space, .return, .upArrow, .downArrow, .delete, .deleteForward], phases: .down) { press in
-            keys(press, item)
-        }
-        #endif
         .modifier(Reorder(on: checklist.reorder && enabled, id: item.id) { dragged in place(dragged, before: item) })
     }
 
@@ -422,34 +407,6 @@ struct PaneChecklist: View {
         apply(.reorder(block: id, item: dragged, before: target.id))
     }
 
-    #if os(macOS)
-    private func keys(_ press: KeyPress, _ item: PaneBlock.Check) -> KeyPress.Result {
-        let i = items.firstIndex(of: item) ?? 0
-        switch press.key {
-        case .space: tick(item)
-        case .return: startEdit(item)
-        case .delete, .deleteForward:
-            guard press.modifiers.contains(.command) else { return .ignored }
-            let next = items.indices.contains(i + 1) ? items[i + 1].id : i > 0 ? items[i - 1].id : nil
-            delete(item)
-            focus = next.map(Place.row) ?? (checklist.add != nil ? .add : nil)
-        case .upArrow, .downArrow:
-            let step = press.key == .upArrow ? -1 : 1
-            if press.modifiers.contains(.command) && press.modifiers.contains(.option) {
-                move(item, by: step)
-                focus = .row(item.id)
-            } else if items.indices.contains(i + step) {
-                focus = .row(items[i + step].id)
-            } else if step > 0, checklist.add != nil {
-                focus = .add
-            } else {
-                return .ignored
-            }
-        default: return .ignored
-        }
-        return .handled
-    }
-    #endif
 }
 
 /// A row that drags onto another to go just before it.
@@ -542,8 +499,5 @@ struct TodoLinkMark: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Open its link")
-        #if os(macOS)
-        .help(url.absoluteString)
-        #endif
     }
 }

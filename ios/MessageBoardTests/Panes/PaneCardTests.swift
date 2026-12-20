@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// A board pane's card in full (James, 5179 [6062]; patchbay's inputs [6065]): the tool's people, labels and
 /// sprints read from the board; an edit, a comment and a new card sent as inputs, shown at once, settled by

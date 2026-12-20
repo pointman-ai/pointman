@@ -1,11 +1,7 @@
 import Foundation
 import os
 import SwiftUI
-#if os(macOS)
-import AppKit
-#else
 import UIKit
-#endif
 
 // Tap-to-content timings (ui-rules.md, rule 1), in the unified log: from a click (or a screen
 // appearing) to its content on screen. Read them with
@@ -41,22 +37,6 @@ enum Perf {
 
     /// the click or screen that started last, for a stall's line
     private static var lastStarted: (name: String, at: UInt64)?
-
-    /// The main thread was held up `ms` (MainStalls): "STALL <ms> ms [after <what started just before>]".
-    static func stalled(_ ms: Double) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        let after = lastStarted.flatMap { now - $0.at < 3_000_000_000 + UInt64(ms * 1_000_000) ? " after \($0.name)" : nil } ?? ""
-        log.notice("STALL \(Int(ms)) ms\(after, privacy: .public)")
-        onStall?(ms)
-    }
-
-    /// each stall as it's logged (tests)
-    static var onStall: ((Double) -> Void)?
-
-    /// Started unless it already was: a view's own start, when the click that opened it has one.
-    static func startIfNeeded(_ name: String) {
-        if starts[name] == nil { start(name) }
-    }
 
     /// A moment worth timing against another, by the log's own clock: "MARK <what>".
     static func mark(_ what: String) {
@@ -114,25 +94,18 @@ enum Perf {
     /// loading the app and its static setup too).
     static func shown(_ screen: String, from: String? = nil) {
         guard !launched else { return }
-        #if os(iOS)
         // drawn in the background (a notification's Reply sending): nobody saw it, and the launch isn't over
         guard UIApplication.shared.applicationState != .background else { return }
-        #endif
         launched = true
         let detail = screen + (from.map { " from \($0)" } ?? "")
-        #if os(iOS)
         FrameClock.next {
             end("launch", detail, from: launchFrom)
             if launchFrom == nil { mark("launch \(Int(FrameClock.sinceExec())) ms since exec") }
             FrameClock.longest(for: 2) { mark("launch: longest frame \(Int($0)) ms in the next 2 s") }
         }
-        #else
-        end("launch", detail)
-        #endif
     }
 }
 
-#if os(iOS)
 /// Frames, for launch and resume (iolaunch, channel 7376): on screen is the start of the next frame,
 /// once what changed has been committed, not the moment a view appears.
 @MainActor
@@ -225,7 +198,6 @@ enum FrameClock {
         }
     }
 }
-#endif
 
 /// What a channel drew, for its PERF line: its posts and the heavy things among them (pages, PDFs,
 /// videos, images, charts, cards), so a slow open says what it was drawing (MB-307).
@@ -247,52 +219,6 @@ enum PerfDrawn {
     }
 }
 
-#if os(macOS)
-/// The main thread held up long enough to feel stuck: logged once it's free as "STALL <ms> ms", with
-/// the click or screen that started just before, so jank in daily use is in the log beside the PERF
-/// lines, to match with the hang catcher's samples (optimisation sprint, channel 6216: opens that took
-/// 40 ms in tests took 100-250 ms in James's app). A timer off the main thread asks it for a moment
-/// every 50 ms; how long that waited is how long it was held. Only while the app is in front: one in
-/// the background is slowed on purpose (App Nap). The Mac's only: a phone shouldn't wake 20 times a second.
-enum MainStalls {
-    static let stallMs = 250.0
-    private static let queue = DispatchQueue(label: "ai.aurelio.messageboard.stalls", qos: .utility)
-    nonisolated(unsafe) private static var timer: DispatchSourceTimer?
-    /// a moment asked of the main thread and not given yet (only touched on `queue`)
-    nonisolated(unsafe) private static var asked = false
-    /// the app isn't in front: nothing is asked of the main thread (only touched on `queue`)
-    nonisolated(unsafe) private static var paused = false
-
-    /// `inFront`: only while the app is in front (tests: always)
-    @MainActor static func start(inFront: Bool = true) {
-        guard timer == nil else { return }
-        if inFront {                                // in the background it doesn't wake the app at all
-            let center = NotificationCenter.default
-            let initially = !NSApplication.shared.isActive
-            queue.async { paused = initially }
-            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in queue.async { paused = true } }
-            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in queue.async { paused = false } }
-        }
-        let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 2, repeating: .milliseconds(50), leeway: .milliseconds(10))
-        t.setEventHandler {
-            guard !asked, !paused else { return }
-            asked = true
-            let sent = DispatchTime.now().uptimeNanoseconds
-            DispatchQueue.main.async {
-                let ms = Double(DispatchTime.now().uptimeNanoseconds - sent) / 1_000_000
-                queue.async { asked = false }
-                guard ms > stallMs else { return }
-                MainActor.assumeIsolated { if !inFront || NSApplication.shared.isActive { Perf.stalled(ms) } }
-            }
-        }
-        timer = t
-        t.resume()
-    }
-}
-#endif
-
-#if os(iOS)
 /// The frames a scroll view drew while it moved, by the display's own clock (iothread, channel 7376:
 /// Instruments' Animation Hitches doesn't run on the simulator): a frame that came more than half a
 /// frame after its slot is a hitch, late by the difference. Runs only while something scrolls, and
@@ -352,4 +278,3 @@ extension View {
         }
     }
 }
-#endif

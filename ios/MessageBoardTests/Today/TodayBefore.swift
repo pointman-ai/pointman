@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 // Today as it was drawn before it was made of sections (main 01a9c587), frozen here as the "before" of
 // James's rule (channel 7945 [7955]): Today keeps its look. TodayLookTests draws the same day with these and
@@ -254,9 +250,7 @@ struct TodayContentBefore: View {
                     if let done { Button { done(item) } label: { Label("Done", systemImage: "checkmark") } }
                 }
                 .accessibilityAction(named: "Done") { done?(item) }
-                #if os(iOS)
                 .modifier(SwipeToDoneBefore(on: done != nil) { done?(item) })
-                #endif
             }
         }
     }
@@ -285,7 +279,6 @@ struct TodayContentBefore: View {
                 Button(showAllDone ? "Show fewer" : "Show all \(all.count)") { withAnimation(.snappy) { showAllDone.toggle() } }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
                     .frame(minHeight: 44)
-                    .hoverTarget()
             }
         }
     }
@@ -436,11 +429,7 @@ struct NeedsYouRowBefore: View {
         .accessibilityElement(children: .combine)
     }
 
-    #if os(macOS)
-    private let avatarSize: CGFloat = 28
-    #else
     private let avatarSize: CGFloat = 34               // the Inbox's rows, so the columns line up
-    #endif
 
     private var icon: String { item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill" }
     private var tint: Color { Tone.needsYou }                  // a decision waits on you too (brand v2)

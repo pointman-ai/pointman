@@ -101,7 +101,6 @@ struct PostChips: View {
                 .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
         }
         .buttonStyle(.plain)
-        .clickable()
         .help(rest.map(\.fullWords).joined(separator: "\n"))
         .accessibilityLabel("\(rest.count) more")
         .accessibilityIdentifier("task-chips-more")

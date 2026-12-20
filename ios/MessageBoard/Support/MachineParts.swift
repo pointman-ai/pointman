@@ -364,7 +364,6 @@ struct UpkeepSection: View {
                 if mine.count > 1 {
                     Button("Fix all \(mine.count)") { fix(mine) }
                         .font(.subheadline.weight(.semibold)).textCase(nil).tint(Tone.new)   // a text action: blue (MB-803)
-                        .hoverTarget()
                         .accessibilityIdentifier("upkeep-fix-all")
                 }
             }
@@ -386,7 +385,6 @@ struct UpkeepSection: View {
         }
         .buttonStyle(.borderless).tint(Tone.new)   // a bare text action in a card reads as a link: blue (MB-803)
         .disabled(upkeep.checking)
-        .hoverTarget()
     }
 
     private func fix(_ needs: [PartNeed]) {
@@ -432,7 +430,6 @@ struct UpkeepRow: View {
             } else if mayFix {
                 Button(need.verb) { fix() }
                     .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
-                    .hoverTarget()
                     .accessibilityIdentifier("upkeep-\(need.action)-\(need.part.id)")
             } else if let person = need.part.person, need.action == "auth" {
                 RefLink(Ref.member(person)) { Text("@\(person)'s").font(.caption).foregroundColor(Tone.new) }

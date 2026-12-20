@@ -86,7 +86,7 @@ struct QuestionCard: View {
         let chosen = !q.isOpen && option.key == q.answer
         if canAnswer {
             Button { Task { await answer(option) } } label: { optionRow(option, chosen: false, live: true) }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
                 .disabled(sending != nil)
                 .accessibilityLabel("\(option.label), sends \(spoken(option.key))")
                 .accessibilityIdentifier("question-option-\(option.key)")
@@ -111,9 +111,7 @@ struct QuestionCard: View {
             if sending == option.key { MarkLoader().controlSize(.small) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        #if os(iOS)
         .frame(minHeight: 44)
-        #endif
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .fill(chosen ? Tone.done.opacity(Fill.chip) : live ? Color.primary.opacity(0.05) : .clear))
         .contentShape(Rectangle())
@@ -128,12 +126,10 @@ struct QuestionCard: View {
             } label: {
                 TerminalButtonLabel(title: "See it in the session", symbol: "terminal")
                     .font(.caption.weight(.semibold))
-                    #if os(iOS)
                     .frame(minHeight: 44, alignment: .leading)
-                    #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new)
             .padding(.leading, 8)
             .accessibilityIdentifier("question-open-session")
         }

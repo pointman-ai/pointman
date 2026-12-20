@@ -22,11 +22,6 @@ struct WorkflowSheet: View {
     @State private var picking: WorkflowPicking?
     /// Make's graph or its step cards, on this device (FLOW-12)
     @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
-    #if os(macOS)
-    /// the editor's keys while it's up (editorKey), for events in its own window only (`home`)
-    @State private var monitor: Any?
-    @State private var home = WorkflowWindow()
-    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,15 +60,6 @@ struct WorkflowSheet: View {
                       }, back: { picking = nil })
                 .frame(width: 360, height: 360)
         }
-        #if os(macOS)
-        .background(WorkflowWindowReader(into: home))
-        .onAppear { monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [home] e in
-            // only its own sheet's: a monitor a closed sheet left behind takes nothing
-            guard let w = home.window, w.isVisible, e.window === w else { return e }
-            return editorKey(e) ? nil : e
-        } }
-        .onDisappear(perform: stopKeys)
-        #endif
         .accessibilityIdentifier("workflow-sheet")
     }
 
@@ -132,58 +118,8 @@ struct WorkflowSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    #if os(macOS)
-    /// The editor's keys (keys.toml's workflows.* that take ⌘ or ⌃), wherever the focus is in the sheet, typing in a
-    /// field too: a local monitor, as the app's own keys are (MacActions). True when it took the key.
-    private func editorKey(_ e: NSEvent) -> Bool {
-        guard editor.summary == nil, picking == nil, !e.modifierFlags.intersection([.command, .control]).isEmpty,
-              case .act(let id) = Keys.shared.pressed(in: "workflows", e) else { return false }
-        switch id {
-        case "workflows.save": save()
-        case "workflows.run_test": test()
-        case "workflows.next_page": editor.page = Self.next(editor.page)
-        case "workflows.add_step": if !editor.asText { editor.page = .make; picking = .step }
-        case "workflows.trigger": if !editor.asText { editor.page = .make; picking = .trigger }
-        case "workflows.as_text":
-            editor.page = .make
-            editor.toggleText()
-            if editor.asText { makeShows = WorkflowEditor.MakeShows.steps.rawValue }
-        case "workflows.switch_file": editor.setOn(!editor.onShown)
-        case "workflows.reject":
-            guard editor.draftWaiting, !editor.busy else { return false }
-            rejectDraft()
-        case "workflows.graph":
-            // the keys to the graph (Make's, or a run's on Test and the Log); pressed on Make's graph, its step cards
-            // (or its file) instead, and again, back to the graph with the keys
-            guard editor.graph != nil else { return false }
-            let graph = WorkflowEditor.MakeShows.graph.rawValue
-            if editor.page == .make, makeShows == graph, editor.graphHasKeys {
-                makeShows = WorkflowEditor.MakeShows.steps.rawValue
-                editor.graphHasKeys = false
-            } else if editor.page == .make, makeShows != graph {
-                makeShows = graph
-                editor.graphKeysOnShow = true
-            } else {
-                editor.graphAsk += 1
-            }
-        default: return false
-        }
-        return true
-    }
-    #endif
-
-    #if os(macOS)
-    private func stopKeys() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-    #endif
-
     /// Closes the sheet, its keys first.
     private func done() {
-        #if os(macOS)
-        stopKeys()
-        #endif
         close()
     }
 
@@ -310,9 +246,6 @@ struct WorkflowMakeSwitch: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        #if os(macOS)
-        .help(Keys.shared.hint("The graph, or the step cards to edit", "workflows.graph"))
-        #endif
         .accessibilityIdentifier("workflow-make-shows")
     }
 }
@@ -361,9 +294,6 @@ struct WorkflowNames: View {
                     TextField("PR opened → review", text: $editor.file.name)
                         .textFieldStyle(.roundedBorder)
                         .focused($nameFocus)
-                        #if os(macOS)
-                        .onAppear { nameFocus = true }
-                        #endif
                         .accessibilityIdentifier("workflow-name")
                         .onChange(of: editor.file.name) { _, title in
                             if editor.isNew, editor.slugFollows { editor.name = Workflows.slug(title) }
@@ -383,9 +313,6 @@ struct WorkflowNames: View {
                     // whether it runs now, not what the file says: an agent's `on = true` switches nothing until a
                     // person saves it, and the words under it say what saving does
                     Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) }))
-                        #if os(macOS)
-                        .toggleStyle(.switch).inAccent(Tone.new)     // the system's, in the accent (AccentToggle)
-                        #endif                  // iOS: the chrome switch, from lookPalette (MB-803)
                         .fixedSize()
                         .accessibilityIdentifier("workflow-on")
                 }
@@ -700,12 +627,6 @@ struct WorkflowFilterSection: View {
                 .frame(maxHeight: 340)
                 .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.card))
                 .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(sampleFocus ? Tone.working : Color.secondary.opacity(Fill.edge)))
-                #if os(macOS)
-                .focusable()
-                .focusEffectDisabled()
-                .focused($sampleFocus)
-                .onKeyPress(phases: [.down, .repeat]) { _ in sampleKey() }
-                #endif
                 .accessibilityIdentifier("workflow-sample")
             }
             if editor.unmatched > 0 {
@@ -782,27 +703,6 @@ struct WorkflowFilterSection: View {
         default: .secondary
         }
     }
-
-    #if os(macOS)
-    /// j/k through the event's fields, Space adds or takes out the one the cursor's on.
-    private func sampleKey() -> KeyPress.Result {
-        let ids = rows.map(\.id)
-        let at = cursor.flatMap(ids.firstIndex(of:))
-        switch Keys.shared.pressed(in: "workflows") {
-        case .act("workflows.next"): cursor = ids[min(ids.count - 1, (at ?? -1) + 1)]
-        case .act("workflows.previous"): cursor = ids[max(0, (at ?? 1) - 1)]
-        case .act("workflows.first"): cursor = ids.first
-        case .act("workflows.last"): cursor = ids.last
-        case .act("workflows.toggle"), .act("workflows.open"):
-            guard let f = rows.first(where: { $0.id == (cursor ?? ids.first) }), f.usable else { return .handled }
-            cursor = f.id
-            editor.file.toggle(Condition.picked(f.field, f.value))
-        case .act, .pass: return .ignored
-        case .hold: return .handled
-        }
-        return .handled
-    }
-    #endif
 
     private var conditions: some View {
         VStack(alignment: .leading, spacing: Space.s) {
@@ -1213,9 +1113,6 @@ struct WorkflowDraftDiff: View {
                     if let reject {
                         Button("Reject", role: .destructive, action: reject)
                             .disabled(editor.busy || !WorkflowEditor.rejects)
-                            #if os(macOS)
-                            .help(Keys.shared.hint("Turn the draft down: it stays a revision, doesn't run, and its agent is told", "workflows.reject"))
-                            #endif
                             .accessibilityIdentifier("workflow-reject")
                     }
                 }
@@ -1567,34 +1464,3 @@ enum WorkflowPicking: String, Identifiable {
         }
     }
 }
-
-#if os(macOS)
-/// A window kept weakly: the one a view's in (WorkflowWindowReader).
-final class WorkflowWindow {
-    weak var window: NSWindow?
-}
-
-/// Puts the window this view is in into `into`, as it moves into one.
-struct WorkflowWindowReader: NSViewRepresentable {
-    let into: WorkflowWindow
-
-    func makeNSView(context: Context) -> NSView {
-        let view = Reader()
-        view.into = into
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    final class Reader: NSView {
-        var into: WorkflowWindow?
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // only a window it moves into: when SwiftUI hosts the sheet's content a second time, the reader it leaves
-            // behind moves out after the new one moved in, and clearing the window then left the editor's keys going
-            // nowhere for the rest of the sheet's life (FLOW-6). A closed sheet's window is let go (weak) and isn't visible.
-            if let window { into?.window = window }
-        }
-    }
-}
-#endif

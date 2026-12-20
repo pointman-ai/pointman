@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import UIKit
-#endif
 
 // Settings' pages (James, channel 649 [9157]: "massively improve the settings tab and structure"; the proposal,
 // [9171]–[9173], and loupe's picks, [9176]): an account card and the pages, the same names in the same order on
@@ -48,11 +46,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
     /// Whether this device shows the page: Keys needs a keyboard's keys (the Mac, and the iPad's hardware one).
     var shown: Bool {
         guard self == .keys else { return true }
-        #if os(iOS)
         return UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        return true
-        #endif
     }
 
     /// The pages this device shows, in order: the account's first.
@@ -81,16 +75,7 @@ struct SettingsItem: Identifiable, Hashable {
     let page: SettingsPage
     /// more words to find it by: what it's also called, its app.toml key
     let words: String
-    var macOnly = false
-
-    var shown: Bool {
-        guard page.shown else { return false }
-        #if os(iOS)
-        return !macOnly
-        #else
-        return id != SettingsItem.thisMac.id || ThisMacNode.inThisBuild     // drawn only by a build with the node
-        #endif
-    }
+    var shown: Bool { page.shown }
 }
 
 extension SettingsItem {
@@ -106,8 +91,6 @@ extension SettingsItem {
     static let today = SettingsItem(id: "general.today", title: "Today's sections", page: .general, words: "today rings needs you todos done order edit app.today.sections")
     static let notifications = SettingsItem(id: "general.notifications", title: "Notifications", page: .general, words: "banners alerts mentions dms replies badge")
     static let sharePanes = SettingsItem(id: "general.share-panes", title: "Share panes with my other devices", page: .general, words: "panes same sync devices layout")
-    static let zoom = SettingsItem(id: "general.zoom", title: "Zoom", page: .general, words: "size bigger smaller actual size text scale", macOnly: true)
-    static let updates = SettingsItem(id: "general.updates", title: "Updates", page: .general, words: "update check new download restart automatically app.mac.updates", macOnly: true)
 
     static let theme = SettingsItem(id: "appearance.theme", title: "Theme", page: .appearance, words: "look automatic dark light colours colors night day dusk aurora")
     static let background = SettingsItem(id: "appearance.background", title: "Background", page: .appearance, words: "scene sky backdrop lattice")
@@ -116,15 +99,12 @@ extension SettingsItem {
     static let paneBar = SettingsItem(id: "appearance.pane-bar", title: "Pane bar", page: .appearance, words: "panes title buttons hover hidden app.panes.bar")
     static let paneOpacity = SettingsItem(id: "appearance.pane-opacity", title: "Pane opacity", page: .appearance, words: "transparent see-through glass app.panes.opacity")
 
-    static let vim = SettingsItem(id: "keys.vim", title: "Vim keys in the reply box", page: .keys, words: "vim normal mode reply composer app.compose.vim", macOnly: true)
     static let shortcuts = SettingsItem(id: "keys.actions", title: "Keyboard shortcuts", page: .keys, words: "keys bindings shortcuts rebind hotkeys app.keys")
 
-    static let terminalApp = SettingsItem(id: "terminals.app", title: "Open terminals in", page: .terminals, words: "ghostty iterm wezterm kitty terminal app attach", macOnly: true)
     static let onExit = SettingsItem(id: "terminals.on-exit", title: "When a terminal ends", page: .terminals, words: "exit close retry app.panes.terminal.on_exit")
     static let terminalTheme = SettingsItem(id: "terminals.theme", title: "Terminal theme", page: .terminals, words: "colours colors terminal app.panes.terminal.theme")
     static let terminalOpacity = SettingsItem(id: "terminals.opacity", title: "Terminal opacity", page: .terminals, words: "transparent see-through app.panes.terminal.opacity")
 
-    static let thisMac = SettingsItem(id: "agents.this-mac", title: "Agents on this Mac", page: .agents, words: "node this mac login items background run agents here machine launch at login app.mac.node", macOnly: true)
     static let agentPanes = SettingsItem(id: "agents.panes", title: "Let agents arrange my panes", page: .agents, words: "agents panes open move close permission app.panes.agents app.panes.blocked block")
     static let extensions = SettingsItem(id: "agents.extensions", title: "Extensions", page: .agents, words: "integrations plugins mcp servers tools connectors github linear notion oauth sign in headers secrets machines nodes add remove edit accounts")
     static let addMcpServer = SettingsItem(id: "agents.mcp-add", title: "Add MCP Server", page: .agents, words: "mcp server new url command stdio http connect")
@@ -143,11 +123,11 @@ extension SettingsItem {
     /// Every item, page by page, in the order its page shows them.
     static let all: [SettingsItem] = [
         photo, board, pair, thisDevice, devices, signIns, signOut,
-        links, today, notifications, sharePanes, zoom, updates,
+        links, today, notifications, sharePanes,
         theme, background, motion, vignette, paneBar, paneOpacity,
-        vim, shortcuts,
-        terminalApp, onExit, terminalTheme, terminalOpacity,
-        thisMac, agentPanes, extensions, addMcpServer, browseExtensions,
+        shortcuts,
+        onExit, terminalTheme, terminalOpacity,
+        agentPanes, extensions, addMcpServer, browseExtensions,
         machines, machineKeys, vault, traces,
         connection, storage, files, about,
     ]

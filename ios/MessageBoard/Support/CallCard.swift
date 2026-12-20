@@ -96,7 +96,7 @@ struct CallFaceRow: View {
                             }
                         }
                     } label: { more }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().clickable()
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .padding(.leading, size * 0.3)
                 } else {
                     more.padding(.leading, size * 0.3)
@@ -300,9 +300,6 @@ struct CallCard: View {
     }
 
     private func help(_ words: String, _ id: String) -> String {
-        #if os(macOS)
-        if let key = Keys.shared.keys(id).first?.symbol { return "\(words) (\(key))" }
-        #endif
         return words
     }
 }
@@ -441,9 +438,7 @@ struct CallBar: View {
     /// Camera, and Stop Sharing (red) while it's shared (VOICE-36)
     private func controls(_ calls: any CallPlace, large: Bool) -> some View {
         HStack(spacing: Space.s) {
-            #if os(iOS)
             if calls.mine?.phase == .live { camera(wide: large) }
-            #endif
             control(calls.muted ? "Unmute" : "Mute", calls.muted ? "mic.slash.fill" : "mic.fill", on: calls.muted, wide: large, id: "call-bar-mute") {
                 Task { await calls.mute(!calls.muted) }
             }
@@ -453,22 +448,9 @@ struct CallBar: View {
                 }
             }
             Button(role: .destructive) { Task { await calls.leave() } } label: {
-                #if os(macOS)
-                // red always, as the iPhone's and the pill's: a prominent button on the Mac goes grey by day in a window
-                // that isn't key (loupe, 21420 [21679])
-                Image(systemName: "phone.down.fill").foregroundStyle(Tone.alertInk)
-                    .frame(maxWidth: large ? .infinity : nil).padding(.vertical, 5).padding(.horizontal, Space.s)
-                    .background(Tone.needsYou, in: RoundedRectangle(cornerRadius: Radius.control))
-                    .contentShape(Rectangle())
-                #else
                 Image(systemName: "phone.down.fill").frame(maxWidth: large ? .infinity : nil)
-                #endif
             }
-            #if os(macOS)
-            .buttonStyle(.plain)
-            #else
             .buttonStyle(.borderedProminent).tint(Tone.needsYou)
-            #endif
             .help(help("Leave the call", "thread.start_call"))
             .accessibilityLabel("Leave")
             .accessibilityIdentifier("call-bar-leave")
@@ -476,7 +458,6 @@ struct CallBar: View {
         .controlSize(large ? .regular : .small)
     }
 
-    #if os(iOS)
     /// Share Camera, or Stop Sharing while your camera's shared: red then, as the pill is
     private func camera(wide: Bool) -> some View {
         let on = CallCameraShare.sharing(model)
@@ -490,7 +471,6 @@ struct CallBar: View {
         .accessibilityLabel(title)
         .accessibilityIdentifier(on ? "call-bar-stop-sharing" : "call-bar-camera")
     }
-    #endif
 
     /// one of the bar's buttons: in a row of equal ones at the sidebar's foot (`wide`), its own size in the accessory
     private func control(_ title: String, _ symbol: String, on: Bool, wide: Bool, id: String, action: @escaping () -> Void) -> some View {
@@ -506,9 +486,6 @@ struct CallBar: View {
     }
 
     private func help(_ words: String, _ id: String) -> String {
-        #if os(macOS)
-        if let key = Keys.shared.keys(id).first?.symbol { return "\(words) (\(key))" }
-        #endif
         return words
     }
 }

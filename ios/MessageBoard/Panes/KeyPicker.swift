@@ -35,13 +35,9 @@ enum KeyPicks {
     /// window's root, outside RootView's openURL, so the board's links go to the app's routes from here, as the
     /// references picker's do (ProjectItem.swift).
     @MainActor static func open(_ url: URL, model: AppModel, openURL: OpenURLAction, closeCardSheet: (() -> Void)? = nil) {
-        #if os(iOS)
         guard let route = AppModel.route(for: url) else { return openURL(url) }
         closeCardSheet?()
         model.openLink(route)
-        #else
-        openURL(url)
-        #endif
     }
 
     /// How well a row matches what's typed: its title's start, a word's start, anywhere; nil when not at all.
@@ -122,11 +118,7 @@ struct KeyPicker: View {
     @State private var token = UUID()
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    #if os(macOS)
-    private static let rowHeight: CGFloat = 30
-    #else
     private static let rowHeight: CGFloat = 44
-    #endif
 
     /// the rows made from what's typed, then the rows it matches
     private var shown: [KeyPick] {
@@ -204,9 +196,7 @@ struct KeyPicker: View {
             TextField(prompt, text: $query)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
-                #if os(iOS)
                 .textInputAutocapitalization(.never)
-                #endif
                 .focused($focused)
                 .onSubmit { if let r = current { pick(r, query) } }
                 .onKeyPress(.downArrow) { move(1) }
@@ -309,9 +299,6 @@ struct KeyPicker: View {
         // the row Return picks: the theme's accent, which (unlike the system's) stays when the window isn't key
         .overlay(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
             .strokeBorder(on ? AnyShapeStyle(Tone.working.opacity(0.6)) : AnyShapeStyle(Color.clear), lineWidth: 1))
-        #if os(macOS)
-        .onHover { inside in if inside, r.unavailable == nil { highlighted = r.id } }
-        #endif
         .contextMenu {                                  // what it names, to look at before picking it (MB-660)
             if let link = r.link {
                 if let open { Button { open(link) } label: { Label("Open", systemImage: "arrow.up.forward.square") } }

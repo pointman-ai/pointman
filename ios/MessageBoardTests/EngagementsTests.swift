@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The engagement log's one helper (Support/Engagements.swift; channel 9495): a visit's seconds leave out the time
 /// the app was behind or in the background and the screen covered, each open gets one close, a note says where a

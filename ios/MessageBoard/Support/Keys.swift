@@ -1,8 +1,5 @@
 import Foundation
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 // Your keys (James, channel 5827 [6735], [6746], [6771]): every action the apps' keys do is in
 // keys/keys.toml (a folder in the app, as themes/ is), with its keys by default. Yours lie over those: the
@@ -146,23 +143,6 @@ struct KeyStroke: Hashable, CustomStringConvertible {
         return plain
     }
 
-    #if os(macOS)
-    static func modifiers(_ flags: NSEvent.ModifierFlags) -> Modifiers {
-        var out: Modifiers = []
-        if flags.contains(.control) { out.insert(.ctrl) }
-        if flags.contains(.option) { out.insert(.opt) }
-        if flags.contains(.shift) { out.insert(.shift) }
-        if flags.contains(.command) { out.insert(.cmd) }
-        return out
-    }
-
-    /// The key pressed (nil: one the format hasn't).
-    init?(event: NSEvent) {
-        guard event.type == .keyDown,
-              let key = Self.key(code: event.keyCode, plain: event.characters(byApplyingModifiers: [])) else { return nil }
-        self.init(Self.modifiers(event.modifierFlags), key)
-    }
-    #endif
 }
 
 /// A key as an action has it: one press, or two or three one after the other ("ctrl+w>h").
@@ -238,11 +218,7 @@ struct KeyAction: Identifiable, Equatable {
     /// the setting of an action is this and its id
     static let prefix = "app.keys."
     /// where this app's actions are
-    #if os(macOS)
-    static let platform = "mac"
-    #else
     static let platform = "ipad"
-    #endif
 
     /// the most keys an action takes
     static let most = 4
@@ -429,15 +405,6 @@ struct KeyAction: Identifiable, Equatable {
     func waiting(in scope: String, now: Date = Date()) -> Bool {
         pending.map { $0.scope == scope && now.timeIntervalSince($0.at) < Self.wait } ?? false
     }
-
-    #if os(macOS)
-    /// What a place's view asks in its onKeyPress, for the key being pressed: its action there to do, a
-    /// press spent on a sequence (.handled either way), or .pass (.ignored, so the list's own ↑↓ still work).
-    func pressed(in place: String, _ event: NSEvent? = NSApp.currentEvent) -> KeyOutcome {
-        guard let event, let stroke = KeyStroke(event: event) else { return .pass }
-        return feed(stroke, scope: place)
-    }
-    #endif
 
     /// Takes yours from your settings: an `app.keys.*` that's a list of keys is the action's keys (one that
     /// isn't a key, or one it can't have, is left out); anything else, or no setting, is its defaults.

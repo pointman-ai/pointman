@@ -57,7 +57,6 @@ struct BoardEvent {
     var move: BoardV1.Move?
     /// pin.added: the pin, as your Pinned list shows it (MB-624)
     var pin: PostPin?
-    var paneControl: PaneControl?
     /// call.started, call.updated, call.ended: the call as it is now (VOICE-16)
     var call: CallState?
 
@@ -67,16 +66,6 @@ struct BoardEvent {
         let mentions: Int
         let inbox: Int
         let needsYou: Int?
-    }
-
-    /// pane.controlled: who controls which pane on which machine, until when (EXT-60).
-    struct PaneControl {
-        let machine: String?
-        let pane: String?
-        let ext: String?
-        let person: String?
-        let device: String?
-        let until: Double?
     }
 
     init(type: String, cursor: String, channel: Int? = nil, inThread: Int? = nil) {
@@ -197,10 +186,6 @@ extension BoardEvent {
         if let p = e.approvalUpdated { approval = p.approval.flatMap { V1Models.approval($0, linked: linked) } }
         if let p = e.layoutUpdated { layout = p.layout.map { PaneLayout($0, linked: linked) } }
         if let p = e.configUpdated { config = p.config.map { AppConfig($0, linked: linked) } }
-        if let p = e.paneControlled {
-            paneControl = PaneControl(machine: MachineNames.shared.key(p.machine), pane: p.pane?.id, ext: p._extension?.id,
-                                      person: linked.member(p.by)?.handle, device: p.device?.name, until: BoardV1.seconds(p.until))
-        }
     }
 }
 

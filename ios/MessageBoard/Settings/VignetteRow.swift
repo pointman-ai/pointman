@@ -17,19 +17,6 @@ struct VignetteRow: View {
         let percent = Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit().foregroundStyle(.secondary)
         let caption = Text("Darker toward the window's edges, for glasses").font(.caption).foregroundStyle(.secondary)
         Group {
-            #if os(macOS)
-            LabeledContent {
-                HStack(spacing: Space.s) {
-                    slider
-                    percent.frame(minWidth: 36, alignment: .trailing)
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    SettingName("Vignette", file)
-                    caption
-                }
-            }
-            #else
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
                     Text("Vignette")
@@ -40,7 +27,6 @@ struct VignetteRow: View {
                 if let file { SettingFrom(file) }
                 slider
             }
-            #endif
         }
         .settingStop(SettingsItem.vignette.id, change: { set(Self.stepped(value, by: $0)) })
         .accessibilityIdentifier("appearance-vignette")

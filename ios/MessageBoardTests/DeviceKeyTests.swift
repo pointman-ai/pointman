@@ -1,11 +1,7 @@
 import CryptoKit
 import LocalAuthentication
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// This device's key (MB-271; Support/DeviceKey.swift): its fingerprint, the payload's canonical form,
 /// and signatures in the form core and the nodes check (channel 2800 [4002], [4007]): ECDSA P-256
@@ -35,11 +31,7 @@ final class DeviceKeyTests: XCTestCase {
     /// The built-in group a device's settings read, sent when it registers (docs/dev/config.md, "Per device
     /// and per group"): app.mobile.toml on the iPhone and iPad, app.desktop.toml on the Mac.
     func testItsKind() {
-        #if os(iOS)
         XCTAssertEqual(DeviceRegistration.kind, "mobile")
-        #else
-        XCTAssertEqual(DeviceRegistration.kind, "desktop")
-        #endif
     }
 
     func testThePayloadIsSortedWithNoSpaces() throws {

@@ -36,13 +36,6 @@ struct McpServerListRow: View {
     private var machines: [String] { model.machines.map(\.machine) }
 
     @ViewBuilder private var content: some View {
-        #if os(macOS)
-        row
-            .contentShape(Rectangle())
-            .onTapGesture { if canEdit { edit() } }
-            .settingStop(stop, activate: canEdit ? edit : signInAction, delete: canEdit ? { removing = true } : nil)
-            .contextMenu { menu }
-        #else
         if canEdit {
             NavigationLink { McpServerScreen(original: server) } label: { row }
                 .swipeActions { Button("Remove", role: .destructive) { removing = true } }
@@ -50,7 +43,6 @@ struct McpServerListRow: View {
         } else {
             row.contextMenu { menu }
         }
-        #endif
     }
 
     private var row: some View {
@@ -76,19 +68,12 @@ struct McpServerListRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        #if os(macOS)
-        if canEdit { Button("Edit…", action: edit) }
-        #endif
         if McpText.needsSignIn(server, machines: machines) {
             Button("Sign In") { Task { await signIn() } }
         }
         if canEdit { Button("Remove…", role: .destructive) { removing = true } }
         RefMenuItems(McpServerRow(server: server, machines: machines,
                                   notRunning: McpText.notRunning(server, health: model.upkeep.machines)).names)
-    }
-
-    private var signInAction: (() -> Void)? {
-        McpText.needsSignIn(server, machines: machines) && !signingIn ? { Task { await signIn() } } : nil
     }
 
     private func signIn() async {
@@ -199,7 +184,6 @@ struct McpServerRow: View {
     }
 }
 
-#if os(iOS)
 /// The form, pushed on the iPhone and iPad.
 struct McpServerScreen: View {
     @Environment(\.dismiss) private var dismiss
@@ -211,7 +195,6 @@ struct McpServerScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
-#endif
 
 /// Adding or editing a server: what it is, how it signs in, which machines it's on and which agents get it. Save
 /// sends the whole server (PUT …/extensions/{name}), then a grant or revoke for each agent picked or unpicked. A
@@ -258,7 +241,6 @@ struct McpServerForm: View {
     // A modifier on a Section, or on several, applies to each of their rows (Save showed four times), so the form's
     // own go on its Form on iOS and on its one Connects by row on the Mac.
     var body: some View {
-        #if os(iOS)
         Form { sections }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -271,9 +253,6 @@ struct McpServerForm: View {
             }
             .onChange(of: draft) { problem = nil }          // what core said was about the server as it was
             .task { await loadChoices() }
-        #else
-        sections
-        #endif
     }
 
     @ViewBuilder private var sections: some View {
@@ -281,9 +260,6 @@ struct McpServerForm: View {
         if draft.transport == .http { signInSection } else { envSection }
         agentsSection
         machinesSection
-        #if os(macOS)
-        actionsSection
-        #else
         // why Add or Save is off, or what core said (the Mac's are under its buttons)
         if let p = problem ?? (draft.name.isEmpty ? nil : draft.problem) {
             Section {} footer: { Text(p).foregroundStyle(problem != nil ? Tone.needsYou : Color.secondary) }
@@ -299,7 +275,6 @@ struct McpServerForm: View {
                     .accessibilityIdentifier("mcp-remove")
             }
         }
-        #endif
     }
 
     /// The vault's secrets to pick from, and the machines (once, if nothing's loaded them).
@@ -317,9 +292,7 @@ struct McpServerForm: View {
             if adding {
                 labeled("Name") { TextField("Name", text: $draft.name, prompt: Text("like linear"))
                     .autocorrectionDisabled()
-                    #if os(iOS)
                     .textInputAutocapitalization(.never)
-                    #endif
                     .onChange(of: draft.name) { _, now in if now != now.lowercased() { draft.name = now.lowercased() } }
                     .modifier(McpField(stop: "mcp.edit.name", field: .name, focus: $field, keys: formKeys))
                     .accessibilityIdentifier("mcp-name") }
@@ -333,59 +306,31 @@ struct McpServerForm: View {
             .settingStop("mcp.edit.transport", change: { by in
                 if let next = cycled(draft.transport, in: McpServer.Transport.allCases, by: by) { draft.transport = next }
             }, key: formKeys)
-            #if os(macOS)
-            // the form's own, on one row that's always there (see body)
-            .onChange(of: draft) { problem = nil }
-            .onChange(of: field) { _, now in
-                SettingsNav.shared.typing = now != nil
-                if let now { stops?.current.wrappedValue = stop(for: now) }
-            }
-            // Esc and ⌘Return wherever the keys are on the page: the window asks the open form first
-            .onAppear { SettingsNav.shared.formKeys = formKeys }
-            .onChange(of: newSecret == nil) { _, closed in
-                // the secret form stored or cancelled: the keys back on its row
-                guard closed, let id = newSecretFor, let stops else { return }
-                newSecretFor = nil
-                stops.focusPage()
-                stops.current.wrappedValue = "mcp.edit.secret.\(id).value"
-            }
-            .task { await loadChoices() }
-            #endif
             .accessibilityIdentifier("mcp-transport")
             switch draft.transport {
             case .http:
                 labeled("URL") { TextField("URL", text: $draft.url, prompt: Text("https://…/mcp"))
                     .autocorrectionDisabled()
-                    #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
-                    #endif
                     .modifier(McpField(stop: "mcp.edit.url", field: .url, focus: $field, keys: formKeys))
                     .accessibilityIdentifier("mcp-url") }
             case .stdio:
                 labeled("Command") { TextField("Command", text: $draft.command, prompt: Text("npx"))
                     .font(.mono(.body))
                     .autocorrectionDisabled()
-                    #if os(iOS)
                     .textInputAutocapitalization(.never)
-                    #endif
                     .modifier(McpField(stop: "mcp.edit.command", field: .command, focus: $field, keys: formKeys))
                     .accessibilityIdentifier("mcp-command") }
                 labeled("Arguments") { TextField("Arguments", text: $draft.args, prompt: Text("-y @scope/server"))
                     .font(.mono(.body))
                     .autocorrectionDisabled()
-                    #if os(iOS)
                     .textInputAutocapitalization(.never)
-                    #endif
                     .modifier(McpField(stop: "mcp.edit.args", field: .args, focus: $field, keys: formKeys))
                     .accessibilityIdentifier("mcp-args") }
             }
         } header: {
-            #if os(macOS)
-            Text(adding ? "Add an MCP server" : "Edit \(draft.name)")
-            #else
             Text("Server")
-            #endif
         } footer: {
             if let p = draft.nameProblem ?? draft.urlProblem {
                 Text(p).foregroundStyle(Tone.needsYou)
@@ -466,9 +411,7 @@ struct McpServerForm: View {
                 TextField(http ? "Header" : "Variable", text: $s.key, prompt: Text(http ? "Authorization" : "API_KEY"))
                     .font(.mono(.body))
                     .autocorrectionDisabled()
-                    #if os(iOS)
                     .textInputAutocapitalization(.never)
-                    #endif
                     .labelsHidden()
                     .modifier(McpField(stop: "mcp.edit.secret.\(id).key", field: .key(id), focus: $field, keys: formKeys,
                                        delete: { removingSecret = id }))
@@ -512,17 +455,12 @@ struct McpServerForm: View {
 
     /// A field with its name beside it: the Mac's form draws a TextField's title as its label; iOS's doesn't.
     @ViewBuilder private func labeled<F: View>(_ label: String, @ViewBuilder _ field: () -> F) -> some View {
-        #if os(iOS)
         LabeledContent(label) { field().multilineTextAlignment(.trailing) }
-        #else
-        field()
-        #endif
     }
 
     /// A header's or variable's row: its name, its secret and Remove side by side on the Mac; on the iPhone, where
     /// that cut the name short, the name above.
     @ViewBuilder private func secretRow<K: View, V: View>(@ViewBuilder _ key: () -> K, @ViewBuilder value: () -> V) -> some View {
-        #if os(iOS)
         VStack(alignment: .leading, spacing: Space.s) {
             key()
             HStack(spacing: Space.s) {
@@ -531,12 +469,6 @@ struct McpServerForm: View {
                 value()
             }
         }
-        #else
-        HStack(spacing: Space.s) {
-            key()
-            value()
-        }
-        #endif
     }
 
     private var agentsSection: some View {
@@ -575,45 +507,6 @@ struct McpServerForm: View {
             Text(draft.allNodes ? "Every machine's node gives it to its agents, a machine that joins later included." : "Its agents get it from these machines' nodes.")
         }
     }
-
-    #if os(macOS)
-    /// Save and Cancel, each a stop; ⌘Return saves and Esc cancels from any row of the form.
-    private var actionsSection: some View {
-        Section {
-            HStack(spacing: Space.m) {
-                if !adding {
-                    Button("Remove Server…", role: .destructive) { removing = true }
-                        .settingStop("mcp.edit.remove", activate: { removing = true }, key: formKeys)
-                        .confirmationDialog("Remove \(original?.name ?? "")?", isPresented: $removing, titleVisibility: .visible) {
-                            Button("Remove", role: .destructive) { Task { await remove() } }
-                        } message: {
-                            Text("It goes from every machine, and the agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
-                        }
-                        .accessibilityIdentifier("mcp-remove")
-                }
-                Spacer()
-                Button("Cancel") { close(nil) }
-                    .settingStop("mcp.edit.cancel", activate: { close(nil) }, key: formKeys)
-                    .help("Cancel (Esc)")
-                    .accessibilityIdentifier("mcp-cancel")
-                if saving { MarkLoader().controlSize(.small) } else {
-                    Button(adding ? "Add" : "Save") { Task { await save() } }
-                        .inkButton()
-                        .disabled(!canSave)
-                        .settingStop("mcp.edit.save", activate: { Task { await save() } }, key: formKeys)
-                        .help("\(adding ? "Add" : "Save") (⌘Return)")
-                        .accessibilityIdentifier("mcp-save")
-                }
-            }
-        } footer: {
-            if let problem {
-                Text(problem).foregroundStyle(Tone.needsYou)
-            } else if let p = draft.problem, !draft.name.isEmpty {
-                Text(p)
-            }
-        }
-    }
-    #endif
 
     // MARK: choices
 
@@ -683,9 +576,7 @@ struct McpServerForm: View {
         await loadVault()
         let made = vault.first { !before.contains($0) } ?? asked.flatMap { vault.contains($0) ? $0 : nil }
         if let made, let i = draft.secrets.firstIndex(where: { $0.id == id }) { draft.secrets[i].secret = made }
-        #if os(iOS)
         newSecretFor = nil
-        #endif
     }
 
     private func loadVault() async {
@@ -697,16 +588,6 @@ struct McpServerForm: View {
 
     /// Any row of the form: Esc cancels, ⌘Return saves.
     private func formKeys(_ press: KeyPress) -> KeyPress.Result {
-        #if os(macOS)
-        if press.key == .escape, press.modifiers.isEmpty {
-            close(nil)
-            return .handled
-        }
-        if press.key == .return, press.modifiers == .command {
-            if canSave { Task { await save() } }
-            return .handled
-        }
-        #endif
         return .ignored
     }
 
@@ -776,37 +657,9 @@ struct McpField: ViewModifier {
     var delete: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .focused(focus, equals: field)
-            // the page is asked before the field (its rows are hosted apart), so the row's stop takes the field's keys
-            .settingStop(stop, activate: { focus.wrappedValue = field }, delete: delete, key: { press in
-                guard focus.wrappedValue == field, press.modifiers.subtracting([.shift, .numericPad, .function]).isEmpty else {
-                    return keys(press)
-                }
-                switch press.key {
-                case .return, .downArrow: leave(by: 1)
-                case .upArrow: leave(by: -1)
-                case .escape: leave(by: 0)
-                default: return .ignored
-                }
-                return .handled
-            }, typing: { focus.wrappedValue == field })
-        #else
         content
             .focused(focus, equals: field)
             .settingStop(stop)
-        #endif
     }
 
-    #if os(macOS)
-    private func leave(by: Int) {
-        guard let stops else { focus.wrappedValue = nil; return }
-        let next = by == 0 ? stop : (stops.order.next(after: stop, by: by) ?? stop)
-        focus.wrappedValue = nil
-        stops.current.wrappedValue = next
-        // the page takes the keys once the field has let them go (both focuses moved at once left neither)
-        DispatchQueue.main.async { stops.focusPage() }
-    }
-    #endif
 }

@@ -33,7 +33,6 @@ struct VaultSection: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { open = item }
-                .clickable()
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { open = item }
@@ -109,7 +108,7 @@ struct VaultItemSheet: View {
                                 Spacer()
                                 if handle != item.createdBy {
                                     Button("Remove", role: .destructive) { removing = handle }
-                                        .buttonStyle(.borderless).clickable().font(.callout)
+                                        .buttonStyle(.borderless).font(.callout)
                                 }
                             }
                         }
@@ -175,11 +174,7 @@ struct VaultItemSheet: View {
                      : "It was never saved to a file.")
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 520)
-        #else
         .linksClose { SettingsNav.shared.shown = false }     // Settings' sheet, this one with it: what opens isn't behind them
-        #endif
     }
 
     private func load() async {

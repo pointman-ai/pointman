@@ -152,44 +152,6 @@ extension CallsAPI {
     func stopShare(_ call: String, share: String) async throws -> CallState { throw CallProblem.noSharing }
 }
 
-/// Show in Call for a video pane open here (call-video.md, "One way in"): the pictures its feed already gets, forwarded
-/// up your call's pane at most 5 a second. One bigger than a screen's 1920 px, or than a share frame holds, is fitted.
-@MainActor final class CallPaneShare: CallShareSource {
-    let video: VideoFeed
-    private let queue = DispatchQueue(label: "ai.aurelio.messageboard.call.pane", qos: .userInitiated)
-
-    init(_ video: VideoFeed) { self.video = video }
-
-    func start(_ frame: @escaping @Sendable (CallShareImage) -> Void, failed: @escaping @Sendable (String) -> Void) {
-        var last: UInt64 = 0
-        let queue = queue
-        video.forward = { opened, image in
-            let now = CallShareJPEG.nowMs()
-            guard now >= last + 200 else { return }
-            last = now
-            let fits = opened.width > 0 && opened.height > 0 && max(opened.width, opened.height) <= CallShareJPEG.mostScreen
-                && opened.jpeg.count <= CallFrame.mostJPEG
-            if fits {
-                frame(CallShareImage(jpeg: opened.jpeg, width: opened.width, height: opened.height, capturedMs: opened.capturedMs))
-                return
-            }
-            let picture = CallSharePicture(image)
-            queue.async {
-                guard let out = CallShareJPEG.encode(picture.image, most: CallShareJPEG.mostScreen) else { return }
-                frame(CallShareImage(jpeg: out.jpeg, width: out.width, height: out.height, capturedMs: opened.capturedMs))
-            }
-        }
-    }
-
-    func stop() { video.forward = nil }
-}
-
-/// a decoded picture handed to another queue, never changed after
-struct CallSharePicture: @unchecked Sendable {
-    let image: CGImage
-    init(_ image: CGImage) { self.image = image }
-}
-
 // MARK: - the store's side
 
 extension CallStore {

@@ -628,7 +628,7 @@ struct ApprovalCard: View {
                         .font(.caption).foregroundStyle(Tone.needsYou)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Deny", role: .destructive) { Task { await deny() } }
-                        .buttonStyle(.bordered).clickable()
+                        .buttonStyle(.bordered)
                         .accessibilityIdentifier("approval-deny")
                 }
             } else {
@@ -645,13 +645,6 @@ struct ApprovalCard: View {
         .padding(Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
-        #if os(macOS)
-        .overlay {                                    // where Return and ⌫ go
-            if selected {
-                RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Tone.needsYou.opacity(0.7), lineWidth: 1.5)
-            }
-        }
-        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval-\(a.id)")
     }
@@ -760,16 +753,8 @@ struct ApprovalCard: View {
             Button("Deny", role: .destructive) { Task { await deny() } }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("approval-deny")
-            #if os(macOS)
-            if selected {
-                Text("Return approves, ⌫ denies").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            #endif
         }
-        #if os(iOS)
         .controlSize(.large)
-        #endif
-        .clickable()
         .disabled(sending)
     }
 
@@ -786,7 +771,7 @@ struct ApprovalCard: View {
                 Spacer(minLength: Space.s)
                 if !a.isPending || !a.isOpen(at: now) {
                     Button("Dismiss") { model.dismissApproval(a.id) }
-                        .buttonStyle(.borderless).font(.caption).clickable()
+                        .buttonStyle(.borderless).font(.caption)
                         .accessibilityIdentifier("approval-dismiss")
                 }
             }
@@ -1253,9 +1238,6 @@ struct ApprovalSheet: View {
     @State private var missing = false
     /// as/// node | mcp | harness | core has it, decided on another device or not
     @State private var fetched: Approval?
-    #if os(macOS)
-    @FocusState private var focused: Bool
-    #endif
 
     var body: some View {
         NavigationStack {
@@ -1272,33 +1254,11 @@ struct ApprovalSheet: View {
                 }
                 .padding(Space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                #if os(macOS)
-                // Return approves and ⌫ denies, as in Needs you (list.reply, list.deny); Escape closes it
-                .focusable().focusEffectDisabled().focused($focused)
-                .onAppear { focused = true }
-                .onKeyPress(phases: .down) { _ in
-                    guard case .act(let id) = Keys.shared.pressed(in: "list"),
-                          let a = model.approvals.first(where: { $0.id == asked.id }), a.isOpen() else { return .ignored }
-                    switch id {
-                    case "list.reply": model.approvalPress = ApprovalPress(.approve, a.id)
-                    case "list.deny": model.approvalPress = ApprovalPress(.deny, a.id)
-                    default: return .ignored
-                    }
-                    return .handled
-                }
-                #endif
             }
             .navigationTitle("Approve")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            #else
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }   // Return approves
-            #endif
         }
-        #if os(macOS)
-        .frame(minWidth: 460, minHeight: 360)
-        #endif
         .task { await load() }
     }
 

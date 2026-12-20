@@ -10,9 +10,6 @@ extension SignInFlow {
         guard let config = AccountsConfig.current else { return nil }
         let flow = SignInFlow(accounts: Accounts(config: config)) { [weak model] url, token, name in
             try await model?.pair(url: url, token: token, name: name)
-            #if os(macOS)
-            await model?.refreshBoard()                  // as the Mac's other ways in do: its window loads nothing itself
-            #endif
         }
         flow.current = model.api?.baseURL
         return flow
@@ -20,9 +17,6 @@ extension SignInFlow {
 
     /// What it's doing, for the button while it's busy: on the Mac, while AuthKit's page is in your browser, what to do there.
     var status: String? {
-        #if os(macOS)
-        if step == .signingIn, BrowserSignIn.shared.waiting { return "Finish signing in in your browser…" }
-        #endif
         return switch step {
         case .signingIn: "Signing in…"
         case .loading: "Finding your workspaces…"
@@ -45,11 +39,7 @@ extension WebAuthenticationSession {
     /// AuthKit's page in the system's web sheet, back at pointman://auth/callback. On the Mac, in your default browser
     /// instead (BrowserSignIn), where you may well be signed in already: the sheet only has Safari's cookies.
     var signIn: SignInFlow.Web {
-        #if os(macOS)
-        { url in try await BrowserSignIn.shared.web(url) }
-        #else
         { url in try await self.authenticate(using: url, callbackURLScheme: AccountsConfig.callbackScheme) }
-        #endif
     }
 }
 
@@ -75,13 +65,6 @@ struct SignInWithPointman: View {
             .keyboardShortcut(.defaultAction)
             .disabled(flow.busy)
             .accessibilityIdentifier("sign-in-pointman")
-            #if os(macOS)
-            if BrowserSignIn.shared.waiting {
-                Button("Cancel") { BrowserSignIn.shared.cancel() }
-                    .buttonStyle(.link)
-                    .accessibilityIdentifier("sign-in-cancel")
-            }
-            #endif
             if let problem = flow.problem, !flow.picking {
                 SignInProblemView(flow: flow, problem: problem)
             }
@@ -114,11 +97,7 @@ struct SignInProblemView: View {
                 }
             }
             .font(.callout.weight(.medium))
-            #if os(macOS)
-            .buttonStyle(.link)
-            #else
             .buttonStyle(.borderless)
-            #endif
         }
         .padding(Space.m)
         .statusCard(tone)
@@ -170,10 +149,6 @@ struct WorkspacePicker: View {
                         row(workspace)
                     }
                     .tint(.primary)                          // a row, not a link: the accent is for the picked one
-                    #if os(macOS)
-                    .buttonStyle(.plain)                     // a row, not a bordered button, lit under the pointer
-                    .hoverTarget()
-                    #endif
                     .disabled(!workspace.ready || flow.busy || isCurrent(workspace))
                     .accessibilityIdentifier("workspace-\(workspace.name)")
                 }
@@ -187,9 +162,6 @@ struct WorkspacePicker: View {
                 Button("Use Another Account") {
                     Task { await flow.another(web: session.signIn) }
                 }
-                #if os(macOS)
-                .buttonStyle(.link)
-                #endif
                 .disabled(flow.busy)
             }
         }
@@ -248,9 +220,6 @@ struct SwitchWorkspaceView: View {
                         Button("Try Again") { Task { await flow.reload(web: session.signIn) } }
                     } else {
                         MarkLoader(label: flow?.status ?? "Loading")
-                        #if os(macOS)
-                        if BrowserSignIn.shared.waiting, let status = flow?.status { Text(status).foregroundStyle(.secondary) }
-                        #endif
                     }
                 }
                 .padding(Space.xl)
@@ -340,9 +309,6 @@ private struct SwitchesWorkspaceFromLinks: ViewModifier {
                     SwitchWorkspaceView(into: link.name)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { shown = nil } } }
                 }
-                #if os(macOS)
-                .frame(width: 460, height: 420)
-                #endif
             }
     }
 
@@ -356,30 +322,15 @@ private struct SwitchesWorkspaceFromLinks: ViewModifier {
 /// Settings › Account & devices: Switch Workspace, where this device signed in with Pointman.
 struct SwitchWorkspaceRow: View {
     @State private var kept = AccountsConfig.current != nil && KeychainAccountStore.shared.load() != nil
-    #if os(macOS)
-    @State private var switching = false
-    #endif
 
     var body: some View {
         if kept {
-            #if os(macOS)
-            Button("Switch Workspace…") { switching = true }
-                .accessibilityIdentifier("settings-switch-workspace")
-                .sheet(isPresented: $switching) {
-                    NavigationStack {
-                        SwitchWorkspaceView()
-                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { switching = false } } }
-                    }
-                    .frame(width: 460, height: 420)
-                }
-            #else
             NavigationLink {
                 SwitchWorkspaceView()
             } label: {
                 Label("Switch Workspace", systemImage: "arrow.left.arrow.right")
             }
             .accessibilityIdentifier("settings-switch-workspace")
-            #endif
         }
     }
 }

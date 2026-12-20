@@ -1440,13 +1440,7 @@ final class TelemetryRenderTests: XCTestCase {
                     XCTAssertEqual(counts.count, 6)
                     XCTAssertTrue(counts.allSatisfy { $0 >= 4 },
                                   "All six series must be visible (bar or legend): \(counts); \(width), \(scheme), \(size)")
-                    #if os(macOS)
-                    let image = try XCTUnwrap(renderer.nsImage)
-                    let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
-                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                    #else
                     let png = try XCTUnwrap(renderer.uiImage?.pngData())
-                    #endif
                     let name = "telemetry-\(Int(width))-\(scheme)-\(size.isAccessibilitySize ? "ax5" : "default").png"
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
                     try png.write(to: url)

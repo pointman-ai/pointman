@@ -15,9 +15,7 @@ struct CallCameraPreview: View {
     var body: some View {
         live
             .overlay(alignment: .bottomTrailing) {
-                #if os(iOS)
                 if flips, camera.flipped != nil { CallCameraFlip(camera: camera).padding(Space.s) }
-                #endif
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Your camera")
@@ -57,7 +55,6 @@ struct CallCameraFlip: View {
     }
 }
 
-#if os(iOS)
 /// The capture session's own preview: a layer that turns with the device.
 private struct CallCameraLayer: UIViewRepresentable {
     let session: AVCaptureSession
@@ -123,24 +120,3 @@ final class CallCameraLayerView: UIView {
         return true
     }
 }
-#else
-/// The capture session's own preview, in an NSView's layer.
-private struct CallCameraLayer: NSViewRepresentable {
-    let session: AVCaptureSession
-    let device: String?
-    let fill: Bool
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        let preview = AVCaptureVideoPreviewLayer(session: session)
-        preview.backgroundColor = NSColor.black.cgColor
-        view.layer = preview
-        view.wantsLayer = true
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        (view.layer as? AVCaptureVideoPreviewLayer)?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
-    }
-}
-#endif

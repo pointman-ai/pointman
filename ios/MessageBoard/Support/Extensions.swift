@@ -18,7 +18,6 @@ struct ExtensionsSection: View {
     @Environment(\.settingStops) private var stops
     /// the marketplace's cards of what's here: each row's icon (EXT-89)
     @State private var cards = MarketplaceStore()
-    @State private var gitHubOpen = false
     /// the Mac's MCP server form, shown in place of the list while it's open
     @State private var editing: McpEditing?
     /// a link's form was opened (once: the list comes back after it)
@@ -26,15 +25,7 @@ struct ExtensionsSection: View {
 
     var body: some View {
         if model.extensionsFailure?.status != 404 {         // a core from before API v1 has none
-            #if os(macOS)
-            if let editing {
-                McpServerForm(original: editing.server) { saved in close(saved: saved) }
-            } else {
-                list
-            }
-            #else
             list
-            #endif
         }
     }
 
@@ -86,9 +77,6 @@ struct ExtensionsSection: View {
             Text("Extensions")
                 .task {
                     await model.refreshExtensions()
-                    #if os(macOS)
-                    openAsked()
-                    #endif
                     // where a node doesn't run a server (its health's mcp-server/<name> parts), and a profile's
                     // version waiting for an OK (its extension/<id> parts' `pending`), with its upgrade card
                     if let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) { await model.upkeep.load(api, ws: ws) }
@@ -132,55 +120,24 @@ struct ExtensionsSection: View {
 
     /// Add MCP Server…: the form, in place on the Mac, pushed on iOS.
     @ViewBuilder private var addRow: some View {
-        #if os(macOS)
-        Button("Add MCP Server…") { add() }
-            .settingStop(SettingsItem.addMcpServer.id, activate: { add() })
-            .accessibilityIdentifier("mcp-add")
-        #else
         NavigationLink {
             McpServerScreen(original: nil)
         } label: {
             Label("Add MCP Server", systemImage: "plus")
         }
         .accessibilityIdentifier("mcp-add")
-        #endif
     }
 
     /// GitHub opens its own screen: accounts to connect, and which channel follows which repo.
     @ViewBuilder private func gitHub(_ e: BoardV1.Extension, first: Bool) -> some View {
-        #if os(iOS)
         NavigationLink {
             GitHubSettingsView().onDisappear { Task { await model.refreshExtensions() } }
         } label: {
             ExtensionRow(ext: e, card: cards.card(for: e)).accessibilityElement(children: .combine)
         }
-        #else
-        ExtensionRow(ext: e, card: cards.card(for: e), stop: first ? SettingsItem.extensions.id : nil, manage: { gitHubOpen = true })
-            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await model.refreshExtensions() } }) {
-                NavigationStack {
-                    GitHubSettingsView()
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
-                }
-                .frame(minWidth: 460, minHeight: 520)
-            }
-        #endif
     }
 
     // MARK: the Mac's form
-
-    #if os(macOS)
-    /// A link's form, as the page opens: `pointman://settings/agents#agents.mcp-add` opens Add,
-    /// `…#mcp.server.<name>.edit` that server's form (the list known by then).
-    private func openAsked() {
-        guard !asked, let target = SettingsNav.shared.target else { return }
-        asked = true
-        if target == SettingsItem.addMcpServer.id {
-            add()
-        } else if target.hasSuffix(".edit"), let s = model.mcpServers.first(where: { "mcp.server.\($0.name).edit" == target }) {
-            edit(s)
-        }
-    }
-    #endif
 
     private func add() {
         SettingsNav.shared.form = true
@@ -550,10 +507,6 @@ struct WorkLink: View {
         }
         .buttonStyle(.borderless).tint(Tone.new)
         .accessibilityIdentifier("work-link")
-        #if os(macOS)
-        .clickable()
-        .help(url.absoluteString)
-        #endif
     }
 }
 

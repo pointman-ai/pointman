@@ -532,18 +532,5 @@ struct ShowInCallItem: View {
         }
     }
 
-    #if os(macOS)
-    static let title = "Show in Call"
-    #else
     static let title = "Show in call"
-    #endif
-}
-
-/// The Mac's key on a selected post (keys.toml's post.show_in_call, C): shown in your call. True: it was the key.
-enum ShowInCallKeys {
-    @MainActor static func press(_ id: String, _ m: Message, model: AppModel) -> Bool {
-        guard id == "post.show_in_call" else { return false }
-        if m.deleted { model.notice = "A deleted post can't be shown" } else { model.showInCall(CallShow.post(m)) }
-        return true
-    }
 }

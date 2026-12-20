@@ -44,9 +44,6 @@ struct PaneTraceView: View {
     @Environment(\.paneSend) private var send
     @Environment(\.isEnabled) private var enabled
     @Environment(AppModel.self) private var model: AppModel?
-    #if os(macOS)
-    @Environment(\.panelFocused) private var panelFocused
-    #endif
 
     /// rows opened (agents, runs, groups): none at first, so it's folded to agents
     @State private var open: Set<String> = []
@@ -104,12 +101,6 @@ struct PaneTraceView: View {
         } else {
             let axis = tree.axis(scope: scopeItem(tree, rows: rows, selected: sel), now: now)
             let note = self.note(rows: rows, tree: tree)
-            #if os(macOS)
-            let _ = TraceProbe.drawn(id, width: width)
-            let _ = TraceProbe.note(id, .init(rows: rows.map(\.id), selected: sel, card: card, pinned: pinned, filter: filter,
-                                             filtering: focus == .filter, rowsHaveKeys: focus == .rows, note: note,
-                                             axis: (axis.from, axis.to, axis.breaks.count)))
-            #endif
             if fills {
                 VStack(spacing: 0) {
                     top(tree, now: now, note: note)
@@ -151,7 +142,6 @@ struct PaneTraceView: View {
                 TraceStatePill(live: trace.state == .live)
             }
             .font(.headline)
-            .refTargets(trace.title, trace.refs, level: .header)        // ⌥⌘L: its channel, agents, machines (MB-660)
             TraceStats(trace: trace, now: now)
             HStack(spacing: Space.s) {
                 HStack(spacing: Space.xs) {
@@ -160,10 +150,6 @@ struct PaneTraceView: View {
                         .textFieldStyle(.plain)
                         .focused($focus, equals: .filter)
                         .onSubmit { leaveFilter(first: true) }
-                        #if os(macOS)
-                        .onKeyPress(.escape) { filter = ""; leaveFilter(first: false); return .handled }
-                        .onKeyPress(.downArrow) { leaveFilter(first: true); return .handled }
-                        #endif
                         .accessibilityIdentifier("trace-filter")
                 }
                 .padding(.horizontal, Space.s).padding(.vertical, 6)
@@ -172,7 +158,7 @@ struct PaneTraceView: View {
                 Button { foldAll(tree) } label: {
                     Text("Fold to agents") + Text(Self.keyHint("trace.fold_all")).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.bordered).controlSize(.small).font(.smallControl).clickable()
+                .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
                 .disabled(open.isEmpty && filter.isEmpty)
                 Spacer(minLength: 0)
                 if !narrow {
@@ -186,21 +172,11 @@ struct PaneTraceView: View {
     }
 
     private static var filterPrompt: String {
-        #if os(macOS)
-        let k = Keys.shared.symbols("trace.filter")
-        return k.isEmpty ? "Filter by name" : "Filter by name   \(k)"
-        #else
         return "Filter by name"
-        #endif
     }
 
     private static func keyHint(_ action: String) -> String {
-        #if os(macOS)
-        let k = Keys.shared.symbols(action)
-        return k.isEmpty ? "" : "  \(k)"
-        #else
         return ""
-        #endif
     }
 
     /// What the toolbar says at its end: how many spans, how many match, or what the axis is fitted to.
@@ -315,9 +291,6 @@ struct PaneTraceView: View {
     }
 
     private func tapped(_ row: PaneTrace.Row, tree: PaneTrace.Tree) {
-        #if os(macOS)
-        focus = .rows
-        #endif
         selected = row.id
         guard case .span = row.item else { flip(row.id); return }       // a group has no card: it opens
         if card == row.id { card = nil } else { showCard(row.id, tree: tree) }
@@ -416,8 +389,6 @@ struct PaneTraceView: View {
         if let top { selected = top }
     }
 
-    func startFilter() { focus = .filter }
-
     /// Out of the filter: to the rows, on the first match.
     private func leaveFilter(first: Bool) {
         focus = .rows
@@ -433,24 +404,6 @@ struct PaneTraceView: View {
     }
 
     func focusRows() { focus = .rows }
-
-    #if os(macOS)
-    /// It should have the keys: its panel has the focus, and it can take them (not while its pane is still opening).
-    var wantsKeys: Bool { panelFocused && enabled }
-
-    /// The keys to its rows while its panel has the focus, and away from it once the panel hasn't (MB-619; James, 1018
-    /// [19150]: with the trace's panel focused, ↑↓ and j/k moved the channel above). Asked again a moment later, since a
-    /// view just drawn can miss the first ask; a change of mind before then cancels it (`task(id:)`).
-    func takeKeys(_ want: Bool) async {
-        guard want else {
-            if focus != nil { focus = nil }
-            return
-        }
-        if focus == nil { focus = .rows }
-        try? await Task.sleep(for: .milliseconds(120))
-        if !Task.isCancelled, focus == nil { focus = .rows }
-    }
-    #endif
 
     /// A compact trace's ↩: `/trace channel <n>` (patchbay, 17979 [18125]), run in that channel (commands/run), whose answer
     /// opens the whole trace.
@@ -469,25 +422,13 @@ struct PaneTraceView: View {
 struct PaneTraceList: View {
     let traces: [(id: String, trace: PaneTrace)]
     /// the one the keys pick is ringed on the Mac; a touch picks by tapping
-    #if os(macOS)
-    static let ringed = true
-    #else
     static let ringed = false
-    #endif
     @Environment(AppModel.self) private var model: AppModel?
     @State private var selected: String?
     @FocusState private var keys: Bool
-    #if os(macOS)
-    @Environment(\.panelFocused) private var panelFocused
-    /// greyed while its pane opens: it takes the keys once it can (MB-619)
-    @Environment(\.isEnabled) private var isEnabled
-    #endif
 
     var body: some View {
         let sel = traces.first { $0.id == selected }?.id ?? traces.first?.id
-        #if os(macOS)
-        let _ = TraceProbe.noteList(sel, keys: keys)
-        #endif
         LazyVStack(alignment: .leading, spacing: Space.m) {
             ForEach(traces, id: \.id) { t in
                 PaneTraceView(id: t.id, trace: t.trace)
@@ -500,80 +441,9 @@ struct PaneTraceList: View {
                     .id(t.id)
             }
         }
-        #if os(macOS)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($keys)
-        .task(id: panelFocused && isEnabled) {        // the keys while its panel has the focus, none after (MB-619)
-            let want = panelFocused && isEnabled
-            keys = want
-            guard want else { return }
-            try? await Task.sleep(for: .milliseconds(120))          // a view just drawn can miss the first ask
-            if !Task.isCancelled, !keys { keys = true }
-        }
-        .onKeyPress(phases: [.down, .repeat]) { _ in
-            let at = traces.firstIndex { $0.id == sel } ?? 0
-            switch Keys.shared.pressed(in: "trace") {
-            case .act("trace.next"): selected = traces[min(at + 1, traces.count - 1)].id
-            case .act("trace.previous"): selected = traces[max(at - 1, 0)].id
-            case .act("trace.first"): selected = traces.first?.id
-            case .act("trace.last"): selected = traces.last?.id
-            case .act("trace.card"), .act("trace.unfold"):
-                if traces.indices.contains(at) { PaneTraceView.openWhole(traces[at].trace, model: model) }
-            case .hold: return .handled
-            default: return .ignored
-            }
-            return .handled
-        }
-        #endif
         .accessibilityIdentifier("trace-list")
     }
 }
-
-#if os(macOS)
-/// What each trace shows, by its block's id, for keys-smoke's checks of real key presses: off unless they turn it on.
-@MainActor enum TraceProbe {
-    struct Seen {
-        var rows: [String]
-        var selected: String?
-        var card: String?
-        var pinned: String?
-        var filter: String
-        var filtering: Bool
-        var rowsHaveKeys: Bool
-        var note: String
-        var axis: (from: Double, to: Double, breaks: Int)
-    }
-
-    static var on = false
-    static var seen: [String: Seen] = [:]
-    /// the Live list's: the trace it has picked, whether it has the keys, and the width the trace was last drawn at
-    static var list: (selected: String?, keys: Bool)?
-    static var width: [String: CGFloat] = [:]
-
-    static func note(_ id: String, _ s: Seen) {
-        if on { seen[id] = s }
-    }
-
-    static func drawn(_ id: String, width: CGFloat) {
-        if on { self.width[id] = width }
-    }
-
-    static func noteList(_ selected: String?, keys: Bool) {
-        if on { list = (selected, keys) }
-    }
-
-    /// the navigator's (EXT-70): what it lists, the line picked, the channel open on its right, and what has the keys
-    /// (`list`, `search`, `trace` or nil)
-    static var navigator: (shown: [String], selected: String?, opened: Int?, keys: String?)?
-    /// the panel the navigator last asked for (⌥↩)
-    static var popped: PanelContent?
-
-    static func noteNavigator(_ shown: [String], selected: String?, opened: Int?, keys: String?) {
-        if on { navigator = (shown, selected, opened, keys) }
-    }
-}
-#endif
 
 /// The trees made from each content, kept so a key press doesn't make one again.
 private final class TreeCache {
@@ -595,52 +465,9 @@ private extension View {
     /// The trace's keys on the Mac (keys.toml's trace.*), once its panel has the focus.
     @ViewBuilder func keys(_ v: PaneTraceView, focus: FocusState<PaneTraceView.Focus?>.Binding, tree: PaneTrace.Tree,
                            rows: [PaneTrace.Row], selected: String?) -> some View {
-        #if os(macOS)
-        modifier(TraceKeys(view: v, focus: focus, tree: tree, rows: rows, selected: selected))
-        #else
         self
-        #endif
     }
 }
-
-#if os(macOS)
-private struct TraceKeys: ViewModifier {
-    let view: PaneTraceView
-    let focus: FocusState<PaneTraceView.Focus?>.Binding
-    let tree: PaneTrace.Tree
-    let rows: [PaneTrace.Row]
-    let selected: String?
-
-    func body(content: Content) -> some View {
-        content
-            .focusable()
-            .focusEffectDisabled()
-            .focused(focus, equals: .rows)
-            .onKeyPress(phases: [.down, .repeat]) { _ in key() }
-            .task(id: view.wantsKeys) { await view.takeKeys(view.wantsKeys) }
-    }
-
-    private func key() -> KeyPress.Result {
-        switch Keys.shared.pressed(in: "trace") {
-        case .act("trace.next"): view.move(1, rows: rows, selected: selected, tree: tree)
-        case .act("trace.previous"): view.move(-1, rows: rows, selected: selected, tree: tree)
-        case .act("trace.first"): view.move(-rows.count, rows: rows, selected: selected, tree: tree)
-        case .act("trace.last"): view.move(rows.count, rows: rows, selected: selected, tree: tree)
-        case .act("trace.fold"): view.left(rows: rows, selected: selected, tree: tree)
-        case .act("trace.unfold"): view.right(rows: rows, selected: selected, tree: tree)
-        case .act("trace.card"): view.enter(rows: rows, selected: selected, tree: tree)
-        case .act("trace.close"): return view.escape() ? .handled : .ignored
-        case .act("trace.fit"): view.fit(selected: selected)
-        case .act("trace.filter"): view.startFilter()
-        case .act("trace.fold_all"): view.foldAll(tree)
-        case .act: return .ignored
-        case .hold: return .handled
-        case .pass: return .ignored
-        }
-        return .handled
-    }
-}
-#endif
 
 // MARK: - parts
 
@@ -999,7 +826,7 @@ private struct TraceCard: View {
                 Spacer(minLength: Space.s)
                 state(running)
                 Button(action: close) { Image(systemName: "xmark").font(.caption.weight(.semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).clickable()
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help("Close (Esc)")
                     .accessibilityLabel("Close")
             }
@@ -1038,7 +865,6 @@ private struct TraceCard: View {
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-        .refTargets(span.name, span.refs)                    // ⌥⌘L on the Mac: its run, agent and machine (MB-660)
         .accessibilityIdentifier("trace-card")
     }
 
@@ -1182,7 +1008,7 @@ private struct TraceCompact: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .disabled(trace.channel == nil)
         .contextMenu { RefMenuItems(trace.refs) }        // its channel, agents and machines (MB-660)
         .accessibilityIdentifier("trace-compact")

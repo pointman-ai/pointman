@@ -148,7 +148,7 @@ struct EarlierPostsRow: View {
             } else {
                 Button(action: action) { Label("Show earlier posts", systemImage: "arrow.up") }
                     .font(.footnote.weight(.semibold)).foregroundStyle(Tone.new)
-                    .buttonStyle(.plain).clickable()
+                    .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity)

@@ -31,11 +31,7 @@ enum Timings {
     static func body(_ batch: [Item], device: String) -> Components.Schemas.RecordTimingsRequest {
         let info = Bundle.main.infoDictionary ?? [:]
         let build = "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
-        #if os(iOS)
         let app = "TIMING_APP_IOS"
-        #else
-        let app = "TIMING_APP_MAC"
-        #endif
         return .init(app: app, build: build, device: device, items: batch.map {
             .init(at: $0.at, detail: $0.detail, name: $0.name, origin: $0.from, took: BoardV1.duration(Double($0.ms) / 1000))
         })

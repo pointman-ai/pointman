@@ -276,9 +276,6 @@ struct StartCallPicker: View {
     @State private var cursor = 0
     @State private var starting = false
     @State private var note: String?
-    #if os(macOS)
-    @FocusState private var keys: Bool
-    #endif
 
     private var rows: [CallStartList.Row] {
         CallStartList.rows(posts: posts ?? model.channelCache[channel]?.posts ?? [], members: model.members)
@@ -287,61 +284,6 @@ struct StartCallPicker: View {
     private var title: String { model.knownChannel(channel).map { "Start a call in “\($0.title)”" } ?? "Start a call" }
 
     var body: some View {
-        #if os(macOS)
-        VStack(alignment: .leading, spacing: Space.s) {
-            Text(title).font(.headline).lineLimit(1)
-            Text("Anyone who can see this channel can join.").font(.caption).foregroundStyle(.secondary)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                            CallStartRow(row: row, picked: picked.contains(row.id), cursor: i == cursor)
-                                .id(row.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture { cursor = i; tick(row.id) }
-                        }
-                    }
-                }
-                .frame(maxHeight: 300)
-                .fixedSize(horizontal: false, vertical: true)   // its rows' height up to 300, in a sheet too (loupe, [21679])
-                .onChange(of: cursor) { _, i in if rows.indices.contains(i) { proxy.scrollTo(rows[i].id) } }
-            }
-            footnote
-            HStack(spacing: Space.s) {
-                Button { start(alone: false) } label: { Text("Start Call") + Text("  ↩").foregroundStyle(.secondary) }
-                    .inkButton()
-                    .accessibilityIdentifier("call-start-go")
-                Button { start(alone: true) } label: { Text("Just Me") + Text("  ⌥↩").foregroundStyle(.secondary) }
-                    .accessibilityIdentifier("call-start-alone")
-                Spacer()
-                if starting { ProgressView().controlSize(.small) }
-            }
-            .disabled(starting)
-            Text("j k move · space pick · ↩ start · ⌥↩ just you · esc cancel").font(.caption2).foregroundStyle(.tertiary)
-        }
-        .padding(Space.m)
-        .frame(width: 360)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($keys)
-        .task {                                          // the keys at once: James is keyboard-only on the Mac
-            keys = true
-            try? await Task.sleep(for: .milliseconds(120))
-            if !Task.isCancelled, !keys { keys = true }
-        }
-        .onKeyPress(phases: [.down]) { press in
-            switch press.key {
-            case "j", .downArrow: cursor = min(cursor + 1, max(rows.count - 1, 0))
-            case "k", .upArrow: cursor = max(cursor - 1, 0)
-            case .space: if rows.indices.contains(cursor) { tick(rows[cursor].id) }
-            case .return: start(alone: press.modifiers.contains(.option))
-            case .escape: done()
-            default: return .ignored
-            }
-            return .handled
-        }
-        .accessibilityIdentifier("call-start")
-        #else
         NavigationStack {
             List {
                 let here = rows.filter { $0.here != nil }
@@ -367,7 +309,6 @@ struct StartCallPicker: View {
             }
         }
         .accessibilityIdentifier("call-start")
-        #endif
     }
 
     /// what's kept, and what's said when one can't be ticked or the start fails
@@ -381,14 +322,12 @@ struct StartCallPicker: View {
         }
     }
 
-    #if !os(macOS)
     private func toggleRow(_ row: CallStartList.Row) -> some View {
         Toggle(isOn: Binding(get: { picked.contains(row.id) }, set: { _ in tick(row.id) })) {
             CallStartRow(row: row, picked: false, cursor: false, check: false)
         }
         .accessibilityIdentifier("call-start-\(row.member.handle)")
     }
-    #endif
 
     private func tick(_ id: Int) {
         guard let next = CallStartList.toggle(id, in: picked) else {
@@ -556,16 +495,10 @@ struct CallButton: View {
         }
         .accessibilityIdentifier("thread-call")
         .task(id: channel) { await model.callPlace?.refresh(channel: channel) }    // a call that started before it opened
-        #if os(macOS)
-        .popover(isPresented: $picking, arrowEdge: .bottom) {
-            StartCallPicker(channel: channel, posts: posts) { picking = false }
-        }
-        #else
         .sheet(isPresented: $picking) {
             StartCallPicker(channel: channel, posts: posts) { picking = false }
                 .presentationDetents([.medium, .large])
         }
-        #endif
     }
 
     private func tap(_ state: CallButtonState) {
@@ -578,9 +511,6 @@ struct CallButton: View {
 
     /// "Join this channel's call (⇧⌘H)" on the Mac, with the key in force
     private func help(_ words: String, _ id: String) -> String {
-        #if os(macOS)
-        if let key = Keys.shared.keys(id).first?.symbol { return "\(words) (\(key))" }
-        #endif
         return words
     }
 }
@@ -612,9 +542,7 @@ struct CallStartSheet: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(item: $asks.asked) { ask in
             StartCallPicker(channel: ask.channel) { asks.asked = nil }
-                #if !os(macOS)
                 .presentationDetents([.medium, .large])
-                #endif
         }
     }
 }

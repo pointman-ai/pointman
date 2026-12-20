@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The blocks Today added to blocks v2 (docs/dev/today.md, "Blocks added"): `ring`, `checklist`, and the
 /// list's link, avatar, at, context, note, swipe, limit and style; the inputs they send; and what each input

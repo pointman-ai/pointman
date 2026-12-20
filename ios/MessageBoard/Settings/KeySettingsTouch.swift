@@ -1,11 +1,9 @@
-#if os(iOS)
 import SwiftUI
 import UIKit
 
 // Settings › Keys on the iPad, for a hardware keyboard (loupe, channel 649 [9176]): the iPad's actions (its
-// Panels menu) with their keys in force, as the Mac's page (macos/…/Views/KeySettings.swift) has them and with
-// its keys. ↑↓ move between the actions; Return records a key in place of its keys, + records one more; ⌫
-// leaves it with none; D puts its defaults back; Esc stops recording. A key here is one press: the iPad runs
+// Panels menu) with their keys in force. ↑↓ move between the actions; Return records a key in place of its keys,
+// + records one more; ⌫ leaves it with none; D puts its defaults back; Esc stops recording. A key here is one press: the iPad runs
 // no sequences (TileKeys), so ⌃W then v is drawn as the Mac's, and recording in place of the keys keeps it
 // for the Mac. By touch, tapping an action opens its choices: Record, Add a Key, Default, None. A change is
 // saved as the Mac saves it (`app.keys.<id>`, the app's clash check first), and what's wrong shows under the
@@ -405,4 +403,3 @@ struct KeyCatcher: UIViewRepresentable {
         }
     }
 }
-#endif

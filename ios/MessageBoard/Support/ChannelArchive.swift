@@ -142,17 +142,6 @@ extension AppModel {
     }
 }
 
-/// The keys an archived channel doesn't take, and what's said instead.
-@MainActor enum ChannelArchiveKeys {
-    /// a selected post's keys that change a channel: react, edit, delete, reply, quote
-    static let changes: Set<String> = ["post.react", "post.edit", "post.delete", "post.reply", "post.quote", "post.link_task"]
-
-    /// "Archived by James: unarchive it first"
-    static func refused(_ archive: ChannelArchive, _ model: AppModel) -> String {
-        "\(archive.line(me: model.me?.id)): unarchive it first"
-    }
-}
-
 extension BoardV1.Failure {
     /// Core refused it because its channel is archived (MB-638): a 409 on the field `channel`, its words naming who.
     var archivedChannel: Bool { status == 409 && field == "channel" }
@@ -187,11 +176,7 @@ struct ArchivedBar: View {
     let channel: Int
     let archive: ChannelArchive
 
-    #if os(macOS)
-    private let inset: CGFloat = 16, height: CGFloat = 44
-    #else
     private let inset: CGFloat = 12, height: CGFloat = 48
-    #endif
 
     var body: some View {
         HStack(spacing: 6) {
@@ -200,7 +185,7 @@ struct ArchivedBar: View {
             if model.canArchiveChannels {
                 Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
                 Button("Unarchive") { model.archive(channel, false) }
-                    .buttonStyle(.plain).clickable()
+                    .buttonStyle(.plain)
                     .foregroundStyle(Tone.new).fontWeight(.semibold)
                     .disabled(model.archives.isGoing(channel))
                     .help(Keys.shared.hint("Unarchive: open it for posts again", "thread.archive"))
@@ -244,34 +229,5 @@ struct ArchivedBar: View {
     /// What it shows: the archived ones as last heard, newest first.
     func shown(_ model: AppModel) -> [Channel] {
         channels.map(model.shown).filter { $0.archived != nil }.sorted { $0.lastPostAt > $1.lastPostAt }
-    }
-}
-
-/// The fold's header row: Archived, how many, and its chevron.
-struct ArchivedFoldHeader: View {
-    @Bindable var fold: ArchivedFold
-    let count: Int
-
-    var body: some View {
-        Button {
-            withAnimation(.snappy(duration: 0.2)) { fold.open.toggle() }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .rotationEffect(.degrees(fold.open ? 90 : 0))
-                    .accessibilityHidden(true)
-                Label("Archived", systemImage: "archivebox").labelStyle(.titleAndIcon)
-                Text("\(count)").monospacedDigit().foregroundStyle(.tertiary)
-                Spacer(minLength: 0)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Archived channels, \(count)")
-        .accessibilityValue(fold.open ? "open" : "closed")
-        .accessibilityIdentifier("archived-fold")
     }
 }

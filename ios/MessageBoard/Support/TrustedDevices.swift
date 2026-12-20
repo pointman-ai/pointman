@@ -594,7 +594,7 @@ struct DeviceRow: View {
                             .accessibilityIdentifier("device-remove-\(device.id)")
                     }
                 }
-                .font(.callout).controlSize(.small).clickable()
+                .font(.callout).controlSize(.small)
                 .disabled(progress?.running == true)
             }
             if let progress, !progress.running {
@@ -651,7 +651,6 @@ struct DeviceWaitingCard: View {
                     .buttonStyle(.bordered)
                 if progress?.running == true { MarkLoader().controlSize(.small) }
             }
-            .clickable()
             .disabled(progress?.running == true)
             if let progress, progress.failed {
                 Text(progress.words).font(.caption).foregroundStyle(Tone.needsYou)
@@ -727,9 +726,7 @@ struct LetInSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .navigationTitle("Let in")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .linksClose { dismiss() }                       // Settings opens once this has gone, not under it

@@ -43,7 +43,7 @@ struct PinChips: View {
             .background(.quaternary.opacity(0.6), in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .help("\(pin.url)\nPinned by @\(pin.pinnedBy)")
         .contextMenu {
             Button { copy(pin.url) } label: { Label("Copy link", systemImage: "link") }
@@ -52,11 +52,6 @@ struct PinChips: View {
     }
 
     private func copy(_ s: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
-        #else
         UIPasteboard.general.string = s
-        #endif
     }
 }

@@ -1,11 +1,7 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
 import SwiftUI
 import UIKit
-#endif
 
 /// A pane's instructions (FLOW-4; docs/dev/panes.md, "Pane state, both ways"): read from a layout's pane, kept through
 /// the tiles and back into the layout the app saves, and dropped by Done so the next save leaves them out. New ones
@@ -220,7 +216,6 @@ final class PaneInstructionsTests: XCTestCase {
     }
 }
 
-#if os(iOS)
 /// The card as the iPad's tiles and the iPhone's pane card draw it, by day and by night, into INSTRUCTIONS_RENDER_DIR
 /// (TEST_RUNNER_INSTRUCTIONS_RENDER_DIR): a channel a workflow opened with its instructions, a 4,000-character text kept to
 /// its cap, and the card put away. Without it, skipped.
@@ -320,4 +315,3 @@ final class PaneInstructionsRenderTests: XCTestCase {
         try await shoot("instructions-hidden", in: dir) { self.screen(try self.model(), try self.tiles(Self.text, hidden: true)) }
     }
 }
-#endif

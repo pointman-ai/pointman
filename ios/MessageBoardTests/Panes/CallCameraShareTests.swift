@@ -1,11 +1,7 @@
 import AVFoundation
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Share Camera on the iPhone and iPad (VOICE-36): the camera's prompt, the share it starts and stops, where the stage
 /// goes by the room it has, and what a live call's card says is shared. Core is a stand-in (CallShareTests'), and the
@@ -168,7 +164,6 @@ final class CallCameraShareTests: XCTestCase {
     }
 }
 
-#if os(iOS)
 /// The call with cameras shared, drawn on the iPhone and the iPad, as PNGs in CALL_RENDER_DIR, by day and night: the
 /// iPhone upright (Ana's camera on the stage, yours small, the faces under) and on its side; the iPad whole and as a
 /// narrow tile. Staged as if a node had said it: no node, no path, no camera.
@@ -285,4 +280,3 @@ final class CallCameraRenderTests: XCTestCase {
         }
     }
 }
-#endif

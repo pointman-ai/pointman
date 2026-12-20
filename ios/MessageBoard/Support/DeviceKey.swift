@@ -259,23 +259,15 @@ enum DeviceRegistration {
 
     /// What it's called in the person's device list: the device's own name where the system gives it.
     static var name: String {
-        #if os(iOS)
         let kind = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         let given = UIDevice.current.name
         return given == kind ? "Pointman on this \(kind)" : given
-        #else
-        return ThisMacName.shown() ?? "Pointman on this Mac"
-        #endif
     }
 
     /// Which of the built-in groups its settings read (docs/dev/config.md, "Per device and per group"):
     /// app.mobile.toml on the iPhone and iPad, app.desktop.toml on the Mac.
     static var kind: String {
-        #if os(iOS)
         "mobile"
-        #else
-        "desktop"
-        #endif
     }
 
     /// Makes the key if there isn't one and tells core its public half and kind, once per key and sign-in

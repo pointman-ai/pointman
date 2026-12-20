@@ -106,11 +106,6 @@ struct ExtensionsManager: View {
             highlighted = "market:\(path)"
             show(path)
         }
-        #if os(macOS)
-        // the keys, as it opens or its panel gets the focus (on the iPad and iPhone the keyboard stays down until you tap)
-        .onAppear { if focusWhen { focus = open == nil ? .field : .page } }
-        .onChange(of: focusWhen) { _, now in if now { focus = open == nil ? .field : .page } }
-        #endif
         .onChange(of: askSearch?.wrappedValue == true, initial: true) { _, now in
             guard now else { return }
             askSearch?.wrappedValue = false
@@ -147,15 +142,6 @@ struct ExtensionsManager: View {
                     if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id, anchor: nil) } }
                 }
             }
-            #if os(macOS)
-            .focusable()
-            .focusEffectDisabled()
-            .focused($focus, equals: .list)
-            .onKeyPress(phases: [.down, .repeat]) { press in listKey(press) }
-            #endif
-            #if os(macOS)
-            hints
-            #endif
         }
     }
 
@@ -386,83 +372,6 @@ struct ExtensionsManager: View {
         focus = .list
     }
 
-    /// The highlighted row's card (an installed one's, when Browse has it).
-    private var highlightedCard: Marketplace.Card? {
-        guard let path = highlightedPath else { return nil }
-        return shop.card(path)
-    }
-
-    #if os(macOS)
-    /// The list's keys: keys.toml's extensions.*, then any other letter into the search.
-    private func listKey(_ press: KeyPress) -> KeyPress.Result {
-        switch Keys.shared.pressed(in: "extensions") {
-        case .act("extensions.next"): move(1); return .handled
-        case .act("extensions.previous"): move(-1); return .handled
-        case .act("extensions.first"): highlighted = rowIDs.first; return .handled
-        case .act("extensions.last"): highlighted = rowIDs.last; return .handled
-        case .act("extensions.open"): openHighlighted(); return .handled
-        case .act("extensions.search"): focus = .field; return .handled
-        case .act("extensions.browse"): startBrowsing(); return .handled
-        // a filter or a sort asks for the marketplace (from the installed list: Browse, filtered or sorted)
-        case .act("extensions.tier"): shop.query.tiers = MarketplaceFilters.nextTier(shop.query.tiers); shop.search(); return .handled
-        case .act("extensions.kind"): shop.query.kind = MarketplaceFilters.nextKind(shop.query.kind); shop.search(); return .handled
-        case .act("extensions.sort"):
-            shop.query.sort = MarketplaceFilters.nextSort(shop.query)
-            if shop.isSearching { shop.search() } else { startBrowsing() }
-            return .handled
-        case .act("extensions.machine"): target = Marketplace.nextTarget(target, machines: machines); return .handled
-        case .act("extensions.install"):
-            if let card = highlightedCard { Task { await shop.install(card, on: target, model: model, machines: machines) } }
-            return .handled
-        case .act("extensions.update"):
-            if let card = highlightedCard { Task { await shop.update(card, model: model) } }
-            return .handled
-        case .act("extensions.remove"):
-            if let card = highlightedCard, Marketplace.removable(card, in: model.extensions) { removing = card }
-            return .handled
-        case .act("extensions.back"):
-            if open != nil { closePage() } else { focus = .field }
-            return .handled
-        case .act: return .ignored
-        case .hold: return .handled
-        case .pass:
-            if press.key == .escape, press.phase == .down {
-                if open != nil { closePage(); return .handled }
-                if shop.isSearching { clearSearch(); return .handled }
-                guard let back else { return .ignored }
-                back()
-                return .handled
-            }
-            // type to search: a letter or a digit no key above takes goes into the field
-            let typed = press.characters
-            guard press.modifiers.subtracting([.shift]).isEmpty, typed.count == 1,
-                  typed.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) else { return .ignored }
-            shop.query.q += typed
-            focus = .field
-            shop.search(after: .milliseconds(250))
-            return .handled
-        }
-    }
-
-    /// The keys, at the foot of the list: searching, the marketplace's; else the installed list's.
-    private var hints: some View {
-        func k(_ id: String) -> String { Marketplace.key(id) }
-        var line = "\(k("extensions.next"))/\(k("extensions.previous")) Move · \(Keys.shared.label("extensions.open")) Open · "
-        if shop.isSearching {
-            line.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
-            line.append(" (\(k("extensions.machine")) picks) · \(k("extensions.tier")) Tier · \(k("extensions.kind")) Kind · \(k("extensions.sort")) Sort")
-            line.append(" · \(k("extensions.search")) Search · ⎋ Installed")
-        } else {
-            line.append("\(k("extensions.update")) Update · \(k("extensions.browse")) Browse · \(k("extensions.search")) or type to Search")
-        }
-        return Text(line)
-            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-            .background(.bar)
-            .accessibilityIdentifier("market-hints")
-    }
-    #endif
 }
 
 // MARK: - the filters
@@ -517,10 +426,8 @@ struct MarketplaceFilters: View {
             TextField("Search the marketplace", text: $store.query.q)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
-                #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
-                #endif
                 .focused(focus, equals: .field)
                 .onChange(of: store.query.q) { _, now in
                     // emptied with nothing else asked: the installed list at once; else the words settle first
@@ -545,11 +452,7 @@ struct MarketplaceFilters: View {
             }
         }
         .padding(.horizontal, Space.s)
-        #if os(macOS)
-        .frame(height: 30)
-        #else
         .frame(height: 38)
-        #endif
         .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
@@ -858,11 +761,7 @@ struct HarnessBadge<Star: View>: View {
             guard loaded?.url != url, catalogue.drawn[url] == nil else { failed = false; return }
             let data = await HarnessBadgeImages.shared.data(url)
             guard !Task.isCancelled else { return }
-            #if os(macOS)
-            let decoded = data.flatMap { NSImage(data: $0) }.map { Image(nsImage: $0) }
-            #else
             let decoded = data.flatMap { UIImage(data: $0) }.map { Image(uiImage: $0) }
-            #endif
             guard let decoded else {
                 if let data { HarnessBadgeLog.once("\(harness): \(url.absoluteString) isn't an image (\(data.count) bytes)") }
                 failed = true
@@ -1068,11 +967,6 @@ extension Marketplace {
         return (model.nodes ?? []).filter(\.online).map(\.machine).filter { seen.insert($0).inserted }.sorted()
     }
 
-    #if os(macOS)
-    /// An action's first key, as the hints say it ("j", "↩", "d d").
-    static func key(_ id: String) -> String { Keys.shared.keys(id).first.map(\.symbol) ?? "" }
-    #endif
-
     /// M: every machine, then each one alone, then every machine again.
     static func nextTarget(_ target: McpScope, machines: [String]) -> McpScope {
         guard case .some(let names) = target, names.count == 1, let i = machines.firstIndex(of: names[0]) else {
@@ -1106,31 +1000,15 @@ extension Marketplace {
 /// Settings › Agents & Extensions' Marketplace: the manager, in a sheet on the Mac (Return on its row; Esc closes it),
 /// pushed on the iPad and iPhone.
 struct MarketplaceSection: View {
-    #if os(macOS)
-    @State private var browsing = false
-    #endif
 
     var body: some View {
         Section {
-            #if os(macOS)
-            Button("Browse Extensions…") { browsing = true }
-                .settingStop(SettingsItem.browseExtensions.id, activate: { browsing = true })
-                .accessibilityIdentifier("market-browse")
-                .sheet(isPresented: $browsing) {
-                    NavigationStack {
-                        ExtensionsManager(back: { browsing = false })
-                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { browsing = false } } }
-                    }
-                    .frame(minWidth: 860, minHeight: 620)
-                }
-            #else
             NavigationLink {
                 ExtensionsManager().navigationTitle("Extensions").navigationBarTitleDisplayMode(.inline)
             } label: {
                 Label("Browse Extensions", systemImage: "puzzlepiece.extension")
             }
             .accessibilityIdentifier("market-browse")
-            #endif
         } header: {
             Text("Marketplace")
         } footer: {

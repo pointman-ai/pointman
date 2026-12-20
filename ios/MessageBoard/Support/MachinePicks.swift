@@ -191,9 +191,7 @@ struct MachinePickSheet: View {
                 }
             }
             .navigationTitle("/\(pick.ext) \(pick.verb)")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -207,11 +205,7 @@ struct MachinePickSheet: View {
             }
             .background { Button("", action: go).keyboardShortcut(.return, modifiers: .command).opacity(0) }
         }
-        #if os(macOS)
-        .frame(width: 420, height: 420)
-        #else
         .presentationDetents([.medium, .large])
-        #endif
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
         .onAppear { field = pick.fields.first { $0.value.isEmpty }?.name }

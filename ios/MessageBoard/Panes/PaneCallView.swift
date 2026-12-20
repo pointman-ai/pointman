@@ -18,11 +18,6 @@ struct PaneCallView: View {
     let feed: CallFeed
     @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.paneLeave) private var closePanel
-    #if os(macOS)
-    @Environment(\.panelFocused) private var panelFocused
-    @Environment(\.isEnabled) private var isEnabled
-    @FocusState private var keys: Bool
-    #endif
 
     @State private var inviting = false
     /// the Mac's share picker: a screen or a window, the camera, a video pane
@@ -100,18 +95,11 @@ struct PaneCallView: View {
                              invite: callID == nil ? nil : { inviting.toggle() },
                              sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }, ask: inviteAsk) }
-                    #if os(macOS)
-                    .background {                             // a popover of its own: two on one view, one shows
-                        Color.clear.popover(isPresented: $picking) { CallSharePicker(feed: feed, done: { picking = false }) }
-                    }
-                    #endif
                     .padding(Space.m)
             }
         }
         .background(.background)
         .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
-        .refTargets("The call", named.compactMap { n in n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) } },
-                    level: .header)                     // ⌥⌘L on the Mac: who's in it, its machine (MB-660)
         .onAppear {
             feed.me = me
             if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
@@ -119,37 +107,6 @@ struct PaneCallView: View {
         .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
         // its pane let go from the other side (you switched to another device, or left from one): not in it here
         .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
-        #if os(macOS)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($keys)
-        .task(id: panelFocused && isEnabled) {        // the keys while its panel has the focus, none after (as a trace's)
-            let want = panelFocused && isEnabled
-            keys = want
-            guard want else { return }
-            try? await Task.sleep(for: .milliseconds(120))          // a view just drawn can miss the first ask
-            if !Task.isCancelled, !keys { keys = true }
-        }
-        .onKeyPress(phases: [.down]) { _ in
-            switch Keys.shared.pressed(in: "call") {
-            case .act("call.mute"): if live { mute() }
-            case .act("call.hand"): if live { raise() }
-            case .act("call.leave"): leave()
-            case .act("call.end"): if live, callID != nil { endForAll() }
-            case .act("call.invite"): if live, callID != nil { inviting.toggle() }
-            case .act("call.share_screen"): if live, mine { CallSharePicker.shareScreen(model) }
-            case .act("call.share_camera"): if live, mine { CallSharePicker.shareCamera(model) }
-            case .act("call.stop_sharing"): stopSharing()
-            case .act("call.next_share"): feed.nextOnStage()
-            case .act("call.next_face"): selectedFace = CallFaceKeys.step(faceOrder, from: selectedFace, by: 1)
-            case .act("call.previous_face"): selectedFace = CallFaceKeys.step(faceOrder, from: selectedFace, by: -1)
-            case .act("call.force_invite"): if live { forceSelected() }
-            case .hold: return .handled
-            default: return .ignored
-            }
-            return .handled
-        }
-        #endif
         .accessibilityIdentifier("call")
     }
 
@@ -163,9 +120,6 @@ struct PaneCallView: View {
         return model.busy(call, forced: mine ? model.calls.forced : []).filter { !here.contains($0.handle) }
     }
 
-    /// every face in the order they're drawn, for the Mac's keys
-    private var faceOrder: [String] { faces.map(\.handle) + busy.map(\.handle) }
-
     /// Force Invite on a busy face: only from this device's call (core takes it only from someone in it); asks first
     private var askForce: ((CallLook.Busy) -> Void)? {
         guard mine, live else { return nil }
@@ -178,28 +132,7 @@ struct PaneCallView: View {
     /// The picker's Force Invite on the Mac: the popover goes, and the call asks, as F does (a window's alert, never one
     /// inside a popover); the iPhone's and iPad's picker asks itself
     private var inviteAsk: ((CallLook.Busy) -> Void)? {
-        #if os(macOS)
-        guard let askForce else { return nil }
-        return { b in
-            inviting = false
-            askForce(b)
-        }
-        #else
         return nil
-        #endif
-    }
-
-    /// F on the Mac: the selected face's Force Invite, else the one busy face's; says why when there's none
-    private func forceSelected() {
-        switch CallFaceKeys.forceTarget(busy, selected: selectedFace) {
-        case .ask(let b):
-            guard let askForce else { return }
-            askForce(b)
-        case .notBusy(let handle): model?.notice = "@\(handle) isn't busy"
-        case .already(let handle): model?.notice = "@\(handle) is on its way in"
-        case .pick: model?.notice = "Select a busy face first (\(Keys.shared.keys("call.next_face").first?.symbol ?? "→"))"
-        case .none: model?.notice = "Nobody here is busy"
-        }
     }
 
     /// what this device shares in this call
@@ -217,12 +150,8 @@ struct PaneCallView: View {
     /// Share: the Mac's picker; on the iPhone and iPad, the camera (VOICE-36's)
     private var shareAction: (() -> Void)? {
         guard mine else { return nil }
-        #if os(macOS)
-        return { picking.toggle() }
-        #else
         // the camera, once: while it's shared, Stop Sharing takes its place
         return CallCameraShare.sharing(model) ? nil : { Task { await CallCameraShare.start(model) } }
-        #endif
     }
 
     /// Stop Sharing: everything of yours, at once
@@ -525,9 +454,6 @@ struct CallBusyLine: View {
     /// "Stop @loupe's run and bring it into the call (F)" on the Mac, with the key in force
     @MainActor static func help(_ handle: String) -> String {
         let words = "Stop @\(handle)'s run and bring it into the call"
-        #if os(macOS)
-        if let key = Keys.shared.keys("call.force_invite").first?.symbol { return "\(words) (\(key))" }
-        #endif
         return words
     }
 }
@@ -749,13 +675,8 @@ struct CallControls: View {
     }
 
     /// the Mac's picks a screen, a window, the camera or a video pane; the iPhone's and iPad's, the camera
-    #if os(macOS)
-    static let shareTitle = "Share…"
-    static let shareKey = "call.share_screen"
-    #else
     static let shareTitle = "Share Camera"
     static let shareKey = "call.share_camera"
-    #endif
 
     @ViewBuilder private var leaving: some View {
         Button(role: .destructive, action: leave) {
@@ -804,9 +725,6 @@ struct CallControls: View {
 
     /// "Mute (M)" on the Mac, with the key in force
     private func help(_ title: String, _ id: String) -> String {
-        #if os(macOS)
-        if let key = Keys.shared.keys(id).first?.symbol { return "\(title) (\(key))" }
-        #endif
         return title
     }
 }

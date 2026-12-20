@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Into a call with no command (VOICE-16; docs/dev/calls.md, "The apps"; huddle's brief, 21420 [21490]): the picker's
 /// agents (the channel's own first, its newest ticked, at most 8), the Call button's three states, the one toggle (⇧⌘H,
@@ -512,17 +508,11 @@ final class CallStartTests: XCTestCase {
             try await render(dir, "callstart-button-in-call-\(dark ? "night" : "day")",
                              CallButton(channel: 21420, posts: posts, picking: picking).buttonStyle(.bordered).environment(model),
                              size: CGSize(width: 260, height: 80), dark: dark)
-            #if os(iOS)
             try await render(dir, "callstart-bar-accessory-\(dark ? "night" : "day")", CallBar(place: .accessory).environment(model),
                              size: CGSize(width: 390, height: 64), dark: dark)
-            #else
-            try await render(dir, "callstart-bar-pill-\(dark ? "night" : "day")", CallBar(place: .pill).environment(model),
-                             size: CGSize(width: 220, height: 50), dark: dark)
-            #endif
         }
     }
 
-    #if os(iOS)
     private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -541,25 +531,6 @@ final class CallStartTests: XCTestCase {
         try XCTUnwrap(image.pngData()).write(to: url)
         print("render:", url.path)
     }
-    #else
-    private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: view.padding(Space.m).frame(width: size.width, height: size.height)
-            .background(Color(nsColor: .windowBackgroundColor)))
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(700))
-        host.layoutSubtreeIfNeeded()
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let url = dir.appendingPathComponent("mac-\(name).png")
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
-        print("render:", url.path)
-    }
-    #endif
 }
 
 /// Core saying no to a join.

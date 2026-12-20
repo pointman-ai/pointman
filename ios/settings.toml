@@ -1,4 +1,4 @@
-# The apps' own settings: what each iPhone, iPad and Mac keeps for itself in UserDefaults, not in core
+# The app's own settings: what each iPhone and iPad keeps for itself in UserDefaults, not in core
 # (MB-384; docs/dev/config.md, "Settings docs come from the code"). The Settings page is built from this file
 # (docs/dev/tools/settings.py), and tests/test_app_settings.py fails when the Swift in ios/ reads a
 # key (@AppStorage, UserDefaults, the environment) that isn't here, or this lists one nothing reads.
@@ -30,7 +30,7 @@ extensionMachines = "the machines whose nodes run each extension, for a video pa
 terminalFolders = "the last folder a terminal opened in, per machine"
 "sideSplit.h" = "where a side thread beside its thread, inside the thread's panel, was split from it (MB-592)"
 "sideSplit.v" = "where a side thread under its thread, in a narrow panel, was split from it (MB-592)"
-settingsPage = "the Settings page last open: the Mac's window opens on it again"
+settingsPage = "the Settings page last open: Settings opens on it again"
 "settingsPage.tests" = "the Settings page the app's tests leave"
 themesEarned = "themes earned so far (core counts them)"
 backgroundMigrated = "the first backgrounds' settings moved once"
@@ -38,14 +38,13 @@ lookBrandV2 = "set once brand v1's Dawn-and-Pulse pin has moved to Night and Day
 catppuccin = "Catppuccin's flavour before theme files: moved once into `look` as catppuccin-<flavour> (MB-380)"
 "backgroundOn.catppuccin-<flavour>" = "each Catppuccin flavour's Background switch, set once from the old shared one (MB-380)"
 "workflows.make_shows" = "a workflow's Make as its graph or its step cards, on this device, as last picked (FLOW-12)"
-XCTestConfigurationFilePath = "XCTest's environment, not the apps': set in a test host, so the Mac app keeps its Keychain in memory (MB-740)"
 
 [[group]]
 id = "app-theme"
 title = "Theme"
 emoji = "🎨"
-path = "UserDefaults on each iPhone, iPad and Mac"
-how = "Settings › Theme (on the Mac, ⌘,)"
+path = "UserDefaults on each iPhone and iPad"
+how = "Settings › Theme"
 notes = "Kept on each device, so each can look different. Any of them can also be given at launch, like `-look dusk`."
 
 [[group.setting]]
@@ -73,14 +72,14 @@ source = "ios/MessageBoard/Support/Looks.swift"
 key = "backgroundOn.<theme>"
 type = "bool"
 default = true
-doc = "The theme's scene behind Today (iPhone) and the Mac's list panes: on until you turn it off. With Automatic, the day and night themes' switches are set together."
+doc = "The theme's scene behind Today: on until you turn it off. With Automatic, the day and night themes' switches are set together."
 source = "ios/MessageBoard/Support/Backdrops.swift"
 
 [[group.setting]]
 key = "themeMotion"
 type = "bool"
 default = true
-doc = "Whether a theme's scene moves (its file's `[scene] motion`). Even when on, it stays still while Reduce Motion or Low Power Mode is on, to save battery. A Mac whose Low Power Mode is \"Only on Battery\" (System Settings › Battery) stills it the moment it's unplugged, and moves it again once it's plugged in: Settings › Theme › Motion then reads \"Still in Low Power Mode\". It moves at most 30 frames a second, and only while it's on screen."
+doc = "Whether a theme's scene moves (its file's `[scene] motion`). Even when on, it stays still while Reduce Motion or Low Power Mode is on, to save battery. It moves at most 30 frames a second, and only while it's on screen."
 source = "ios/MessageBoard/Support/Backdrops.swift"
 
 [[group]]

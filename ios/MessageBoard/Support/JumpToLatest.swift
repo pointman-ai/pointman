@@ -136,10 +136,6 @@ private struct LandedMark: ViewModifier {
 }
 
 /// A jump's post as it lands: a flash of 0.6 s (up, then down), and how its mark goes once you've moved on.
-/// followsNewest's settles that ended short of the end since launch, and how often five in a row stopped it following
-/// (keys-smoke's newest check names them at each step).
-@MainActor enum FollowStops { static var short = 0, stops = 0 }
-
 enum Landed {
     static let rise = Animation.easeIn(duration: 0.15)
     static let held = Duration.milliseconds(150)
@@ -160,103 +156,10 @@ extension View {
     }
 }
 
-extension View {
-    /// Keeps a channel's newest post in view while `following` (James, channel 1018 [8977], [9028]): a lazy stack
-    /// places the posts it hasn't drawn by estimate, and as it draws them the content grows and shrinks by
-    /// thousands of points. SwiftUI's bottom anchor moved the view at each of those changes and lost its place:
-    /// above the posts (blank), at the channel's top or far back in it, and a send put it right. So the anchor places at
-    /// most the first frame (the Mac's ThreadView, .initialOffset), and after each change of size this goes to the end
-    /// itself, until you scroll.
-    /// Stopping at the end (scrolling there, Jump to Latest, a send) follows again. A new post from someone else never
-    /// moves the view (MB-854, James, channel 649 [34401]: "my current scroll position should never change"): it stops
-    /// following, the post lands below, and Jump to Latest counts it, unless the channel is still `opening` (posts newer
-    /// than the cache, in core's first answer). Your own post (`mine`) follows to it. Start it false for a channel that
-    /// opens elsewhere (a post you were sent to, the first unread).
-    func followsNewest(_ following: Binding<Bool>, newest: Int?, mine: Bool = false, opening: Bool = false,
-                       proxy: ScrollViewProxy, bottomID: String = "bottom") -> some View {
-        modifier(FollowsNewest(following: following, newest: newest, mine: mine, opening: opening, proxy: proxy,
-                               bottomID: bottomID))
-    }
-}
-
-private struct FollowsNewest: ViewModifier {
-    @Binding var following: Bool
-    let newest: Int?
-    /// the newest post is yours: one you just sent
-    let mine: Bool
-    /// the channel is still placing itself: posts from core's first answer
-    let opening: Bool
-    let proxy: ScrollViewProxy
-    let bottomID: String
-    /// how far the end of the posts is below the view (less than 0: the view is past it), and whether you're scrolling it
-    @State private var below: CGFloat = 0
-    @State private var moving = false
-    /// going back to the end, and how many times in a row that ended short of it
-    @State private var settling: Task<Void, Never>?
-    @State private var misses = 0
-
-    /// Stopping within this many points of the end counts as at it, and follows again. Small, so stopping a few lines up
-    /// to read stays there: 120 pulled the view the rest of the way down (MB-854).
-    static var slack: CGFloat { 8 }
-
-    /// To the end, a few times over at growing gaps (1.5 s in all): a scroll asked for before the platform's scroll
-    /// view has the content's new size goes nowhere, and no change comes after it to try again (the harness: 480 pt
-    /// short, 1 open in 6). Never more than that per change of size: tries that started over at each change chased
-    /// the stack's own re-estimates (up to 110,000 pt) without end, the main thread busy and the posts not drawn.
-    /// Five settles in a row that end short of the end stop following, and leave it to Jump to Latest.
-    @MainActor private func settle() async {
-        defer { settling = nil }
-        for gap in [50, 100, 200, 400, 800] {
-            // a settle cancelled before it ran (someone else's post, after the change of size it was made for) mustn't
-            // scroll even once (cairn, PR 83)
-            guard !Task.isCancelled, following else { return }
-            proxy.scrollTo(bottomID, anchor: .bottom)
-            try? await Task.sleep(for: .milliseconds(gap))
-            guard !Task.isCancelled, following, !moving else { return }
-            if abs(below) <= 1 { misses = 0; return }
-        }
-        misses += 1
-        FollowStops.short += 1
-        if misses >= 5 { following = false; misses = 0; FollowStops.stops += 1 }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .onScrollGeometryChange(for: CGFloat.self) { g in
-                let room = g.visibleRect.height - g.contentInsets.top - g.contentInsets.bottom
-                return g.contentSize.height <= room ? 0 : g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY   // posts that fit are at their end
-            } action: { _, now in
-                below = now
-                guard following, !moving, abs(now) > 1, settling == nil else { return }
-                settling = Task { @MainActor in await settle() }       // after this update: one made during it is lost
-            }
-            .onChange(of: newest) { old, _ in
-                guard old != nil else { return }
-                if mine {                                   // you sent it: to it
-                    guard !moving else { return }
-                    following = true
-                    // from here: the change of size may have come before this, while it wasn't following
-                    if settling == nil { settling = Task { @MainActor in await settle() } }
-                } else if !opening {                        // someone else's: where you're reading stays put
-                    following = false
-                    settling?.cancel()
-                    settling = nil
-                }
-            }
-            .onDisappear { settling?.cancel() }
-            .onScrollPhaseChange { old, phase in
-                moving = phase != .idle
-                if [.tracking, .interacting, .decelerating].contains(phase) { following = false }   // you're scrolling
-                if phase == .idle, old != .idle, !following, below < Self.slack { following = true }
-            }
-    }
-}
-
 /// Slack's "jump to latest" for a channel: once you scroll up from the newest post, a button floats
 /// above the composer, counting the posts that arrived since you were last at the bottom, and one
 /// tap scrolls back down. A post that arrives while you're at the end lands below without moving the
-/// view (MB-854), so it shows too, with its count, until you've had the end in view. Shared with the Mac
-/// (SwiftUI only).
+/// view (MB-854), so it shows too, with its count, until you've had the end in view.
 struct LatestState: Equatable {
     /// near enough the end that the plain button isn't needed
     var atBottom = true
@@ -377,7 +280,7 @@ struct JumpToLatestButton: View {
             .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .help("Jump to the newest post")
         .accessibilityLabel(unseen > 0 ? "Jump to latest, \(unseen) new" : "Jump to latest")
         .accessibilityIdentifier("jump-to-latest")

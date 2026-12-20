@@ -1255,43 +1255,6 @@ final class TerminalSession: Identifiable {
         waiting.forEach(outside.send)
     }
 
-    /// A frame from attach, for the node through core: this terminal's only, `term` and `termCtl`.
-    func fromOutside(_ frame: Frame) {
-        guard phase.isOpen, outside != nil, let id = terminalID else { return }
-        if let term = frame.term, term.terminal?.id == id {
-            if let seq = StreamFrames.number(term.seq) { outsideSeq = max(outsideSeq ?? seq, seq) }
-            put(frame)
-        } else if let ctl = frame.termCtl, ctl.terminal?.id == id {
-            if ctl.close != nil {
-                if let line = DirectLine.line(frame) { link?.send(line) }
-                socket?.send(frame)                      // core's too, so it records it
-                outside?.close()
-                finish("Closed in \(outsideApp ?? "your terminal").")
-            } else {
-                put(frame)
-            }
-        }
-    }
-
-    /// attach went (its window closed, or it quit): the terminal closes too, sealed after attach's last
-    /// frame for a signed one, so the node takes it.
-    func outsideGone() {
-        guard phase.isOpen else { return }
-        outside = nil
-        outsideLinked = false
-        if let id = terminalID, let socket {
-            if signed, isLive {
-                sendSeq = (outsideSeq.map { $0 + 1 }) ?? sendSeq
-                control(.close("app"))
-            }
-            socket.send(TermFrame.close(id, "app"))
-            let link = link
-            self.link = nil
-            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close(); link?.close() }
-        }
-        finish("Closed in \(outsideApp ?? "your terminal").")
-    }
-
     /// What it ran ended by itself, so its pane does what `on_exit` says. A program the shell was started
     /// with (EXT-16) that failed doesn't: the pane stays, saying why as the node did ("The shell exited
     /// (127)."), else a mistyped command would close it before anyone saw it.
@@ -1352,10 +1315,6 @@ extension AppModel {
             // 2. the open, signed with this device's key, asking for nothing (S4; N3)
             let signing = DeviceKey.available
             let session = TerminalSession(target, signed: signing)
-            #if os(macOS)
-            let outside = TerminalApp.chosen                   // Settings › Terminals: your own app, relayed (P9)
-            if outside != .pointman { session.outsideApp = outside.name }
-            #endif
             let sealed = try session.sealedKey(to: key)
             let openID = signing ? TerminalSigning.openID() : nil
             let grant = target.driver == nil ? nil : TerminalDriver.until()       // an agent asked to type: an hour
@@ -1368,12 +1327,7 @@ extension AppModel {
             terminal = session
             terminalShown = true
             opened?(session)
-            #if os(iOS)
             let app = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-            #else
-            let app = "Mac"
-            if outside != .pointman { Task { await relayOutside(session, to: outside) } }
-            #endif
             await session.start(socket: { try await StreamSocket.connect(api, app: app) },
                                 open: { try await v1.openTerminal($0, in: ws) },
                                 sealedKey: sealed, openID: openID, signature: signature, driverUntil: grant)
@@ -1413,11 +1367,7 @@ extension AppModel {
         if session.isOpen { session.close() }
         terminals.removeAll { $0 === session }
         if terminal === session { terminal = terminals.last }
-        #if os(macOS)
-        MacTerminalViewCache.forget(session.id)
-        #else
         TerminalViewCache.forget(session.id)
-        #endif
     }
 }
 
@@ -1467,22 +1417,19 @@ struct TerminalLiveBanner: View {
             }
             Spacer(minLength: Space.s)
             if let show {
-                Button("Show", action: show).buttonStyle(.bordered).clickable()
+                Button("Show", action: show).buttonStyle(.bordered)
                     .accessibilityIdentifier("terminal-show")
             }
             if session.isOpen {
-                Button("End") { session.close() }.buttonStyle(.bordered).clickable()
+                Button("End") { session.close() }.buttonStyle(.bordered)
                     .accessibilityHint("Closes the terminal")
                     .accessibilityIdentifier("terminal-end")
             } else if show != nil {
-                Button("Dismiss") { model.dismissTerminal(session) }.buttonStyle(.bordered).clickable()
+                Button("Dismiss") { model.dismissTerminal(session) }.buttonStyle(.bordered)
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
         .statusCard(session.isOpen ? Tone.done : Color.primary, quiet: !session.isOpen)
-        .refTargets(session.target.title, session.target.named.compactMap { n in       // ⌥⌘L: its agent and machine (MB-660)
-            n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) }
-        }, level: .header)
         .accessibilityElement(children: .contain)          // no id here: a container's would hide its buttons'
 
     }
@@ -1667,7 +1614,7 @@ struct TerminalClosedReason: View {
                         .textSelection(.enabled).lineLimit(2).minimumScaleFactor(0.7)
                     Spacer(minLength: Space.s)
                     Button(copied == command ? "Copied" : "Copy") { copy(command) }
-                        .buttonStyle(.bordered).tint(.white).clickable()
+                        .buttonStyle(.bordered).tint(.white)
                         .accessibilityLabel(copied == command ? "Copied" : "Copy \(command)")
                         .accessibilityIdentifier("terminal-copy-command")
                 }
@@ -1679,12 +1626,7 @@ struct TerminalClosedReason: View {
     }
 
     private func copy(_ command: String) {
-        #if os(iOS)
         UIPasteboard.general.string = command
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
-        #endif
         copied = command
     }
 }
@@ -1741,16 +1683,10 @@ struct OpenSessionButton: View {
             Button { Task { await model.openSession(handle) } } label: {
                 Image(systemName: "apple.terminal")
                     .font(.subheadline.weight(.medium))
-                    #if os(iOS)
                     .frame(width: 44, height: 44)
-                    #endif
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
-            #if os(macOS)
-            .hoverTarget()
-            .help("Open its session")
-            #endif
             .accessibilityLabel("Open session")
             .accessibilityHint("Watch its terminal, read-only until you take the keys.")
             .accessibilityIdentifier("open-session-\(handle)")
@@ -1776,9 +1712,7 @@ struct OpenTerminalRow: View {
                     TextField("~ or a folder", text: $folder)
                         .font(.mono(.callout))
                         .autocorrectionDisabled()
-                        #if os(iOS)
                         .textInputAutocapitalization(.never)
-                        #endif
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(open)
                         .accessibilityIdentifier("terminal-folder-\(machine.machine)")
@@ -1795,21 +1729,6 @@ struct OpenTerminalRow: View {
             .padding(.vertical, Space.xs)
             .onAppear { folder = saved[machine.machine] ?? "" }
         }
-    }
-
-    /// The folder a machine's terminal last opened in ("" for home), for a number key in the Mac's
-    /// terminal panel (MB-302) to open it there without the row.
-    static func savedFolder(_ machine: String) -> String {
-        let json = UserDefaults.standard.string(forKey: "terminalFolders") ?? "{}"
-        return ((try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))) ?? [:])[machine] ?? ""
-    }
-
-    /// Keeps the folder a machine's terminal opened in, as the row does (the Mac's panel, typed there).
-    static func saveFolder(_ folder: String, for machine: String) {
-        let json = UserDefaults.standard.string(forKey: "terminalFolders") ?? "{}"
-        var all = (try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))) ?? [:]
-        all[machine] = folder
-        if let data = try? JSONEncoder().encode(all) { UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: "terminalFolders") }
     }
 
     private var saved: [String: String] {

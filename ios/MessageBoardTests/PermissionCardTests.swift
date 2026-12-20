@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// MB-336: what Approve signs is exactly permissions.md's payload, and the card only moves on.
 final class PermissionCardTests: XCTestCase {

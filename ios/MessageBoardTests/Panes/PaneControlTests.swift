@@ -1,12 +1,7 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-import AppKit
-@testable import Message_Board
-#else
 import UIKit
 @testable import MessageBoard
-#endif
 
 /// Remote control of a screen pane's Mac (EXT-60; Panes/PaneControl.swift, PaneControlView.swift; channel 649
 /// [18195], [18207]): the grant's signed bytes, each input as it goes on the wire, where a point falls on the
@@ -24,8 +19,6 @@ final class PaneControlTests: XCTestCase {
 
     override func tearDown() {
         PaneControl.answerWithin = .seconds(15)
-        ControlledHere.shared.machine = { nil }
-        for g in ControlledHere.shared.grants { ControlledHere.shared.end(g.pane) }
         super.tearDown()
     }
 
@@ -288,7 +281,6 @@ final class PaneControlTests: XCTestCase {
 
     // MARK: - gestures and keys
 
-    #if os(iOS)
     /// The iPad and iPhone: a tap is a click (two quick ones a double), a long press a right click, a keyboard's keys
     /// as the Mac's; ⌃⌘R and Esc twice give the keys back, letting go of what's held
     func testTapsAndKeysOnTheIPad() throws {
@@ -361,97 +353,7 @@ final class PaneControlTests: XCTestCase {
         // off: nothing is taken
         XCTAssertFalse(view.key(hid: 0x04, chars: "a", plain: "a", flags: [], down: true, time: 50))
     }
-    #endif
 
-    #if os(macOS)
-    /// The Mac: moves, a double click, a right click, a drag off the picture's edge, a scroll, keys with their
-    /// modifiers, ⌘V as text, and ⌃⌘R giving the keys back — with real NSEvents into the surface, sent to a stand-in
-    func testTheMacsMouseAndKeys() throws {
-        let link = Sent()
-        let pane = screen(link, until: later)
-        let window = NSWindow(contentRect: NSRect(x: -9000, y: 0, width: 1000, height: 1000), styleMask: [.borderless],
-                              backing: .buffered, defer: true)
-        let view = RemoteCaptureView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
-        window.contentView = view
-        var gaveBack = 0
-        view.pane = pane
-        view.picture = CGSize(width: 1920, height: 1080)
-        view.giveBack = { gaveBack += 1 }
-        view.capture(true)
-        XCTAssertTrue(window.firstResponder === view, "on, it has the keys")
-
-        // window points: y up, so the view's (flipped) y 500 is the window's 500, y 250 is 750
-        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 1000 - y), modifierFlags: flags, timestamp: 0,
-                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
-        }
-        view.mouseMoved(with: mouse(.mouseMoved, 500, 500))
-        view.mouseDown(with: mouse(.leftMouseDown, 500, 500, clicks: 2))
-        view.mouseUp(with: mouse(.leftMouseUp, 500, 500, clicks: 2))
-        view.rightMouseDown(with: mouse(.rightMouseDown, 250, 500, flags: .shift))
-        view.rightMouseUp(with: mouse(.rightMouseUp, 250, 500, flags: .shift))
-        view.mouseDown(with: mouse(.leftMouseDown, 500, 50))                      // in the black: nothing, nor its up
-        view.mouseUp(with: mouse(.leftMouseUp, 500, 50))
-        pane.remotePacer?.flush()
-        XCTAssertEqual(link.events, [
-            #"{"kind":"pointer","phase":"move","x":0.5,"y":0.5}"#,
-            #"{"button":"left","clicks":2,"kind":"pointer","phase":"down","x":0.5,"y":0.5}"#,
-            #"{"button":"left","clicks":2,"kind":"pointer","phase":"up","x":0.5,"y":0.5}"#,
-            #"{"button":"right","clicks":1,"kind":"pointer","mods":["shift"],"phase":"down","x":0.25,"y":0.5}"#,
-            #"{"button":"right","clicks":1,"kind":"pointer","mods":["shift"],"phase":"up","x":0.25,"y":0.5}"#,
-        ])
-
-        // a drag that leaves the picture keeps going at its edge, and lets go there
-        link.frames = []
-        view.mouseDown(with: mouse(.leftMouseDown, 100, 500))
-        view.mouseDragged(with: mouse(.leftMouseDragged, 1200, 500))
-        pane.remotePacer?.flush()
-        view.mouseUp(with: mouse(.leftMouseUp, 1200, 500))
-        XCTAssertEqual(link.events, [
-            #"{"button":"left","clicks":1,"kind":"pointer","phase":"down","x":0.1,"y":0.5}"#,
-            #"{"kind":"pointer","phase":"move","x":1,"y":0.5}"#,
-            #"{"button":"left","clicks":1,"kind":"pointer","phase":"up","x":1,"y":0.5}"#,
-        ])
-
-        // keys: A with ⇧, then ⌘V pastes this Mac's text (its V's up stays here)
-        link.frames = []
-        func key(_ type: NSEvent.EventType, _ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], at t: TimeInterval = 0) -> NSEvent {
-            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: t, windowNumber: window.windowNumber,
-                             context: nil, characters: chars, charactersIgnoringModifiers: chars.lowercased(), isARepeat: false,
-                             keyCode: code)!
-        }
-        view.key(key(.keyDown, 0x00, "A", .shift), down: true)
-        view.key(key(.keyUp, 0x00, "A", .shift), down: false)
-        view.pasteboard = { "pasted ✓" }                                          // never this Mac's own
-        view.key(key(.keyDown, 0x09, "v", .command), down: true)
-        view.key(key(.keyUp, 0x09, "v", .command), down: false)
-        XCTAssertEqual(link.events, [
-            #"{"chars":"A","code":0,"kind":"key","mods":["shift"],"phase":"down"}"#,
-            #"{"chars":"A","code":0,"kind":"key","mods":["shift"],"phase":"up"}"#,
-            #"{"kind":"text","text":"pasted ✓"}"#,
-        ])
-
-        // ⌃⌘R gives the keys back; R never goes, nor its up. Then Esc twice
-        link.frames = []
-        view.key(key(.keyDown, 0x0F, "r", [.control, .command]), down: true)
-        view.key(key(.keyUp, 0x0F, "r", [.control, .command]), down: false)
-        XCTAssertEqual(gaveBack, 1)
-        XCTAssertEqual(link.events, [])
-        XCTAssertFalse(view.capturing, "nothing more taken, before the switch hears")
-        view.capture(true)
-        view.key(key(.keyDown, 0x35, "\u{1b}", at: 5), down: true)
-        view.key(key(.keyDown, 0x35, "\u{1b}", at: 5.2), down: true)
-        XCTAssertEqual(gaveBack, 2)
-        XCTAssertEqual(link.events.count, 2, "the first Esc went, and was let go")
-
-        view.capture(true)
-        view.capture(false)
-        XCTAssertFalse(window.firstResponder === view, "off, the keys are the app's again")
-        XCTAssertNil(view.hitTest(NSPoint(x: 500, y: 500)), "off, clicks go through to the pane")
-    }
-    #endif
-
-    #if os(iOS)
     /// The iPhone with Control on (EXT-60): a screen pane's picture (a stand-in desktop, staged: no node), the switch over
     /// its top left, the ring round it, and the field for text under it, by day and by night. PNGs in
     /// CONTROL_RENDER_DIR (TEST_RUNNER_CONTROL_RENDER_DIR), else tmp; each path printed.
@@ -521,34 +423,4 @@ final class PaneControlTests: XCTestCase {
             }
         }.cgImage
     }
-    #endif
-
-    // MARK: - the banner's grants
-
-    func testTheBannerShowsOnlyThisMacsGrants() {
-        let here = ControlledHere.shared
-        here.machine = { "air" }
-        let until = later
-        here.take(machine: "mac-m4", pane: "pane_1", ext: "screen", person: "james", device: "James's iPad", until: until)
-        XCTAssertEqual(here.grants, [], "another Mac's")
-        here.take(machine: "air", pane: "pane_31", ext: "screen", person: "james", device: "James's iPad", until: until)
-        XCTAssertEqual(here.grants.map(\.pane), ["pane_31"])
-        XCTAssertEqual(ControlledHere.words(here.grants[0], name: "James"), "James is controlling this Mac from James's iPad")
-        XCTAssertEqual(ControlledHere.words(here.grants[0], name: nil), "@james is controlling this Mac from James's iPad")
-        here.take(machine: "air", pane: "pane_31", ext: "screen", person: "james", device: "James's iPad", until: nil)
-        XCTAssertEqual(here.grants, [], "ended: until null")
-        here.machine = { nil }
-        here.take(machine: "air", pane: "pane_31", ext: "screen", person: "james", device: nil, until: until)
-        XCTAssertEqual(here.grants, [], "no node here (an iPhone): never")
-    }
-
-    #if os(macOS)
-    /// This Mac's machine: agent.toml's name, else the computer's name before its first dot, as the node takes it
-    func testThisMacsMachineIsItsNodesName() {
-        XCTAssertEqual(ThisMacNode.machine(in: "server = \"https://x\"\nname = \"mac-m4\"\n"), "mac-m4")
-        XCTAssertEqual(ThisMacNode.machine(in: "server = \"https://x\"\nname = \"\"\n", host: "jamess-air.local"), "jamess-air")
-        XCTAssertEqual(ThisMacNode.machine(in: "server = \"https://x\"\n", host: "studio"), "studio")
-        XCTAssertNil(ThisMacNode.machine(in: nil), "no node set up here")
-    }
-    #endif
 }

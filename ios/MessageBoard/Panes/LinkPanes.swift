@@ -119,9 +119,7 @@ struct LinkPaneSheet: View {
                 }
             }
             .navigationTitle(pane?.title ?? request.ext.capitalized)
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {

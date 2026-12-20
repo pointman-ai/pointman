@@ -211,7 +211,6 @@ struct TodayView: View {
         .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
         .lookSky()
         .navigationTitle("Today")
-        #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { history = true } label: { Image(systemName: "clock.arrow.circlepath") }
@@ -220,7 +219,6 @@ struct TodayView: View {
             }
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }   // the iPad's sidebar has it
         }
-        #endif
         // Today's own places; a channel, post or task opens where this Today lives; the rest as the app opens links
         .environment(\.openURL, OpenURLAction { url in
             follow(url)
@@ -291,11 +289,7 @@ struct TodayView: View {
             if case .post(let id) = route {                                 // a post: its channel, never its number
                 Task { if let jump = await model.place(of: id) { open(.channel(jump.channel, focus: jump.post)) } }
             } else if case .thread(let channel, let root, let focus) = route {  // a thread's: its channel, its thread on it
-                #if os(iOS)
                 model.show(PostJump(channel: channel, post: focus ?? root, root: root), in: .today)
-                #else
-                open(route)
-                #endif
             } else {
                 open(route)
             }
@@ -454,13 +448,9 @@ struct TodayPaneSection: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack {
                 RefLink(RefTarget.ext(pane.ext).url) { Text(section.title ?? pane.ext).font(.headline) }   // its extension (MB-660)
-                    #if os(macOS)
-                    .help("Open the \(pane.ext) extension")
-                    #endif
                 Spacer()
                 Button("Open", action: open)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
-                    .hoverTarget()
                     .accessibilityIdentifier("today-open-\(section.id)")
             }
             ExtensionPane(slot: model.todayStore.slot(section.id), request: pane.request, isGone: { false })
@@ -489,26 +479,18 @@ struct TodayPaneSheet: View {
                 }
             }
             .navigationTitle(section.title ?? section.pane?.ext ?? "")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 if let ext = section.pane?.ext {           // the extension it's from, beside its title (MB-660)
                     ToolbarItem(placement: .navigation) {
                         RefLink(RefTarget.ext(ext).url) { Image(systemName: "puzzlepiece.extension") }
                             .accessibilityLabel("Open the \(ext) extension")
-                            #if os(macOS)
-                            .help("Open the \(ext) extension")
-                            #endif
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .environment(\.closeCardSheet) { dismiss() }      // what it opens isn't behind it
         }
-        #if os(macOS)
-        .frame(minWidth: 520, minHeight: 480)
-        #endif
     }
 }
 
@@ -545,7 +527,6 @@ struct SwipeToDone: ViewModifier {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
-            #if os(iOS)
             // UIKit's pan, sideways only: a SwiftUI DragGesture here, even a simultaneous one, kept the page from
             // scrolling under a finger on the card (James, 649 [15613])
             .gesture(SidewaysPan(on: on) { e in
@@ -555,19 +536,6 @@ struct SwipeToDone: ViewModifier {
                 default: withAnimation(.snappy(duration: 0.25)) { dx = 0 }
                 }
             })
-            #else
-            .simultaneousGesture(DragGesture(minimumDistance: 12)
-                .onChanged { v in
-                    guard on else { return }
-                    if sideways == nil { sideways = SidewaysDrag.sideways(dx: v.translation.width, dy: v.translation.height) }
-                    if sideways == true { dx = min(0, v.translation.width) }
-                }
-                .onEnded { v in
-                    defer { sideways = nil }
-                    guard on, sideways == true else { return }
-                    letGo(moved: v.translation.width, flung: v.predictedEndTranslation.width)
-                })
-            #endif
     }
 
     /// Let go `moved` across, headed for `flung`: past `goes` it slides off and it's done, else it springs back.
@@ -601,7 +569,6 @@ enum SidewaysDrag {
     }
 }
 
-#if os(iOS)
 /// UIKit's pan on a card in a scroll view, sideways only: it fails as soon as a drag heads up or down, so the
 /// page's own pan has every vertical drag, wherever it starts; a sideways one runs beside the page's, as the
 /// SwiftUI drag did.
@@ -675,7 +642,6 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
                       velocity: recognizer.velocity(in: recognizer.view).x))
     }
 }
-#endif
 
 /// One result done today, on one line: the agent's face, what it did, and when. A `lines` list's item.
 struct TodayDoneRow: View {
@@ -687,9 +653,6 @@ struct TodayDoneRow: View {
         HStack(spacing: Space.m) {
             if let face {                       // the agent's profile, a tap of its own inside the line's (MB-660)
                 RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 28) }
-                    #if os(macOS)
-                    .help("Open \(face.name)'s profile")
-                    #endif
             } else {
                 Avatar(member: face, size: 28)
             }
@@ -725,9 +688,6 @@ struct TodayClosedRow: View {
             Spacer(minLength: Space.s)
             if let owner {                                  // opens their profile (MB-610)
                 RefLink(Ref.member(owner)) { HandleAvatar(handle: owner, size: 20) }
-                    #if os(macOS)
-                    .help("Open \(owner)'s profile")
-                    #endif
             }
             if let at {
                 Text(at.formatted(date: .omitted, time: .shortened))
@@ -789,9 +749,6 @@ struct WorkingNowSheet: View {
                             RefLink(RefTarget.run(run.id).url) {      // how long and how far: the run itself
                                 Text(run.detail).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
-                            #if os(macOS)
-                            .help("Open the run")
-                            #endif
                         }
                         .contentShape(Rectangle())
                     }
@@ -801,18 +758,12 @@ struct WorkingNowSheet: View {
             }
             .environment(\.closeCardSheet) { dismiss() }      // what a link opens isn't behind the sheet
             .navigationTitle("Agents at work")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 360)
-        #endif
     }
 }
 
-#if os(iOS)
 extension AppModel {
     /// A ring's list: Needs you or Machines, as a tile on the iPad (James, channel 5179 [12954]); on the iPhone its tab, or
     /// its page on Home or You (showList; MB-972). In the iPad's narrow window its tab as the sidebar has it (the Inbox, with
@@ -833,4 +784,3 @@ extension AppModel {
         showList(tab == .needsYou && !layout.shows(.needsYou) && layout.shows(.inbox) ? .inbox : tab)
     }
 }
-#endif

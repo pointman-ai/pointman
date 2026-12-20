@@ -16,15 +16,8 @@ enum ProjectView: String {
 
 struct ProjectBoardView: View {
     @Environment(AppModel.self) private var model
-    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var heightClass
-    #else
-    /// its Project panel has the focus: ⌘I is its own
-    @Environment(\.panelFocused) private var panelFocused
-    @Environment(\.inPanel) private var inPanel
-    @Environment(\.panelBar) private var panelBar
-    #endif
     /// the project this opened on (nil: it opened on the Roadmap)
     let home: String?
     /// opens a card (its item's id)
@@ -89,28 +82,16 @@ struct ProjectBoardView: View {
     private var archived: ConnectedProject? { scope == .roadmap ? nil : model.connectedProjects.archivedProject(key) }
 
     private var wide: Bool {
-        #if os(iOS)
         sizeClass == .regular
-        #else
-        true
-        #endif
     }
 
     /// An iPhone held upright: the Schedule (C) and no Roadmap. Turned sideways: the Timeline (A).
     private var phone: Bool {
-        #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        false
-        #endif
     }
 
     private var upright: Bool {
-        #if os(iOS)
         phone && heightClass != .compact
-        #else
-        false
-        #endif
     }
 
     var body: some View {
@@ -130,7 +111,6 @@ struct ProjectBoardView: View {
             }
         }
         .background { SkyBackground() }
-        #if os(iOS)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 // narrower than the Timeline's pickers (an upright iPad's tile): they run off the right, the board kept in place
@@ -142,44 +122,8 @@ struct ProjectBoardView: View {
             }
         }
         .toolbar(phone && !upright && view == .timeline ? .hidden : .automatic, for: .tabBar)   // sideways, the rows need the height
-        #else
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if inPane {
-                // its name over the pickers, as a channel's title is over where it is: in a panel the window's title
-                // doesn't say it (2141 [15646])
-                VStack(alignment: .leading, spacing: Space.s) {
-                    if !(inPanel && panelBar == .always) {           // a strip that's always there has it
-                        Text(title).font(.title2.bold()).lineLimit(1).neonGlow(.titles)
-                    }
-                    pickers.labelsHidden()
-                    if let archived { ArchivedBanner(project: archived) }
-                    if let filter { BoardFilterChip(key: key, filter: filter, takesEsc: panelFocused && !cardOpen) }
-                }
-                // a panel narrower than the Timeline's pickers: they run off its right edge, the name and the board kept
-                // where they are (wider than its room, the header was centred, cut off on the left: 2141 [16126])
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .clipped()
-                .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
-                .contextMenu {                                  // a lone panel has no strip with its menu
-                    if scope != .roadmap {
-                        archiveItem
-                        Button {                                  // its own name: its link to copy (MB-660)
-                            ChannelMenuItems.copy(Ref.project(key).absoluteString)
-                            model.notice = "Copied \(key)'s link"
-                        } label: { Label("Copy Link", systemImage: "link") }
-                    }
-                }
-            }
-        }
-        .toolbar { if !inPane { ToolbarItemGroup(placement: .primaryAction) { pickers } } }
-        #endif
         .navigationTitle(title)
         .sheet(isPresented: $settings) { ProjectSettingsView(key: key) }
-        #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: .projectSettings)) { _ in
-            if inPane, panelFocused, scope != .roadmap, archived == nil { settings = true }
-        }
-        #endif
         .task { await load() }
         .task(id: scope == .roadmap && view == .timeline) { if scope == .roadmap && view == .timeline { await loadRoadmap() } }
         .onAppear(perform: settle)
@@ -236,9 +180,7 @@ struct ProjectBoardView: View {
             .pickerStyle(.segmented)
             .fixedSize()
             .accessibilityIdentifier("project-view")
-            #if os(iOS)
             Spacer(minLength: 0)
-            #endif
             if view == .timeline && !upright {
                 Picker("Zoom", selection: stop) {
                     ForEach(phone ? [GanttStop.week, .month, .quarter] : GanttStop.allCases) { s in
@@ -248,44 +190,14 @@ struct ProjectBoardView: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
                 .accessibilityIdentifier("gantt-zoom")
-                #if os(macOS)
-                Button { zoom(by: GanttZoom.step) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
-                    .labelStyle(.iconOnly)                  // as in the window's toolbar: in a panel it showed its words
-                    .keyboardShortcut("-", modifiers: .command)
-                    .help("Zoom out (⌘−): past Quarter, the Roadmap")
-                Button { zoom(by: 1 / GanttZoom.step) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
-                    .labelStyle(.iconOnly)
-                    .keyboardShortcut("=", modifiers: .command)
-                    .help("Zoom in (⌘+)")
-                    // the View menu's Zoom In and Out (⌘+ ⌘−) zoom the timeline while it shows (MacActions)
-                    .onAppear { TimelineZoom.showing += 1 }
-                    .onDisappear { TimelineZoom.showing -= 1 }
-                    .onReceive(NotificationCenter.default.publisher(for: .timelineZoom)) { note in
-                        zoom(by: (note.object as? Int ?? 0) > 0 ? 1 / GanttZoom.step : GanttZoom.step)
-                    }
-                #endif
             }
             if scope != .roadmap && archived == nil {
                 Button { settings = true } label: { Label("Project Settings", systemImage: "gearshape") }
                     .labelStyle(.iconOnly)
                     .accessibilityIdentifier("project-settings")
-                    #if os(macOS)
-                    .help("Project settings: Auto mode (\(Keys.shared.menuKey("project.settings")?.symbol ?? "⌘I"))")
-                    #endif
             }
         }
     }
-
-    #if os(macOS)
-    /// Archive…, or Restore on an archived board (MB-537), as the panel's own menu has it
-    @ViewBuilder private var archiveItem: some View {
-        if model.canRestore(key) {
-            Button("Restore Project") { Task { await model.restoreProject(key) } }
-        } else {
-            Button("Archive Project…") { model.askArchive(key) }.disabled(!model.canArchive(key))
-        }
-    }
-    #endif
 
     private var viewPick: Binding<ProjectView> {
         Binding(get: { view }, set: { now in
@@ -503,9 +415,6 @@ struct KanbanView<Source: BoardSource>: View {
     @FocusState private var keys: Bool
     /// the Mac's ask that the cards take the keys, as their Project panel's entered (`boardKeys`)
     @Environment(\.boardKeys) private var asked
-    #if os(macOS)
-    @Environment(\.panelFocused) private var panelFocused
-    #endif
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -535,23 +444,8 @@ struct KanbanView<Source: BoardSource>: View {
                     asked.wrappedValue = false
                     keys = true
                 }
-                #if os(macOS)
-                .onChange(of: keyCard, initial: true) { was, now in keyed(was, now) }
-                .onDisappear { keyed(keyCard, nil) }
-                #endif
         }
     }
-
-    #if os(macOS)
-    /// The card the Mac's task keys act on (keys.toml's task.*, MB-576): this board's selected one, while its panel has
-    /// the focus and its cards close.
-    private var keyCard: String? { panelFocused && source.closesTasks ? selected : nil }
-
-    private func keyed(_ was: String?, _ now: String?) {
-        let projects = model.projects
-        if let now { projects.keyTask = now } else if let was, projects.keyTask == was { projects.keyTask = nil }
-    }
-    #endif
 
     /// Where a card is: its column's place and its own in that column.
     private func position(of id: String?) -> (column: Int, row: Int)? {
@@ -705,12 +599,7 @@ struct KanbanView<Source: BoardSource>: View {
     }
 
     private func copy(_ text: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
         UIPasteboard.general.string = text
-        #endif
     }
 
     @ViewBuilder private func moveActions(_ item: BoardV1.Item) -> some View {
@@ -942,9 +831,6 @@ struct ProjectCard: View {
                         PersonAvatar(person: p, size: 20)          // a tool's person: not one of the board's members
                     } else {
                         RefLink(Ref.member(handle)) { Avatar(member: model.members.first { $0.handle == handle }, size: 20) }
-                            #if os(macOS)
-                            .help("Open \(handle)'s profile")
-                            #endif
                     }
                 }
                 .overlay { if item.workingHandles.contains(handle) { Circle().stroke(Tone.working, lineWidth: 2).padding(-2).allowsHitTesting(false) } }
@@ -1009,10 +895,6 @@ struct TaskChip: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        #if os(macOS)
-        .clickable()
-        .help("\(task.ref ?? "Task") · \(task.title): open its card (T on the selected post)")
-        #endif
         .accessibilityLabel(Self.words(task))
         .accessibilityHint("Opens the task")
         .accessibilityIdentifier("task-chip")
@@ -1034,9 +916,6 @@ struct OutcomeChip: View {
             if let original = ProjectsModel.original(of: item) {
                 RefLink(Ref.item(original)) { chip(words, "square.on.square", link: true) }
                     .fixedSize()
-                    #if os(macOS)
-                    .help("Open \(original), the task this duplicates")
-                    #endif
                     .accessibilityHint("Opens \(original)")
                     .accessibilityIdentifier("task-duplicate-of")
             } else {
@@ -1170,9 +1049,6 @@ struct StatusChip: View {
         if let link = status.link {
             RefLink(link) { chip.contentShape(RoundedRectangle(cornerRadius: Radius.chip)) }
                 .fixedSize()
-                #if os(macOS)
-                .help("Open \(Self.named(status))")
-                #endif
                 .accessibilityLabel(status.text)
                 .accessibilityHint("Opens \(Self.named(status))")
                 .accessibilityIdentifier("status-chip-link")
@@ -1295,10 +1171,6 @@ struct BoardFilterChip: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(takesEsc ? .cancelAction : nil)
-            #if os(macOS)
-            .clickable()
-            .help("Show the whole board (Esc)")
-            #endif
             .accessibilityLabel("Show the whole board")
             .accessibilityIdentifier("board-filter-clear")
         }

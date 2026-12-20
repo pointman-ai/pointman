@@ -18,9 +18,6 @@ struct AwakeMark: View {
                 .overlay { if kind == .blocked { Slash().stroke(Color.secondary, lineWidth: 1.4).frame(width: size, height: size) } }
                 .accessibilityLabel(AwakeWords.status(status, settings: settings))
                 .accessibilityIdentifier("awake-mark")
-                #if os(macOS)
-                .help(AwakeWords.status(status, settings: settings))
-                #endif
         }
     }
 
@@ -86,14 +83,7 @@ struct MachineSettingsList: View {
                     .settingStop(SettingsItem.machines.id)
             }
             ForEach(model.machines) { m in
-                #if os(iOS)
                 NavigationLink { MachineSettingsPage(machine: m.machine) } label: { MachineSettingsRow(machine: m) }
-                #else
-                Button { MachineSettingsNav.shared.open(m.machine) } label: { MachineSettingsRow(machine: m).contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .settingStop(m.id == model.machines.first?.id ? SettingsItem.machines.id : "machines.machine.\(m.machine)",
-                                 activate: { MachineSettingsNav.shared.open(m.machine) })
-                #endif
             }
         } footer: {
             Text("Each machine's own settings, kept in its node.toml. Changes reach an offline machine when it's back.")
@@ -114,24 +104,12 @@ final class MachineSettingsNav {
 /// What Settings › Machines draws: the list, and on the Mac a machine's page in its place once opened.
 struct MachineSettingsContent: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    private var nav: MachineSettingsNav { .shared }
-    #endif
 
     var body: some View {
-        #if os(macOS)
-        if let open = nav.open ?? (model.machines.count == 1 ? model.machines[0].machine : nil), model.machines.contains(where: { $0.machine == open }) {
-            MachineSettingsSections(machine: open, back: model.machines.count > 1 ? { nav.close() } : nil)
-        } else {
-            MachineSettingsList()
-        }
-        #else
         MachineSettingsList()
-        #endif
     }
 }
 
-#if os(iOS)
 /// A machine's page, pushed (iPhone and iPad).
 struct MachineSettingsPage: View {
     let machine: String
@@ -143,7 +121,6 @@ struct MachineSettingsPage: View {
             .navigationBarTitleDisplayMode(.inline)
     }
 }
-#endif
 
 // MARK: a machine's sections
 
@@ -311,9 +288,6 @@ struct KeepAwakeBody: View {
             }
             .accessibilityElement(children: .combine)
         } header: {
-            #if os(macOS)
-            if back != nil { Text("Machines › \(name)") } else { Text(name) }
-            #endif
         }
     }
 
@@ -340,21 +314,14 @@ struct KeepAwakeBody: View {
             do {
                 action("Keep awake for an hour", key: "machines.hour") { start(hours: 1) }
                 action("Keep awake for 3 hours", key: "machines.three") { start(hours: 3) }
-                #if os(macOS)
-                action("Keep awake until…", shortcut: "S", key: "machines.for") { foldUntil(open: !asking) }
-                if asking { untilRow }
-                #else
                 action("Keep awake until…", key: "machines.until", chevron: true) { asking = true }
-                #endif
                 action("Keep awake until I turn it off", key: "machines.off") { save(.session(AwakeSession(awake: true, until: nil, by: model.me?.handle, why: nil))) }
                 action("Let it sleep for an hour", shortcut: "Z", key: "machines.sleep") { start(hours: 1, awake: false) }
             }
             if let m = failed(["keep_awake.session"]) { failure(m) }
         }
         .disabled(!canChange)
-        #if !os(macOS)
         .popover(isPresented: $asking) { untilPicker }
-        #endif
     }
 
     private func action(_ title: String, shortcut: String? = nil, key: String, chevron: Bool = false, _ run: @escaping () -> Void) -> some View {
@@ -362,9 +329,6 @@ struct KeepAwakeBody: View {
             HStack {
                 Text(title)
                 Spacer()
-                #if os(macOS)
-                if let shortcut { Text(shortcut).font(.caption.monospaced()).foregroundStyle(.secondary) }
-                #endif
                 if chevron { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
             }
             .contentShape(Rectangle())
@@ -374,39 +338,9 @@ struct KeepAwakeBody: View {
         .accessibilityIdentifier(key)
     }
 
-    #if os(macOS)
-    /// S (or Return on "Keep awake until…") opens it under the row: ↑↓ change the time, Return starts the hold, Esc folds it away
-    private var untilRow: some View {
-        HStack {
-            DatePicker("Until", selection: $until, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-                .datePickerStyle(.field).labelsHidden()
-                .onKeyPress(.escape) {
-                    // Esc folds the row and leaves the keys on "Keep awake until…": it never reaches the page's back
-                    foldUntil(open: false)
-                    return .handled
-                }
-                // the field is an NSDatePicker: it takes Esc as cancelOperation before SwiftUI's key press sees it
-                .onExitCommand { foldUntil(open: false) }
-            Spacer()
-            Button("Keep awake") { startUntil() }.buttonStyle(.borderless).foregroundStyle(Tone.working)
-        }
-        .padding(.leading, Space.m)
-        .settingStop("machines.untilrow", activate: { startUntil() }, change: { by in until = max(Date(), until.addingTimeInterval(Double(by) * 900)) }, key: awakeKeys)
-        .accessibilityIdentifier("awake-until-row")
-    }
-    #endif
-
     /// the date row opens under "Keep awake until…" with the keys on it, and folds away with the keys back on its row
     private func foldUntil(open: Bool) {
         asking = open
-        #if os(macOS)
-        stops?.current.wrappedValue = open ? "machines.untilrow" : "machines.for"
-        #endif
-    }
-
-    private func startUntil() {
-        foldUntil(open: false)
-        save(.session(AwakeSession(awake: true, until: until, by: model.me?.handle, why: nil)))
     }
 
     private var untilPicker: some View {
@@ -433,9 +367,6 @@ struct KeepAwakeBody: View {
             ForEach(Array(AwakeMode.picks.enumerated()), id: \.element) { i, mode in
                 modeRow(mode, number: i + 1)
             }
-            #if os(macOS)
-            if settings.shownMode == .working { lingerRow }
-            #endif
             if let m = failed(["keep_awake.mode", "keep_awake.linger"]) { failure(m) }
         } header: {
             Text("Keep awake")
@@ -457,9 +388,6 @@ struct KeepAwakeBody: View {
                 }
                 Spacer(minLength: 0)
                 spinner("keep_awake.mode", only: on)
-                #if os(macOS)
-                Text("\(number)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                #endif
             }
             .contentShape(Rectangle())
         }
@@ -470,22 +398,6 @@ struct KeepAwakeBody: View {
     }
 
     private var os: String { AwakeWords.osName(machine.nodes.first?.platform) }
-
-    private var lingerRow: some View {
-        HStack {
-            Text("and after work ends for").font(.callout).foregroundStyle(.secondary).padding(.leading, 18 + Space.m)
-            Spacer()
-            Picker("Linger", selection: Binding(get: { settings.shownLinger }, set: { save(.linger($0)) })) {
-                ForEach([300.0, 600, 1800, 3600], id: \.self) { Text(AwakeWords.duration($0)).tag($0) }
-            }
-            .labelsHidden().fixedSize()
-        }
-        .settingStop("machines.linger", change: { by in
-            let all = [300.0, 600, 1800, 3600]
-            let i = all.firstIndex(of: settings.shownLinger) ?? 1
-            save(.linger(all[max(0, min(all.count - 1, i + by))]))
-        }, key: awakeKeys)
-    }
 
     // MARK: battery and display
 
@@ -498,24 +410,6 @@ struct KeepAwakeBody: View {
             }
                 .settingStop("machines.battery", activate: { save(.onBattery(!(settings.onBattery ?? false))) }, key: awakeKeys)
                 .accessibilityIdentifier("awake-battery")
-            #if os(macOS)
-            if settings.onBattery == true {
-                HStack {
-                    Text("but let it sleep below").font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Picker("Below", selection: Binding(get: { settings.shownStopBelow }, set: { save(.stopBelow($0)) })) {
-                        ForEach([10, 20, 30, 50], id: \.self) { Text("\($0) %").tag($0) }
-                    }
-                    .labelsHidden().fixedSize()
-                    .disabled(!canChange)
-                }
-                .settingStop("machines.below", change: { by in
-                    let all = [10, 20, 30, 50]
-                    let i = all.firstIndex(of: settings.shownStopBelow) ?? 1
-                    save(.stopBelow(all[max(0, min(all.count - 1, i + by))]))
-                }, key: awakeKeys)
-            }
-            #endif
             HStack {
                 Toggle("Keep the display on", isOn: Binding(get: { settings.display ?? false }, set: { save(.display($0)) }))
                     .disabled(hint != nil || !canChange)

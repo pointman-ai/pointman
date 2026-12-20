@@ -101,7 +101,6 @@ struct NeedsMenuItems: View {
     }
 }
 
-#if os(iOS)
 /// Both as a row's swipe (the iPhone's and iPad's lists): Mark complete, the full swipe, then Dismiss.
 struct NeedsSwipe: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -122,7 +121,6 @@ struct NeedsSwipe: ViewModifier {
 extension View {
     func needsSwipe(_ target: NeedsTarget) -> some View { modifier(NeedsSwipe(target: target)) }
 }
-#endif
 
 /// "Dismissed · Undo" while the newest act waits to go: at the foot of the Mac's window and of the iPhone's and
 /// iPad's screens, where ArrangedToast is. It goes when the call does. A channel's Needs-you posts done together are

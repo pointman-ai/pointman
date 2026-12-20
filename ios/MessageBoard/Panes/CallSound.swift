@@ -191,18 +191,13 @@ final class CallSound: CallSoundIO {
             let mic = await AVAudioApplication.requestRecordPermission()
             guard !stopped else { return }
             if !mic {
-                #if os(iOS)
                 ends.failed("Pointman can't use the microphone: turn it on in Settings › Pointman.")
-                #else
-                ends.failed("Pointman can't use the microphone: turn it on in System Settings › Privacy & Security › Microphone.")
-                #endif
             }
             run(mic: mic)
         }
     }
 
     private func run(mic: Bool) {
-        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(mic ? .playAndRecord : .playback, mode: mic ? .voiceChat : .spokenAudio,
@@ -212,7 +207,6 @@ final class CallSound: CallSoundIO {
             startFailed("the audio session", error)
             return
         }
-        #endif
         self.mic = mic
         let failure = CallSoundStart.tried(mic: mic, build: build, unbuild: unbuild) { step, error in
             MicWork.log.error("CALL sound: \(step, privacy: .public) failed with echo cancelling on: \(String(describing: error), privacy: .public); starting once more without it")
@@ -315,7 +309,6 @@ final class CallSound: CallSoundIO {
         watching.append(centre.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.rebuild() }
         })
-        #if os(iOS)
         watching.append(centre.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .ended
             Task { @MainActor in
@@ -324,7 +317,6 @@ final class CallSound: CallSoundIO {
                 self.rebuild()
             }
         })
-        #endif
     }
 
     /// After a configuration change the engine has stopped, and the input chain follows the hardware's rate now
@@ -354,11 +346,9 @@ final class CallSound: CallSoundIO {
         guard started else { return }
         if tapped { engine.inputNode.removeTap(onBus: 0) }
         engine.stop()
-        #if os(iOS)
         // back to what the app plays with otherwise (AppDelegate: review audio, past the silent switch)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        #endif
     }
 }
 

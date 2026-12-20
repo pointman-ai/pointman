@@ -224,22 +224,13 @@ struct LinkTaskPicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    #if os(iOS)
     @Environment(\.closeCardSheet) private var closeCardSheet
-    #else
-    private let closeCardSheet: (() -> Void)? = nil
-    #endif
     let ask: LinkTaskAsk
     /// typed on showing (the renders')
     var startWith = ""
     @State private var finder: LinkTaskFinder?
 
     var body: some View {
-        #if os(macOS)
-        picker
-            .padding(Space.xl)
-            .frame(width: 560)
-        #else
         NavigationStack {
             picker
                 .padding(.horizontal, Space.l)
@@ -248,7 +239,6 @@ struct LinkTaskPicker: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        #endif
     }
 
     @ViewBuilder private var picker: some View {
@@ -292,11 +282,7 @@ struct LinkTaskPicker: View {
 
     /// the sheet's navigation bar says it on the iPhone
     private static var pickerTitle: String? {
-        #if os(iOS)
         nil
-        #else
-        "Link to task"
-        #endif
     }
 
     /// A task's row: "MB-12 · Title", core's reason beside it (a found one's state), its project's key as the mark.

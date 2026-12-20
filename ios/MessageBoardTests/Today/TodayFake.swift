@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Core's Today for the apps' tests (docs/dev/today.md, "Core's sections", as todayapps and todaycore
 /// agreed in channel 7945 [7970]): the sections core sends for a day as Today showed it before

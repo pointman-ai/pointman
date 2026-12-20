@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Today's page on the device (Today/TodayStore.swift) against a fake core: an input shows at once and goes
 /// in order; core's answer takes its place, or its refusal puts the page back and says why; offline, inputs
@@ -150,9 +146,7 @@ final class TodayStoreTests: XCTestCase {
 
         model.keepNeedsYou(Array(needs.suffix(1)))       // two answered elsewhere: core's list
         XCTAssertEqual(model.todayWaiting, 1)
-        #if os(iOS)
         XCTAssertEqual(model.badge(.today), 1, "the iPhone's tab and the iPad's row")
-        #endif
         model.keepNeedsYou([])
         XCTAssertEqual(model.todayWaiting, 0, "none at 0")
 

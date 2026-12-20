@@ -2,11 +2,7 @@ import HTTPTypes
 import OpenAPIRuntime
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Archived channels (MB-638; James, channel 649 [21265]: "when a channel is archived it cannot be posted in unless
 /// unarchived. An archived channel can still be read however"): a typed channel's archived_at and archived_by, the lists'
@@ -310,7 +306,6 @@ final class ChannelArchiveLiveTests: XCTestCase {
     }
 }
 
-#if os(iOS)
 /// Archived channels drawn on this device, from a stand-in core: an archived channel with "Archived by James · Unarchive" where its reply box was, light and dark, as PNGs in
 /// CHANNELARCHIVE_RENDER_DIR (TEST_RUNNER_CHANNELARCHIVE_RENDER_DIR). Skipped without it.
 @MainActor
@@ -362,4 +357,3 @@ final class ChannelArchiveRenderTests: XCTestCase {
         XCTAssertEqual(model.archives.state(of: 2141)?.by?.handle, "james", "the channel loaded archived")
     }
 }
-#endif

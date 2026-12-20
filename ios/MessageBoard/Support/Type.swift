@@ -1,10 +1,6 @@
 import CoreText
 import SwiftUI
-#if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 
 // Brand v2's type (MB-800): Geist for words, captions included (with tabular digits), Geist Mono for section labels and
 // for data: times, durations, badges' counts, versions, sizes, machine names, #channel and post refs, code
@@ -34,21 +30,6 @@ enum TypeStyle: CaseIterable, Sendable {
 
     /// Its size at the default text size: iOS's (Dynamic Type scales it), or the Mac's (AppZoom does).
     var size: CGFloat {
-        #if os(macOS)
-        switch self {
-        case .largeTitle: 28
-        case .title: 22
-        case .title2: 17
-        case .title3: 15
-        case .headline: 13.5
-        case .body: 14
-        case .callout: 13
-        case .subheadline: 13
-        case .footnote: 11.5
-        case .caption: 11
-        case .caption2, .label: 10.5
-        }
-        #else
         switch self {
         case .largeTitle: 34
         case .title: 28
@@ -62,7 +43,6 @@ enum TypeStyle: CaseIterable, Sendable {
         case .caption: 12
         case .caption2, .label: 11
         }
-        #endif
     }
 
     /// Geist Mono (else Geist)
@@ -216,11 +196,7 @@ enum Typeface {
     private static func normal(_ design: Font.Design?) -> Font.Design? { design == .default ? nil : design }
 
     private static var systemScheme: ColorScheme {
-        #if os(macOS)
-        NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
-        #else
         UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
-        #endif
     }
 }
 
@@ -252,16 +228,7 @@ extension Font {
     /// so text that names no style is Geist) would otherwise draw it body-size. The Mac's 11 pt (AppZoom scales it), or
     /// iOS's subheadline (Dynamic Type does), in the theme's type.
     static var smallControl: Font {
-        #if os(macOS)
-        let size = NSFont.systemFontSize(for: .small)
-        return switch TypeLook.shared.design {
-        case nil: .sans(size: size)
-        case .monospaced?: .mono(size: size)
-        case let other?: .system(size: size, design: other)
-        }
-        #else
         return .subheadline
-        #endif
     }
 
     /// Geist at a size of its own, which the text size doesn't change: initials that scale with their avatar.
@@ -296,7 +263,6 @@ private struct TypeStyled: ViewModifier {
     }
 }
 
-#if canImport(UIKit)
 extension TypeStyle {
     /// The style's face as UIKit's: for what UIKit draws or measures (navigation bars, a table's column widths),
     /// scaled for a text size.
@@ -333,4 +299,3 @@ private extension Font.TextStyle {
         }
     }
 }
-#endif

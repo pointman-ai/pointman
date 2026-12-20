@@ -260,9 +260,7 @@ struct PostTable: View {
     private var sideways: some View {
         ScrollView(.horizontal) { Widest { grid } }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            #if os(iOS)
             .background { CodeFrame.reader }                 // a sideways drag here scrolls it, not swipes the post
-            #endif
     }
 
     private var shown: [[String]] { rows.map { Array(table.rows.prefix($0)) } ?? table.rows }
@@ -289,11 +287,6 @@ struct PostTable: View {
                 }
             }
         }
-        #if os(macOS)
-        .background {                                 // where a drag across it picks cells, and what ⌘C copies
-            if tap == nil { TablePicks.Probe(cells: cells, table: MarkdownTable(header: table.header, align: table.align, rows: shown)) }
-        }
-        #endif
     }
 
     /// Too wide to fit: a block per row, its first cell as the title, then the rest by their headers.
@@ -329,7 +322,7 @@ struct PostTable: View {
     private func tappable(_ row: Int, @ViewBuilder _ cell: () -> some View) -> some View {
         if let tap {
             Button { tap(row) } label: { cell().contentShape(Rectangle()) }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
         } else {
             cell()
         }
@@ -400,25 +393,13 @@ enum TableMemo {
 
 private struct TableCell: View {
     /// how wide a cell grows before it wraps: in ems, and at most (the largest text sizes)
-    #if os(macOS)
-    static let wrapAt: CGFloat = 24, widest: CGFloat = 480
-    #else
     static let wrapAt: CGFloat = 15, widest: CGFloat = 260
-    #endif
 
-    #if os(macOS)
-    typealias PlatformFont = NSFont
-    /// The cells' font in the header's weight, for measuring words.
-    static func measuring(_ size: DynamicTypeSize) -> NSFont {
-        NSFont(name: TypeStyle.face(TypeStyle.body.faceFamily, .semibold), size: TypeStyle.body.size) ?? .systemFont(ofSize: TypeStyle.body.size, weight: .semibold)
-    }
-    #else
     typealias PlatformFont = UIFont
     static func measuring(_ size: DynamicTypeSize) -> UIFont {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
         return TypeStyle.subheadline.uiFont(compatibleWith: traits, weight: .semibold)
     }
-    #endif
 
     let text: AttributedString
     /// the column's header, said before the cell by VoiceOver
@@ -432,19 +413,10 @@ private struct TableCell: View {
     /// picked by a drag across the table (TableCells)
     var picked = false
 
-    #if os(macOS)
-    static let pickedFill = Color(nsColor: .selectedTextBackgroundColor)
-    #else
     static let pickedFill = Color.accentColor.opacity(0.25)
-    #endif
 
-    #if os(macOS)
-    static var font: Font { .body }
-    private let vertical = Space.xs                         // a Finder list row
-    #else
     static var font: Font { .subheadline }
     private let vertical = Space.s
-    #endif
 
     var body: some View {
         let plain = String(text.characters)

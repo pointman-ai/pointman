@@ -25,18 +25,8 @@ struct ProjectItemView: View {
     @State private var issueProblem: String?
     /// the bottom of a card with no comments yet is on screen (its visit's read to the end)
     @State private var endShown = false
-    #if os(iOS)
     /// the Board's tabs are under a pane's card (PaneStackView): the card's off screen too
     @Environment(\.underCards) private var underCards
-    #else
-    private let underCards = false
-    @Environment(Navigator.self) private var nav: Navigator?
-    /// opened by T on a post (Navigator.cardKeys): its Posts take the keys
-    @State private var postsKeys = false
-    @Environment(\.panelFocused) private var panelFocused
-    /// beside its board in a Project panel, whose selected card the task keys follow instead
-    @Environment(\.besideBoard) private var besideBoard
-    #endif
 
     /// `id` is its id, or its ref when a link opened it (`pointman://item/MB-12`, a post's task chip)
     private var item: BoardV1.Item? { model.projects.item(id) }
@@ -44,11 +34,7 @@ struct ProjectItemView: View {
     private var key: String { item?.id ?? id }
 
     /// where the posts' avatars sit, so a move lines up with them (MessageRow, OutgoingRow)
-    #if os(macOS)
-    private static let inset: CGFloat = 16, avatar: CGFloat = 34
-    #else
     private static let inset: CGFloat = 12, avatar: CGFloat = 36
-    #endif
 
     var body: some View {
         Group {
@@ -78,24 +64,10 @@ struct ProjectItemView: View {
             }
         }
         .refreshable { await load() }
-        #if os(macOS)
-        .onAppear { if nav?.cardKeys == true { nav?.cardKeys = false; postsKeys = true } }
-        // a card open on its own: the Mac's task keys act on it while its panel has the focus (MB-576)
-        .onChange(of: keyed, initial: true) { was, now in
-            let projects = model.projects
-            if let now { projects.keyTask = now } else if let was, projects.keyTask == was { projects.keyTask = nil }
-        }
-        .onDisappear { if model.projects.keyTask == key { model.projects.keyTask = nil } }
-        #endif
         .keepsDraft($text, place: "item-\(id)")             // the first comment, before its channel exists
         .keepsDraftFiles($pending, place: "item-\(id)")
         .engagement(id, onScreen: !underCards)          // a visit for the engagement log; its channel says where its end is
     }
-
-    #if os(macOS)
-    /// what the Mac's task keys act on from here: this task, alone in the focused panel
-    private var keyed: String? { panelFocused && !besideBoard && item?.level == "task" ? key : nil }
-    #endif
 
     /// A task deleted here (MB-576): it says so where it was.
     private var deletedNote: some View {
@@ -137,11 +109,7 @@ struct ProjectItemView: View {
             }
             // posts about it in other channels (MB-526). TYPES-11: typed /v1 lists a task's (ListPosts' `task`), not an epic's
             if (item.postCount ?? 0) > 0, item.level == "task" {
-                #if os(macOS)
-                TaskPostsSection(item: item, takesKeys: postsKeys)
-                #else
                 TaskPostsSection(item: item)
-                #endif
             }
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("Activity").typeStyle(.label).foregroundStyle(.secondary)
@@ -218,20 +186,12 @@ struct ProjectItemView: View {
         .menuStyle(.button).buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        #if os(macOS)
-        .help("Move, close or delete \(item.ref ?? "this task")")
-        #endif
         .accessibilityLabel("More for \(item.ref ?? "this task")")
         .accessibilityIdentifier("task-more")
     }
 
     private func copy(_ text: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
         UIPasteboard.general.string = text
-        #endif
     }
 
     /// Its description, drawn as a post's words are (links, PR pills).
@@ -315,9 +275,6 @@ struct ProjectItemView: View {
             }
             .contentShape(Rectangle())
         }
-        #if os(macOS)
-        .help("Open \(handle)'s profile")
-        #endif
         .accessibilityLabel(handle)
         .accessibilityHint("Opens their profile")
     }
@@ -351,9 +308,6 @@ struct ProjectItemView: View {
             }
             .contentShape(Rectangle())
         }
-        #if os(macOS)
-        .help(up.url == nil ? "Not yours to see" : "Open \(named ? up.name : "the task it's under")")
-        #endif
         .accessibilityLabel("Under \([named ? up.name : nil, up.title ?? up.note].compactMap { $0 }.joined(separator: ", "))")
         .accessibilityHint(up.url == nil ? "" : "Opens it")
         .accessibilityIdentifier("task-under")
@@ -389,10 +343,6 @@ struct ProjectItemView: View {
                     .padding(.horizontal, Space.m).frame(minHeight: 40)
                     .contentShape(Rectangle())
                 }
-                .hoverTarget()
-                #if os(macOS)
-                .help(need.url == nil ? "Not yours to see" : "Open \(need.name)")
-                #endif
                 .accessibilityLabel([need.name, need.title, need.stateWords ?? (need.title == nil ? need.note : nil)].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityHint(need.url == nil ? "" : "Opens it")
                 .accessibilityIdentifier("task-\(role.lowercased())-\(need.name)")
@@ -422,7 +372,6 @@ struct ProjectItemView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(openingIssue)
-                .hoverTarget()
                 .accessibilityIdentifier("open-on-github")
             }
             ForEach(links) { ref in
@@ -438,7 +387,6 @@ struct ProjectItemView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .hoverTarget()
             }
         }
         .card()
@@ -465,15 +413,9 @@ struct ProjectItemView: View {
         .readToEnd(endShown)
         .background { SkyBackground() }
         .navigationTitle(item.ref ?? item.title)
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            #if os(macOS)
-            Composer(text: $text, pending: $pending, placeholder: "Comment on \(item.ref ?? "it")", sending: starting) { startChannel() }
-            #else
             Composer(text: $text, pending: $pending, placeholder: "Comment", sending: starting) { startChannel() }
-            #endif
         }
     }
 
@@ -503,7 +445,7 @@ struct ProjectItemView: View {
             Spacer(minLength: 0)
             if latest, m.undoneAt == nil, m.toRef == nil {     // a move to another project is undone by moving it back
                 Button("Undo") { undo(m) }.font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
-                    .buttonStyle(.plain).frame(minHeight: 44).hoverTarget()
+                    .buttonStyle(.plain).frame(minHeight: 44)
             }
         }
         .padding(.horizontal, Self.inset).padding(.vertical, Space.xs)
@@ -716,8 +658,6 @@ struct ProjectItemView: View {
 extension EnvironmentValues {
     /// A card shown in a sheet (CardSheet): what puts the sheet away, before a post opened from its Posts shows.
     @Entry var closeCardSheet: (() -> Void)? = nil
-    /// A card open beside its board (a Project panel on the Mac): the board's selected card is what the task keys act on.
-    @Entry var besideBoard = false
 }
 
 /// A task's posts in other channels (MB-526: posts that name it with task_id), newest first, a page at a time. Its own
@@ -789,16 +729,8 @@ extension EnvironmentValues {
 struct TaskPostsSection: View {
     @Environment(AppModel.self) private var model
     let item: BoardV1.Item
-    #if os(macOS)
-    /// the card opened by T on a post: the posts take the keys once they're here
-    var takesKeys = false
-    @Environment(Navigator.self) private var nav: Navigator?
-    @FocusState private var keys: Bool
-    @State private var selected: Int?
-    #else
     /// the sheet the card is in, if it's in one (CardSheet): it goes before the post shows
     @Environment(\.closeCardSheet) private var closeSheet
-    #endif
     @State private var posts = TaskPosts()
 
     var body: some View {
@@ -825,22 +757,7 @@ struct TaskPostsSection: View {
                 if posts.next != nil { more }
             }
             .card()
-            #if os(macOS)
-            .overlay {
-                if keys { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Tone.new.opacity(0.6)) }
-            }
-            .focusable()
-            .focusEffectDisabled()
-            .focused($keys)
-            .onKeyPress(phases: .down) { press in key(press) }
-            .accessibilityIdentifier("task-posts")
-            #endif
         }
-        #if os(macOS)
-        .onChange(of: posts.entries.first?.id) { _, first in
-            if takesKeys, first != nil, selected == nil { selected = first; keys = true }
-        }
-        #endif
     }
 
     private func row(_ e: TaskPosts.Entry) -> some View {
@@ -848,9 +765,6 @@ struct TaskPostsSection: View {
             HStack(alignment: .top, spacing: Space.s) {
                 if let handle = e.message.author?.handle {        // their profile (MB-610)
                     RefLink(Ref.member(handle)) { Avatar(member: e.message.author, size: 22) }
-                        #if os(macOS)
-                        .help("Open \(handle)'s profile")
-                        #endif
                 } else {
                     Avatar(member: e.message.author, size: 22)
                 }
@@ -871,7 +785,6 @@ struct TaskPostsSection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .hoverTarget()
         .overlay(alignment: .bottom) { if e.id != posts.entries.last?.id || posts.next != nil { Divider().padding(.leading, Space.m) } }
         .accessibilityLabel("\(e.message.author?.name ?? "Someone") in \(e.channelTitle), \(Fmt.ago(e.message.createdAt)): \(Replies.quoteText(Replies.quote(of: e.message)))")
         .accessibilityHint("Opens the post in its channel")
@@ -884,11 +797,7 @@ struct TaskPostsSection: View {
     }
 
     private func rowFill(_ e: TaskPosts.Entry) -> Color {
-        #if os(macOS)
-        keys && selected == e.id ? Tone.new.opacity(0.12) : .clear
-        #else
         .clear
-        #endif
     }
 
     private var more: some View {
@@ -902,7 +811,6 @@ struct TaskPostsSection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .hoverTarget()
         .disabled(posts.loading)
         .accessibilityIdentifier("task-posts-more")
     }
@@ -910,12 +818,8 @@ struct TaskPostsSection: View {
     /// Its post in its channel, marked, as a link to it opens it.
     private func open(_ e: TaskPosts.Entry) {
         model.engagements.note(.channel(e.channel), .list)
-        #if os(macOS)
-        nav?.go(fromCard: e.jump)
-        #else
         closeSheet?()
         model.show(e.jump)
-        #endif
     }
 
     private func load(more: Bool = false) async {
@@ -923,26 +827,6 @@ struct TaskPostsSection: View {
         await posts.load(BoardV1(api), item: item.id, ws: ws, more: more)
     }
 
-    #if os(macOS)
-    /// ↑↓ or J/K pick a post, Return or L opens it; past the last, the next page comes in.
-    private func key(_ press: KeyPress) -> KeyPress.Result {
-        guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
-        let ids = posts.entries.map(\.id)
-        switch press.key {
-        case .downArrow, "j":
-            if selected == ids.last, posts.next != nil { Task { await load(more: true) }; return .handled }
-            selected = PostKeys.step(ids, from: selected, by: 1)
-        case .upArrow, "k":
-            selected = selected == nil ? ids.first : PostKeys.step(ids, from: selected, by: -1)
-        case .return, "l":
-            guard let e = posts.entries.first(where: { $0.id == selected }) ?? posts.entries.first else { return .ignored }
-            open(e)
-        default:
-            return .ignored
-        }
-        return .handled
-    }
-    #endif
 }
 
 // MARK: what it refers to (MB-610)
@@ -1111,20 +995,13 @@ struct ReferencePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    #if os(iOS)
     /// asked over a card's sheet (CardSheet): it goes too, so what's opened isn't behind it
     @Environment(\.closeCardSheet) private var closeCardSheet
-    #endif
     let ask: TaskAsk
 
     private var refs: [TaskReference] { model.references(of: ask.item) }
 
     var body: some View {
-        #if os(macOS)
-        picker
-            .padding(Space.xl)
-            .frame(width: 460)
-        #else
         NavigationStack {
             picker
                 .padding(.horizontal, Space.l)
@@ -1132,7 +1009,6 @@ struct ReferencePicker: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        #endif
     }
 
     private var picker: some View {
@@ -1149,13 +1025,9 @@ struct ReferencePicker: View {
     /// As a link to it opens. On iOS the picker's sheet hangs off the window's root, outside RootView's openURL, so the
     /// board's own links go to the app's routes from here.
     private func open(_ url: URL) {
-        #if os(iOS)
         guard let route = AppModel.route(for: url) else { return openURL(url) }
         closeCardSheet?()
         model.openLink(route)
-        #else
-        openURL(url)
-        #endif
     }
 
     /// "MB-12 refers to…"

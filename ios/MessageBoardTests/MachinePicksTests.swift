@@ -128,7 +128,6 @@ final class MachinePicksTests: XCTestCase {
     }
 }
 
-#if os(iOS)
 import SwiftUI
 
 /// Stills of the picker, light and dark, for review: the real sheet over an empty screen, as the phone draws it. PNGs
@@ -179,4 +178,3 @@ final class MachinePicksRenderTests: XCTestCase {
         }
     }
 }
-#endif

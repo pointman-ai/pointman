@@ -1,9 +1,5 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#else
 import UIKit
-#endif
 
 // A channel row's menu, everywhere one shows (MB-623; James, channel 649 [19295]: right-clicking "Bug reports" with its @2
 // gave only Copy Link): the sidebar's channels, the Inbox's For you and search results,
@@ -144,12 +140,7 @@ struct ChannelMenuItems: View {
     }
 
     static func copy(_ link: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(link, forType: .string)
-        #else
         UIPasteboard.general.string = link
-        #endif
     }
 }
 

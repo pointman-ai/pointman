@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The stream's frames as the apps read and write them (TYPES-12): every case in proto/fixtures/stream, the cases core,
 /// the node and every app check, decodes into the generated `Frame` with nothing lost, and each one an app sends is

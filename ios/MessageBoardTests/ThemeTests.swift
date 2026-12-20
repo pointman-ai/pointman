@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Themes as files (MB-380, docs/dev/themes.md): the TOML reader, the checks themes/schema.toml drives,
 /// the built-ins the apps come with, yours from core (a fake source), and the settings moved from before.

@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The boxes a pane's `code` and `diff` blocks are drawn in (Panes/CodeBoxes.swift): a patch as lines with
 /// their numbers, which of a long file's lines it draws, its colours. Compiled into the Mac's tests too.
@@ -137,15 +133,10 @@ final class CodeBoxesTests: XCTestCase {
         }
         .environment(AppModel())
         for dark in [false, true] {
-            #if os(iOS)
             try await render(dir, "diffs-post-\(dark ? "night" : "day")", post, size: CGSize(width: 390, height: 420), dark: dark)
-            #else
-            try await render(dir, "diffs-post-\(dark ? "night" : "day")", post, size: CGSize(width: 760, height: 360), dark: dark)
-            #endif
         }
     }
 
-    #if os(iOS)
     @MainActor private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -164,23 +155,4 @@ final class CodeBoxesTests: XCTestCase {
         try XCTUnwrap(image.pngData()).write(to: url)
         print("render:", url.path)
     }
-    #else
-    @MainActor private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: view.padding(Space.m).frame(width: size.width, height: size.height, alignment: .top)
-            .background(Color(nsColor: .windowBackgroundColor)))
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(700))
-        host.layoutSubtreeIfNeeded()
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let url = dir.appendingPathComponent("mac-\(name).png")
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
-        print("render:", url.path)
-    }
-    #endif
 }

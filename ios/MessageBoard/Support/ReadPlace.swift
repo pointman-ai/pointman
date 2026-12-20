@@ -28,11 +28,7 @@ struct NewPostsDivider: View {
             Rectangle().fill(Tone.new.opacity(0.7)).frame(height: 1)
             Text("\(count) new").font(.caption.weight(.bold)).foregroundStyle(Tone.new).fixedSize()
         }
-        #if os(macOS)
-        .padding(.horizontal, 16)
-        #else
         .padding(.horizontal, 12)
-        #endif
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(count) new post\(count == 1 ? "" : "s") from here")

@@ -11,11 +11,7 @@ struct ProfilePictureSection: View {
     @Environment(AppModel.self) private var model
     @State private var working = false
     @State private var problem: String?
-    #if os(iOS)
     @State private var pick: PhotosPickerItem?
-    #else
-    @State private var importing = false
-    #endif
 
     private var label: String { model.me?.avatar == nil ? "Choose Photo…" : "Change Photo…" }
 
@@ -34,11 +30,7 @@ struct ProfilePictureSection: View {
                         }
                     }
                     HStack(spacing: Space.s) {
-                        #if os(iOS)
                         PhotosPicker(label, selection: $pick, matching: .images)
-                        #else
-                        Button(label) { importing = true }
-                        #endif
                         if model.me?.avatar != nil {
                             Button("Remove", role: .destructive) { Task { await remove() } }
                         }
@@ -56,7 +48,6 @@ struct ProfilePictureSection: View {
         } footer: {
             Text("Your photo shows beside your name everywhere. Agents have theirs drawn by the board.")
         }
-        #if os(iOS)
         .onChange(of: pick) { _, item in
             guard let item else { return }
             Task {
@@ -64,22 +55,10 @@ struct ProfilePictureSection: View {
                 pick = nil
             }
         }
-        #else
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
-            guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            let data = try? Data(contentsOf: url)
-            if scoped { url.stopAccessingSecurityScopedResource() }
-            Task { await upload(data) }
-        }
-        #endif
     }
 
     /// Return on the row (the Mac): choose a photo.
     private func choose() {
-        #if os(macOS)
-        importing = true
-        #endif
     }
 
     private func upload(_ data: Data?) async {

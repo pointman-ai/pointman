@@ -620,8 +620,6 @@ struct NeedsYouItem: Codable, Hashable, Identifiable {
     }
 }
 
-struct NeedsYouPage: Codable { let items: [NeedsYouItem] }
-
 /// A record waiting on you (GET /v1/workspaces/{ws}/needs-you/records; docs/dev/needs-you.md, MB-417): a program in
 /// one of your shells, an agent's session, a node or an agent says it's blocked, failed or done, with one button.
 /// Core sends blocked and error ones, and done ones until you've seen that version.

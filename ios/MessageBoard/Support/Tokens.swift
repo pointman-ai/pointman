@@ -104,21 +104,11 @@ extension Color {
     /// This colour at a lit fill's opacity: its day value in light, its night value in dark, resolved where it's drawn
     /// (a theme's hues are themselves one colour in light and another in dark).
     func opacity(_ lit: Lit) -> Color {
-        #if os(macOS)
-        let base = NSColor(self)
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            var resolved = base
-            appearance.performAsCurrentDrawingAppearance { resolved = base.usingColorSpace(.sRGB) ?? base }
-            return resolved.withAlphaComponent(resolved.alphaComponent * (dark ? lit.night : lit.day))
-        })
-        #else
         let base = UIColor(self)
         return Color(uiColor: UIColor { traits in
             let resolved = base.resolvedColor(with: traits)
             return resolved.withAlphaComponent(resolved.cgColor.alpha * (traits.userInterfaceStyle == .dark ? lit.night : lit.day))
         })
-        #endif
     }
 }
 
@@ -261,9 +251,6 @@ extension View {
 
 private struct InkButton: ViewModifier {
     @Environment(\.isEnabled) private var enabled
-    #if os(macOS)
-    @Environment(\.controlActiveState) private var active
-    #endif
 
     func body(content: Content) -> some View {
         content.buttonStyle(.borderedProminent).tint(Tone.highlight).foregroundStyle(style)
@@ -271,9 +258,6 @@ private struct InkButton: ViewModifier {
 
     private var style: AnyShapeStyle {
         if !enabled { return AnyShapeStyle(.secondary) }
-        #if os(macOS)
-        if active == .inactive { return AnyShapeStyle(.primary) }
-        #endif
         return AnyShapeStyle(SkyEdge.topEdge)       // the sky's own colour: black by night, white by day
     }
 }
@@ -326,46 +310,3 @@ private struct ChromeSwitchRow: View {
     }
 }
 
-/// The Mac's switches and checkboxes stay the system's, in the theme's accent as before MB-803: their knob and tick are
-/// always white, so the chrome (white by night) would hide them, and a switch drawn here would lose the keys the system's
-/// has, Tab, Space and a settings row's own (boardsmith and loupe, channel 31543 [32517], [32518]). Each keeps its kind (a
-/// switch in a form, a checkbox elsewhere): this only tints it. One that sets its own style tints itself, with `inAccent`.
-struct AccentToggle: ToggleStyle {
-    let accent: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        Toggle(configuration).inAccent(accent)
-    }
-}
-
-extension View {
-    /// A Mac toggle in the theme's accent, as tint and as `Color.accentColor` both, as every toggle had before MB-803:
-    /// lookPalette now sets both to the chrome, and a system control may draw from either (cairn, channel 31543 [32537]).
-    func inAccent(_ accent: Color) -> some View { tint(accent).accentColor(accent) }
-}
-
-extension View {
-    /// An icon button's target on the Mac: at least 24 × 24 pt, a soft highlight while the pointer
-    /// is over it, and the hand cursor (ui-rules.md, rule 2). Nothing changes on the phone.
-    func hoverTarget(_ minSize: CGFloat = 24) -> some View { modifier(HoverTarget(minSize: minSize)) }
-}
-
-private struct HoverTarget: ViewModifier {
-    let minSize: CGFloat
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .frame(minWidth: minSize, minHeight: minSize)
-            .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Radius.chip)
-                .fill(Color.primary.opacity(hovering && enabled ? 0.08 : 0)))
-            .onHover { hovering = $0 }
-            .clickable()
-        #else
-        content
-        #endif
-    }
-}

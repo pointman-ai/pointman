@@ -1,11 +1,7 @@
 import AVFoundation
 import CryptoKit
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Sound in a video pane (Panes/PaneSound.swift; docs/dev/video.md, "Sound"): a sound frame on the wire (a
 /// known answer from Python's cryptography), ADTS, real AAC made here by the system's encoder and decoded

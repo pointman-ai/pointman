@@ -1,9 +1,7 @@
 @preconcurrency import AVFoundation
 import CoreImage
 import os
-#if os(iOS)
 import UIKit
-#endif
 
 // The camera in a call (docs/dev/call-video.md; VOICE-36): one capture for both apps (loupe, 22556 [22576]), a share's
 // source (CallShareSource, callshare's store wires it to the feed). The camera captures at up to 10 a second; at most 5
@@ -121,11 +119,7 @@ struct CallCameraProblem: LocalizedError, Equatable {
     init(_ words: String) { self.words = words }
     var errorDescription: String? { words }
 
-    #if os(iOS)
     static let refused = CallCameraProblem("Camera access is off: turn it on in Settings › Pointman.")
-    #else
-    static let refused = CallCameraProblem("Camera access is off: turn it on in System Settings › Privacy & Security › Camera.")
-    #endif
     static let none = CallCameraProblem("There's no camera here.")
     static let cantStart = CallCameraProblem("The camera couldn't start.")
     static let busy = CallCameraProblem("The camera stopped: another app is using it.")
@@ -163,10 +157,8 @@ final class CallCamera: CallShareSource {
     /// what the self view shows in renders and keys-smoke, where there's no camera
     var standIn: CGImage?
     #endif
-    #if os(iOS)
     @ObservationIgnored private var turning: AVCaptureDevice.RotationCoordinator?
     @ObservationIgnored private var turned: NSKeyValueObservation?
-    #endif
 
     init(device: CallCameraDevice? = nil) {
         self.device = device ?? Self.first()
@@ -176,11 +168,7 @@ final class CallCamera: CallShareSource {
 
     /// every camera here: the built-in ones first (front, then back), then any plugged in or nearby
     nonisolated static func devices() -> [CallCameraDevice] {
-        #if os(iOS)
         let types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .external]
-        #else
-        let types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .external, .continuityCamera]
-        #endif
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
         return found.map(Self.describe).sorted { rank($0.facing) < rank($1.facing) }
     }
@@ -196,22 +184,14 @@ final class CallCamera: CallShareSource {
 
     /// the one to start with: the front camera on the iPhone and iPad, the system's choice on the Mac
     nonisolated static func first() -> CallCameraDevice? {
-        #if os(iOS)
         let d = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) ?? AVCaptureDevice.default(for: .video)
-        #else
-        let d = AVCaptureDevice.systemPreferredCamera ?? AVCaptureDevice.default(for: .video)
-        #endif
         return d.map(describe)
     }
 
     /// what the share is called (CallShare.title): "iPhone Camera" on iOS, whichever way it faces; the camera's own
     /// name on the Mac ("MacBook Pro Camera")
     var title: String {
-        #if os(iOS)
         return "\(UIDevice.current.model) Camera"
-        #else
-        return device?.name ?? "Camera"
-        #endif
     }
 
     /// The camera may be used: true at once once allowed, the system's prompt the first time, false once refused.
@@ -261,11 +241,9 @@ final class CallCamera: CallShareSource {
         tap.end()
         for w in watching { NotificationCenter.default.removeObserver(w) }
         watching = []
-        #if os(iOS)
         turned?.invalidate()
         turned = nil
         turning = nil
-        #endif
         let had = output != nil
         output = nil
         failed = nil
@@ -331,9 +309,7 @@ final class CallCamera: CallShareSource {
             guard session.canAddOutput(output) else { return false }
             session.addOutput(output)
         }
-        #if os(iOS)
         if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }  // Split View, Stage Manager
-        #endif
         slow(camera)
         return true
     }
@@ -350,7 +326,6 @@ final class CallCamera: CallShareSource {
     /// Upright as the device turns (iPhone, iPad): the frames come rotated to the horizon, so a portrait phone sends
     /// a portrait picture. The Mac's camera doesn't turn.
     private func turnWith(_ camera: AVCaptureDevice, _ output: AVCaptureVideoDataOutput) {
-        #if os(iOS)
         let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
         turning = coordinator
         let queue = queue
@@ -364,14 +339,12 @@ final class CallCamera: CallShareSource {
         turned = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { c, _ in
             apply(c.videoRotationAngleForHorizonLevelCapture)
         }
-        #endif
     }
 
     /// What stops it by itself: another app taking the camera, the system's own stop, an error.
     private func watch() {
         let center = NotificationCenter.default
         watching.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] note in
-            #if os(iOS)
             let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
             let problem: CallCameraProblem = switch reason {
             case .videoDeviceNotAvailableInBackground: .background
@@ -379,9 +352,6 @@ final class CallCamera: CallShareSource {
             case .videoDeviceNotAvailableWithMultipleForegroundApps: .sideBySide
             default: .stopped
             }
-            #else
-            let problem = CallCameraProblem.stopped
-            #endif
             MainActor.assumeIsolated { self?.fail(problem) }
         })
         watching.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] note in
@@ -389,12 +359,10 @@ final class CallCamera: CallShareSource {
             Self.log.error("CALL camera error: \(error.map { String(describing: $0) } ?? "none", privacy: .public)")
             MainActor.assumeIsolated { self?.fail(.stopped) }
         })
-        #if os(iOS)
         // the app going to the background stops the share at once, before the system takes the camera away
         watching.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.fail(.background) }
         })
-        #endif
     }
 
     /// Stops, and says why once.

@@ -4,11 +4,7 @@ import IrohLib
 import Network
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Call panes (Panes/PaneCall.swift, Panes/CallSound.swift; docs/dev/call.md; VOICE-10): frames on the wire and the
 /// attach as the doc's known answers have them (node/src/call.rs tests the same), the key sealed with kind `call`, the
@@ -736,9 +732,6 @@ final class CallPaneTests: XCTestCase {
     /// attach in lines, then frames as a 4-byte length and the bytes both ways, and the empty frame a ping answered
     /// with one.
     func testIrohForReal() async throws {
-        #if os(macOS)
-        throw XCTSkip("A real iroh endpoint is a UDP bind past loopback: macOS asks to find devices on local networks (MB-788)")
-        #endif
         func endpoint(_ alpns: [Data]) async throws -> Endpoint {
             let builder = EndpointBuilder()
             builder.applyMinimal()
@@ -1210,7 +1203,6 @@ final class LoopbackCallNode: @unchecked Sendable {
     }
 }
 
-#if os(iOS)
 /// The call drawn on a phone, as PNGs in CALL_RENDER_DIR (TEST_RUNNER_CALL_RENDER_DIR), light and dark: live (faces, the
 /// one speaking lit, a hand up, captions final, partial and cut short, a table an agent showed), muted with a hand up, and
 /// ended. Skipped without it. Staged as if a node had said it: no node, no path, no sound card.
@@ -1283,4 +1275,3 @@ final class CallRenderTests: XCTestCase {
         for (_, pane) in screens { pane.close() }
     }
 }
-#endif

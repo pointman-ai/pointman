@@ -20,9 +20,6 @@ struct TelemetryView: View {
     @State private var width: CGFloat = 0
     /// a point tapped on a panel that can show its events (MB-57)
     @State private var picked: DrillPick?
-    #if os(macOS)
-    @Environment(Navigator.self) private var nav: Navigator?
-    #endif
 
     init(board: TelemetryBoard? = nil) {
         _request = State(initialValue: TelemetryRequestState(board: board))
@@ -48,13 +45,8 @@ struct TelemetryView: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("telemetry-breakdown")
-            #if os(iOS)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
-            #else
-            .frame(minHeight: 24)
-            .help("Choose how usage is grouped")
-            #endif
         }
     }
 
@@ -75,9 +67,6 @@ struct TelemetryView: View {
                     }
                 }
             } label: { Label("Add Panel", systemImage: "plus") }
-            #if os(macOS)
-            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
-            #endif
             .accessibilityIdentifier("add-panel")
         }
     }
@@ -85,15 +74,7 @@ struct TelemetryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                #if os(macOS)
-                // a panel on the Mac (James, channel 5179 [12954]): its own header, not the window's title or toolbar
-                HStack(spacing: 12) {
-                    controls
-                    addPanel
-                }
-                #else
                 controls
-                #endif
                 if let error = request.error {
                     VStack(alignment: .leading, spacing: Space.s) {
                         Text(error).font(.callout).foregroundStyle(.secondary)
@@ -108,11 +89,9 @@ struct TelemetryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)   // the period picker stays put while the panels load
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
-        #if os(iOS)
         .lookSky()                                  // the theme's sky, as the iPhone's other screens
         .navigationTitle("Telemetry")
         .toolbar { if let board, !board.addable.isEmpty { ToolbarItem { addPanel } } }
-        #endif
         .overlay { if request.loading && panels.isEmpty { MarkLoader() } }
         .refreshable { await load() }
         .onAppear { visible = true }
@@ -120,9 +99,6 @@ struct TelemetryView: View {
             visible = false
             request.cancel()
         }
-        #if os(macOS)
-        .background(WindowShows { windowShows = $0 })
-        #endif
         .onChange(of: canRefresh) { _, active in
             if !active { request.cancel() }
         }
@@ -138,11 +114,7 @@ struct TelemetryView: View {
         .sheet(item: $picked) { pick in
             TelemetryEventsSheet(pick: pick) { channel in
                 picked = nil
-                #if os(macOS)
-                nav?.open(.channel(channel, focus: nil))
-                #else
                 model.open(.channel(channel))
-                #endif
             }
         }
     }
@@ -182,11 +154,7 @@ struct TelemetryPanels: View {
     let width: CGFloat
     var onPick: (String, Date) -> Void = { _, _ in }
     var onRemove: (String) -> Void = { _ in }
-    #if os(macOS)
-    private let tapHint = "Click a bar for its events"
-    #else
     private let tapHint = "Tap a bar for its events"
-    #endif
 
     /// A grid of 4 columns, or 2 when narrow (a phone, the Mac's middle column): a small panel
     /// takes one, medium half the row, full all of it.
@@ -494,7 +462,7 @@ struct NewAgentsSection: View {
             Section {
                 ForEach(model.newAgents) { e in
                     if let n = BoardV1.number(e.channel) {
-                        Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain).clickable()
+                        Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain)
                             .contextMenu { RefMenuItems(AgentEventRow.refs(e)) }       // what it names (MB-660)
                     } else {
                         AgentEventRow(event: e)
@@ -546,15 +514,10 @@ struct TelemetryEventsSheet: View {
                 }
             }
             .navigationTitle(pick.day.formatted(.dateTime.weekday(.wide).day().month()))
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
         }
-        #if os(macOS)
-        .frame(minWidth: 460, minHeight: 420)
-        #endif
     }
 
 

@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The panes' frames against stream.proto's fixtures (proto/fixtures/stream: pane, pane_ctl, panes_held; StreamFrameTests
 /// decodes every case): each frame an app sends is what the panes' own code writes, compared as protobuf reads JSON

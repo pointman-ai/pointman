@@ -100,9 +100,7 @@ struct AskedForm: View {
                 ScrollView { fields }.scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle(request.shown)
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: close).keyboardShortcut(.cancelAction).accessibilityIdentifier("asked-cancel")
@@ -151,9 +149,7 @@ struct AskedForm: View {
                 if row.plain {
                     TextField("", text: text)
                         .autocorrectionDisabled()
-                        #if os(iOS)
                         .textInputAutocapitalization(.never)
-                        #endif
                 } else {
                     SecureField("", text: text)
                 }
@@ -185,11 +181,9 @@ struct AskedForm: View {
                 .accessibilityLabel(needed ? "\(spoken), needed" : spoken)
                 .accessibilityHint(hint)
                 .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-                #if os(iOS)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .onTapGesture { focus = name }
-                #endif
                 .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Color.primary.opacity(Fill.card)))
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .strokeBorder(needed ? Tone.needsYou : lit ? Tone.new : Color.primary.opacity(Fill.chip), lineWidth: lit ? 2 : 1))

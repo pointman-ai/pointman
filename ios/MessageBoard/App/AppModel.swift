@@ -43,22 +43,6 @@ enum Route: Hashable {
     case secret(String)                      // by its name (github-token): the vault
 }
 
-#if os(macOS)
-/// A link to a route on the Mac: no page fills the window (MB-737), so it opens the route's panel beside the others.
-/// The iPhone and iPad have a RouteLink of their own (SplitView.swift); a view shared with them pushes with a
-/// NavigationLink there, as it did.
-struct RouteLink<Label: View>: View {
-    let route: Route
-    @ViewBuilder var label: () -> Label
-    @Environment(Navigator.self) private var nav: Navigator?
-
-    var body: some View {
-        Button { nav?.open(route) } label: { label() }
-    }
-}
-#endif
-
-#if os(iOS)
 /// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or the Board.
 /// Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, channel 5179
 /// [12954]: openTile; FLOW-6).
@@ -153,16 +137,11 @@ extension SidebarLayout {
     /// The iPhone's tabs: past five, iOS's More holds the rest.
     var tabs: [Tab] { touchItems.compactMap(Tab.init) }
 }
-#endif
 
 /// The app coming back to the front (iOS and the Mac): what a page that shows things that change elsewhere reads
 /// again on (GitHub's accounts, the extensions manager).
 enum AppActivity {
-    #if os(iOS)
     static let becameActive = UIApplication.didBecomeActiveNotification
-    #else
-    static let becameActive = NSApplication.didBecomeActiveNotification
-    #endif
 }
 
 @MainActor
@@ -178,7 +157,6 @@ final class AppModel {
     static let noPaths: [Tab: [Route]] = [.today: [], .needsYou: [], .extensions: [], .board: [], .inbox: [], .projects: [], .mac: [],
                                           .workflows: []]
 
-    #if os(iOS)
     // The iPad's columns (SplitView.swift), the Mac's way: while they show, open() goes to them,
     // not to a tab. The right-hand column shows `detailRoot` (a channel, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
@@ -213,7 +191,6 @@ final class AppModel {
     }
     var detailRoot: Route?
     var detailPath: [Route] = []
-    #endif
 
     // the board
     var me: Member? {
@@ -683,12 +660,10 @@ final class AppModel {
             paths[tab, default: []].append(.channel(args.integer(forKey: "DailiesChannel")))
         }
         #endif
-        #if os(iOS)
         // The iPad opens on its columns, as it nearly always shows them: its first frame built the iPhone's tabs,
         // then the columns over them once MainTabs saw the size (~200 ms of its launch; iolaunch, channel 7376).
         // A window too narrow for them turns them off again (MainTabs.wantsColumns).
         if UIDevice.current.userInterfaceIdiom == .pad { useColumns(true) }
-        #endif
         calls.api = callsAPI                             // the observer above isn't called in init
         restoreFromDisk()
     }
@@ -923,11 +898,7 @@ final class AppModel {
     // MARK: launch
 
     /// Whether this app's first screen comes from GET …/launch: the iPhone and iPad (the Mac asks as it did).
-    #if os(iOS)
     static let launches = true
-    #else
-    static let launches = false
-    #endif
 
     /// The first screen from core in one request (GET …/launch; channel 7376), where it was about 17: the
     /// board, Needs you, the machines, your settings, themes and layout, docs, extensions, projects, and
@@ -1358,9 +1329,8 @@ final class AppModel {
             }
         case "device.updated":                              // one of yours registered, let in or removed (N3)
             Task { await refreshDevices() }
-        case "pane.controlled":                             // this Mac controlled from another device: its banner (EXT-60)
-            guard let c = e.paneControl else { return true }
-            ControlledHere.shared.take(machine: c.machine, pane: c.pane, ext: c.ext, person: c.person, device: c.device, until: c.until)
+        case "pane.controlled":                             // a Mac controlled from another device: only the Mac shows it (EXT-60)
+            break
         case "approval.created", "approval.updated":        // a command asking to act as you, and each change to it
             if let a = e.approval { keepApproval(a) }
         case "needs_you.changed":
@@ -1854,42 +1824,6 @@ final class AppModel {
         channels.reduce(0) { $0 + ($1.isDM ? $1.unread : $1.mentions) }
     }
 
-    /// Goes up with each Force Reload (the Mac's View menu): the board's screens are made again on it.
-    var reloads = 0
-
-    /// Force Reload (the Mac's View menu; James, channel 649 [8140]): what this device keeps of the board, on disk
-    /// and in memory, goes (channels, lists, Today, Needs you, who's on the board), so everything loads again as at a
-    /// launch, still signed in. Your settings stay until core's come.
-    func dropKept() {
-        disk?.clear()
-        restoring = true                                 // nothing kept again as it empties
-        defer { restoring = false }
-        channelCache = [:]
-        channelCacheOrder = []
-        prefetchedChannels = []
-        prefetchLine = []
-        prefetchTried = []
-        heldThreads = [:]
-        heldThreadOrder = []
-        warmLine = []
-        warmedRoots = []
-        channelShownAt = [:]
-        channelMedia = [:]
-        inboxCache = nil
-        needsYouCache = nil
-        asked = nil
-        coreRecords = []
-        needsRecords = []
-        Task { await loadNeedsRecords() }                // asked again now, not when the events next go round
-        commandMenu = nil
-        keptBoard = nil
-        meLoaded = false
-        membersLoaded = .distantPast
-        launching = nil
-        configAskedAt = nil
-        reloads += 1
-    }
-
     func unpair() {
         heardWorkspace = nil
         workspaceLeft?()
@@ -1968,7 +1902,6 @@ final class AppModel {
         if case .thread(_, _, .some) = route { return openLink(route, in: tab) }   // a jump to a reply
         if follow(route, go: { [weak self] in self?.open($0, in: tab) }) { return }   // a run, a call…: where it lives (MB-660)
         if case .project(let key, let filter) = route { ask(filter: filter, project: key) }
-        #if os(iOS)
         switch route {                            // what opens as a tile, or in the iPhone's stack
         case .ext(let id): return openExtension?(extensionPage(id)) ?? ()
         case .needs: return openTile?(.needsYou) ?? ()
@@ -1977,8 +1910,6 @@ final class AppModel {
             return
         default: break
         }
-        #endif
-        #if os(iOS)
         if columns { return show(route, from: tab) }
         // in its tab if that's one of yours; else where you are: the list's sheet in front, or the tab
         guard let tab, tabs.contains(tab) else {
@@ -1988,18 +1919,12 @@ final class AppModel {
         listSheet = nil
         self.tab = tab
         paths[tab, default: []].append(route)
-        #else
-        let t = tab ?? self.tab
-        self.tab = t
-        paths[t, default: []].append(route)
-        #endif
     }
 
     func binding(for tab: Tab) -> Binding<[Route]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
 
-    #if os(iOS)
     /// Opens a route in the iPad's columns: a channel, a project's board or the Roadmap in the tiles on the right, and anything else on top of what's open there. `replace`:
     /// a row in the middle column (a folder from Machines) takes the right-hand column over instead.
     func show(_ route: Route, from tab: Tab? = nil, replace: Bool = false) {
@@ -2062,7 +1987,6 @@ final class AppModel {
             detailPath = []
         }
     }
-    #endif
 
     func handle(url: URL) -> PairingLink? {
         if let pairing = AppModel.parsePairing(url.absoluteString) { return pairing }
@@ -2152,7 +2076,6 @@ final class AppModel {
     func show(_ jump: PostJump, in tab: Tab? = nil) {
         let jump = PostJumps.shared.ask(jump)
         let thread = jump.root.map { Route.thread(jump.channel, root: $0) }
-        #if os(iOS)
         if columns {
             detailRoot = .channel(jump.channel, focus: jump.inChannel)
             detailPath = []
@@ -2166,10 +2089,6 @@ final class AppModel {
         }
         let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
         if let tab, tabs.contains(tab) { listSheet = nil; self.tab = tab }
-        #else
-        let stack = tab ?? self.tab
-        self.tab = stack
-        #endif
         switch paths[stack]?.last {
         case .thread(let t, let r, _)? where t == jump.channel && (r == jump.root || jump.root == nil):
             break        // its thread on top goes there itself, or back to its channel for one in the main stream
@@ -2184,12 +2103,8 @@ final class AppModel {
     }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
-    /// dailies:// as older posts have them. The Mac's Debug build registers them with `-dev` (MB-740), so a link opened
-    /// from outside reaches it as pointman-dev:// and goes where pointman:// would.
-    nonisolated static let schemes: Set<String> = {
-        let own: Set<String> = ["pointman", "messageboard", "dailies"]
-        return Bundle.main.bundleIdentifier == PairedBoard.macDev ? own.union(own.map { $0 + "-dev" }) : own
-    }()
+    /// dailies:// as older posts have them.
+    nonisolated static let schemes: Set<String> = ["pointman", "messageboard", "dailies"]
 
     /// pointman://asset/12?v=34&t=81.5, pointman://channel/40, pointman://channel/40?thread=1170
     nonisolated static func route(for url: URL) -> Route? {
@@ -2270,22 +2185,6 @@ enum PairedBoard {
     /// test run stopped halfway would have lost; and a test build that can't read the app's items has
     /// macOS ask for the login password, on James's screen, with the suite waiting on it (9 Oct).
     static func keychain(_ service: String) -> String {
-        !usable ? service + ".tests" : Bundle.main.bundleIdentifier == macDev ? service + ".dev" : service
-    }
-
-    /// The Mac app, and its Debug build (MB-740): the test host and a build run by hand have defaults, Keychain items
-    /// and folders of their own, so neither reads or writes those of the Pointman you use (the test host left
-    /// James's zoom at 110%, shipwright, channel 26805 [28075]).
-    static let macApp = "ai.aurelio.messageboard.mac"
-    static let macDev = "ai.aurelio.messageboard.mac.dev"
-
-    /// The folder in Caches and Application Support: `name` for Pointman itself (and the iPhone's, in its own
-    /// container); `Pointman-dev` for anything else built from the Mac's sources, so it never touches his cache.
-    static func folder(_ name: String = "Pointman") -> String {
-        #if os(macOS)
-        Bundle.main.bundleIdentifier == macApp ? name : "Pointman-dev"
-        #else
-        name
-        #endif
+        usable ? service : service + ".tests"
     }
 }

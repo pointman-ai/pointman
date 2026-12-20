@@ -2,9 +2,6 @@ import AuthenticationServices
 import CryptoKit
 import Foundation
 import Observation
-#if os(macOS)
-import AppKit
-#endif
 
 // Sign in with Pointman (channel 9927, shipwright's API shape [10443]): one WorkOS session per device, from
 // AuthKit's hosted pages, and a short grant from api.pointman.ai for the workspace you pick, which its core
@@ -644,10 +641,3 @@ final class BrowserSignIn {
         URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
-
-#if os(macOS)
-extension BrowserSignIn {
-    /// The Mac's: AuthKit's page in the default browser.
-    static let shared = BrowserSignIn { NSWorkspace.shared.open($0) }
-}
-#endif

@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// A pane draws at once from what its view showed last on this device, while core answers the open
 /// (optimisation sprint, channel 6216: the rota pane showed a spinner ~2 s after each launch).
