@@ -1,11 +1,7 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 import UIKit
 @testable import MessageBoard
-#endif
 
 /// CallStore (Support/Calls.swift; docs/dev/calls.md; VOICE-16): starting, joining, leaving, mute and hand, Show in
 /// Call and the end against a stand-in core, and the `call.*` events. Nothing here touches the board, the Keychain or
@@ -471,7 +467,6 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(CallFaceKeys.forceTarget([], selected: "james"), .none)
     }
 
-    #if os(iOS)
     /// The iPad's tiles (the iPhone's stack): a call opens beside its channel's tile and takes the focus; asked again, the
     /// same tile comes forward.
     func testTheTilesOpenACallBesideItsChannelOnce() throws {
@@ -492,7 +487,6 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(tiles.tree.leaves.count, 2, "asked again: the same tile")
         XCTAssertEqual(tiles.focused, tile.id)
     }
-    #endif
 
     // MARK: helpers
 
@@ -563,11 +557,7 @@ final class CallBusyRenderTests: XCTestCase {
             plain.close()
             staged.close()
         }
-        #if os(macOS)
-        let app = "mac"
-        #else
         let app = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-        #endif
         for dark in [false, true] {
             let look = dark ? "night" : "day"
             for (size, name) in [(CGSize(width: 900, height: 560), "wide"), (CGSize(width: 390, height: 760), "narrow")] {
@@ -578,14 +568,11 @@ final class CallBusyRenderTests: XCTestCase {
                              model: model, size: CGSize(width: 380, height: 300), dark: dark)
             try await render(dir, "\(app)-bar-\(look)", CallBar(place: .sidebar).frame(maxHeight: .infinity, alignment: .bottom),
                              model: model, size: CGSize(width: 280, height: 240), dark: dark)
-            #if os(iOS)
             try await render(dir, "\(app)-accessory-\(look)", CallBar(place: .accessory), model: model,
                              size: CGSize(width: 390, height: 64), dark: dark)
-            #endif
         }
     }
 
-    #if os(iOS)
     private func render<V: View>(_ dir: URL, _ name: String, _ view: V, model: AppModel, size: CGSize, dark: Bool) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -604,25 +591,6 @@ final class CallBusyRenderTests: XCTestCase {
         try XCTUnwrap(image.pngData()).write(to: url)
         print("render:", url.path)
     }
-    #else
-    private func render<V: View>(_ dir: URL, _ name: String, _ view: V, model: AppModel, size: CGSize, dark: Bool) async throws {
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: view.environment(model).frame(width: size.width, height: size.height)
-            .background(Color(nsColor: .windowBackgroundColor)))
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(1200))
-        host.layoutSubtreeIfNeeded()
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let url = dir.appendingPathComponent("callbusy-\(name).png")
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
-        print("render:", url.path)
-    }
-    #endif
 }
 
 /// Core's CallService as the store needs it: calls numbered from 1, each answer the call as it is after.

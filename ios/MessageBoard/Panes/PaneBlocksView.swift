@@ -430,7 +430,7 @@ private struct PaneTabs: View {
                                 }
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).clickable()
+                        .buttonStyle(.plain)
                         .foregroundStyle(on ? .primary : .secondary)
                         .accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityIdentifier("pane-tab-\(id)-\(tab.id)")
@@ -551,7 +551,7 @@ private struct PaneList: View {
                     Group {
                         if item.link != nil || tap {
                             Button { open(item) } label: { row(item) }
-                                .buttonStyle(.plain).clickable()
+                                .buttonStyle(.plain)
                         } else {
                             row(item)
                         }
@@ -563,12 +563,10 @@ private struct PaneList: View {
                         }
                         RefMenuItems(Self.refs(item))                 // what its words name, and whose face it is (MB-660)
                     }
-                    #if os(iOS)
                     .modifier(SwipeToDone(on: enabled && !item.swipe.isEmpty, tint: item.swipe.first?.tone?.color ?? Tone.done,
                                           symbol: TodayText.symbol(item.swipe.first?.id ?? "")) {
                         if let first = item.swipe.first { send(.swipe(block: id, item: item.id, action: first.id)) }
                     })
-                    #endif
                     .accessibilityIdentifier("pane-row-\(id)-\(item.id)")
                 }
                 if more {
@@ -843,7 +841,6 @@ private struct PaneActions: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(b.tone?.color)
-                .clickable()
                 .accessibilityIdentifier("pane-button-\(id)-\(b.id)")
             }
         }
@@ -878,7 +875,6 @@ private struct PaneForm: View {
                 switch field.kind {
                 case .toggle:
                     Toggle(field.label ?? field.id, isOn: Binding(get: { value(field)?.bool ?? false }, set: { set(field, .bool($0)) }))
-                        .clickable()
                 case .select:
                     Picker(field.label ?? field.id, selection: text(field)) {
                         if !field.choices.contains(where: { $0.value == text(field).wrappedValue }) {
@@ -886,7 +882,7 @@ private struct PaneForm: View {
                         }
                         ForEach(field.choices, id: \.value) { Text($0.title).tag($0.value) }
                     }
-                    .pickerStyle(.menu).clickable()
+                    .pickerStyle(.menu)
                 case .secretRef:
                     PaneVaultPicker(label: field.label ?? field.id, names: field.choices.map(\.value), name: text(field))
                 case .text, .number:
@@ -894,9 +890,7 @@ private struct PaneForm: View {
                         if let label = field.label { Text(label).font(.caption).foregroundStyle(.secondary) }
                         TextField(field.label ?? field.id, text: text(field))
                             .textFieldStyle(.roundedBorder)
-                            #if os(iOS)
                             .keyboardType(field.kind == .number ? .decimalPad : .default)
-                            #endif
                         if field.kind == .number, !Self.isNumber(text(field).wrappedValue) {
                             Text("A number").font(.caption).foregroundStyle(Tone.needsYou)
                         }
@@ -911,7 +905,6 @@ private struct PaneForm: View {
                 }
                     .inkButton()
                     .disabled(!fits)
-                    .clickable()
                     .accessibilityIdentifier("pane-submit-\(id)")
             }
         }
@@ -990,7 +983,7 @@ private struct PaneVaultPicker: View {
         } label: {
             Label(label, systemImage: "lock.fill")
         }
-        .pickerStyle(.menu).clickable()
+        .pickerStyle(.menu)
         .task {
             guard names.isEmpty, let api = model?.api, let items = try? await api.vault() else { return }
             vault = items.filter { $0.revokedAt == nil && !$0.expired }.map(\.name).sorted()
@@ -1029,7 +1022,7 @@ struct PaneProblems: View {
                 Label("\(problems.count) block\(problems.count == 1 ? "" : "s") couldn't be shown",
                       systemImage: open ? "chevron.down" : "chevron.right")
             }
-            .buttonStyle(.plain).clickable()
+            .buttonStyle(.plain)
             if open {
                 ForEach(Array(problems.enumerated()), id: \.offset) { _, p in
                     Text(p).font(.mono(.caption)).textSelection(.enabled)

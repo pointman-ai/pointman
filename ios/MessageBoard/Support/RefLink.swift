@@ -4,12 +4,12 @@ import SwiftUI
 // [18715]: "every reference item (in general everywhere) should be clickable to open that referenced
 // object", and [18717]). `Ref` gives each kind its pointman:// link, the ones AppModel.route(for:) reads,
 // and RefLink opens one as the app opens any link: through openURL, so a task, a person, a post, a
-// channel or a file goes where a post's link to it goes, on every device. Shared with the Mac.
+// channel or a file goes where a post's link to it goes, on every device.
 //
 // MB-660 (James, channel 22216 [22626]: "every place in the ui that references an object, including in chat messages,
 // should be clickable to go to that thing"): every kind a person can open has one address (channel 22629 [22754]), a
-// RefChip draws one with its state (a glyph, its label, a word, a tint), and a RefTarget is one in a row's menu or in
-// the selection's ⌥⌘L (refTargets, RefSelection.swift). AppModel.look(…) says what each is now, from what the app holds.
+// RefChip draws one with its state (a glyph, its label, a word, a tint), and a RefTarget is one in a row's menu.
+// AppModel.look(…) says what each is now, from what the app holds.
 
 /// The board's links to its objects, as AppModel.route(for:) reads them.
 enum Ref {
@@ -125,7 +125,6 @@ struct RefLink<Label: View>: View {
         } label: { label }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isLink)
-            .clickable()
     }
 }
 
@@ -140,11 +139,7 @@ extension RefLink where Label == Text {
 /// block's words that were plain text. The iPhone and iPad keep each made once (TextMemo).
 enum RefText {
     @MainActor static func attributed(_ text: String) -> AttributedString {
-        #if os(iOS)
         TextMemo.attributed(text)
-        #else
-        MessageText.attributed(text)
-        #endif
     }
 }
 

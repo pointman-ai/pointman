@@ -286,11 +286,7 @@ extension View {
     /// it with the theme picked in Settings (Automatic's showing one); renders use it with each theme.
     func lookPalette(_ theme: Theme) -> some View {
         tint(theme.hues.chrome ?? theme.hues.accent).accentColor(theme.hues.chrome ?? theme.hues.accent)   // MB-803
-            #if os(iOS)
             .toggleStyle(ChromeSwitch(chrome: theme.hues.chrome))     // a white switch keeps a knob you can see
-            #else
-            .toggleStyle(AccentToggle(accent: theme.hues.accent))     // the system's, which keys reach, in the accent
-            #endif
             .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
             .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
             .environment(\.look, Look(theme.id))
@@ -471,11 +467,7 @@ extension View {
 extension Color {
     /// One colour in light, another in dark.
     static func adaptive(light: Color, dark: Color) -> Color {
-        #if os(macOS)
-        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(dark) : NSColor(light) })
-        #else
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
-        #endif
     }
 }
 
@@ -626,11 +618,7 @@ enum ThemeEntry: Identifiable {
 
     /// The device Automatic follows the light and dark of, in its line.
     static var device: String {
-        #if os(macOS)
-        "the Mac"
-        #else
         UIDevice.current.userInterfaceIdiom == .pad ? "the iPad" : "the iPhone"
-        #endif
     }
 }
 
@@ -804,72 +792,6 @@ struct ThemeKeys {
     }
 }
 
-extension View {
-    /// A stop of Settings › Theme's keys on the Mac (James, 5179 [5994]: everything by keyboard): the arrows
-    /// move as `ThemeKeyMap` says, and past its ends to the page's next row; Return and Space `activate` it
-    /// (pick a theme, flip a switch, the next choice of a picker); ← and → `change` a picker's choice. The stop
-    /// the keys are on is drawn in the keys' highlight, as a page's rows are. Nothing on iOS.
-    func themeStop(_ stop: ThemeKeyStop, _ keys: ThemeKeys, activate: @escaping () -> Void,
-                   change: ((Int) -> Void)? = nil) -> some View {
-        modifier(ThemeStopKeys(stop: stop, keys: keys, activate: activate, change: change))
-    }
-}
-
-private struct ThemeStopKeys: ViewModifier {
-    let stop: ThemeKeyStop
-    let keys: ThemeKeys
-    let activate: () -> Void
-    let change: ((Int) -> Void)?
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        if !keys.map.order.contains(stop) {
-            content                                        // locked or broken: never a stop
-        } else if keys.page != nil {
-            content.settingStop(stop.id, activate: activate, change: change, key: { press in
-                guard press.modifiers.subtracting([.shift, .numericPad, .function]).isEmpty else { return .ignored }
-                switch press.key {
-                case .downArrow: return keys.press(.down, from: stop)
-                case .upArrow: return keys.press(.up, from: stop)
-                case .leftArrow: return keys.press(.left, from: stop)
-                case .rightArrow: return keys.press(.right, from: stop)
-                default: return .ignored
-                }
-            })
-        } else {
-            let on = keys.focus.wrappedValue == stop.id
-            content
-                .background {
-                    RoundedRectangle(cornerRadius: Radius.control)
-                        .fill(on ? Tone.working.opacity(Fill.chip) : .clear)
-                        .padding(.horizontal, -Space.s).padding(.vertical, -Space.xs)
-                }
-                .contentShape(Rectangle())
-                .focusable()
-                .focused(keys.focus, equals: stop.id)
-                .focusEffectDisabled()
-                .onKeyPress(.downArrow) { keys.press(.down, from: stop) }
-                .onKeyPress(.upArrow) { keys.press(.up, from: stop) }
-                .onKeyPress(.leftArrow) { side(-1) ?? keys.press(.left, from: stop) }
-                .onKeyPress(.rightArrow) { side(1) ?? keys.press(.right, from: stop) }
-                .onKeyPress(keys: [.return, .space]) { _ in
-                    activate()
-                    return .handled
-                }
-        }
-        #else
-        content
-        #endif
-    }
-
-    /// ← and → on a picker: its next choice
-    private func side(_ by: Int) -> KeyPress.Result? {
-        guard let change else { return nil }
-        change(by)
-        return .handled
-    }
-}
-
 /// The choice `by` along from `current` in `choices`, round at the ends.
 func cycled<T: Equatable>(_ current: T, in choices: [T], by: Int) -> T? {
     guard !choices.isEmpty else { return nil }
@@ -895,7 +817,6 @@ struct FamilyPicker: View {
             }
         }
         .accessibilityIdentifier("family-picker")
-        .themeStop(.family, keys, activate: { turn(choices, 1) }, change: { turn(choices, $0) })
     }
 
     private func turn(_ choices: [Look], _ by: Int) {
@@ -923,16 +844,12 @@ struct DayNightPicker: View {
             }
         }
         .accessibilityIdentifier("day-picker")
-        .themeStop(.day, keys, activate: { day = cycled(day, in: days, by: 1) ?? day },
-                   change: { day = cycled(day, in: days, by: $0) ?? day })
         ThemeMenu(title: "By night", inline: inline) {
             Picker("By night", selection: $night) {
                 ForEach(all.filter { nights.contains($0.id) }) { Text($0.name).tag($0.id) }
             }
         }
         .accessibilityIdentifier("night-picker")
-        .themeStop(.night, keys, activate: { night = cycled(night, in: nights, by: 1) ?? night },
-                   change: { night = cycled(night, in: nights, by: $0) ?? night })
     }
 }
 
@@ -968,11 +885,7 @@ struct ThemeSettings: View {
         case strip
     }
 
-    #if os(macOS)
-    var style: Style = .grid
-    #else
     var style: Style = .strip
-    #endif
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     /// the page's stops, when it's on one (its keys start in its sidebar); else a focus of its own
@@ -1003,19 +916,12 @@ struct ThemeSettings: View {
             HStack {
                 Text("Theme")
                 Spacer()
-                #if os(macOS)
-                if style == .grid { Text("\(entries.count) to pick from · ←→↑↓ move · Return picks").textCase(nil) }
-                #endif
             }
         } footer: {
             if style == .grid, let words = ThemeEntry.footer(entries, open: open, families: true) { Text(words) }
         }
         .task { await loadProgress() }
         .onAppear {
-            #if os(macOS)
-            // on its own the keys start on the theme in use; on a page, the page says where they start
-            if page == nil, let current = entries.first(where: { $0.holds(picked) }) { focus = ThemeKeyStop.row(current.id).id }
-            #endif
         }
         Section {
             BackdropPicker(keys: keys)
@@ -1132,9 +1038,7 @@ struct ThemeStrip: View {
                 FamilyPicker(family: family, open: { $0.open(progress, earned: earned) }, keys: keys)
             }
         }
-        #if os(iOS)
         .pickerStyle(.navigationLink)
-        #endif
     }
 }
 
@@ -1178,7 +1082,6 @@ struct LookPicker: View {
             }
             .buttonStyle(.plain)
             .disabled(!open)
-            .themeStop(.row(entry.id), keys, activate: pick)
             .accessibilityAddTraits(entry.holds(picked) ? .isSelected : [])
             if case .automatic = entry, picked == .automatic {
                 DayNightPicker(open: { $0.open(progress, earned: earned) }, keys: keys)
@@ -1264,7 +1167,6 @@ struct ThemePick: View {
         }
         .buttonStyle(.plain)
         .disabled(!open)
-        .themeStop(.row(entry.id), keys, activate: pick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.title)
         .accessibilityValue(entry.line(open: open, progress: progress, look: look, day: day, night: night))

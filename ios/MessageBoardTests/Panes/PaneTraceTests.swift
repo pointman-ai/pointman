@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The waterfall block (EXT-53; docs/dev/panes.md, "The waterfall block"), on a real trace: patchbay's export of channel
 /// 17856's security work (trace-17856.json, 7 agents, 27 runs, 1,138 spans; 17979 [17986]), as blocks.proto's block. It
@@ -798,7 +794,6 @@ final class PaneTraceTests: XCTestCase {
     }
 }
 
-#if os(iOS)
 /// The trace on an iPad and an iPhone, by day and by night, into TRACE_RENDER_DIR (TEST_RUNNER_TRACE_RENDER_DIR): folded to
 /// agents, @pm-cli's second run open with its error's card, and live.
 @MainActor
@@ -827,9 +822,7 @@ final class PaneTraceRenderTests: XCTestCase {
         AnyView(NavigationStack {
             view
                 .navigationTitle("Trace")
-                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #endif
         }
         .lookScheme())
     }
@@ -946,4 +939,3 @@ final class PaneTraceRenderTests: XCTestCase {
         try await shoot("core-traces-failed", in: dir) { self.pane(CoreTrace.list.view) }
     }
 }
-#endif

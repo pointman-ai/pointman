@@ -10,7 +10,7 @@ is: any extension can hold a call in one, and the apps carry one call view for i
 | Core: the open, its checks, the control relay (this page) | `src/messageboard/` | shipwright (VOICE-3) |
 | Core: an agent's live session in a call, as a run ([below](#live-sessions-voice-6)) | `src/messageboard/` | boardsmith (VOICE-6) |
 | Node: two-way sound on the direct paths, flushed on barge-in | `node/` | boardsmith (VOICE-5) |
-| Apps: the call view, mic and speaker | `macos/`, `ios/` | loupe (VOICE-10) |
+| Apps: the call view, mic and speaker | `ios/`, `macos-next/crates/next-call` | loupe (VOICE-10) |
 | The voice extension and its engine | pointman-ai voice repo | patchbay, voicelab (VOICE-2, VOICE-7) |
 
 ## Opening one: exactly as a video pane

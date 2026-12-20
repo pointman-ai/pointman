@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// A link an extension claims opens its pane (panes.md, "Opening a pane"): the extension whose
 /// [[links]] match it, the pane of its [[panes]] that opens on a link, the link as the target.

@@ -6,32 +6,17 @@ import SwiftUI
 /// your settings, so it follows you to every device.
 struct TodaySectionsRow: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    @State private var editing = false
-    #endif
 
     var body: some View {
         let shown = Text(TodayOrder.summary((model.config ?? AppConfig()).todaySections))
             .foregroundStyle(.secondary).lineLimit(1)
         let name = SettingName("Today's sections", model.config?.file(AppConfig.todayKey))
         Group {
-            #if os(macOS)
-            LabeledContent {
-                HStack(spacing: Space.s) {
-                    shown
-                    Button("Edit…", action: open)
-                }
-            } label: {
-                name
-            }
-            .sheet(isPresented: $editing) { EditTodayView(close: { editing = false }) }
-            #else
             NavigationLink {
                 EditTodayView()
             } label: {
                 LabeledContent { shown } label: { name }
             }
-            #endif
         }
         .settingStop(SettingsItem.today.id, activate: open)
         .accessibilityIdentifier("general-today")
@@ -39,8 +24,5 @@ struct TodaySectionsRow: View {
 
     /// The editor, on the Mac (on iOS the row is its link).
     private func open() {
-        #if os(macOS)
-        editing = true
-        #endif
     }
 }

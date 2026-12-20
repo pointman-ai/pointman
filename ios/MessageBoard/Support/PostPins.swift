@@ -394,11 +394,7 @@ struct PinMenuItems: View {
         }
     }
 
-    #if os(macOS)
-    static let withThread = "Pin with Thread"
-    #else
     static let withThread = "Pin with thread"
-    #endif
 }
 
 /// The Mac's keys on a selected post (keys.toml's post.pin, ⇧P, and post.pin_side, ⌥⇧P): pin it, or unpin it if it's
@@ -495,9 +491,6 @@ struct PinnedRow: View {
     @ViewBuilder private func author(@ViewBuilder _ label: () -> some View) -> some View {
         if let handle = pin.author {
             RefLink(Ref.member(handle)) { label() }
-                #if os(macOS)
-                .help("Open \(pin.authorName)'s profile")
-                #endif
         } else {
             label()
         }
@@ -510,9 +503,6 @@ struct PinnedRow: View {
         } else {
             HStack(spacing: 0) {
                 RefLink(RefTarget.channel(pin.channel, title: pin.channelTitle).url) { Text(pin.channelTitle) }
-                    #if os(macOS)
-                    .help("Open \(pin.channelTitle)")
-                    #endif
                 if pin.withThread { Text(" · with its thread") }
             }
         }
@@ -560,9 +550,6 @@ struct PinnedInboxRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(pin.spokenInInbox)
-        #if os(macOS)
-        .help(pin.missing ? "Deleted post" : "\(pin.authorName): \(pin.excerpt)")
-        #endif
     }
 }
 
@@ -585,7 +572,6 @@ struct PinnedEmpty: View {
     }
 }
 
-#if os(iOS)
 /// The Pinned list (MB-624): the iPhone's tab (or its sheet when it isn't one of yours) and the iPad's tile. A tap opens
 /// the post, or a side pin's thread; a swipe or the long press unpins it, with Undo.
 struct PinnedView: View {
@@ -626,4 +612,3 @@ struct PinnedView: View {
         }
     }
 }
-#endif

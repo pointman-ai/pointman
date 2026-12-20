@@ -141,32 +141,15 @@ final class PanePageLoader: NSObject, WKURLSchemeHandler {
 struct PanePageView: View {
     let pane: PaneSession
     let path: String
-    #if os(macOS)
-    /// loaded by itself, unless the last launch stopped responding while pages loaded (PageLoads)
-    @State private var asked = PageLoads.automatic
-    @Environment(\.panelFocused) private var panelFocused
-    #endif
 
     /// the page takes the keys while its panel has the focus (MB-619); a phone's page takes a tap
     private var takesKeys: Bool {
-        #if os(macOS)
-        panelFocused && pane.phase.takesInput
-        #else
         false
-        #endif
     }
 
     var body: some View {
         if let start = PanePageSandbox.url(pane: pane.id, path: path) {
-            #if os(macOS)
-            if asked {
-                page(start)
-            } else {
-                HeldPage(name: pane.title ?? "\(pane.ext)'s page") { asked = true }
-            }
-            #else
             page(start)
-            #endif
         } else {
             ContentUnavailableView("Can't show this page", systemImage: "doc.questionmark")
         }
@@ -179,11 +162,7 @@ struct PanePageView: View {
     }
 }
 
-#if os(macOS)
-typealias PaneWebRepresentable = NSViewRepresentable
-#else
 typealias PaneWebRepresentable = UIViewRepresentable
-#endif
 
 struct PaneWebView: PaneWebRepresentable {
     let pane: PaneSession
@@ -204,33 +183,16 @@ struct PaneWebView: PaneWebRepresentable {
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
-        #if os(macOS)
-        PageLoads.starting()                            // marked until the app shows it got through
-        #endif
         web.load(URLRequest(url: start))
         return web
     }
 
-    #if os(macOS)
-    func makeNSView(context: Context) -> WKWebView { make(context) }
-    func updateNSView(_ web: WKWebView, context: Context) {
-        context.coordinator.send = send
-        defer { context.coordinator.keys = keys }
-        guard keys, !context.coordinator.keys else { return }
-        DispatchQueue.main.async { web.window?.makeFirstResponder(web) }     // drawn by then
-    }
-    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
-        coordinator.session?.pageInbox.unloaded()
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "pointman")
-    }
-    #else
     func makeUIView(context: Context) -> WKWebView { make(context) }
     func updateUIView(_ web: WKWebView, context: Context) { context.coordinator.send = send }
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.session?.pageInbox.unloaded()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "pointman")
     }
-    #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let pane: String
@@ -268,11 +230,7 @@ struct PaneWebView: PaneWebRepresentable {
             // as a docs page's do (PageLinks, MB-660); nothing else leaves the pane
             if action.navigationType == .linkActivated, let url = action.request.url,
                ["http", "https"].contains(url.scheme) || AppModel.schemes.contains(url.scheme ?? "") {
-                #if os(macOS)
-                NSWorkspace.shared.open(url)
-                #else
                 UIApplication.shared.open(url)
-                #endif
             }
             decisionHandler(.cancel)
         }
@@ -298,41 +256,6 @@ extension WKWebViewConfiguration {
     /// for review), and skipped where it isn't there.
     static func board() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
-        #if os(macOS)                                   // the freeze was the Mac's; no private API in the iOS app
-        let set = Selector(("_setExtensibleSSOEnabled:"))
-        if config.preferences.responds(to: set) {
-            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-            unsafeBitCast(config.preferences.method(for: set), to: Setter.self)(config.preferences, set, false)
-        }
-        #endif
         return config
-    }
-}
-
-/// Where a page's link goes, decided before WebKit's own new-window path: that path runs the single sign-on
-/// check board() turns off, and stops the app when it finds it off (EXC_BREAKPOINT in trySOAuthorization).
-/// That was James's crash, opening his workspace from the console in a page panel: a `target=_blank` link
-/// (Mac build 202610150020; shipwright, channel 9793 [10687]). A link meant for a new tab or window opens in
-/// the same view instead, and one for an app (pointman://, mailto:), tapped, goes to that app.
-@MainActor enum PageLinks {
-    static func decide(_ action: WKNavigationAction, in web: WKWebView,
-                       _ decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, let scheme = url.scheme, !WKWebView.handlesURLScheme(scheme) {
-            decisionHandler(.cancel)
-            if action.navigationType == .linkActivated { open(url) }
-        } else if action.targetFrame == nil {
-            decisionHandler(.cancel)
-            web.load(action.request)
-        } else {
-            decisionHandler(.allow)
-        }
-    }
-
-    static func open(_ url: URL) {
-        #if os(macOS)
-        NSWorkspace.shared.open(url)
-        #else
-        UIApplication.shared.open(url)
-        #endif
     }
 }

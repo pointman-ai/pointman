@@ -1,9 +1,7 @@
 import Foundation
 import Network
 import os
-#if os(iOS)
 import UIKit
-#endif
 
 // Every action answers within 100 ms (ui-rules.md, rule 1), and from Bali a round trip to the board
 // is about 220 ms: so a screen opens with what it showed last, at once, and refreshes underneath.
@@ -167,13 +165,9 @@ struct WarmThread: Equatable {
 /// p99 thread. Tests set `allows`.
 enum WarmGate {
     @MainActor static var allows: () -> Bool = {
-        #if os(iOS)
         _ = monitor
         return UIApplication.shared.applicationState == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !lowData.withLock { $0 }
-        #else
-        return false
-        #endif
     }
     private static let lowData = OSAllocatedUnfairLock(initialState: false)
     private static let monitor: NWPathMonitor = {

@@ -1,11 +1,7 @@
 import AVFoundation
 import CoreImage
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The camera in a call (VOICE-36; Panes/CallCamera.swift): its pace, its size, its JPEG, and frames through its tap as a
 /// camera would hand them over. No camera here: the simulator has none, and the tests never ask for one.
@@ -245,10 +241,6 @@ final class CallCameraTests: XCTestCase {
     @MainActor
     func testTitleSaysWhichDevice() {
         let camera = CallCamera(device: CallCameraDevice(id: "x", name: "MacBook Pro Camera", facing: .other))
-        #if os(iOS)
         XCTAssertEqual(camera.title, "\(UIDevice.current.model) Camera")         // "iPhone Camera", whichever way it faces
-        #else
-        XCTAssertEqual(camera.title, "MacBook Pro Camera")
-        #endif
     }
 }

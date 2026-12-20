@@ -381,13 +381,8 @@ struct ChipLabel: View {
             if on { Image(systemName: "xmark").imageScale(.small).fontWeight(.semibold) }
             else if opens { Image(systemName: "chevron.down").imageScale(.small) }
         }
-        #if os(macOS)
-        .font(.callout)
-        .padding(.horizontal, Space.s).padding(.vertical, Space.xs)
-        #else
         .font(.subheadline)
         .padding(.horizontal, Space.m).padding(.vertical, 6)
-        #endif
         .foregroundStyle(on ? Tone.new : .primary)
         .background(on ? Tone.new.opacity(Fill.chip) : Color.secondary.opacity(Fill.chip),
                     in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -398,11 +393,7 @@ struct ChipLabel: View {
 private extension View {
     /// 44 pt tall to tap on the iPhone; a hover and the hand on the Mac (ui-rules.md, rule 2).
     func chipTarget() -> some View {
-        #if os(macOS)
-        hoverTarget()
-        #else
         frame(minHeight: 44).contentShape(Rectangle())
-        #endif
     }
 }
 
@@ -420,9 +411,6 @@ struct SearchHitRow: View {
         HStack(alignment: .top, spacing: Space.m) {
             if let author = hit.post?.author {        // who wrote it: their profile, a tap of its own (MB-660)
                 RefLink(Ref.member(author.handle)) { Avatar(member: author, size: Self.face) }
-                    #if os(macOS)
-                    .help("Open \(author.name)'s profile")
-                    #endif
             } else {
                 Avatar(member: hit.post?.author, size: Self.face)
             }
@@ -472,15 +460,9 @@ struct SearchHitRow: View {
         return post.author?.name ?? "Someone"
     }
 
-    #if os(macOS)
-    private static let face: CGFloat = 24
-    private static var titleFont: Font { .callout.weight(.semibold) }
-    private static var lineFont: Font { .callout }
-    #else
     private static let face: CGFloat = 34
     private static var titleFont: Font { .body.weight(.semibold) }
     private static var lineFont: Font { .subheadline }
-    #endif
 }
 
 /// A task that matched (core's `items`; a ref typed whole, AGC-16, is that task, first): its chip as a post shows it, and
@@ -510,9 +492,5 @@ struct SearchTaskRow: View {
         .accessibilityIdentifier("search-task")
     }
 
-    #if os(macOS)
-    private static var titleFont: Font { .callout.weight(.semibold) }
-    #else
     private static var titleFont: Font { .body.weight(.semibold) }
-    #endif
 }

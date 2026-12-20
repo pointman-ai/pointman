@@ -111,7 +111,7 @@ def sequence(title, actors, steps, w=980, gap=44, top=92):
 def system() -> Svg:
     s = Svg(980, 470, "Pointman: apps and agents on one server; machines do the heavy work")
     s.box(20, 20, 200, 64, "iPhone app", ["SwiftUI · ios/"], "person")
-    s.box(240, 20, 200, 64, "Mac app", ["SwiftUI · macos/"], "person")
+    s.box(240, 20, 200, 64, "Mac app", ["Pointman Next · macos-next/"], "person")
     s.box(560, 20, 400, 64, "Agents", ["Claude Code sessions, woken runs, spawned agents"], "agent")
     s.box(20, 180, 940, 82, "board.example.com", [
         "FastAPI + MCP server (mb serve) · SQLite · Docker Compose + Caddy on Hetzner",

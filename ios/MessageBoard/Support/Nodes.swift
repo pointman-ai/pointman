@@ -313,9 +313,6 @@ struct SessionUsageRow: View {
             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
         if usage.agent {
             RefLink(Ref.member(usage.who)) { text }
-                #if os(macOS)
-                .help("Open \(usage.name)")
-                #endif
         } else {
             text
         }

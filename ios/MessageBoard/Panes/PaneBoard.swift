@@ -503,9 +503,7 @@ struct PaneBoardView: View {
 }
 
 private struct PaneKanban: View {
-    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    #endif
     @State private var source: PaneBoardSource
     @State private var page: ProjectColumn? = .todo
     /// the node's reason for the last move it refused, keyed so a second one shows anew
@@ -523,11 +521,7 @@ private struct PaneKanban: View {
     private var pane: PaneSession { source.pane }
 
     private var wide: Bool {
-        #if os(iOS)
         sizeClass == .regular
-        #else
-        true
-        #endif
     }
 
     /// the machine the away pill says is asleep (nil: the pane's open, closed, or its machine isn't known)
@@ -548,19 +542,6 @@ private struct PaneKanban: View {
     var body: some View {
         Group {
             if source.board != nil {
-                #if os(macOS)
-                HStack(spacing: 0) {
-                    kanban
-                    if let id = source.opened {                     // the card beside the board, as a project's is
-                        Rectangle().fill(.separator).frame(width: 1)
-                        PaneCardView(source: source, id: id) { withAnimation(.snappy(duration: 0.2)) { source.opened = nil } }
-                            .id(id)
-                            .frame(minWidth: 340, idealWidth: 420, maxWidth: 520)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
-                }
-                .animation(.snappy(duration: 0.2), value: source.opened)
-                #else
                 kanban
                     .sheet(item: Binding(get: { source.opened.map(Opened.init) }, set: { source.opened = $0?.id })) { o in
                         NavigationStack {
@@ -568,7 +549,6 @@ private struct PaneKanban: View {
                                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { source.opened = nil } } }
                         }
                     }
-                #endif
             } else {
                 LoadingView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -582,9 +562,6 @@ private struct PaneKanban: View {
                     .background(.regularMaterial, in: Capsule())
                 if let machine = asleep {                       // the machine it names opens (MB-660)
                     RefLink(Ref.machine(machine)) { pill }
-                        #if os(macOS)
-                        .help("Open \(MachineNames.shared.name(machine))")
-                        #endif
                         .padding(.vertical, Space.xs)
                         .transition(.opacity)
                         .accessibilityIdentifier("pane-board-away")

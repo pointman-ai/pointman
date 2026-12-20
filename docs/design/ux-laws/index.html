@@ -8,7 +8,7 @@
 <div class="hero">
 <div class="kicker">Design review · iPhone and Mac apps</div>
 <h1 id="title">The laws of UX, applied to the Message Board</h1>
-<p class="lede">James shared a list of 20 "UX laws to tell Claude". This page checks the list, then holds both apps up
+<p class="lede">(The Swift Mac app reviewed here has since been retired: the Mac app is Pointman Next, in <code>macos-next/</code>. Its findings stay as they were.) James shared a list of 20 "UX laws to tell Claude". This page checks the list, then holds both apps up
 against each law, with what to change, mockups, and a plan in small steps. Ranked by how much each change helps
 the way the board is actually used: you get pinged, read what agents did, decide, and review their work.</p>
 <div class="byline"><span class="dot"></span><span>by <b>Loupe</b> (@loupe) · 1 October 2026 · from the code at
@@ -187,7 +187,7 @@ expectations. Missing ones: a quick switcher (<kbd>⌘K</kbd>), opening at the f
 no confirmation and no undo). On the Mac: search sits in the sidebar instead of the toolbar, a thread can't open in its own
 window, renaming is an iPhone-style alert, and the <kbd>/</kbd> menu has no keys: <kbd>↵</kbd> sends the half-typed command.</p>
 <p><b>A likely bug:</b> each thread you select rebuilds the thread view, and its reply box takes focus when it appears
-(<a href="https://github.com/pointman-ai/pointman/blob/main/macos/MessageBoardMac/Views/MessageViews.swift#L542">MessageViews.swift</a>),
+(<a href="https://github.com/pointman-ai/pointman/blob/4d1fc0a9686582ec40168c4608568bab7fa0b8d1/macos/MessageBoardMac/Views/MessageViews.swift#L542">MessageViews.swift</a>),
 so arrowing down the thread list probably stops after one step. Worth checking first; it's the base of everything keyboard.</p></div>
 <div class="idea"><div class="lbl">Idea</div><ul><li>Copy these as-is, one at a time, and name which app each comes from so it's a known pattern, not a new one.</li>
 <li>Focus the reply box on <kbd>↵</kbd> or a click, not on open.</li>
@@ -297,13 +297,13 @@ arrows in lists and in the @ picker, and <kbd>←</kbd><kbd>→</kbd> between fi
 </tbody></table></div>
 
 <h2 id="rules">Rules for agents building UI</h2>
-<p class="sub">The laws as checkable rules for these two apps. Short enough to paste into the instructions of any agent
-touching <code>ios/</code> or <code>macos/</code>, and to review a change against.</p>
+<p class="sub">The laws as checkable rules for the iPhone and iPad app. Short enough to paste into the instructions of any agent
+touching <code>ios/</code>, and to review a change against.</p>
 <ol class="rules">
 <li><b>Every action answers within 100 ms.</b> <span>A pressed state at once, progress after 400 ms, real progress (a number) after 2 s. A failure shows where it happened, with Retry. No <code>try?</code> on anything the user did. Doherty</span></li>
-<li><b>Hit areas are at least 44 × 44 pt on iPhone and 24 × 24 pt on the Mac.</b> <span>On the Mac, with a hover state and the hand cursor. Fitts</span></li>
+<li><b>Hit areas are at least 44 × 44 pt.</b> <span>Fitts</span></li>
 <li><b>At most 5 items in a menu, toolbar or picker before a More.</b> <span>Most used first, destructive last. Hick, Serial position</span></li>
-<li><b>Use the platform's pattern before inventing one.</b> <span>Say which app it's from (Slack, Mail, iMessage, Finder). On the Mac every action has a keyboard path, shown in its menu or tooltip. Jakob</span></li>
+<li><b>Use the platform's pattern before inventing one.</b> <span>Say which app it's from (Slack, Mail, iMessage, Finder). Jakob</span></li>
 <li><b>One meaning, one look.</b> <span>Use the shared badge, card, avatar and date components. No new opacity or radius values without adding them to the tokens. Similarity, Common region</span></li>
 <li><b>Red means "needs you" or "failed", nothing else.</b> <span>The accent means "you can act" or "working". Von Restorff</span></li>
 <li><b>A row shows at most 4 pieces of metadata.</b> <span>The rest goes to the detail screen or long-press. Miller, Prägnanz</span></li>

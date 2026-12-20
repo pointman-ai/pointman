@@ -1,10 +1,6 @@
 import SwiftUI
-#if os(iOS)
 import GameController
 import UIKit
-#else
-import AppKit
-#endif
 
 // A screen pane's Control switch and what takes the input while it's on (EXT-60; Panes/PaneControl.swift).
 // The switch sits in the pane's header (the Mac's panel strip, the iPad's tile strip), or over the picture's
@@ -50,7 +46,6 @@ struct PaneControlSwitch: View {
                 .fixedSize()                                    // never "Cont…" beside a long header
             }
             .buttonStyle(.plain)
-            .clickable()
             .disabled(!pane.phase.takesInput && !shown)
             .help(Keys.shared.hint(shown ? "Give the keys back" : "Control this Mac: the pointer and keys go to it", "screen.control"))
             .accessibilityLabel(control.on ? "Controlling \(pane.machine ?? "the Mac")" : "Control")
@@ -118,12 +113,7 @@ struct PaneControlLayer: View {
 
     /// how to give it back, while it's on
     private var hint: String? {
-        #if os(macOS)
-        let key = Keys.shared.symbols("screen.control")
-        return "Controlling \(pane.machine ?? "the Mac") · \(key.isEmpty ? "" : "\(key) or ")Esc twice gives the keys back"
-        #else
         return nil
-        #endif
     }
 }
 
@@ -170,196 +160,6 @@ struct RemoteHeld {
     }
 }
 
-#if os(macOS)
-/// The Mac's surface: an AppKit view over the picture that takes every mouse event and, as first responder,
-/// every key (PanelKeys hands it the window's keys first, so no menu or panel key takes one).
-struct RemoteSurface: NSViewRepresentable {
-    let pane: PaneSession
-    let picture: CGSize
-    let on: Bool
-    let giveBack: () -> Void
-
-    func makeNSView(context: Context) -> RemoteCaptureView { RemoteCaptureView() }
-
-    func updateNSView(_ view: RemoteCaptureView, context: Context) {
-        view.pane = pane
-        view.picture = picture
-        view.giveBack = giveBack
-        view.capture(on)
-    }
-
-    static func dismantleNSView(_ view: RemoteCaptureView, coordinator: ()) { view.capture(false) }
-}
-
-final class RemoteCaptureView: NSView {
-    weak var pane: PaneSession?
-    var picture: CGSize = .zero
-    var giveBack: () -> Void = {}
-    private(set) var capturing = false
-    private var escape = EscapeTwice()
-    private var held = RemoteHeld()
-    /// a ⌘V turned into text: its V's up stays here
-    private var pasted = false
-    /// this Mac's text to paste there (a test's stand-in)
-    var pasteboard: () -> String? = { NSPasteboard.general.string(forType: .string) }
-    private var tracking: NSTrackingArea?
-
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { capturing }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { capturing ? super.hitTest(point) : nil }
-
-    func capture(_ on: Bool) {
-        guard on != capturing else { return }
-        if !on { letGo() }
-        capturing = on
-        if on {
-            window?.makeFirstResponder(self)
-        } else if window?.firstResponder === self {
-            window?.makeFirstResponder(nil)
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if capturing { window?.makeFirstResponder(self) }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    // MARK: the pointer
-
-    private func spot(_ event: NSEvent, clamped: Bool = false) -> CGPoint? {
-        RemotePicture.point(convert(event.locationInWindow, from: nil), in: bounds.size, picture: picture, clamped: clamped)
-    }
-
-    private func send(_ event: RemoteEvent) { pane?.sendRemote(event) }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard capturing, let p = spot(event) else { return }
-        send(.pointer(x: p.x, y: p.y, phase: .move))
-    }
-
-    override func mouseDragged(with event: NSEvent) { dragged(event) }
-    override func rightMouseDragged(with event: NSEvent) { dragged(event) }
-
-    private func dragged(_ event: NSEvent) {
-        guard capturing, held.button != nil, let p = spot(event, clamped: true) else { return }
-        held.press(held.button?.0 ?? .left, at: p)
-        send(.pointer(x: p.x, y: p.y, phase: .move))
-    }
-
-    override func mouseDown(with event: NSEvent) { pressed(event, .left) }
-    override func rightMouseDown(with event: NSEvent) { pressed(event, .right) }
-    override func mouseUp(with event: NSEvent) { released(event) }
-    override func rightMouseUp(with event: NSEvent) { released(event) }
-
-    private func pressed(_ event: NSEvent, _ button: RemoteEvent.Button) {
-        guard capturing else { return }
-        window?.makeFirstResponder(self)                    // a click on the picture brings the keys back to it
-        guard let p = spot(event) else { return }           // in the black beside it: nothing
-        held.press(button, at: p)
-        send(.pointer(x: p.x, y: p.y, phase: .down, button: button, clicks: event.clickCount, mods: Self.mods(event.modifierFlags)))
-    }
-
-    private func released(_ event: NSEvent) {
-        guard capturing, let down = held.button else { return }
-        let p = spot(event, clamped: true) ?? down.1
-        held.release()
-        send(.pointer(x: p.x, y: p.y, phase: .up, button: down.0, clicks: event.clickCount, mods: Self.mods(event.modifierFlags)))
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        guard capturing, let p = spot(event) else { return }
-        let lines: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10        // a wheel's lines, as about 10 pixels each
-        send(.scroll(dx: RemotePicture.pixels(event.scrollingDeltaX * lines, in: bounds.size, picture: picture),
-                     dy: RemotePicture.pixels(event.scrollingDeltaY * lines, in: bounds.size, picture: picture), x: p.x, y: p.y))
-    }
-
-    // MARK: the keys
-
-    static func mods(_ flags: NSEvent.ModifierFlags) -> [String] {
-        RemoteMods.names(cmd: flags.contains(.command), opt: flags.contains(.option), ctrl: flags.contains(.control),
-                         shift: flags.contains(.shift))
-    }
-
-    override func keyDown(with event: NSEvent) { key(event, down: true) }
-    override func keyUp(with event: NSEvent) { key(event, down: false) }
-
-    /// a window that isn't the main one (PanelKeys hands the main one's keys to keyDown first)
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard capturing, window?.firstResponder === self, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
-        key(event, down: true)
-        return true
-    }
-
-    /// One key, down or up. The Control key and Esc twice give the keys back; ⌘V pastes this Mac's text there.
-    func key(_ event: NSEvent, down: Bool) {
-        guard capturing else { return }
-        let code = Int(event.keyCode)
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if down, RemoteGiveBack.isControlKey(KeyStroke(event: event)) {
-            handBack()
-            return
-        }
-        if down, code == RemoteKeyCodes.escape {
-            if escape.press(at: event.timestamp) {
-                handBack()
-                return
-            }
-        } else if down {
-            escape.other()
-        }
-        if code == Self.v, flags.intersection([.command, .option, .control]) == .command {
-            if down, let text = pasteboard(), !text.isEmpty {
-                pasted = true
-                send(.text(text))
-                return
-            }
-            if !down, pasted {
-                pasted = false
-                return
-            }
-        }
-        held.key(code, down: down)
-        send(.key(code: code, chars: event.characters ?? "", mods: Self.mods(flags), down: down))
-    }
-
-    /// a modifier on its own, down or up, so a ⇧-click or a ⌘-drag holds it on the Mac too
-    override func flagsChanged(with event: NSEvent) {
-        guard capturing, let flag = Self.modifierKeys[Int(event.keyCode)] else { return }
-        let code = Int(event.keyCode), down = event.modifierFlags.contains(flag)
-        held.key(code, down: down)
-        send(.key(code: code, chars: "", mods: Self.mods(event.modifierFlags), down: down))
-    }
-
-    /// everything still down goes up on the Mac, before control ends
-    private func letGo() {
-        for e in held.letGo() { send(e) }
-        pane?.remotePacer?.flush()
-    }
-
-    /// The keys given back by a key: what's held lets go, and nothing more is taken from now (that key's own up
-    /// stays here), before the switch even hears it.
-    private func handBack() {
-        letGo()
-        capturing = false
-        if window?.firstResponder === self { window?.makeFirstResponder(nil) }
-        giveBack()
-    }
-
-    static let v = 0x09
-    static let modifierKeys: [Int: NSEvent.ModifierFlags] = [0x38: .shift, 0x3C: .shift, 0x3B: .control, 0x3E: .control,
-                                                             0x3A: .option, 0x3D: .option, 0x37: .command, 0x36: .command,
-                                                             0x39: .capsLock]
-}
-#else
 /// The iPad's and iPhone's surface: touches as clicks, drags and scrolls, a trackpad's pointer as moves, and a
 /// hardware keyboard's keys.
 struct RemoteSurface: UIViewRepresentable {
@@ -610,4 +410,3 @@ struct RemoteTextBar: View {
         .accessibilityLabel(label)
     }
 }
-#endif

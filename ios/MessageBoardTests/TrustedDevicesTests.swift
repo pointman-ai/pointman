@@ -1,11 +1,7 @@
 import CryptoKit
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Settings › Devices and the waiting card (N3; Support/TrustedDevices.swift): who's in, what this device
 /// can do about the others, what Let in and Remove sign, and the routes they go to
@@ -329,7 +325,6 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertNil(model.keyCheck)
     }
 
-    #if os(iOS)
     /// The rows and the card as they show (ImageRenderer draws no Form, so a grouped look by hand): this Mac,
     /// the iPad it let in, the iPhone and a machine waiting. Writes PNGs to the simulator's tmp folder.
     @MainActor func testRenderRows() throws {
@@ -366,7 +361,6 @@ final class TrustedDevicesTests: XCTestCase {
             print("render:", url.path)
         }
     }
-    #endif
 }
 
 /// A stand-in core on https://core.test for a typed call's whole request (StubTransport's closure sees no body): each
@@ -417,7 +411,7 @@ final class CoreRoutes: URLProtocol, @unchecked Sendable {
     }
 }
 
-#if os(iOS) && targetEnvironment(simulator)
+#if targetEnvironment(simulator)
 /// Let in, Remove and a key's replacement against a real core (devjoin/core, N2; channel 8284): run with
 /// TEST_RUNNER_DEVCORE_URL, TEST_RUNNER_DEVCORE_TOKEN (an app's, paired) and TEST_RUNNER_DEVCORE_TOKEN2 (another
 /// of the same person's), on a throwaway local core whose first device a watcher makes a root on a machine, as

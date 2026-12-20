@@ -474,19 +474,10 @@ struct DuplicatePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    #if os(iOS)
     @Environment(\.closeCardSheet) private var closeCardSheet
-    #else
-    private let closeCardSheet: (() -> Void)? = nil
-    #endif
     let ask: TaskAsk
 
     var body: some View {
-        #if os(macOS)
-        picker
-            .padding(Space.xl)
-            .frame(width: 460)
-        #else
         NavigationStack {
             picker
                 .padding(.horizontal, Space.l)
@@ -494,7 +485,6 @@ struct DuplicatePicker: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        #endif
     }
 
     private var picker: some View {
@@ -634,11 +624,7 @@ struct MovePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    #if os(iOS)
     @Environment(\.closeCardSheet) private var closeCardSheet
-    #else
-    private let closeCardSheet: (() -> Void)? = nil
-    #endif
     let ask: TaskAsk
 
     /// the project picked: its epics show next
@@ -648,11 +634,6 @@ struct MovePicker: View {
     static let none = "none"
 
     var body: some View {
-        #if os(macOS)
-        picker
-            .padding(Space.xl)
-            .frame(width: 460)
-        #else
         NavigationStack {
             picker                                          // at the top, under the sheet's bar, as the keyboard leaves it room
                 .padding(.horizontal, Space.l).padding(.top, Space.s)
@@ -665,7 +646,6 @@ struct MovePicker: View {
                     }
                 }
         }
-        #endif
     }
 
     @ViewBuilder private var picker: some View {
@@ -713,11 +693,7 @@ struct MovePicker: View {
 
     /// Its words over the picker: the Mac's sheet has no bar to say it; the iPhone's bar says it already, and the change
     /// line under it names the task and the project.
-    #if os(macOS)
-    private static let titled = true
-    #else
     private static let titled = false
-    #endif
 
     /// "Move MB-12 to…"
     static func title(_ ask: TaskAsk) -> String { "Move \(ask.name) to…" }
@@ -778,44 +754,20 @@ struct ProjectSettingsView: View {
     private var project: BoardV1.Item? { model.projects.projects.first { ($0.ref ?? $0.id) == key } }
 
     var body: some View {
-        #if os(macOS)
-        VStack(alignment: .leading, spacing: Space.l) {
-            Text("\(project?.title ?? key) Settings").font(.title3.weight(.semibold))
-            form
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(Space.xl)
-        .frame(width: 440)
-        .background {                                   // Space flips it, wherever the keys are in the sheet
-            Button("") { flip() }.keyboardShortcut(.space, modifiers: []).opacity(0).accessibilityHidden(true)
-            Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
-        }
-        #else
         NavigationStack {
             Form { form }
                 .navigationTitle(project?.title ?? key)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        #endif
     }
 
     @ViewBuilder private var form: some View {
-        #if os(macOS)
-        VStack(alignment: .leading, spacing: Space.s) {
-            toggle.toggleStyle(.switch).inAccent(Tone.new).help("Auto mode (Space)")     // in the accent (AccentToggle, MB-803)
-            if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
-        }
-        #else
         Section {
             toggle
         } footer: {
             if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
         }
-        #endif
     }
 
     private var toggle: some View {

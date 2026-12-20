@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Today's "Waiting on you" cards are done by a swipe on iOS (James, 649 [6608]): far enough, or flicked,
 /// it goes; a nudge or a slow short drag springs back.

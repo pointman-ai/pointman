@@ -224,14 +224,6 @@ private struct OpacityRow: View {
             .accessibilityLabel(title)
         let percent = Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit().foregroundStyle(.secondary)
         Group {
-            #if os(macOS)
-            LabeledContent {                    // the Mac's form: its name on the left, as each row there
-                HStack(spacing: Space.s) {
-                    slider
-                    percent.frame(minWidth: 36, alignment: .trailing)
-                }
-            } label: { SettingName(title, file) }
-            #else
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
                     Text(title)
@@ -241,7 +233,6 @@ private struct OpacityRow: View {
                 if let file { SettingFrom(file) }
                 slider
             }
-            #endif
         }
         .settingStop(item.id, change: { by in set(PaneLooks.stepped(value, by: by)) })
     }

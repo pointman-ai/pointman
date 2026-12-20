@@ -571,7 +571,6 @@ private struct BackdropSwitch: View {
                 }
             }
             .accessibilityIdentifier("background-switch")
-            .themeStop(.background, keys, activate: { set(!on) })
         }
     }
 }
@@ -592,7 +591,6 @@ private struct MotionSwitch: View {
             }
         }
         .accessibilityIdentifier("motion-switch")
-        .themeStop(.motion, keys, activate: { motion.toggle() })
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }

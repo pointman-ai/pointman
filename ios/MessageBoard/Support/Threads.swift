@@ -121,19 +121,15 @@ struct ThreadSplitView<Main: View>: View {
                 main
                     .frame(width: thread == nil ? geo.size.width : halves.main.width,
                            height: thread == nil ? geo.size.height : halves.main.height)
-                    #if os(iOS)
                     // a finger down in a half gives it the keys, as one in a tile focuses the tile (TilePanel)
                     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(false) },
                                          including: thread == nil ? .subviews : .all)
-                    #endif
                 if let thread {
                     divider(axis, geo.size)
                     ThreadView(channel: thread.channel, root: thread.root, inPanel: InPanelThread(moveOut: moveOut, close: close))
                         .id(thread.root)
                         .frame(width: halves.thread.width, height: halves.thread.height)
-                        #if os(iOS)
                         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(true) })
-                        #endif
                         .transition(.move(edge: axis == .h ? .trailing : .bottom).combined(with: .opacity))
                 }
             }
@@ -149,9 +145,6 @@ struct ThreadSplitView<Main: View>: View {
                 Color.clear
                     .frame(width: axis == .h ? 9 : nil, height: axis == .v ? 9 : nil)
                     .contentShape(Rectangle())
-                    #if os(macOS)
-                    .pointerStyle(axis == .h ? .columnResize : .rowResize)
-                    #endif
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { drag in
                             let from = dragFrom ?? (axis == .h ? shareH : shareV)
@@ -231,12 +224,7 @@ struct ThreadRoom: Equatable {
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    #if os(macOS)
-    @Environment(Navigator.self) private var nav: Navigator?
-    @Environment(\.openURL) private var openURL
-    #else
     @Environment(\.dismiss) private var dismiss
-    #endif
     let channel: Int
     let root: Int
     /// open inside its channel's panel (SideSplitView): its buttons to a panel of its own and closed; nil, a panel's own
@@ -259,12 +247,6 @@ struct ThreadView: View {
     @State private var deleting: Message?
     @State private var selected: Int?
     @State private var reacting = false
-    #if os(macOS)
-    /// the item h/l have ringed on the selected post (PostItems, MB-682); and its posts to take the keys once they're in,
-    /// opened to read (SideThreads.readingIn)
-    @State private var ringed: String?
-    @State private var readsKeys = false
-    #endif
     @State private var typeTrigger = 0
     /// the posts' room in the panel, over the reply box: a short thread fills it
     @State private var room: CGFloat = 0
@@ -281,12 +263,8 @@ struct ThreadView: View {
     @State private var openMarked = false
     /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its channel steps back only from the top)
     @State private var onTop = false
-    #if os(macOS)
-    @FocusState private var postsFocused: Bool
-    #else
     /// the cursor's in the reply box (Also show in channel shows while you write)
     @State private var typing = false
-    #endif
 
     private var rootPost: Message? { posts.first { $0.id == root } }
     private var replies: [Message] { posts.filter { $0.id != root } }
@@ -310,19 +288,11 @@ struct ThreadView: View {
 
     /// its name over it, but on the iPhone, whose bar has it
     private var showsTitle: Bool {
-        #if os(macOS)
-        true
-        #else
         model.columns
-        #endif
     }
     /// the key to its root's post, beside its line (the Mac's)
     private var rootKeys: String {
-        #if os(macOS)
-        Keys.shared.symbols("thread.side_root")
-        #else
         ""
-        #endif
     }
     /// The post a jump asked for, once it's loaded, and the ask.
     private var landingLoaded: JumpLanding {
@@ -370,7 +340,6 @@ struct ThreadView: View {
                     if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
                 }
             }
-            #if os(iOS)
             // the keyboard put away as in the channel (James, channel 649 [20276]): drag the posts down (Messages), or tap them
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded {
@@ -384,36 +353,6 @@ struct ThreadView: View {
             } action: { old, new in
                 if ThreadRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            #endif
-            #if os(macOS)
-            .background {                              // the posts' keys, once you move to them (PostKeys.swift)
-                Color.clear.frame(width: 1, height: 1)
-                    .focusable()
-                    .focusEffectDisabled()
-                    .focused($postsFocused)
-                    .onKeyPress(phases: .down) { press in postKey(press, proxy) }
-                    .accessibilityHidden(true)
-            }
-            .onChange(of: nav?.postsFocus) { _, now in
-                guard now == true, let nav, nav.panels.focusedThread == ThreadRef(channel: channel, root: root), !posts.isEmpty else { return }
-                nav.postsFocus = false
-                if selected == nil || !posts.contains(where: { $0.id == selected }) { selected = posts.last?.id }
-                postsFocused = true
-                if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
-            }
-            .onChange(of: postsFocused) { _, now in if !now { reacting = false; ringed = nil } }
-            .onChange(of: selected) { _, _ in ringed = nil }        // the ring is the picked post's
-            .overlay(alignment: .bottom) { if reacting && postsFocused { ReactKeysHint().padding(.bottom, Space.s) } }
-            .task(id: readsKeys && !posts.isEmpty) {     // opened to read: its posts take the keys once drawn, the newest picked
-                guard readsKeys, !posts.isEmpty else { return }
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled else { return }
-                readsKeys = false
-                selected = posts.last?.id
-                postsFocused = true
-                if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
-            }
-            #endif
             .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
             // over its posts, as a channel's title is, and staying put while they scroll, so it's always clear it's a
             // thread (James, channel 649 [17184])
@@ -446,27 +385,16 @@ struct ThreadView: View {
             .onChange(of: PostJumps.shared.latest) { _, jump in      // a link to one of its posts: there
                 guard let jump, jump.channel == channel else { return }
                 if jump.root == root { landing = JumpLanding(post: jump.post, ask: landing.ask + 1) }
-                #if os(iOS)
                 // to a post in its channel's main stream, on the iPhone: back to the channel it's pushed in on, which goes there
                 if jump.root == nil, !model.columns, onTop { dismiss() }
-                #endif
             }
-            #if os(macOS)
-            .onChange(of: selected) { _, now in if landed != nil, now != landed { unland() } }   // you picked another
-            #endif
         }
-        #if os(iOS)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .background { SkyBackground() }
         .sheet(item: $editing) { m in
             EditPostSheet(text: $editText, original: m.editable, place: "edit-\(m.id)") { Task { await save(m, editText) } }
         }
-        #else
-        .sheet(item: $editing) { m in
-            EditPostSheet(original: m.editable, place: "edit-\(m.id)") { body in Task { await save(m, body) } }
-        }
-        #endif
         .alert("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete", role: .destructive) { if let m = deleting { Task { await remove(m) } } }
             Button("Cancel", role: .cancel) {}
@@ -483,21 +411,12 @@ struct ThreadView: View {
         }
         .onChange(of: ChannelOpens.shared.latest) { _, open in      // opened again while it's open (Reply, its line): its newest
             if let open, open.channel == channel, open.root == root { reopened(open) }
-            #if os(macOS)
-            if Threads.readingIn == root { Threads.readingIn = nil; readsKeys = true }
-            #endif
         }
         .onDisappear { onTop = false; if loaded { model.hold(posts, channel: channel, root: root) } }   // with what events brought
         .onAppear {
-            #if os(macOS)
-            if Threads.readingIn == root { Threads.readingIn = nil; readsKeys = true }
-            #endif
             guard Threads.typingIn == root else { return }
             Threads.typingIn = nil
             typeTrigger += 1
-            #if os(macOS)
-            Task { try? await Task.sleep(for: .milliseconds(150)); nav?.replyFocus = true }
-            #endif
         }
         // others' posts as they arrive; one events couldn't draw whole (files) reloads it. Marked read only once loaded:
         // over a held copy, the load marks where it opens (its first unread) first, then reads it
@@ -549,10 +468,6 @@ struct ThreadView: View {
         }
         .buttonStyle(.bordered).controlSize(.small)
         .disabled(on == nil)
-        #if os(macOS)
-        .help(Keys.shared.hint(on == true ? "Stop following: its replies leave your inbox" : "Follow: its replies come to your inbox",
-                               "post.follow"))
-        #endif
         .accessibilityIdentifier("side-follow")
     }
 
@@ -562,24 +477,14 @@ struct ThreadView: View {
         Group {
             Button { inPanel.moveOut() } label: {
                 Image(systemName: "rectangle.portrait.and.arrow.right")
-                    #if os(iOS)
                     .frame(width: 36, height: 36)
-                    #endif
             }
-            #if os(macOS)
-            .help(Keys.shared.hint("Open in its own panel", "panels.side_out"))
-            #endif
             .accessibilityLabel("Open in its own panel")
             .accessibilityIdentifier("side-move-out")
             Button { inPanel.close() } label: {
                 Image(systemName: "xmark")
-                    #if os(iOS)
                     .frame(width: 36, height: 36)
-                    #endif
             }
-            #if os(macOS)
-            .help(Keys.shared.hint("Close the thread", "panels.close"))
-            #endif
             .accessibilityLabel("Close the thread")
             .accessibilityIdentifier("side-close")
         }
@@ -590,11 +495,7 @@ struct ThreadView: View {
     /// "Also show in channel" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
     /// the rest of the time the posts have its row (SideThreads.showsAlso).
     private var showsAlso: Bool {
-        #if os(macOS)
-        true
-        #else
         Threads.showsAlso(typing: typing, text: text, files: !pending.isEmpty, on: alsoInChannel)
-        #endif
     }
 
     /// The reply box: what it answers, "Also show in channel", and the box itself.
@@ -605,19 +506,11 @@ struct ThreadView: View {
                 AnswerBar(answer: $answer, alsoInChannel: showsAlso ? $alsoInChannel : nil)
                     .padding(.horizontal, Space.l)
             }
-            #if os(macOS)
-            Composer(text: $text, pending: $pending, placeholder: "Reply in the thread", sending: false,
-                     mentions: MentionContext(channel: channel), thread: root,
-                     onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) { sent(proxy) }
-                .keepsDraft($text, place: Drafts.place(thread: root),
-                            also: Drafts.before(thread: root, in: channel, dm: model.knownChannel(channel)?.isDM == true))
-            #else
             Composer(text: $text, pending: $pending, placeholder: "Reply in the thread",
                      mentions: MentionContext(channel: channel), sending: false,
                      focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: Drafts.place(thread: root),
                             also: Drafts.before(thread: root, in: channel, dm: model.knownChannel(channel)?.isDM == true))
-            #endif
         }
         .padding(.top, over ? Space.s : 0)
         .frame(maxWidth: .infinity)
@@ -631,19 +524,11 @@ struct ThreadView: View {
         let on = m.id == landed
         let task = m.id == root ? nil : rootPost?.task?.id      // the root's task: its replies about it leave their chip off
         Group {
-            #if os(macOS)
-            MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
-                       onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
-                       onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m },
-                       channelTask: task, threadRoot: m.id == root, ring: postsFocused && m.id == selected ? ringed : nil)
-                .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
-            #else
             MessageRow(message: m, inChannel: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
                        onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
                        onEdit: { editText = m.editable; editing = m }, onDelete: { deleting = m }, channelTask: task,
                        threadRoot: m.id == root)
                 .landedMark(on, pulse: pulse && on)
-            #endif
         }
         .onDisappear { if on, Date().timeIntervalSince(landedAt) > 1 { unland() } }    // scrolled out of view
     }
@@ -652,10 +537,6 @@ struct ThreadView: View {
     private func answerPost(_ m: Message) {
         answer = m.id == root ? nil : PostAnswer(replyTo: m.id, inThread: root, quote: Replies.quote(of: m))
         typeTrigger += 1
-        #if os(macOS)
-        postsFocused = false
-        nav?.replyFocus = true
-        #endif
     }
 
     /// A quote's tap: to that post (a quote here is of a post here), as a jump lands.
@@ -688,11 +569,7 @@ struct ThreadView: View {
     /// channel's panel focused or opened, the post marked. On the iPhone, back to the channel it was pushed in on.
     private func goToRoot() {
         let jump = PostJump(channel: channel, post: root)
-        #if os(macOS)
-        nav?.go(jump)
-        #else
         model.show(jump)
-        #endif
     }
 
     /// Its first posts are drawn, wherever it opens (its newest, its first unread, a jump's post: waiting for the newest
@@ -742,11 +619,7 @@ struct ThreadView: View {
 
     /// On the iPhone a thread is pushed in by you (Reply, its line, a link): an open, as an ask is elsewhere.
     private var pushed: ChannelOpen? {
-        #if os(iOS)
         model.columns ? nil : ChannelOpen(channel: channel, root: root)
-        #else
-        nil
-        #endif
     }
 
     /// Where it opened, marked as a jump's post is (James, channel 649 [17099]): the first reply you hadn't read, else,
@@ -866,123 +739,4 @@ struct ThreadView: View {
         }
     }
 
-    #if os(macOS)
-    /// The posts' keys (keys.toml's `post.*`), as in the channel: Return answers the selected reply here (a thread has
-    /// none of its own), ⇧↩ with its quote; h/l ring its items (MB-682).
-    private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
-        let ids = posts.map(\.id)
-        guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
-        func select(_ id: Int?) -> KeyPress.Result {
-            reacting = false
-            selected = id
-            if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
-            return .handled
-        }
-        if ringed != nil, press.modifiers.isEmpty, press.key == .return || press.key == .escape {
-            // the ring's ↩ and Esc, whatever the post's own keys: open the ringed item as a click would, or back to the post
-            if press.key == .return, let item = items(of: m).first(where: { $0.id == ringed }) { open(item) }
-            else { PostRing.say("Back to the post") }
-            ringed = nil
-            return .handled
-        }
-        let plain = !press.modifiers.contains(.command)
-        if reacting, plain, let n = Int(press.characters), (1...MessageRow.quickReactions.count).contains(n) {
-            reacting = false
-            Task { await react(m, MessageRow.quickReactions[n - 1]) }
-            return .handled
-        }
-        if reacting, press.key == .escape { reacting = false; return .handled }
-        let mine = m.author?.id == model.me?.id && !m.deleted && !m.isDailies
-        let outcome = Keys.shared.pressed(in: "post")
-        guard case .act(let id) = outcome else {
-            if case .hold = outcome { return .handled }
-            return .ignored
-        }
-        if selected == nil, PostKeys.picksFirst(id) { return select(ids.last) }   // none picked (Esc from the box): the newest first
-        if PinKeys.press(id, m, threadRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
-        if ShowInCallKeys.press(id, m, model: model) { return .handled }                       // C (VOICE-16)
-        if FoldKeys.press(id, m, model: model) { return .handled }                             // z (MB-685)
-        if let archive = model.archives.state(of: channel), ChannelArchiveKeys.changes.contains(id) {   // MB-638
-            model.notice = ChannelArchiveKeys.refused(archive, model)
-            return .handled
-        }
-        switch id {
-        case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
-        case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))
-        case "post.first": return select(ids.first)
-        case "post.last": return select(ids.last)
-        case "post.react": reacting = true; ringed = nil
-        case "post.edit": if mine { editing = m } else { model.notice = "You can only edit your own posts" }
-        case "post.delete": if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
-        case "post.reply", "post.open_side": answerPost(m)        // no thread of a thread: ↩ answers it here
-        case "post.quote": answerPost(m)                           // here, with its quote over the box (the root needs none)
-        case "post.item_next", "post.item_previous":    // h/l: the ring on to its next item, or the one before (MB-682)
-            let all = items(of: m)
-            guard let item = PostItems.step(all, from: ringed, by: id == "post.item_next" ? 1 : -1) else {
-                model.notice = "That post has nothing to open"
-                return .handled
-            }
-            ringed = item.id
-            if item.kind == .words, PostShape.isLong(m.body), !OpenPosts.shared.isOpen(m.id), landed != m.id {
-                withAnimation(.snappy(duration: 0.2)) { OpenPosts.shared.toggle(m.id) }    // its words, shown more
-            }
-            PostRing.say(PostItems.said(item, in: all))
-        case "post.follow": Task { await toggleFollow() }
-        case "post.copy_link":
-            Pasteboard.copy(PostActions.link(m))
-            model.notice = "Copied the post's link"
-        case "post.copy_text":
-            Pasteboard.copy(m.body)
-            model.notice = "Copied the post"
-        case "post.task":
-            if let link = m.tasks.first?.link {            // its first chip's (MB-618)
-                nav?.cardKeys = true                    // its Posts take the keys
-                openURL(link)
-            } else {
-                model.notice = "That post isn't about a task"
-            }
-        case "post.link_task": model.askLinkTask(m)       // Link to Task… (MB-536)
-        case "post.workflow":                           // its first workflow, as its chip opens it (MB-657)
-            if let link = WorkflowRefs.links(in: MessageText.attributed(m.body)).first { openURL(link) }
-            else { model.notice = "That post doesn't link a workflow" }
-        case "post.author":                             // its poster's profile, as their name opens it (MB-610)
-            if let handle = m.author?.handle { openURL(Ref.member(handle)) } else { model.notice = "That post has no author to open" }
-        case "post.replied_to":                         // the reply it answers here, as its quote goes there (MB-610)
-            if let to = m.replyTo, to != root { landing = JumpLanding(post: to, ask: landing.ask + 1) }
-            else { model.notice = "That post answers the thread's first post, above" }
-        case "post.show_in_finder": Task { await LocalFiles.shared.show(post: m, model: model) }   // its file on this Mac
-        case "post.to_reply":
-            postsFocused = false
-            nav?.replyFocus = true
-        case "post.to_list":
-            postsFocused = false
-            nav?.listFocus = true
-        case "post.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
-        case "post.shortcuts": NotificationCenter.default.post(name: .keyMap, object: nil)
-        default: return .ignored
-        }
-        return .handled
-    }
-
-    /// Esc in its reply box (MB-682, James, channel 5179 [23634]): its posts take the keys with none picked, the draft kept.
-    private func toPostsUnpicked() {
-        reacting = false
-        selected = nil
-        ringed = nil
-        postsFocused = true
-    }
-
-    /// A post's items here, as h/l ring them: each row draws its face; a reply about the root's task leaves its chip off.
-    private func items(of m: Message) -> [PostItem] {
-        PostItems.of(m, channelTask: m.id == root ? nil : rootPost?.task?.id, model: model)
-    }
-
-    /// ↩ on a ringed item: what a click on it does (a task's card gives its Posts the keys, as T does).
-    private func open(_ item: PostItem) {
-        if let route = item.route { nav?.open(route); return }
-        guard let url = item.url else { return }
-        if case .item? = AppModel.route(for: url) { nav?.cardKeys = true }
-        openURL(url)
-    }
-    #endif
 }

@@ -1,11 +1,7 @@
 import Network
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Your keys (channel 5827 [6735], [6746], [6771]): keys/keys.toml as the apps have it, its keys by default
 /// (the ones the apps had before, but for Neovim's and Ghostty's that [6771] brought), keys and sequences
@@ -557,7 +553,6 @@ final class KeysTests: XCTestCase {
         guard case .keep = KeyRecord.keys(cmdE, adding: true, to: four) else { return XCTFail("four at most") }
     }
 
-    #if os(iOS)
     // MARK: Settings › Keys on the iPad
 
     /// The iPad's page lists the actions its Panels menu has, in keys.toml's order, each with a key of one
@@ -702,7 +697,6 @@ final class KeysTests: XCTestCase {
             problems: ["panels.reopen": "shift+cmd+n would be the key of both new.dm and panels.reopen: a key does one thing, "
                        + "so give one of them another (both can change at once)"]))
     }
-    #endif
 
     // MARK: following your settings
 
@@ -721,14 +715,12 @@ final class KeysTests: XCTestCase {
         // and a list that's its defaults is its defaults too
         model.adoptConfig(config(["app.keys.panels.new": .array([.string("cmd+d")])], version: 9))
         XCTAssertTrue(Keys.shared.isDefault("panels.new"))
-        #if os(iOS)
         XCTAssertEqual(TileKeys.extra(Keys.shared).map { "\($0.id) \($0.key)" }, [],
                        "by default each one-press key is a menu item's; the iPad has no sequences")
         model.adoptConfig(config(["app.keys.panels.even": .array([.string("ctrl+w>="), .string("opt+cmd+="), .string("ctrl+cmd+=")])],
                                  version: 10))
         XCTAssertEqual(Keys.shared.shortcut("panels.even")?.modifiers, [.option, .command], "the first one-press key")
         XCTAssertEqual(TileKeys.extra(Keys.shared).filter { $0.id == "panels.even" }.map(\.key.description), ["ctrl+cmd+="])
-        #endif
     }
 
     /// One key does one thing: the app checks it before saving, as core did before it stored settings as they

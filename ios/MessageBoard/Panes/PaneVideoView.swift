@@ -22,9 +22,7 @@ struct PaneVideoView: View {
     var body: some View {
         VStack(spacing: 0) {
             picture
-            #if os(iOS)
             if let control = pane.control, control.on, RemoteTextBar.wanted { RemoteTextBar(pane: pane) }
-            #endif
         }
     }
 
@@ -60,9 +58,6 @@ struct PaneVideoView: View {
                     PaneControlLayer(pane: pane, control: control, picture: feed.image.map { CGSize(width: $0.width, height: $0.height) }
                                      ?? feed.info.map { CGSize(width: $0.width, height: $0.height) })
                 }
-                #if os(macOS)
-                if feed.image != nil { ShowVideoInCall(pane: pane) }           // in your call, its frames forwarded (VOICE-35)
-                #endif
             }
             .onAppear {
                 width = geo.size.width
@@ -81,12 +76,6 @@ struct PaneVideoView: View {
         }
         .onChange(of: scenePhase) { hint() }
         .onChange(of: hidden) { hint() }
-        #if os(macOS)
-        .background(WindowShows { shows in
-            windowShows = shows
-            hint()
-        })
-        #endif
         .accessibilityIdentifier("video-pane")
     }
 
@@ -103,7 +92,6 @@ struct PaneVideoView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .clickable()
         .help(feed.speaker ? "Turn the sound off" : "Turn the sound on")
         .accessibilityLabel(feed.speaker ? "Sound on" : "Sound off")
         .accessibilityHint("Turns this video's sound on or off")
@@ -132,42 +120,3 @@ extension EnvironmentValues {
     /// Its place in the layout is kept but hidden (the Mac's panels with another zoomed): out of sight.
     @Entry var paneHidden = false
 }
-
-#if os(macOS)
-/// Whether the view's window is on screen and not covered (minimised, behind others, on another Space),
-/// told when it changes.
-struct WindowShows: NSViewRepresentable {
-    let changed: (Bool) -> Void
-
-    func makeNSView(context: Context) -> Watcher { Watcher(changed) }
-    func updateNSView(_ view: Watcher, context: Context) { view.changed = changed }
-
-    final class Watcher: NSView {
-        var changed: (Bool) -> Void
-        private var watching: NSObjectProtocol?
-
-        init(_ changed: @escaping (Bool) -> Void) {
-            self.changed = changed
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let watching { NotificationCenter.default.removeObserver(watching) }
-            watching = nil
-            guard let window else { return }
-            watching = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window,
-                                                              queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tell() }
-            }
-            DispatchQueue.main.async { [weak self] in self?.tell() }       // not while SwiftUI is drawing
-        }
-
-        private func tell() { changed(window?.occlusionState.contains(.visible) ?? false) }
-
-        deinit { if let watching { NotificationCenter.default.removeObserver(watching) } }
-    }
-}
-#endif

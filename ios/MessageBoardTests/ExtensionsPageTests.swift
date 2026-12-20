@@ -2,11 +2,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The extensions manager as VS Code's (EXT-89; James, channel 9921 [21896]: "without searching I think it should only
 /// display what you currently have installed, then you search for more"): with nothing searched, only what's installed,
@@ -51,11 +47,7 @@ final class ExtensionsPageTests: XCTestCase {
 
         let fetched = await Self.standInImages().data(url)
         let data = try XCTUnwrap(fetched)
-        #if os(macOS)
-        XCTAssertNotNil(NSImage(data: data), "the logo decodes")
-        #else
         XCTAssertNotNil(UIImage(data: data), "the logo decodes")
-        #endif
     }
 
     /// On screen, an agent's face with a harness asks for its catalogue and then its logo by itself (MB-742: the logo's
@@ -107,7 +99,6 @@ final class ExtensionsPageTests: XCTestCase {
     // marketplace's own <harness>.png for real logos): a channel's posts by agents on Claude, Codex and OpenCode, one on
     // no harness, and a person, by day and by night
 
-    #if os(iOS)
     func testRenderAChannelOfAgentsOnTheirHarnesses() async throws {
         guard let dir = ProcessInfo.processInfo.environment["CLIENTLOGO_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
             throw XCTSkip("CLIENTLOGO_RENDER_DIR not set")
@@ -181,7 +172,6 @@ final class ExtensionsPageTests: XCTestCase {
         ])
         return model
     }
-    #endif
 
     /// A marketplace whose pointman-ai publisher has `harnesses`' cards, each icon at the stand-in index (`version`: a
     /// logo URL of its own).
@@ -399,20 +389,14 @@ final class ExtensionsPageTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let model = try await workspaceModel()
-        #if os(macOS)
-        let device = "mac", size = CGSize(width: 1040, height: 700)
-        #else
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone", size = CGSize.zero     // the screen's
-        #endif
         for dark in [false, true] {
             for search in ["", "pane"] {
                 let store = MarketplaceStore(client: Marketplace.Client(base: ExtensionsPageIndex.base))
                 store.query.q = search
                 let view = NavigationStack {
                     ExtensionsManager(focusWhen: false, store: store).navigationTitle("Extensions")
-                    #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
-                    #endif
                 }
                 let shown = try host(view, model: model, size: size, dark: dark)
                 try await Task.sleep(for: .seconds(4))                     // the list, the cards, a page and the icons
@@ -462,17 +446,6 @@ final class ExtensionsPageTests: XCTestCase {
 
     /// A view on screen in a window of its own, by day or by night, until `close()`.
     private struct Shown {
-        #if os(macOS)
-        let window: NSWindow
-        let host: NSView
-        func png() throws -> Data {
-            host.layoutSubtreeIfNeeded()
-            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        }
-        func close() { window.orderOut(nil) }
-        #else
         let window: UIWindow
         func png() throws -> Data {
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
@@ -481,7 +454,6 @@ final class ExtensionsPageTests: XCTestCase {
             return try XCTUnwrap(image.pngData())
         }
         func close() { window.isHidden = true }
-        #endif
     }
 
     /// By day or by night in Pointman's own Day and Night themes, whatever look this device keeps (the Mac's tests run
@@ -489,16 +461,6 @@ final class ExtensionsPageTests: XCTestCase {
     private func host(_ view: some View, model: AppModel, size: CGSize, dark: Bool = false) throws -> Shown {
         let theme = try XCTUnwrap(ThemeRegistry.shared.theme(dark ? LookDefaults.night : LookDefaults.day))
         let root = view.environment(model).lookPalette(theme).environment(\.colorScheme, theme.scheme)
-        #if os(macOS)
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: root.frame(width: size.width, height: size.height)
-            .background(Color(nsColor: .windowBackgroundColor)))
-        window.contentView = host
-        window.orderFront(nil)
-        return Shown(window: window, host: host)
-        #else
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
@@ -506,7 +468,6 @@ final class ExtensionsPageTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: root)
         window.makeKeyAndVisible()
         return Shown(window: window)
-        #endif
     }
 
     private func waitFor(_ ok: @escaping () -> Bool, seconds: Double = 3) async throws {
@@ -597,11 +558,7 @@ final class ExtensionsPageIndex: URLProtocol {
         let side = 128
         guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
-        #if os(macOS)
-        let color = NSColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor
-        #else
         let color = UIColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor
-        #endif
         ctx.setFillColor(color)
         ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
         ctx.setFillColor(CGColor(gray: 1, alpha: 0.4))

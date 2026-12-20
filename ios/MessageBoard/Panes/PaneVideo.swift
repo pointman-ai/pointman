@@ -485,9 +485,6 @@ final class VideoFeed {
 
     var hasSound: Bool { info?.audio != nil }
 
-    /// the captured moment being heard now, while sound plays
-    var soundClock: UInt64? { sink.output?.clock }
-
     /// The speaker button: off, the node hears `{"op": "hint", "audio": false}`, and with no path wanting it
     /// the extension stops capturing, so no microphone is open with no one listening.
     func setSpeaker(_ on: Bool) {

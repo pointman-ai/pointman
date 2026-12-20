@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Panes (MB-342): a pane follows its node's frames (panes.md, "Frames"; stream.proto's, PaneFrames): seq, set,
 /// edits by name, refused, the node away, and inputs only while it's live.
@@ -317,7 +313,6 @@ final class PaneSessionTests: XCTestCase {
         }
     }
 
-    #if os(iOS)
     private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -336,23 +331,4 @@ final class PaneSessionTests: XCTestCase {
         try XCTUnwrap(image.pngData()).write(to: url)
         print("render:", url.path)
     }
-    #else
-    private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
-            .background(Color(nsColor: .windowBackgroundColor)))
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(700))
-        host.layoutSubtreeIfNeeded()
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let url = dir.appendingPathComponent("mac-\(name).png")
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
-        print("render:", url.path)
-    }
-    #endif
 }

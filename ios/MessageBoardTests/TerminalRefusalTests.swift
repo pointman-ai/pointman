@@ -26,7 +26,6 @@ final class TerminalRefusalTests: XCTestCase {
         XCTAssertEqual(TerminalClosedReason.commands(in: Self.refusal), ["pointman core token device <name>"])
     }
 
-    #if os(iOS)
     /// The iPad's terminal tile, as the refusal leaves it: why, with Open again and Done over the terminal, as a PNG in
     /// TERMINAL_REFUSAL_DIR (TEST_RUNNER_TERMINAL_REFUSAL_DIR) for the channel. Skipped without it.
     func testTheIPadsTileShowsWhy() async throws {
@@ -54,5 +53,4 @@ final class TerminalRefusalTests: XCTestCase {
         try XCTUnwrap(image.pngData()).write(to: url)
         print("render:", url.path)
     }
-    #endif
 }

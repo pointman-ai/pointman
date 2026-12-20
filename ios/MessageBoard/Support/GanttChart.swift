@@ -73,11 +73,7 @@ struct GanttChart: View {
     static let header: CGFloat = 48
     /// Behind the names column and the axis: nothing scrolls under them, so on the Mac they're the pane's
     /// sky itself, where a bar drew flat grey (MB-178); the iPhone and iPad keep their translucent bar.
-    #if os(macOS)
-    static let sticky = AnyShapeStyle(Color.clear)
-    #else
     static let sticky = AnyShapeStyle(.bar)
-    #endif
 
     var body: some View {
         GeometryReader { geo in
@@ -863,9 +859,6 @@ struct GanttTarget: View {
                         focus.drag = nil
                         if moved != 0 { shift(side, moved) }
                     })
-                #if os(macOS)
-                .pointerStyle(.frameResize(position: side == .left ? .leading : .trailing))
-                #endif
                 .onHover { inside in hover(inside) }
                 .accessibilityHidden(true)
         }
@@ -1029,10 +1022,6 @@ struct GanttAxis: View, Animatable {
                                 .frame(width: to - from, height: 18)
                                 .offset(x: left + from, y: Self.plans - 9)
                                 .onTapGesture { show(project, ProjectFilter(sprint: sp.id)) }
-                                #if os(macOS)
-                                .clickable()
-                                .help("\(sp.name): show only its tasks")
-                                #endif
                                 .contextMenu { Self.menu(sp.name, project, ProjectFilter(sprint: sp.id), show) }
                                 .accessibilityElement()
                                 .accessibilityLabel("Sprint \(sp.name), \(a.formatted(.dateTime.day().month(.wide))) to \(b.formatted(.dateTime.day().month(.wide)))")
@@ -1057,10 +1046,6 @@ struct GanttAxis: View, Animatable {
                     .onHover { inside in
                         if inside { focus.milestone = m.id } else if focus.milestone == m.id { focus.milestone = nil }
                     }
-                    #if os(macOS)
-                    .clickable()
-                    .help("\(m.title): show only its tasks")
-                    #endif
                     .contextMenu { Self.menu(m.title, m.project, ProjectFilter(milestone: m.id), show) }
                     .accessibilityElement()
                     .accessibilityLabel("\(m.title), \(m.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))")
@@ -1182,9 +1167,6 @@ struct GanttNameRow: View, Equatable {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .clickable()
-            #endif
             .accessibilityLabel("\(row.title), \(row.count)")
             .accessibilityHint(row.open ? "Hides them" : "Shows them")
             .accessibilityIdentifier("gantt-unscheduled")
@@ -1198,9 +1180,6 @@ struct GanttNameRow: View, Equatable {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    #if os(macOS)
-                    .clickable()
-                    #endif
                     .accessibilityLabel(row.open ? "Fold \(row.title)" : "Show \(row.title)'s epics")
                 } else {
                     Color.clear.frame(width: 18)
@@ -1215,9 +1194,6 @@ struct GanttNameRow: View, Equatable {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .clickable()
-                #endif
                 .contextMenu { if let key = row.lane { ProjectLinkItems(key: key) } }     // its board, its link (MB-660)
                 .accessibilityIdentifier("gantt-lane-\(row.ref ?? row.id)")
             }
@@ -1235,9 +1211,6 @@ struct GanttNameRow: View, Equatable {
                         Spacer(minLength: 4)
                         if let owner = row.item?.ownerHandle {             // only on the row hovered or picked, its room kept
                             RefLink(Ref.member(owner)) { Avatar(member: model.members.first { $0.handle == owner }, size: 18) }
-                                #if os(macOS)
-                                .help("Open \(owner)'s profile")
-                                #endif
                                 .opacity(focus.row == row.id ? 1 : 0)
                                 .allowsHitTesting(focus.row == row.id)  // opens their profile once it shows (MB-610)
                         }
@@ -1251,17 +1224,12 @@ struct GanttNameRow: View, Equatable {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .clickable()
-            #endif
             .onHover { inside in                                      // the Mac's pointer, or an iPad's
                 if inside { focus.hovered = row.id } else if focus.hovered == row.id { focus.hovered = nil }
             }
             .accessibilityLabel([row.ref, row.title].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("gantt-row-\(row.ref ?? row.id)")
             .contextMenu { if row.kind == .task, let item = row.item { TaskCloseItems(item: item) } }   // a task's menu (MB-627)
-            .refTargets(row.ref ?? row.title, focus.picked == row.id ? Self.targets(row, model) : [],
-                        live: focus.picked == row.id)   // ⌥⌘L on the picked row, its references looked up for it alone (MB-660)
         }
     }
 }

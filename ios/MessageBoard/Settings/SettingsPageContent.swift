@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import UserNotifications
-#endif
 
 /// One Settings page's sections, the same on the Mac and on iOS (channel 649 [9176]; the before → after table is
 /// in board-docs/settings/proposal.md). The Mac draws them beside its sidebar, iOS on a page pushed from its list.
@@ -19,41 +17,17 @@ struct SettingsPageContent: View {
             GeneralSection()
             NotificationsSection()
             SharePanesSection()
-            #if os(macOS)
-            UpdatesSection()
-            #endif
         case .appearance:
-            #if os(macOS)
-            ThemeSettings(style: .grid)
-            #else
             ThemeSettings()
-            #endif
             PaneLookSection()
         case .keys:
-            #if os(macOS)
-            ReplyBoxSection()
-            #endif
             KeySettings()
         case .terminals:
-            #if os(macOS)
-            TerminalAppSection()
-            #endif
             TerminalSettingsSection()
         case .agents:
-            #if os(macOS)
-            if !SettingsNav.shared.form {                           // an MCP server's form has the page to itself
-                ThisMacSection()
-                AgentPanesSection()
-            }
-            #else
             AgentPanesSection()
-            #endif
             ExtensionsSection()
-            #if os(macOS)
-            if !SettingsNav.shared.form { MarketplaceSection() }
-            #else
             MarketplaceSection()
-            #endif
         case .machines:
             MachineSettingsContent()
         case .security:
@@ -93,30 +67,14 @@ struct BoardSection: View {
 
 /// Pair a Device: the code another device scans (Settings › Pair a device, as the sign-out message says).
 struct PairDeviceRow: View {
-    #if os(macOS)
-    @State private var pairing = false
-    #endif
 
     var body: some View {
-        #if os(macOS)
-        Button("Pair a Device…") { pairing = true }
-            .settingStop(SettingsItem.pair.id, activate: { pairing = true })
-            .accessibilityIdentifier("settings-pair")
-            .sheet(isPresented: $pairing) {
-                NavigationStack {
-                    PairDeviceView()
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { pairing = false } } }
-                }
-                .frame(width: 520)
-            }
-        #else
         NavigationLink {
             PairDeviceView()
         } label: {
             Label("Pair a Device", systemImage: "qrcode")
         }
         .accessibilityIdentifier("settings-pair")
-        #endif
     }
 }
 
@@ -136,11 +94,7 @@ struct SignOutSection: View {
     @State private var confirming = false
 
     private var what: String {
-        #if os(macOS)
-        "This Mac"
-        #else
         UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone"
-        #endif
     }
 
     var body: some View {
@@ -192,20 +146,10 @@ struct GeneralSection: View {
 
 /// Settings › General › Notifications: on the Mac, banners for what needs you; on iOS, whether they're on.
 struct NotificationsSection: View {
-    #if os(macOS)
-    @State private var on = Notifier.enabled
-    #else
     @State private var status: UNAuthorizationStatus = .notDetermined
-    #endif
 
     var body: some View {
         Section {
-            #if os(macOS)
-            Toggle("Banners for mentions, DMs and replies in threads you follow", isOn: $on)
-                .onChange(of: on) { _, on in Notifier.enabled = on }
-                .settingStop(SettingsItem.notifications.id, activate: { on.toggle() })
-                .accessibilityIdentifier("general-notifications")
-            #else
             Group {
                 switch status {
                 case .authorized, .provisional, .ephemeral:
@@ -219,20 +163,14 @@ struct NotificationsSection: View {
                 }
             }
             .accessibilityIdentifier("general-notifications")
-            #endif
         } header: {
             Text("Notifications")
         } footer: {
-            #if os(iOS)
             Text("Pointman checks for new messages in the background and tells you when something lands. With a paid developer account and APNs keys on the server, notifications arrive instantly instead.")
-            #endif
         }
-        #if os(iOS)
         .task { await load() }
-        #endif
     }
 
-    #if os(iOS)
     private func load() async {
         status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
@@ -243,33 +181,9 @@ struct NotificationsSection: View {
         BackgroundRefresh.schedule()
         await load()
     }
-    #endif
 }
 
 // MARK: - Keys
-
-#if os(macOS)
-/// Settings › Keys › Reply box: vim keys in the Mac's reply box (`app.compose.vim`; James, channel 649 [6925]).
-struct ReplyBoxSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let settings = model.config ?? AppConfig()
-        let set = { (on: Bool) in model.saveConfig { _ in [AppConfig.vimKey: .bool(on)] } }
-        Section {
-            Toggle(isOn: Binding(get: { settings.composeVim }, set: set)) {
-                SettingName("Vim keys", settings.file(AppConfig.vimKey))
-            }
-            .settingStop(SettingsItem.vim.id, activate: { set(!settings.composeVim) })
-            .accessibilityIdentifier("keys-vim")
-        } header: {
-            Text("Reply box")
-        } footer: {
-            Text("Esc goes to normal mode (motions, operators, counts, visual), i back to typing; Return sends in either.")
-        }
-    }
-}
-#endif
 
 // MARK: - Privacy & Security
 
@@ -436,10 +350,6 @@ struct TraceKeepSection: View {
 /// Settings › Advanced › Connection: the board, how it keeps up, and the versions.
 struct ConnectionSection: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    /// this Mac's node among your machines (agent.toml's name), which its row opens (MB-660)
-    @State private var machine: String?
-    #endif
 
     var body: some View {
         Section("Connection") {
@@ -450,23 +360,8 @@ struct ConnectionSection: View {
                 LabeledContent("Updates", value: model.liveUpdates ? "Live" : "Polling")
                 if let status = model.status {
                     LabeledContent("Core's version", value: status.server.version)
-                    #if os(macOS)
-                    LabeledContent("This Mac's node") {
-                        if let machine {
-                            let look = model.look(machine: machine)
-                            RefChip(look.state == nil ? RefLook(.machine, machine, state: model.macOnline ? "online" : "offline") : look,
-                                    url: Ref.machine(machine))
-                                .settingRef("advanced.connection.node", Ref.machine(machine))
-                        } else {
-                            Text(model.macOnline ? "Online" : "Offline")
-                        }
-                    }
-                    .task { machine = ThisMacNode.machineHere() }
-                    #endif
                 }
-                #if os(iOS)
                 LabeledContent("This device's name", value: model.deviceName)
-                #endif
             } else {
                 Text("Not connected.").foregroundStyle(.secondary)
             }
@@ -534,8 +429,6 @@ struct AboutSection: View {
             AboutHeader()
                 .settingStop(SettingsItem.about.id)
         }
-        #if os(iOS)
         .listRowBackground(Color.clear)
-        #endif
     }
 }

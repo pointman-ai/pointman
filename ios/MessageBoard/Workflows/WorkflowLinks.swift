@@ -182,12 +182,7 @@ enum WorkflowRefs {
 
     /// A workflow's or a run's link on the pasteboard, to paste in a post, where it reads as its chip.
     static func copy(_ url: URL) {
-        #if os(iOS)
         UIPasteboard.general.string = url.absoluteString
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        #endif
     }
 
     /// The workflows a text links, in order, each once: what a post's W key opens first (post.workflow).

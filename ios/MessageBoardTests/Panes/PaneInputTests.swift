@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Panes (MB-342): an input goes to the node as panes.md's `event`.
 final class PaneInputTests: XCTestCase {

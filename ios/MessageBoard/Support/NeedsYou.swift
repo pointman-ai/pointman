@@ -38,17 +38,11 @@ struct AskedHeader: View {
                 .accessibilityIdentifier("asked-of-you")
             // on iOS the section header's own grey, as "Everything else" has (a .secondary in a header greys it twice)
             Text("oldest first").font(.caption).accessibilityHidden(true)
-                #if os(macOS)
-                .foregroundStyle(.secondary)
-                #endif
             if !typeSize.isAccessibilitySize { Spacer(minLength: Space.s) }
             if let allDone {
                 Button(Self.allDoneTitle, action: allDone)
                     .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(Tone.warm)
                     .accessibilityHint("Clears every request and question here, with Undo")
-                    #if os(macOS)
-                    .help(Keys.shared.hint("Clear everything in Asked of you", "list.done_all"))
-                    #endif
                     .accessibilityIdentifier("asked-all-done")
             }
         }
@@ -155,11 +149,7 @@ struct NeedsYouRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    #if os(macOS)
-    private let avatarSize: CGFloat = 28
-    #else
     private let avatarSize: CGFloat = 34               // the Inbox's rows, so the columns line up
-    #endif
 
     private var where_: String { context.map { "· \($0)" } ?? "" }
 
@@ -168,9 +158,6 @@ struct NeedsYouRow: View {
         if let face {
             RefLink(Ref.member(face.handle)) { Avatar(member: face, size: avatarSize) }
                 .accessibilityLabel("\(face.name)'s profile")
-                #if os(macOS)
-                .help("Open \(face.name)'s profile")
-                #endif
         } else {
             Avatar(member: face, size: avatarSize)
         }
@@ -259,9 +246,6 @@ struct NeedsRecordRow: View {
                 Image(systemName: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
                 if let agent = record.agent {
                     RefLink(Ref.member(agent)) { Text("@\(agent)") }
-                        #if os(macOS)
-                        .help("Open @\(agent)'s profile")
-                        #endif
                 }
                 if let machine = record.machine {
                     if record.agent != nil { Text("·") }
@@ -284,9 +268,6 @@ struct NeedsRecordRow: View {
     @ViewBuilder private func channelLink(@ViewBuilder _ content: () -> some View) -> some View {
         if let channel = record.channel {
             RefLink(Ref.channel(channel)) { content() }
-                #if os(macOS)
-                .help("Open its channel")
-                #endif
         } else {
             content()
         }
@@ -312,7 +293,7 @@ struct NeedsRecordRow: View {
                 Label(button.label, systemImage: record.call != nil ? "phone.fill" : record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
                     .labelStyle(.titleAndIcon).lineLimit(1)
             }
-            .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize().clickable()
+            .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize()
             .accessibilityIdentifier("needs-record-open")
         }
     }
@@ -382,9 +363,5 @@ struct NeedsRecordRow: View {
         return r.state == "done" ? Tone.done : Tone.needsYou
     }
 
-    #if os(macOS)
-    private let avatarSize: CGFloat = 28
-    #else
     private let avatarSize: CGFloat = 34               // a post's face, so the columns line up
-    #endif
 }

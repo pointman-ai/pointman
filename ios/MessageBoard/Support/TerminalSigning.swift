@@ -269,7 +269,7 @@ struct MachineKeyCheckSheet: View {
                     Text(Self.command).font(.mono(.callout)).textSelection(.enabled).lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Spacer(minLength: Space.s)
-                    Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered).clickable()
+                    Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered)
                         .accessibilityIdentifier("key-check-copy")
                 }
                 .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -296,27 +296,16 @@ struct MachineKeyCheckSheet: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("key-check-trust")
             }
-            #if os(iOS)
             .controlSize(.large)
-            #endif
         }
         .padding(Space.xl)
-        #if os(iOS)
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
-        #else
-        .frame(width: 440)
-        #endif
         .lookScheme()
     }
 
     private func copy() {
-        #if os(iOS)
         UIPasteboard.general.string = Self.command
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Self.command, forType: .string)
-        #endif
         copied = true
     }
 }

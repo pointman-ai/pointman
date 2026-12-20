@@ -134,10 +134,8 @@ struct FailedLine: View {
                 } label: {
                     if trying { MarkLoader().controlSize(.small) } else { Text("Try again").fontWeight(.semibold) }
                 }
-                .buttonStyle(.borderless).foregroundStyle(Tone.new).clickable()
-                #if os(iOS)
+                .buttonStyle(.borderless).foregroundStyle(Tone.new)
                 .frame(minHeight: 44)
-                #endif
                 .disabled(trying)
             }
         }
@@ -187,7 +185,7 @@ struct LoadFailedView: View {
             } label: {
                 if trying { MarkLoader() } else { Text("Try Again") }
             }
-            .inkButton().clickable()
+            .inkButton()
             .disabled(trying)
             .padding(.top, Space.xs)
         }
@@ -232,10 +230,8 @@ struct LoadFailedRow: View {
             } label: {
                 if trying { MarkLoader().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
             }
-            .buttonStyle(.borderless).foregroundStyle(Tone.new).clickable()
-            #if os(iOS)
+            .buttonStyle(.borderless).foregroundStyle(Tone.new)
             .frame(minWidth: 44, minHeight: 44)
-            #endif
             .disabled(trying)
         }
         .accessibilityElement(children: .combine)
@@ -262,10 +258,8 @@ struct StaleBanner: View {
             } label: {
                 if trying { MarkLoader().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
             }
-            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
-            #if os(iOS)
+            .buttonStyle(.plain).foregroundStyle(Tone.new)
             .frame(minWidth: 44, minHeight: 44)
-            #endif
             .disabled(trying)
         }
         .font(.footnote)

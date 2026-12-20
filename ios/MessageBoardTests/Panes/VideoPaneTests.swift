@@ -3,11 +3,7 @@ import ImageIO
 import Network
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Video panes (Panes/PaneVideo.swift; docs/dev/video.md; #extensions "Cam", channel 11576): a frame on the
 /// wire and the attach as the node has them (vidnode's known answers, node/src/video.rs on vidnode/video,
@@ -78,9 +74,6 @@ final class VideoPaneTests: XCTestCase {
         let info = DirectInfo(port: 7744, addrs: ["192.168.1.20", "fd7a::1"])
         XCTAssertEqual(info.lan(.video).map(\.absoluteString), ["ws://192.168.1.20:7744/video", "ws://[fd7a::1]:7744/video"])
         XCTAssertEqual(info.lan.map(\.absoluteString), ["ws://192.168.1.20:7744/term", "ws://[fd7a::1]:7744/term"], "terminals' unchanged")
-        #if os(macOS)
-        XCTAssertEqual(info.loopback(mine: ["fd7a::1"], .video)?.absoluteString, "ws://127.0.0.1:7744/video")
-        #endif
         XCTAssertEqual(DirectKind.video.alpn, Data("pointman/video/1".utf8))
         XCTAssertEqual(IrohPaths.alpn, Data("pointman/term/1".utf8))
     }
@@ -418,7 +411,6 @@ final class VideoPaneTests: XCTestCase {
         feed.stop()
     }
 
-    #if os(iOS)
     /// On a phone, as PNGs in VIDEO_SHOTS_DIR (TEST_RUNNER_VIDEO_SHOTS_DIR), skipped without it: the test pattern drawn
     /// aspect-fit under its header's line, and "No direct path" when nothing answers.
     func testDrawnOnAPhone() async throws {
@@ -497,7 +489,6 @@ final class VideoPaneTests: XCTestCase {
         }
         return image.jpegData(compressionQuality: 0.8) ?? Data()
     }
-    #endif
 
     // MARK: - helpers
 

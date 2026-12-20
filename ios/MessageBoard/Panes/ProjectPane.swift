@@ -253,9 +253,6 @@ struct ArchivedBanner: View {
             if restoring { MarkLoader().controlSize(.small) }
             Button("Restore", action: restore)
                 .disabled(restoring)
-                #if os(macOS)
-                .help(Keys.shared.hint("Bring \(project.key) back into the lists", "project.archive"))
-                #endif
                 .accessibilityIdentifier("project-restore")
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -467,7 +464,6 @@ struct ProjectPane: View {
     }
 }
 
-#if os(iOS)
 /// A project's own screen in the iPhone's Projects (the iPad and the Mac open a Project panel): core's board, or, for a
 /// project an extension serves, its board pane, as a Project panel shows it. Core's projects list says which.
 struct ProjectScreen: View {
@@ -497,7 +493,6 @@ struct ProjectScreen: View {
         .task { if !connected.loaded { await connected.load(model.api) } }
     }
 }
-#endif
 
 /// A native project in a panel: its board and timeline, as in Projects, or the Roadmap. A card opens beside the board
 /// on the Mac, in a sheet on the iPhone and iPad (CardSheet).
@@ -513,34 +508,9 @@ private struct NativeProjectPane: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        HStack(spacing: 0) {
-            board(open: { id in withAnimation(.snappy(duration: 0.25)) { card = id } })
-                .id(home)
-            if let card {
-                Divider()
-                ProjectItemView(id: card)
-                    .id(card)
-                    .environment(\.besideBoard, true)
-                    .frame(minWidth: 320, idealWidth: 420, maxWidth: 520)
-                    .overlay(alignment: .topTrailing) {
-                        Button { withAnimation(.snappy(duration: 0.25)) { self.card = nil } } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain).padding(Space.s)
-                        .keyboardShortcut(.cancelAction)
-                        .help("Put the card away (Esc)")
-                        .accessibilityLabel("Put the card away")
-                    }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .modifier(PutsAwayDeleted(card: $card))
-        #else
         board(open: { card = $0 })
             .id(home)
             .modifier(CardSheet(card: $card))
-        #endif
     }
 }
 
@@ -558,7 +528,6 @@ struct PutsAwayDeleted: ViewModifier {
     }
 }
 
-#if os(iOS)
 /// A task's card in a sheet, Done to put it away. A post opened from its Posts puts the sheet away first, as a link
 /// followed from a link's pane does, so the post never opens behind it (loupe, channel 14876 [15015]).
 struct CardSheet: ViewModifier {
@@ -578,7 +547,6 @@ struct CardSheet: ViewModifier {
         }
     }
 }
-#endif
 
 /// A Project panel with no project yet: the connected ones, then Add a project board, all by keyboard
 /// (KeyPicker; James, 5179 [5994]).
@@ -671,14 +639,9 @@ struct AddProjectSheet: View {
             .padding(Space.l)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .navigationTitle(making ? "A new Pointman project" : "Add a project board")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 440)
-        #endif
         .task { await ask() }
     }
 

@@ -369,9 +369,6 @@ struct PaneCardPicker: View {
             }
         }
         .padding(Space.l)
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 360)
-        #endif
         .onAppear {
             if pick == .labels { chosen = Set(source.field(id, "labels").map(Self.names) ?? board?.details[id]?.labels ?? []) }
         }
@@ -494,9 +491,6 @@ struct PaneNewCard: View {
             }
         }
         .padding(Space.l)
-        #if os(macOS)
-        .frame(minWidth: 380)
-        #endif
         .onAppear { focused = true }
     }
 

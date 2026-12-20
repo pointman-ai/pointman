@@ -346,11 +346,8 @@ struct ChannelStatusFold: View {
             .scaleEffect(lit && !reduceMotion ? 1.02 : 1)
             .padding(.horizontal, inset)
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .simultaneousGesture(swipeDown(open))
-        #if os(macOS)
-        .help(open ? "Hide them" : "Show each, with Stop")
-        #endif
         .accessibilityLabel(set.counts.map { $0.kind.count($0.n) }.joined(separator: ", "))
         .accessibilityHint(open ? "Hides them" : "Shows each, with Stop")
         .accessibilityIdentifier("status-pill")
@@ -378,11 +375,7 @@ struct ChannelStatusFold: View {
             if set.urgent?.warm == true {
                 Image(systemName: "exclamationmark.circle").font(.caption.weight(.semibold)).foregroundStyle(Tone.warm)
             }
-            #if os(macOS)
-            Text(text).font(.callout.weight(.medium)).lineLimit(1).foregroundStyle(filled ? Tone.ink : .primary)
-            #else
             Text(text).font(.subheadline.weight(.medium)).lineLimit(1).foregroundStyle(filled ? Tone.ink : .primary)
-            #endif
         }
     }
 
@@ -450,10 +443,6 @@ struct ChannelStatusLines: View {
         .accessibilityAddTraits(tappable ? .isButton : [])
         .accessibilityHint(elsewhere ? "Opens that channel" : line.run != nil ? "Shows what it's been doing" : line.post != nil ? "Opens the post" : "")
         .accessibilityIdentifier("thread-status-\(line.handle)")
-        #if os(macOS)
-        .help(line.label)
-        .hoverTarget()
-        #endif
         .contextMenu {
             if model.canOpenTerminals {
                 Button { Task { await model.openSession(line.handle) } } label: {
@@ -527,9 +516,6 @@ struct RunHistory: View {
                 RefLink(RefTarget.run(run).url) {         // the run itself (MB-660)
                     Text(RefTarget.run(run).title).font(.mono(.caption)).foregroundStyle(Tone.new)
                 }
-                #if os(macOS)
-                .help("Open the run")
-                #endif
             }
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
             if let steps, !steps.isEmpty {
@@ -553,13 +539,9 @@ struct RunHistory: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .linksLeaveSheet()        // a link in it goes where it says, the popover (a sheet on the iPhone) out of the way
-        #if os(macOS)
-        .frame(width: 380, height: 420)
-        #else
         .frame(minWidth: 320, minHeight: 360)
         .presentationDetents([.medium, .large])
         .presentationCompactAdaptation(.sheet)
-        #endif
         .task {
             while !Task.isCancelled {
                 await model.untilBack()

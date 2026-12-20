@@ -1,9 +1,7 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
-#if os(iOS)
 import UIKit
-#endif
 
 // Pairing a new device from an app you're signed in on (James, channel 649 [1990]; core's side
 // 6231d43, [1999]): Settings › Pair a device asks core for a one-time code (10 minutes) and shows
@@ -29,11 +27,7 @@ typealias PairingRequest = PairingLink
 enum Pairing {
     /// This device's name, as Settings › Apps shows it on your other devices.
     static var deviceName: String {
-        #if os(iOS)
         UIDevice.current.name
-        #else
-        ThisMacName.shown() ?? "Mac"
-        #endif
     }
 
     /// Trades a one-time code for this device's own app token (CreateApp, which takes no token: the client's is empty).
@@ -89,11 +83,7 @@ enum Pairing {
     }
 
     private static var deviceKind: String {
-        #if os(iOS)
         "mobile"
-        #else
-        "desktop"
-        #endif
     }
 
     /// A plain request on the Wire (its key checked by PinnedTrust): the status and the JSON object answered.
@@ -306,12 +296,8 @@ struct AllowOnMacView: View {
             if let why = allowing.refused {
                 Text("Not allowed").font(.title2.bold())
                 Text(why).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                #if os(iOS)
                 Button("Pair again") { scanning = true }.inkButton()     // a new code from the Mac: the way forward
                 Button("Close") { model.allowing = nil }.buttonStyle(.bordered)
-                #else
-                Button("Close") { model.allowing = nil }.inkButton()
-                #endif
             } else {
                 Text("Allow on your Mac").font(.title2.bold())
                 // the number first, at every size: it's all the person needs
@@ -329,7 +315,6 @@ struct AllowOnMacView: View {
             Spacer()
         }
         .pairingScreen()
-        #if os(iOS)
         .sheet(isPresented: $scanning) {
             QRScannerSheet { text in
                 scanning = false
@@ -341,7 +326,6 @@ struct AllowOnMacView: View {
                 }
             }
         }
-        #endif
     }
 }
 
@@ -349,11 +333,7 @@ struct AllowOnMacView: View {
 /// the link to copy (for a Mac, which has no camera to scan with), and a new code once it runs out.
 struct PairDeviceView: View {
     /// big enough for a phone's camera across a desk: 260 was hard to scan from the Mac (James, channel 649 [9157])
-    #if os(macOS)
-    static let qrSize: CGFloat = 380
-    #else
     static let qrSize: CGFloat = 340
-    #endif
     @Environment(AppModel.self) private var model
     @State private var code: BoardV1.PairingCode?
     @State private var expires: Double = 0
@@ -426,12 +406,7 @@ struct PairDeviceView: View {
     }
 
     private func copy(_ text: String) {
-        #if os(iOS)
         UIPasteboard.general.string = text
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
     }
 }
 

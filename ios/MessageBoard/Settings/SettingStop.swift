@@ -122,26 +122,7 @@ struct SettingStopKeys: ViewModifier {
     @Environment(\.settingStops) private var stops
 
     func body(content: Content) -> some View {
-        #if os(macOS)
-        if let stops {
-            let _ = stops.order.act(id, actions)        // what it does as drawn now
-            let on = stops.current.wrappedValue == id
-            content
-                .background {
-                    RoundedRectangle(cornerRadius: Radius.control)
-                        .fill(on ? Tone.working.opacity(Fill.chip) : .clear)
-                        .padding(.horizontal, -Space.s).padding(.vertical, -Space.xs)
-                }
-                .id(id)
-                .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { stops.order.set(id, $0) }
-                .onDisappear { stops.order.set(id, nil) }
-                .accessibilityIdentifier("stop-\(id)")
-        } else {
-            content.id(id)
-        }
-        #else
         content.id(id)
-        #endif
     }
 }
 

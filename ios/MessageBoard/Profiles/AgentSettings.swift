@@ -65,18 +65,7 @@ struct AgentSettingsSection: View {
                             try await save(changes)
                         }
                     } label: {
-                        #if os(macOS)
-                        // a Mac list draws a link as plain text, like the rows above it: in the tint, with its chevron,
-                        // it reads as something to open
-                        HStack {
-                            Text("Edit how it runs").foregroundStyle(Tone.new)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
-                        #else
                         Text("Edit how it runs")
-                        #endif
                     }
                 }
             } else if let failure {
@@ -88,9 +77,6 @@ struct AgentSettingsSection: View {
         } header: {
             Text("How it runs")
                 // ⌥⌘L on the Mac: its machine, its profile, who last edited it and the extensions it has (MB-660)
-                .refTargets("How @\(handle) runs", (agent.map(AgentSettings.targets) ?? [])
-                            + AgentExtensions.granted(to: handle, in: model.extensions ?? []).map { RefTarget(model.look(extension: $0.id), Ref.ext($0.id)) },
-                            level: .header)
         } footer: {
             if let agent {
                 if let by = agent.updatedBy, agent.source == "core" {     // who edited it opens their profile (MB-660)
@@ -215,9 +201,7 @@ struct AgentNotesEditor: View {
             }
             .formStyle(.grouped)
             .navigationTitle("Notes for @\(handle)")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -228,9 +212,6 @@ struct AgentNotesEditor: View {
                 }
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 460, minHeight: 340)
-        #endif
         .onAppear {
             draft = original
             focused = true
@@ -265,9 +246,6 @@ struct AgentProfileRow: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("The \(e.name) profile: open its page")
-                #if os(macOS)
-                .clickable()
-                #endif
             } else {
                 Text(model.extensions == nil ? id : "\(id), not in the catalogue now")
             }
@@ -362,9 +340,6 @@ struct AgentExtensionsSection: View {
             } label: {
                 Label("Add Extension", systemImage: "plus")
             }
-            #if os(macOS)
-            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
-            #endif
             .disabled(working != nil)
             .accessibilityIdentifier("agent-extension-add")
         }
@@ -631,9 +606,7 @@ struct AgentSettingsEditor: View {
                 .multilineTextAlignment(.trailing)
                 .labelsHidden()
                 .autocorrectionDisabled()
-                #if os(iOS)
                 .textInputAutocapitalization(.never)
-                #endif
         }
     }
 
@@ -642,9 +615,7 @@ struct AgentSettingsEditor: View {
             TextField(title, value: value, format: .number)
                 .multilineTextAlignment(.trailing)
                 .labelsHidden()
-                #if os(iOS)
                 .keyboardType(.decimalPad)
-                #endif
                 .frame(maxWidth: 120)
         }
     }

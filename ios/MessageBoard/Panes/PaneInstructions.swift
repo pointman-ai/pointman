@@ -170,13 +170,6 @@ struct PaneInstructionsCard: View {
     private func label(_ what: String, key id: String) -> some View {
         HStack(spacing: 6) {
             Text(what).fontWeight(.semibold)
-            #if os(macOS)
-            let k = Keys.shared.symbols(id)
-            if !k.isEmpty {
-                Text(k).font(.caption2.weight(.semibold)).padding(.horizontal, 5).padding(.vertical, 1)
-                    .overlay(Capsule().strokeBorder(ForegroundStyle().opacity(0.5)))
-            }
-            #endif
         }
     }
 }

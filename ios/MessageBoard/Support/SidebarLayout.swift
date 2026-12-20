@@ -86,17 +86,4 @@ extension AppConfig {
 extension AppModel {
     /// The sidebar as you've arranged it.
     var sidebarLayout: SidebarLayout { SidebarLayout(config) }
-
-    /// Changes the sidebar: shown at once, then saved to your settings on every device (app.toml's layer, or the
-    /// one each setting comes from). Nil when it's saved, else why not (shown in the notice).
-    @discardableResult
-    func arrangeSidebar(_ change: @escaping (inout SidebarLayout) throws -> Void) async -> String? {
-        await setConfig { config in
-            var layout = config.sidebar
-            try change(&layout)
-            let now = layout.values
-            let before = config.sidebar.values
-            return now.filter { before[$0.key] != $0.value }
-        }
-    }
 }

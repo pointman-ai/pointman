@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// The Project pane (MB-377): core's projects list, the extensions' boards that open projects, what
 /// their `targets` command answers, keys, and the layout's `project` kind.
@@ -316,7 +312,6 @@ final class ArchiveCore: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-#if os(iOS)
 /// Archived boards drawn on the iPhone (MB-537), by day and by night, as PNGs in ARCHIVE_RENDER_DIR
 /// (TEST_RUNNER_ARCHIVE_RENDER_DIR): Projects with Archived open, an archived board opened by its key with its banner,
 /// and the one confirm. Skipped without it.
@@ -400,4 +395,3 @@ final class ArchiveRenderTests: XCTestCase {
                         then: { $0.askArchive("PFE") })
     }
 }
-#endif

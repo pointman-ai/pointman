@@ -240,16 +240,7 @@ enum SecretReveal {
 /// concealed, so clipboard managers leave it out of their history.
 enum SecretCopy {
     static func copy(_ value: String) {
-        #if os(macOS)
-        let board = NSPasteboard.general
-        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-        board.clearContents()
-        board.declareTypes([.string, concealed], owner: nil)
-        board.setString(value, forType: .string)
-        board.setString("", forType: concealed)
-        #else
         UIPasteboard.general.setItems([["public.utf8-plain-text": value]], options: [.localOnly: true])
-        #endif
     }
 }
 
@@ -377,9 +368,7 @@ struct SecretChip: View {
                 trailing
             }
             .padding(.horizontal, 9).padding(.vertical, 4)
-            #if os(iOS)
             .frame(minHeight: 32)
-            #endif
             .contentShape(SecretChipStyle.shape)
         }
         .buttonStyle(SecretChipStyle(tint: tint, quiet: phase.isHidden))
@@ -389,7 +378,6 @@ struct SecretChip: View {
             reveal()
             return .handled
         }
-        .clickable()
         .help(help)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
@@ -473,13 +461,13 @@ struct SecretChip: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(copied ? Tone.done : Tone.new)
                 }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
                 .help("Copy the value (C on a selected post)")
                 .accessibilityIdentifier("secret-copy")
                 Button(action: hide) {
                     Image(systemName: "eye.slash").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
                 .help("Hide it")
                 .accessibilityLabel("Hide \(name)")
                 .accessibilityIdentifier("secret-hide")

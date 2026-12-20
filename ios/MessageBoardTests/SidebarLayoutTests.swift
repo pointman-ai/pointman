@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Your sidebar's folds and items (James, channel 649 [11146]): read from `app.sidebar.folded` and `app.sidebar.items`,
 /// and changed as the sidebar changes them. Your groups are core's rows, not settings (MB-822).
@@ -70,7 +66,6 @@ final class SidebarLayoutTests: XCTestCase {
     }
 }
 
-#if os(iOS)
 /// The iPad's sidebar from `app.sidebar.items`, and its tabs while it's narrow (James, channel 9921 [12920], [12928], [12929]):
 /// your items in your order, less Telemetry, which it hasn't. The iPhone's tabs are its own (`app.phone.tabs`, MB-972:
 /// ThreadsAndTabsTests); on either, a list that isn't a tab opens in its sheet (loupe, [12943]).
@@ -482,4 +477,3 @@ final class TouchSidebarTests: XCTestCase {
         }
     }
 }
-#endif

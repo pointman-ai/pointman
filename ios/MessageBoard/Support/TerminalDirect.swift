@@ -84,12 +84,7 @@ struct DirectInfo: Equatable {
     /// terminal's machine is this one (one of its addresses is ours, or it named none), so a terminal on
     /// another machine doesn't knock on this Mac's own node first (loupe, 6653 [6737]).
     func loopback(mine: Set<String>, _ kind: DirectKind = .terminal) -> URL? {
-        #if os(macOS)
-        guard port != nil, addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
-        return url("127.0.0.1", kind)
-        #else
         return nil
-        #endif
     }
 
     /// The machine's own addresses, tried together.
@@ -352,27 +347,11 @@ protocol RelayAware: AnyObject {
 }
 
 /// Whether this process may reach past 127.0.0.1 on a direct path: the machine's addresses on the network, and an
-/// iroh endpoint (MB-788). Same shape as `Keychain.usesTheKeychain`: the iPhone app and the team-signed Pointman
-/// app on the Mac, never under XCTest or a harness. Keys-smoke and the bench are ad hoc signed, a new app to macOS
-/// with every build, so each one's first LAN dial or UDP bind raised its own "find devices on local networks?"
-/// alert on James's screen; loopback needs no permission.
+/// iroh endpoint (MB-788). The iPhone and iPad app always may; tests set `TermAttach.network` themselves.
 enum DirectNetwork {
-    /// The Keychain's rule, one function: the signed Pointman app only.
-    static func usesTheNetwork(bundle: String?, underTests: Bool, team: @autoclosure () -> String?) -> Bool {
-        Keychain.usesTheKeychain(bundle: bundle, underTests: underTests, team: team())
-    }
-
-    private static var underTests: Bool {
-        NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-    }
-
     /// Whether a real socket may go past 127.0.0.1: what the iroh endpoint's bind asks.
     static var reachesBeyondThisMac: Bool {
-        #if os(macOS)
-        usesTheNetwork(bundle: Bundle.main.bundleIdentifier, underTests: underTests, team: Keychain.signingTeam)
-        #else
         true
-        #endif
     }
 }
 

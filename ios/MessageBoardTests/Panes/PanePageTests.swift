@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Panes (MB-342): a `page` pane loads only its own pane's paths from core, and its one way out is an input.
 final class PanePageTests: XCTestCase {

@@ -114,7 +114,6 @@ struct MentionBadge: View {
                     .accessibilityAddTraits(.isLink)
                     .accessibilityHint("Opens the first mention of you you haven't seen")
                     .help("Open the next mention of you you haven't seen")
-                    .clickable()
             } else {
                 badge
             }

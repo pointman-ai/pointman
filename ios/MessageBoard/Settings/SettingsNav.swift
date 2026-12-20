@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// Where Settings is: the Mac window's page (kept, so ⌘, opens on it again), the iPhone's and iPad's pages
 /// pushed, and a setting to land on once its page shows (a search's pick, a link's `#item`). Links open it:
@@ -29,10 +26,6 @@ final class SettingsNav {
     var shown = false
     /// iOS: the pages pushed over the list
     var path: [SettingsPage] = []
-    /// The Mac: where the keys are, "search", "pages" or a row's stop (nil: nowhere of Settings'), for the hints
-    /// and keys-smoke
-    var keysAt: String?
-    /// The Mac: a field on the page has the keys (MCP servers' form), so the hints say how to leave it
     var typing = false
     /// The Mac: a form is open on the page (MCP servers' Add or Edit), where Esc cancels and ⌘Return saves
     var form = false
@@ -48,13 +41,8 @@ final class SettingsNav {
         let page = page.shown ? page : .general
         self.page = page
         target = item
-        #if os(macOS)
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        NSApp.activate()
-        #else
         path = [page]
         shown = true
-        #endif
     }
 
     /// Opens a settings link, true if it was one.

@@ -8,11 +8,7 @@ import SwiftUI
 enum PostShape {
     static let foldLines = 8
 
-    #if os(macOS)
-    static let charsPerLine = 90
-    #else
     static let charsPerLine = 40
-    #endif
 
     /// The lines some text takes, counting wrapped lines roughly.
     static func lines(_ text: String, charsPerLine: Int = charsPerLine) -> Int {
@@ -136,10 +132,8 @@ struct PostBody: View {
                     }
                 }
                     .font(.footnote.weight(.semibold)).foregroundStyle(Tone.new)
-                    .buttonStyle(.plain).clickable()
-                    #if os(iOS)
+                    .buttonStyle(.plain)
                     .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                    #endif
                     .accessibilityIdentifier("fold-post")
             }
         }
@@ -186,11 +180,7 @@ struct PostCode: View {
     let code: CodeBlock
     var lines: Int? = nil
 
-    #if os(macOS)
-    static let font = Font.mono(.callout).weight(.regular)
-    #else
     static let font = Font.mono(.footnote).weight(.regular)
-    #endif
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
@@ -234,9 +224,7 @@ struct PostCode: View {
         .background(LookTrack(), in: shape)
         .overlay(shape.strokeBorder(LookEdge()))
         .clipShape(shape)
-        #if os(iOS)
         .background { CodeFrame.reader }                     // where it is, so a sideways drag here scrolls it
-        #endif
     }
 }
 
@@ -273,31 +261,18 @@ private struct CopyCode: View {
 
     var body: some View {
         Button {
-            #if os(iOS)
             UIPasteboard.general.string = text
-            #else
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            #endif
             copied = true
             Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
         } label: {
             Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, Space.s)
-                #if os(iOS)
                 .frame(minWidth: 44, minHeight: 30)
-                #else
-                .frame(minHeight: 24)
-                #endif
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(copied ? AnyShapeStyle(Tone.done) : AnyShapeStyle(.secondary))
-        #if os(macOS)
-        .hoverTarget()
-        .help("Copy the code")
-        #endif
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
         .accessibilityLabel(copied ? "Copied" : "Copy code")
         .accessibilityIdentifier("copy-code")
@@ -342,7 +317,6 @@ enum PostBlocks {
     }
 }
 
-#if os(iOS)
 /// The code blocks' frames in a post (in its "post" coordinate space): a sideways drag that starts
 /// on one scrolls the code, and mustn't also swipe the post to reply (MessageRow).
 struct CodeFrame: PreferenceKey {
@@ -354,4 +328,3 @@ struct CodeFrame: PreferenceKey {
         GeometryReader { g in Color.clear.preference(key: CodeFrame.self, value: [g.frame(in: .named(space))]) }
     }
 }
-#endif

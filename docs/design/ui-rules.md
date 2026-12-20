@@ -1,13 +1,12 @@
 # Rules for agents building UI
 
-Read this before you change anything under `ios/` or `macos/`, and review a change against it.
+Read this before you change anything under `ios/`, and review a change against it.
 These are the laws of UX from the design review ([docs/design/ux-laws](ux-laws/)) turned into
-rules you can check, for these two apps.
+rules you can check, for the iPhone and iPad app.
 
 ## One look per state
 
-Every badge, dot, card and tint comes from `ios/MessageBoard/Support/Tokens.swift`. Both apps
-compile it.
+Every badge, dot, card and tint comes from `ios/MessageBoard/Support/Tokens.swift`.
 
 | Look | Means | Use |
 |---|---|---|
@@ -78,9 +77,9 @@ with a shape or a word beside it (◆ needs you, ✕ failed, ◌ working, ● un
 
 ## Type: Geist and Geist Mono
 
-Both apps draw in Geist, and in Geist Mono for data (brand v2, MB-800; `ios/MessageBoard/Support/Type.swift`, the faces
+The app draws in Geist, and in Geist Mono for data (brand v2, MB-800; `ios/MessageBoard/Support/Type.swift`, the faces
 in `ios/Fonts`). SwiftUI's text styles are Geist's: `.font(.body)`, `.font(.caption)` and the rest take the brand's face,
-size and weight, Dynamic Type scales them on iOS and AppZoom on the Mac. Captions are prose too, so footnote, caption and
+size and weight, and Dynamic Type scales them. Captions are prose too, so footnote, caption and
 caption2 are Geist Sans with tabular digits; only `label` (the caps section labels) is Mono.
 
 - **Mono is for data only:** times, durations, counts, versions, sizes, machine names, `#channel`s and post numbers, and
@@ -116,14 +115,11 @@ highlight on the sky, white by night and black by day. The dots never move or gr
    screen never waits for one: it opens with what it showed last, or what was fetched ahead
    (`Support/ScreenCache.swift`), and refreshes underneath. Time new screens with `Perf.start` /
    `Perf.end` (`Support/Perf.swift`; `testPerfTour` in the iPhone UI tests). *(Doherty)*
-2. **Hit areas are at least 44 × 44 pt on the iPhone and 24 × 24 pt on the Mac.** On the Mac,
-   give them a hover state and the hand cursor: `.hoverTarget()` on an icon button does all
-   three, `.clickable()` alone is for text links. *(Fitts)*
+2. **Hit areas are at least 44 × 44 pt.** *(Fitts)*
 3. **At most 5 items in a menu, toolbar or picker before a More.** Put the most used first and
    destructive ones last. *(Hick, Serial position)*
 4. **Use the platform's pattern before inventing one,** and say which app it's from (Slack, Mail,
-   iMessage, Finder). On the Mac, every action has a keyboard path, shown in its menu, tooltip
-   or the key map (`KeyMapSheet`): thread actions go in the Thread menu (`ThreadCommand`). *(Jakob)*
+   iMessage, Finder). *(Jakob)*
 5. **One meaning, one look.** Use the tokens and shared components above. *(Similarity, Common
    region)*
 6. **Red means "needs you" or "failed", nothing else.** Orange means a decision or running
@@ -144,5 +140,4 @@ highlight on the sky, white by night and black by day. The dots never move or gr
     actions (`.accessibilityAction`). At accessibility sizes, rows stack instead of truncating
     (`dynamicTypeSize.isAccessibilitySize`). Put a render of each new screen in the result post:
     `ios/MessageBoardTests/RenderTests.swift` draws iPhone screens at the default and the largest
-    size, light and dark, on the simulator; `testRender…` in `macos/MessageBoardMacTests` draws
-    the Mac's.
+    size, light and dark, on the simulator.

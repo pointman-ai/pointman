@@ -550,7 +550,7 @@ extension API: ThemesSource {}
     /// redraws what reads ActiveLook; the hook is set once `shared` exists, as init must never reach it.
     static let shared: ThemeRegistry = {
         let registry = ThemeRegistry(cache: NSClassFromString("XCTestCase") == nil
-                                     ? URL.applicationSupportDirectory.appending(path: "\(PairedBoard.folder("MessageBoard"))/themes.json") : nil)
+                                     ? URL.applicationSupportDirectory.appending(path: "MessageBoard/themes.json") : nil)
         registry.changed = { ActiveLook.shared.reload(force: true) }
         return registry
     }()

@@ -63,21 +63,12 @@ struct MarkLoader: View {
 
     /// about as tall as a spinner of that control size (the Mac's are bigger)
     static func height(_ size: ControlSize) -> CGFloat {
-        #if os(macOS)
-        switch size {
-        case .mini: 10
-        case .small: 16
-        case .large, .extraLarge: 32
-        default: 24
-        }
-        #else
         switch size {
         case .mini: 10
         case .small: 14
         case .large, .extraLarge: 32
         default: 20
         }
-        #endif
     }
 }
 

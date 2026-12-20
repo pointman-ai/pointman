@@ -36,9 +36,6 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertTrue(SettingsItem.search("terminal opacity").contains(.terminalOpacity))
         XCTAssertTrue(SettingsItem.search("zzzz").isEmpty)
         XCTAssertTrue(SettingsItem.search("  ").isEmpty)
-        // what this device doesn't show isn't found: the Mac's zoom and terminal app on an iPhone
-        XCTAssertFalse(SettingsItem.search("zoom").contains(.zoom))
-        XCTAssertFalse(SettingsItem.search("ghostty").contains(.terminalApp))
     }
 
     func testLinksOpenAPageAndARow() throws {

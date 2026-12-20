@@ -30,7 +30,7 @@ struct DiskCache {
         guard let api, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let key = SHA256.hash(data: Data("\(api.baseURL.absoluteString)|\(api.token)".utf8))
             .prefix(8).map { String(format: "%02x", $0) }.joined()
-        folder = caches.appending(path: "\(PairedBoard.folder())/boards/\(key)", directoryHint: .isDirectory)
+        folder = caches.appending(path: "Pointman/boards/\(key)", directoryHint: .isDirectory)
     }
 
     func channel(_ id: Int) -> ChannelDetail? { timedChannel(id)?.detail }

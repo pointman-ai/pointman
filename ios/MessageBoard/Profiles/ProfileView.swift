@@ -175,11 +175,7 @@ struct ProfileView: View {
 
     /// on the Mac its panel (MB-737); on the iPhone and iPad a push onto the stack the profile is in
     @ViewBuilder private func link<Label: View>(_ route: Route, @ViewBuilder _ label: @escaping () -> Label) -> some View {
-        #if os(macOS)
-        RouteLink(route: route, label: label)
-        #else
         NavigationLink(value: route, label: label)
-        #endif
     }
 
     private var editor: some View {

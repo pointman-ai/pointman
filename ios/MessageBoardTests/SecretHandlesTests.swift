@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Who else may use a secret, typed in the add card (James, 649 [6585]): whatever's between the handles,
 /// they come out as @handles one space apart, and the one being typed is left for the @ list.

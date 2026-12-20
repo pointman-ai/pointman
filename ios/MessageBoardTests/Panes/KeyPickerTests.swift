@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Pickers by keyboard (James, 5179 [5994]): what typing finds, in what order, and where ↑/↓ land.
 final class KeyPickerTests: XCTestCase {

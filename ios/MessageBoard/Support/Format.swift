@@ -607,36 +607,6 @@ struct LinkRun: TextAttribute {}
 /// The link h/l have ringed in a selected post's text (the Mac's PostItems, MB-682), marked so its ring can be drawn round it.
 struct ItemRing: TextAttribute {}
 
-enum LinkText {
-    /// The text with every link run marked as a LinkRun; `ring`'s runs as an ItemRing too.
-    static func text(_ attributed: AttributedString, ring: URL? = nil) -> Text {
-        var out = Text("")
-        for (url, range) in attributed.runs[\.link] {
-            let piece = Text(AttributedString(attributed[range]))
-            guard let url else { out = out + piece; continue }
-            out = out + (url == ring ? piece.customAttribute(LinkRun()).customAttribute(ItemRing()) : piece.customAttribute(LinkRun()))
-        }
-        return out
-    }
-}
-
-extension View {
-    /// The pointing hand over something clickable on the Mac, while it's enabled; nothing on the phone.
-    func clickable() -> some View { modifier(Clickable()) }
-}
-
-private struct Clickable: ViewModifier {
-    @Environment(\.isEnabled) private var enabled
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.pointerStyle(enabled ? .link : nil)
-        #else
-        content
-        #endif
-    }
-}
-
 /// @mentions of you stand out from the rest (those are only bold): tinted, as in Slack, in Needs you's red (brand v2: a
 /// mention of you asks for you; Fill.mention). A run of text has no edge, so it's the tint and the colour alone.
 enum MentionsOfYou {

@@ -28,9 +28,6 @@ struct AgentVoiceRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Voice: \(AgentVoices.summary(agent)). Change it")
             .accessibilityIdentifier("agent-voice")
-            #if os(macOS)
-            .clickable()
-            #endif
         } else {
             LabeledContent("Voice", value: AgentVoices.summary(agent))
                 .accessibilityIdentifier("agent-voice")
@@ -62,9 +59,6 @@ struct VoicePicker: View {
     @State private var saving = false
     @State private var loads = 0
     @State private var player: VoicePlayer
-    #if os(macOS)
-    @FocusState private var keys: Bool
-    #endif
 
     /// `player`: a stand-in's for renders, which show a sample on its way
     @MainActor init(agent: BoardV1.Agent, desk: VoiceDesk, saved: @escaping (BoardV1.Agent) -> Void, close: @escaping () -> Void,
@@ -77,26 +71,16 @@ struct VoicePicker: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        let _ = VoicePickerProbe.note(.init(voices: list?.voices.map(\.id) ?? [], downloading: list.map { !$0.ready } ?? false,
-                                            selected: selected, speed: speed, playing: player.playing, loading: player.loading,
-                                            taken: taken, problem: problem ?? player.failure, readOnly: readOnly, keys: keys))
-        #endif
         NavigationStack {
             content
                 .navigationTitle("Voice for @\(agent.handle)")
-                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done", action: close).keyboardShortcut(.cancelAction)
                     }
                 }
         }
-        #if os(macOS)
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 560, idealHeight: 640)
-        #endif
         .task(id: loads) { await load() }
         .onDisappear { player.stop() }
     }
@@ -138,39 +122,6 @@ struct VoicePicker: View {
     }
 
     @ViewBuilder private func voices(_ list: VoiceList) -> some View {
-        #if os(macOS)
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(list.voices) { v in
-                            row(v)
-                                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-                                .background(RoundedRectangle(cornerRadius: Radius.control)
-                                    .fill(v.id == selected ? Tone.highlight.opacity(Fill.chip) : .clear))
-                                .onTapGesture(count: 2) { pick(v.id) }
-                                .onTapGesture { selected = v.id; keys = true }
-                                .id(v.id)
-                        }
-                    }
-                    .padding(Space.s)
-                }
-                .onChange(of: selected, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
-            }
-            .focusable()
-            .focusEffectDisabled()
-            .focused($keys)
-            .onKeyPress(phases: [.down, .repeat]) { _ in key(list) }
-            .onAppear { keys = true }
-            Divider()
-            VStack(alignment: .leading, spacing: Space.s) {
-                speedControl
-                notes
-                Text(hint).font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(Space.l)
-        }
-        #else
         List {
             if problem != nil || player.failure != nil || player.slow || saving {
                 Section { notes }
@@ -193,7 +144,6 @@ struct VoicePicker: View {
                 Text(readOnly ? "Owners and admins pick its voice." : "▶ plays a sample. Tap a voice to give it to @\(agent.handle).")
             }
         }
-        #endif
     }
 
     /// "Voices on mac-m4", the machine opening its page (MB-660)
@@ -247,16 +197,10 @@ struct VoicePicker: View {
 
     private var speedControl: some View {
         HStack(spacing: Space.m) {
-            #if os(macOS)
-            Text("Speed")
-            #endif
             Image(systemName: "tortoise").foregroundStyle(.secondary).accessibilityHidden(true)
             Slider(value: Binding(get: { speed }, set: { speed = AgentVoices.speed($0) }), in: AgentVoices.speeds, step: AgentVoices.step)
                 .accessibilityLabel("Speed")
                 .accessibilityValue(AgentVoices.speedLabel(speed))
-                #if os(macOS)
-                .focusable(false)
-                #endif
             Image(systemName: "hare").foregroundStyle(.secondary).accessibilityHidden(true)
             Text(AgentVoices.speedLabel(speed)).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
                 .accessibilityIdentifier("voice-speed")
@@ -278,39 +222,6 @@ struct VoicePicker: View {
             HStack(spacing: Space.s) { MarkLoader().controlSize(.small); Text("Saving…").foregroundStyle(.secondary) }
         }
     }
-
-    #if os(macOS)
-    /// "↓ ↑ voices · Space plays · ↩ picks · ⌥← ⌥→ speed · Esc closes", with the keys in force.
-    private var hint: String {
-        func k(_ id: String) -> String { Keys.shared.keys(id).first?.symbol ?? "" }
-        var bits = ["\(k("voice.next")) \(k("voice.previous")) voices", "\(k("voice.play")) plays"]
-        if !readOnly { bits.append("\(k("voice.pick")) picks") }
-        bits += ["\(k("voice.slower")) \(k("voice.faster")) speed", "\(k("voice.close")) closes"]
-        return bits.joined(separator: " · ")
-    }
-
-    private func key(_ list: VoiceList) -> KeyPress.Result {
-        switch Keys.shared.pressed(in: "voice") {
-        case .act("voice.next"): move(1, in: list)
-        case .act("voice.previous"): move(-1, in: list)
-        case .act("voice.play"): if let selected { player.toggle(selected, speed: speed, desk: desk) }
-        case .act("voice.pick"): if let selected { pick(selected) }
-        case .act("voice.faster"): if !readOnly { speed = AgentVoices.nudge(speed, by: 1) }
-        case .act("voice.slower"): if !readOnly { speed = AgentVoices.nudge(speed, by: -1) }
-        case .act("voice.close"): close()
-        case .act: return .ignored
-        case .hold: return .handled
-        case .pass: return .ignored
-        }
-        return .handled
-    }
-
-    private func move(_ by: Int, in list: VoiceList) {
-        guard !list.voices.isEmpty else { return }
-        let at = list.voices.firstIndex { $0.id == selected } ?? (by > 0 ? -1 : list.voices.count)
-        selected = list.voices[min(max(at + by, 0), list.voices.count - 1)].id
-    }
-    #endif
 
     // MARK: what it does
 
@@ -446,28 +357,3 @@ struct VoicePicker: View {
         }
     }
 }
-
-#if os(macOS)
-/// What the picker shows, for keys-smoke's checks of real key presses: off unless they turn it on.
-@MainActor enum VoicePickerProbe {
-    struct Seen {
-        var voices: [String]
-        var downloading: Bool
-        var selected: String?
-        var speed: Double
-        var playing: String?
-        var loading: String?
-        var taken: [String: String]
-        var problem: String?
-        var readOnly: Bool
-        var keys: Bool
-    }
-
-    static var on = false
-    static var seen: Seen?
-
-    static func note(_ s: Seen) {
-        if on { seen = s }
-    }
-}
-#endif

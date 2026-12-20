@@ -360,7 +360,7 @@ these docs. A test fails when the code reads an option its source doesn't list.
 | Themes | [themes.md](themes.md)'s format and `themes/*.toml` | the apps, core and the CLI check files against it |
 | Core's environment | `SETTINGS` in `src/messageboard/server/settings.py` | `tests/test_settings.py`: an AST scan of src for `env()` and `os.environ` reads, defaults too |
 | A node's files, environment and flags | `node/settings.toml` (the node embeds it) | the node's settings test: its env reads, config structs and `run` flags |
-| The apps' own settings (each device) | `ios/settings.toml` | `tests/test_app_settings.py`: ios/ and macos/ for `@AppStorage`, `UserDefaults` and environment keys |
+| The apps' own settings (each device) | `ios/settings.toml` | `tests/test_app_settings.py`: ios/ for `@AppStorage`, `UserDefaults` and environment keys |
 | Workspace and project files | the projects module's fields, with `FIELD_DOCS` (projects/model.py) | `tests/test_projects_syntax.py` |
 
 Each test also fails on a setting its source lists that nothing reads. State that isn't a setting (the paired

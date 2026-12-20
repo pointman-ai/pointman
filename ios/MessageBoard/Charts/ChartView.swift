@@ -231,7 +231,6 @@ struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
             }
         }
         .chartXSelection(value: selectable ? $selected : .constant(nil))
-        #if os(iOS)
         // a panel that can show its events: a tap on a dated point picks it (the chart's own
         // selection doesn't take a quick tap inside a scroll view)
         .chartOverlay { proxy in
@@ -245,24 +244,6 @@ struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
                 }
             }
         }
-        #endif
-        #if os(macOS)
-        // the Mac shows the tooltip on hover (chartXSelection alone wants a click and drag there)
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                Color.clear.contentShape(Rectangle())
-                    .onTapGesture { if let day = selected as? Date { pick?(day) } }   // a click on the point under the pointer
-                    .onContinuousHover { phase in
-                        guard selectable else { return }
-                        if case .active(let at) = phase, let plot = proxy.plotFrame {
-                            selected = proxy.value(atX: at.x - geo[plot].minX, as: X.self)
-                        } else {
-                            selected = nil
-                        }
-                    }
-            }
-        }
-        #endif
     }
 
     /// A normalized stack reads in percent whatever y's own format says.

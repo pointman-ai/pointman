@@ -250,9 +250,7 @@ final class SoundPlayer: SoundOutput, @unchecked Sendable {
         let held = filling.reduce(0.0) { $0 + Double($1.buffer.frameLength) / rate }
         guard held >= Self.jitter else { return }
         if !engine.isRunning {
-            #if os(iOS)
             try? AVAudioSession.sharedInstance().setActive(true)
-            #endif
             engine.mainMixerNode.outputVolume = Self.volume
             do { try engine.start() } catch { filling = []; return }
             player.play()

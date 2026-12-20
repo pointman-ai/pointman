@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Panes (MB-342): one stream carries all of an app's panes; frames find their pane by id, even one
 /// that beats the open's answer, and a pane gone too long is opened again in the same slot.

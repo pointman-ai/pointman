@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// A pane with one block of every type (panes.md, "Blocks, version 2"), and one this app doesn't know.
 enum PaneFixture {

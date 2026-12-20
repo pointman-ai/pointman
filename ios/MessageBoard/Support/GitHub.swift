@@ -1,9 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 // GitHub through the board's GitHub App (patchbay, channel 1832 [1914]; docs/dev/extensions.md, "The
 // GitHub App"): Settings › Extensions › GitHub connects GitHub accounts to the workspace (Connect
@@ -344,12 +340,8 @@ struct GitHubSettingsView: View {
             if !(installations ?? []).isEmpty || !follows.isEmpty { reposSection }
         }
         .navigationTitle("GitHub")
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        #else
-        .formStyle(.grouped)
-        #endif
         .task { await load() }
         // back from GitHub in the browser: see what was connected
         .onReceive(NotificationCenter.default.publisher(for: AppActivity.becameActive)) { _ in
@@ -418,20 +410,13 @@ struct GitHubSettingsView: View {
                 }
             }
             Spacer(minLength: Space.s)
-            #if os(macOS)
-            if model.canEditAgents {
-                Button("Disconnect…") { disconnecting = i }.buttonStyle(.borderless)
-            }
-            #endif
         }
         .accessibilityElement(children: .combine)
-        #if os(iOS)
         .swipeActions {
             if model.canEditAgents {
                 Button("Disconnect", role: .destructive) { disconnecting = i }
             }
         }
-        #endif
         .contextMenu {
             RefMenuItems(GitHub.account(i.account).map { [RefTarget("\(i.account) on GitHub", $0, symbol: "safari")] } ?? [])
             if model.canEditAgents {
@@ -477,9 +462,7 @@ struct GitHubSettingsView: View {
                 if (repos ?? []).count > 8 {
                     TextField("Find a repo", text: $query)
                         .textFieldStyle(.roundedBorder)
-                        #if os(iOS)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        #endif
                 }
                 ForEach(shown, id: \.repo) { r in repoRow(r) }
                 if shown.isEmpty {
@@ -684,11 +667,7 @@ struct GitHubRepoChannels: View {
             }
         }
         .navigationTitle(repo.split(separator: "/").last.map(String.init) ?? repo)
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #else
-        .formStyle(.grouped)
-        #endif
     }
 
     private func toggle(_ channel: String, _ on: Bool) async {

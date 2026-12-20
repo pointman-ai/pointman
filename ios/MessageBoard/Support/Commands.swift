@@ -35,14 +35,10 @@ struct CommandSuggestions: View {
                         }
                     }
                     Group {
-                        #if os(iOS)
                         // above the keyboard every command was taller than the room: the list ran up under the
                         // bars and pushed the reply box below the keyboard (iobugs, channel 7376). As tall as its
                         // rows up to a few, then it scrolls, as @'s list does
                         UpTo(most: min(listCap, 300)) { ScrollView { rows }.scrollBounceBehavior(.basedOnSize) }
-                        #else
-                        rows
-                        #endif
                     }
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityIdentifier("command-suggestions")
@@ -117,7 +113,7 @@ struct CommandSuggestions: View {
             .padding(.horizontal, 10).padding(.vertical, 7)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .accessibilityIdentifier("command-\(cmd.name)")
     }
 
@@ -152,7 +148,7 @@ struct CommandSuggestions: View {
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
                             }
-                            .buttonStyle(.plain).clickable()
+                            .buttonStyle(.plain)
                             .help(choice)
                             .accessibilityLabel(choice)
                             .accessibilityIdentifier("command-choice-\(choice)")
@@ -175,11 +171,6 @@ struct CommandSuggestions: View {
             if !flags.isEmpty {
                 flagRows(flags)
             }
-            #if os(macOS)
-            if !choices.isEmpty || !profiles.isEmpty || !flags.isEmpty {
-                Text("Tab takes the first").font(.caption2).foregroundStyle(.tertiary)
-            }
-            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -212,7 +203,7 @@ struct CommandSuggestions: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
                 .accessibilityLabel([p.id, p.description].compactMap { $0 }.joined(separator: ": "))
                 .accessibilityIdentifier("command-profile-\(p.id)")
                 .contextMenu { opening((p.id, Ref.ext(p.id))) }      // the profile is an extension: its page
@@ -236,7 +227,7 @@ struct CommandSuggestions: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
                 .accessibilityLabel([f.flag, f.hint].compactMap { $0 }.joined(separator: ": "))
                 .accessibilityIdentifier("command-flag-\(f.name)")
             }
@@ -355,9 +346,7 @@ struct PrivateCommandSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .navigationTitle("/\(run.name)")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 if let value = reply.flatMap(PrivateCommands.copyable) {
@@ -367,9 +356,6 @@ struct PrivateCommandSheet: View {
                 }
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 300)
-        #endif
         .task { await go() }
     }
 
@@ -381,12 +367,7 @@ struct PrivateCommandSheet: View {
     }
 
     private func copy(_ value: String) {
-        #if os(iOS)
         UIPasteboard.general.string = value
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #endif
         model.notice = "Copied"
     }
 }

@@ -9,8 +9,7 @@ import Foundation
 // when it couldn't start: the extension's Accessibility note, say), which is what the switch shows. While
 // it holds, the pointer, scroll, keys and pastes over the picture go to the node as pane inputs through
 // core: x and y are 0–1 of the picture shown, moves and scrolls at most 30 a second. ⌃⌘R, or Esc twice,
-// gives the keys back. The Mac being controlled hears `pane.controlled` and shows a banner with Stop
-// (macos/…/ControlledBanner.swift). Shared with the Mac.
+// gives the keys back. The Mac being controlled hears `pane.controlled` and shows a banner with Stop.
 
 /// One input to the controlled Mac, as `pane.input`'s event.
 enum RemoteEvent: Equatable {
@@ -388,62 +387,5 @@ extension AppModel {
         } catch {
             control.refused(LoadFailure(error).message)
         }
-    }
-
-    /// The banner's Stop on the Mac being controlled: the grant ends at once (any of the person's apps may end one).
-    func stopControl(pane: String) async throws {
-        guard let api else { return }
-        try await PaneControl.post(api, pane, nil)
-    }
-}
-
-/// Grants on this Mac, from core's `pane.controlled {machine, extension, pane, by: {person, device}, until}` to
-/// every app of the person (shipwright, channel 649 [18207]): the Mac it names, matched against this Mac's node,
-/// shows a banner while one holds (macos/…/ControlledBanner.swift). On the iPhone and iPad, never one.
-@MainActor @Observable
-final class ControlledHere {
-    static let shared = ControlledHere()
-
-    struct Grant: Equatable, Identifiable {
-        let pane: String
-        let ext: String
-        /// who has it (a handle), and from which device
-        let person: String?
-        let device: String?
-        let until: Date
-        var id: String { pane }
-    }
-
-    private(set) var grants: [Grant] = []
-    /// the machine this Mac's node is, as core names it (agent.toml's `name`); nil where there's none
-    @ObservationIgnored var machine: () -> String? = { nil }
-    @ObservationIgnored private var ending: [String: Task<Void, Never>] = [:]
-
-    /// One `pane.controlled`: kept while it holds and names this Mac, gone when it ends.
-    func take(machine: String?, pane: String?, ext: String?, person: String?, device: String?, until: Double?, now: Date = Date()) {
-        guard let pane, let machine, let here = self.machine(), machine == here else { return }
-        end(pane)
-        guard let until, until > now.timeIntervalSince1970 else { return }
-        let grant = Grant(pane: pane, ext: ext ?? "screen", person: person, device: device, until: Date(timeIntervalSince1970: until))
-        grants.append(grant)
-        let left = until - now.timeIntervalSince1970
-        ending[pane] = Task { [weak self] in                   // the node ends it then; the banner doesn't wait to hear
-            try? await Task.sleep(for: .seconds(left))
-            guard !Task.isCancelled else { return }
-            self?.end(pane)
-        }
-    }
-
-    /// stopped here (the banner's Stop), or ended
-    func end(_ pane: String) {
-        ending.removeValue(forKey: pane)?.cancel()
-        grants.removeAll { $0.pane == pane }
-    }
-
-    /// "James is controlling this Mac from James's iPad"
-    static func words(_ g: Grant, name: String?) -> String {
-        let who = name ?? g.person.map { "@\($0)" } ?? "Someone"
-        guard let device = g.device, !device.isEmpty else { return "\(who) is controlling this Mac" }
-        return "\(who) is controlling this Mac from \(device)"
     }
 }

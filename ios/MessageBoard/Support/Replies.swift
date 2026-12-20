@@ -183,7 +183,7 @@ struct ReplyQuoteLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .help(Replies.quoteLabel(quote))
         .contextMenu {                                   // a tap goes to the post; who wrote it from here (MB-660)
             if !quote.handle.isEmpty { RefMenuItems([RefTarget.member(quote.handle, name: quote.name)]) }
@@ -214,7 +214,7 @@ struct RepliedInThreadLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .accessibilityHint("Opens the thread")
         .accessibilityIdentifier("replied-in-thread")
     }
@@ -250,7 +250,7 @@ struct ThreadRootLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .help(keys.isEmpty ? "Go to \(quote.name)'s post in the channel" : "Go to \(quote.name)'s post in the channel (\(keys))")
         .accessibilityLabel("Thread on \(quote.name)'s post: \(Replies.quoteText(quote))")
         .accessibilityHint("Goes to that post in the channel")
@@ -280,7 +280,7 @@ struct ThreadLine: View {
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.control))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).clickable()
+        .buttonStyle(.plain)
         .help("Open the thread: \(Replies.peopleText(thread.people)) replied")
         .contextMenu { RefMenuItems(thread.people.map { RefTarget.member($0) }) }   // who replied (MB-660)
         .accessibilityLabel(Replies.threadLine(thread) + ", from " + Replies.peopleText(thread.people))
@@ -315,9 +315,9 @@ struct AnswerBar: View {
                     ReplyQuoteLine(quote: q)
                         .allowsHitTesting(false)
                     Button { answer?.replyTo = nil; answer?.quote = nil; if answer?.inThread == nil { answer = nil } } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).hoverTarget()
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain).clickable()
+                    .buttonStyle(.plain)
                     .help("Don't quote it")
                     .accessibilityLabel("Don't quote it")
                     .accessibilityIdentifier("answer-clear")
@@ -325,11 +325,7 @@ struct AnswerBar: View {
             }
             if let alsoInChannel {
                 Toggle("Also show in channel", isOn: alsoInChannel)
-                    #if os(macOS)
-                    .toggleStyle(.checkbox).inAccent(Tone.new)     // its white tick on the accent (AccentToggle, MB-803)
-                    #else
                     .toggleStyle(CheckToggle())
-                    #endif
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("also-in-thread")
             }
@@ -337,7 +333,6 @@ struct AnswerBar: View {
     }
 }
 
-#if os(iOS)
 /// A toggle as a check box before its words, as on the Mac: a line high, where a switch's row over the reply box took room
 /// from the posts (James, channel 649 [20276]). The whole line toggles it.
 struct CheckToggle: ToggleStyle {
@@ -357,7 +352,6 @@ struct CheckToggle: ToggleStyle {
         .accessibilityValue(configuration.isOn ? "On" : "Off")
     }
 }
-#endif
 
 // MARK: - following
 

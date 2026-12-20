@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Board panes (MB-342; panes.md, "Boards"): a tracker's board read into core's cards, its columns
 /// and order, and a move made here: shown early, settled by the node's answer, or sprung back.
@@ -315,42 +311,4 @@ final class PaneBoardTests: XCTestCase {
         XCTAssertTrue(PaneBoardView.away(asOf: at, machine: "mac-m4", now: now).contains("Oct"), "another day names it")
     }
 
-    #if os(macOS)
-    // MARK: drawn
-
-    /// The pane's board in a window, live and then away (the PNG paths are printed): the same kanban
-    /// as core's, the tool's own state on a card, then greyed with since when.
-    /// Drawn for real: an off-screen borderless window (a titled one draws nothing off screen), the
-    /// board's columns and cards, then greyed when its node goes. The renders go to the log (logPNG).
-    func testRendersInAWindow() throws {
-        let link = Sent()
-        let (pane, _) = live(link)
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1400, height: 640), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: PaneBoardView(pane: pane).environment(AppModel())
-            .background(Color(nsColor: .windowBackgroundColor)).frame(width: 1400, height: 640))
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
-        func shot(_ name: String) throws -> NSBitmapImageRep {
-            for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); host.layoutSubtreeIfNeeded() }
-            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            if let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) { logPNG("pane-board-\(name)", jpg) }
-            return rep
-        }
-        /// how much of the top half isn't the background: the columns and cards start at the top
-        func inked(_ rep: NSBitmapImageRep) -> Int {
-            let bg = rep.colorAt(x: rep.pixelsWide - 2, y: rep.pixelsHigh - 2)
-            return stride(from: 0, to: rep.pixelsHigh / 2, by: 8).reduce(0) { n, y in
-                n + stride(from: 0, to: rep.pixelsWide, by: 8).filter { rep.colorAt(x: $0, y: y) != bg }.count
-            }
-        }
-        let live = try shot("live")
-        XCTAssertGreaterThan(inked(live), 200, "the columns and cards are drawn, from the top")
-        pane.receive(PaneFrames.ctl("pane_14", "closed", ["reason": "node_gone", "asOf": Date().ISO8601Format()]))
-        let away = try shot("away")
-        XCTAssertNotEqual(live.tiffRepresentation, away.tiffRepresentation, "greyed when its node goes")
-    }
-    #endif
 }

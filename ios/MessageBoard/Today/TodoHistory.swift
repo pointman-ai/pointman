@@ -105,9 +105,6 @@ struct TodoHistoryView: View {
     @State private var history: TodoHistory
     private let source: (any TodaySource)?
     private let close: (() -> Void)?
-    #if os(macOS)
-    @FocusState private var focused: Bool
-    #endif
 
     /// `source`: where to read (else the board). `close`: what Done and Esc do (else the sheet goes).
     init(source: (any TodaySource)? = nil, close: (() -> Void)? = nil) {
@@ -118,11 +115,7 @@ struct TodoHistoryView: View {
 
     private func begin() async {
         guard let source = source ?? model.api else { return }
-        #if os(macOS)
-        await history.start(source, pick: true)
-        #else
         await history.start(source, pick: false)
-        #endif
     }
 
     private func finish() {
@@ -131,7 +124,6 @@ struct TodoHistoryView: View {
 
     // MARK: iPhone and iPad: the days, then a day
 
-    #if os(iOS)
     var body: some View {
         NavigationStack {
             List {
@@ -164,88 +156,9 @@ struct TodoHistoryView: View {
         }
         .task { await begin() }
     }
-    #endif
 
     // MARK: the Mac: the days beside the day, by keyboard
 
-    #if os(macOS)
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                days.frame(width: 220)
-                Divider()
-                ScrollView {
-                    if let day = history.picked {
-                        TodoDayPage(day: day, todos: history.todos[day])
-                    } else if history.started, history.days.isEmpty {
-                        Text("No todos yet. Those you add in Today show here, by day.").foregroundStyle(.secondary)
-                            .padding(Space.xl)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            if let problem = history.problem {
-                Text(problem).font(.callout).foregroundStyle(.secondary).padding(.horizontal, Space.l).padding(.vertical, Space.xs)
-            }
-            Divider()
-            HStack(spacing: Space.m) {
-                HStack(spacing: 14) {
-                    Text("↑↓ or ←→ days")
-                    Text("esc back")
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Done") { finish() }.keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, Space.l).padding(.vertical, Space.s)
-        }
-        .frame(width: 720, height: 540)
-        .background { SkyBackground() }
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
-        .defaultFocus($focused, true)
-        .onAppear { focused = true }
-        // ↓ and ← go back a day (older), ↑ and → forward, as a calendar's arrows do
-        .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
-            let older = press.key == .downArrow || press.key == .leftArrow
-            Task { await history.step(older ? 1 : -1) }
-            return .handled
-        }
-        .task { await begin() }
-    }
-
-    private var days: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Todo history").font(.headline).padding(.horizontal, Space.s).padding(.bottom, Space.s)
-                    ForEach(history.days) { day in
-                        let on = day.day == history.picked
-                        TodoDayRow(day: day)
-                            .padding(.horizontal, Space.s).padding(.vertical, Space.xs)
-                            .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
-                                .fill(on ? AnyShapeStyle(Tone.working.opacity(0.22)) : AnyShapeStyle(Color.clear)))
-                            // as KeyPicker's: the theme's accent, which stays when the window isn't key
-                            .overlay(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
-                                .strokeBorder(on ? AnyShapeStyle(Tone.working.opacity(0.6)) : AnyShapeStyle(Color.clear), lineWidth: 1))
-                            .contentShape(Rectangle())
-                            .onTapGesture { focused = true; Task { await history.pick(day.day) } }
-                            .onAppear { if day == history.days.last { Task { await history.readMore() } } }
-                            .id(day.day)
-                    }
-                    if history.problem == nil, !history.started || history.more {
-                        MarkLoader().controlSize(.small).frame(maxWidth: .infinity).padding(Space.s)
-                    }
-                }
-                .padding(Space.m)
-            }
-            .onChange(of: history.picked) { _, day in
-                if let day { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(day, anchor: nil) } }
-            }
-        }
-    }
-    #endif
 }
 
 /// A day in the history's list: its name and how many were done and left open.

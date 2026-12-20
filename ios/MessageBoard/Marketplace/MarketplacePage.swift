@@ -68,7 +68,6 @@ struct MarketplacePage: View {
             .onChange(of: section) { _, s in withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(s, anchor: .top) } }
         }
         .task(id: "\(path) \(store.round)") { await store.detail(path) }     // again after each refresh
-        .modifier(PageKeys(focus: focus, key: key))
         .accessibilityIdentifier("market-page")
     }
 
@@ -154,9 +153,6 @@ struct MarketplacePage: View {
                 Text(outcome.text).font(.caption).foregroundStyle(outcome.failed ? Tone.needsYou : .secondary)
                     .accessibilityIdentifier("market-outcome")
             }
-            #if os(macOS)
-            Text(keysLine(card, standing)).font(.caption).foregroundStyle(.tertiary)
-            #endif
         }
     }
 
@@ -185,65 +181,9 @@ struct MarketplacePage: View {
         Task { await store.install(card, on: on, model: model, machines: machines) }
     }
 
-    #if os(macOS)
-    private func keysLine(_ card: Marketplace.Card, _ standing: Marketplace.Standing) -> String {
-        func k(_ id: String) -> String { Marketplace.key(id) }
-        var parts: [String] = []
-        switch standing {
-        case .available:
-            parts.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
-            if !machines.isEmpty { parts.append("\(k("extensions.machine")) Pick the machines") }
-        case .update: parts.append("\(k("extensions.update")) Update")
-        default: break
-        }
-        if standing.isInstalled, Marketplace.removable(card, in: model.extensions) {
-            parts.append("\(Keys.shared.label("extensions.remove")) Remove")
-        }
-        parts.append("\(k("extensions.next"))/\(k("extensions.previous")) Parts")
-        parts.append("\(k("extensions.back")) or esc Back")
-        return parts.joined(separator: " · ")
-    }
-    #endif
-
     /// The page's keys (the Mac): keys.toml's extensions.*.
     private func key(_ press: KeyPress) -> KeyPress.Result {
-        #if os(macOS)
-        guard let card else { return .ignored }
-        let all = Part.allCases
-        switch Keys.shared.pressed(in: "extensions") {
-        case .act("extensions.next"):
-            if let i = all.firstIndex(of: section), i + 1 < all.count { section = all[i + 1] }
-            return .handled
-        case .act("extensions.previous"):
-            if let i = all.firstIndex(of: section), i > 0 { section = all[i - 1] }
-            return .handled
-        case .act("extensions.first"): section = .top; return .handled
-        case .act("extensions.last"): section = .details; return .handled
-        case .act("extensions.install"):
-            if Marketplace.standing(card, in: model.extensions) == .available { install(card, target) }
-            return .handled
-        case .act("extensions.update"):
-            if case .update = Marketplace.standing(card, in: model.extensions) { Task { await store.update(card, model: model) } }
-            return .handled
-        case .act("extensions.remove"):
-            if model.canEditAgents, Marketplace.removable(card, in: model.extensions) { remove(card) }
-            return .handled
-        case .act("extensions.machine"):
-            target = Marketplace.nextTarget(target, machines: machines)
-            return .handled
-        case .act("extensions.back"):
-            back()
-            return .handled
-        case .act: return .ignored
-        case .hold: return .handled
-        case .pass:
-            guard press.key == .escape else { return .ignored }
-            back()
-            return .handled
-        }
-        #else
         return .ignored
-        #endif
     }
 
     private func back() {
@@ -305,28 +245,6 @@ struct MarketplacePage: View {
             }
         }
         .font(.callout)
-    }
-}
-
-/// The page takes the keys as one (the Mac), its own keys first.
-private struct PageKeys: ViewModifier {
-    let focus: FocusState<ExtensionsManager.Focus?>.Binding?
-    let key: (KeyPress) -> KeyPress.Result
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        if let focus {
-            content
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focus, equals: .page)
-                .onKeyPress(phases: [.down, .repeat]) { key($0) }
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
     }
 }
 

@@ -1,10 +1,6 @@
 import SwiftUI
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Panes (MB-342): a pane with every type of block draws, live and with its node away, and drawing
 /// sends nothing but a `more` list's `scroll_end` (and that only while live).
@@ -69,21 +65,6 @@ final class PaneBlocksViewTests: XCTestCase {
 
     /// The view drawn in a window off screen, as a PNG (also left in the temporary folder, to look at).
     private func draw(_ view: some View, name: String) throws -> Data {
-        #if os(macOS)
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 760, height: 2600),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
-        window.setFrameOrigin(NSPoint(x: -6000, y: 0))
-        window.orderFront(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
-        window.displayIfNeeded()
-        let host = try XCTUnwrap(window.contentView)
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        window.orderOut(nil)
-        window.contentView = nil
-        #else
         let host = UIHostingController(rootView: view)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 2600))
         window.rootViewController = host
@@ -94,7 +75,6 @@ final class PaneBlocksViewTests: XCTestCase {
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }
         window.isHidden = true
-        #endif
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png")
         try? png.write(to: url)
         print("drew \(url.path)")

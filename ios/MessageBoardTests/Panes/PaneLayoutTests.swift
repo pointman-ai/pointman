@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Panes (MB-342): a layout as core keeps it (windows, tabs, a tree of panes; GetPaneLayout) and its addresses
 /// (`w1:t2:p3`).

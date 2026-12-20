@@ -1,11 +1,7 @@
 import AuthenticationServices
 import CryptoKit
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// Sign in with Pointman (Support/SignIn.swift) against a stand-in for AuthKit, api.pointman.ai and a core's grant,
 /// all in memory: no network, no Keychain (the session is kept in a MemoryAccountStore). Compiled into the Mac's tests too.

@@ -96,9 +96,7 @@ struct ExpandFileButton: View {
         link {
             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.bold)).foregroundStyle(.white)
                 .padding(8).background(.black.opacity(0.5), in: Circle())
-                #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                #endif
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open the file")
@@ -107,11 +105,7 @@ struct ExpandFileButton: View {
 
     /// on the Mac its panel (MB-737); on the iPhone and iPad a push onto the stack the card is in
     @ViewBuilder private func link<Label: View>(@ViewBuilder _ label: @escaping () -> Label) -> some View {
-        #if os(macOS)
-        RouteLink(route: route, label: label)
-        #else
         NavigationLink(value: route, label: label)
-        #endif
     }
 }
 
@@ -187,7 +181,7 @@ struct FileCard: View {
                     Button { Task { await open() } } label: {
                         if loading { MarkLoader().controlSize(.small) } else { Text("Open") }
                     }
-                    .buttonStyle(.bordered).clickable()
+                    .buttonStyle(.bordered)
                     .disabled(loading)
                     .accessibilityIdentifier("open-file")
                 }

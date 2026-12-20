@@ -191,9 +191,7 @@ struct PermissionCard: View {
                         if sending { MarkLoader().controlSize(.small) }
                         Text("Approve")
                     }
-                    #if os(iOS)
                     .frame(minHeight: 32)
-                    #endif
                 }
                 .inkButton()
                 .disabled(sending)
@@ -204,10 +202,7 @@ struct PermissionCard: View {
                     .disabled(sending)
                     .accessibilityIdentifier("permission-decline")
             }
-            #if os(iOS)
             .controlSize(.large)
-            #endif
-            .clickable()
             .padding(.top, 2)
         } else {
             Text("This device has no key to sign with: approve it from a paired iPhone, iPad or Mac.")

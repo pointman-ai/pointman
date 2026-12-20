@@ -1,9 +1,5 @@
 import XCTest
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 /// settings/app.toml (James, channel 649 [7053]): every `app.*` setting with its type, default and range, in the
 /// apps as a folder (as keys/ is), since core stores settings as they come and fills in no defaults. AppConfig

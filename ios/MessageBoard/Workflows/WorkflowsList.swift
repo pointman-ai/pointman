@@ -39,15 +39,9 @@ struct WorkflowsList: View {
             header
             Divider()
             rows
-            #if os(macOS)
-            hints
-            #endif
         }
         .task { await list.load(model.api) }
         .onReceive(NotificationCenter.default.publisher(for: AppActivity.becameActive)) { _ in Task { await list.load(model.api) } }
-        #if os(macOS)
-        .onChange(of: focusAsk) { _, _ in focus = .list }
-        #endif
         .alert(deleting.map { "Delete \(Workflows.name($0.title))?" } ?? "", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { w in
             Button("Delete", role: .destructive) { Task { await delete(w) } }
@@ -69,39 +63,19 @@ struct WorkflowsList: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            #if os(macOS)
-            Text("Workflows").font(.title2.weight(.bold))                 // the iPad's and iPhone's are the nav bar's, with +
-            #endif
             Text(list.loaded ? list.summary : "Loading…").font(.callout).foregroundStyle(.secondary)
                 .accessibilityIdentifier("workflows-summary")
             HStack(spacing: Space.s) {
-                #if os(macOS)
-                Button(action: make) {
-                    Label("Make a workflow", systemImage: "plus")
-                }
-                .inkButton()
-                .accessibilityIdentifier("workflows-make")
-                .help(Keys.shared.hint("Make a workflow", "workflows.new"))
-                #else
                 if makesHere {
                     Button(action: make) { Image(systemName: "plus") }
                         .inkButton()
                         .accessibilityLabel("Make a workflow")
                         .accessibilityIdentifier("workflows-make")
                 }
-                #endif
                 TextField("Search workflows", text: $list.search)
                     .textFieldStyle(.roundedBorder)
                     .focused($focus, equals: .search)
                     .onSubmit { focus = .list }
-                    #if os(macOS)
-                    .onKeyPress(.escape) {
-                        if !list.search.isEmpty { list.search = "" }
-                        focus = .list
-                        return .handled
-                    }
-                    .onKeyPress(.downArrow) { focus = .list; return .handled }
-                    #endif
                     .accessibilityIdentifier("workflows-search")
             }
             if let problem = list.problem {
@@ -126,7 +100,6 @@ struct WorkflowsList: View {
             .padding(Space.xl)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            #if os(iOS)
             List {
                 ForEach(shown, id: \.name) { w in
                     Button { open(w.name, .make) } label: { row(w) }
@@ -147,35 +120,6 @@ struct WorkflowsList: View {
             }
             .listStyle(.plain)
             .refreshable { await list.load(model.api) }
-            #else
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(shown, id: \.name) { w in
-                            row(w)
-                                .padding(.horizontal, Space.l).padding(.vertical, Space.m)
-                                .background(highlighted == w.name ? Tone.working.opacity(Fill.chip) : .clear)
-                                .overlay(alignment: .leading) {
-                                    if highlighted == w.name { Rectangle().fill(Tone.working).frame(width: 3) }
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture { highlighted = w.name; open(w.name, .make) }
-                                .contextMenu { menu(w) }
-                                .id(w.name)
-                                .accessibilityIdentifier("workflow-\(w.name)")
-                            Divider()
-                        }
-                    }
-                }
-                .onChange(of: highlighted) { _, id in
-                    if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id, anchor: nil) } }
-                }
-            }
-            .focusable()
-            .focusEffectDisabled()
-            .focused($focus, equals: .list)
-            .onKeyPress(phases: [.down, .repeat]) { press in listKey(press) }
-            #endif
         }
     }
 
@@ -206,84 +150,13 @@ struct WorkflowsList: View {
                 Toggle(isOn: Binding(get: { w.on }, set: { _ in toggle(w) })) {
                     Text(w.on ? "On" : "Off")
                 }
-                #if os(macOS)
-                .labelsHidden()
-                .toggleStyle(.switch).inAccent(Tone.new)    // the system's, in the accent (AccentToggle)
-                #else                           // iOS: the chrome switch, from lookPalette (MB-803),
                 .labelsVisibility(.hidden)      // which reads this to draw its track alone
-                #endif
                 .accessibilityLabel("\(Workflows.name(w.title)): \(w.on ? "on" : "off")")
                 .accessibilityIdentifier("workflow-\(w.name)-switch")
                 Text(w.on ? "On" : "Off").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
         }
     }
-
-    #if os(macOS)
-    @ViewBuilder private func menu(_ w: BoardV1.WorkflowListed) -> some View {
-        Button("Open") { open(w.name, .make) }
-        Button("Test") { open(w.name, .test) }
-        Button("Log") { open(w.name, .log) }
-        Button("Copy Link") {           // to paste in a post, where it reads as its chip (MB-657)
-            Pasteboard.copy(WorkflowRefs.url(w.id ?? w.name).absoluteString)
-            model.notice = "Copied the workflow's link"
-        }
-        Divider()
-        Button(w.on ? "Switch Off…" : "Switch On…") { toggle(w) }
-        Divider()
-        Button("Delete…", role: .destructive) { deleting = w }
-    }
-
-    /// The list's keys: keys.toml's workflows.*, then any other letter into the search.
-    private func listKey(_ press: KeyPress) -> KeyPress.Result {
-        let names = shown.map(\.name)
-        let at = highlighted.flatMap(names.firstIndex(of:))
-        func move(_ by: Int) {
-            guard !names.isEmpty else { return }
-            guard let at else { highlighted = by > 0 ? names.first : names.last; return }
-            highlighted = names[max(0, min(names.count - 1, at + by))]
-        }
-        var current: BoardV1.WorkflowListed? { shown.first { $0.name == (highlighted ?? names.first) } }
-        switch Keys.shared.pressed(in: "workflows") {
-        case .act("workflows.next"): move(1)
-        case .act("workflows.previous"): move(-1)
-        case .act("workflows.first"): highlighted = names.first
-        case .act("workflows.last"): highlighted = names.last
-        case .act("workflows.open"): if let w = current { highlighted = w.name; open(w.name, .make) }
-        case .act("workflows.test"): if let w = current { highlighted = w.name; open(w.name, .test) }
-        case .act("workflows.log"): if let w = current { highlighted = w.name; open(w.name, .log) }
-        case .act("workflows.toggle"): if let w = current { highlighted = w.name; toggle(w) }
-        case .act("workflows.new"): make()
-        case .act("workflows.delete"): if let w = current { deleting = w }
-        case .act("workflows.search"): focus = .search
-        case .act: return .ignored
-        case .hold: return .handled
-        case .pass:
-            if press.key == .escape, !list.search.isEmpty { list.search = ""; return .handled }
-            let typed = press.characters
-            guard press.modifiers.subtracting([.shift]).isEmpty, typed.count == 1,
-                  typed.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) else { return .ignored }
-            list.search += typed
-            focus = .search
-            return .handled
-        }
-        return .handled
-    }
-
-    /// The keys, at the foot of the list, as the mock has them.
-    private var hints: some View {
-        func k(_ id: String) -> String { Keys.shared.keys(id).first.map(\.symbol) ?? "" }
-        let line = "\(k("workflows.next"))/\(k("workflows.previous")) Move · \(k("workflows.toggle")) On/Off · \(k("workflows.open")) Open · "
-            + "\(k("workflows.new")) Make one · \(k("workflows.test")) Test · \(k("workflows.log")) Log · \(k("workflows.search")) Search · "
-            + "\(k("workflows.delete")) Delete"
-        return Text(line)
-            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-            .background(.bar)
-            .accessibilityIdentifier("workflows-hints")
-    }
-    #endif
 
     // MARK: doing
 

@@ -130,11 +130,7 @@ struct OutgoingRow: View {
     var onEdit: () -> Void
     var onDelete: () -> Void
 
-    #if os(macOS)
-    private let avatar: CGFloat = 34, inset: CGFloat = 16, name = Font.body.weight(.semibold)
-    #else
     private let avatar: CGFloat = 36, inset: CGFloat = 12, name = Font.subheadline.weight(.semibold)
-    #endif
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -164,10 +160,6 @@ struct OutgoingRow: View {
                             .help("Put it back in the reply box")
                         Button("Delete", role: .destructive, action: onDelete).buttonStyle(.bordered)
                     }
-                    .clickable()
-                    #if os(macOS)
-                    .controlSize(.small).font(.smallControl)
-                    #endif
                     .padding(.top, 2)
                 }
             }
@@ -204,15 +196,11 @@ struct FailedUploads: View {
             Button { pending.removeAll { $0.error != nil } } label: { target("Remove") }
         }
         .font(.footnote.weight(.semibold))
-        .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
+        .buttonStyle(.plain).foregroundStyle(Tone.new)
         .accessibilityIdentifier("failed-uploads")
     }
 
     private func target(_ title: String) -> some View {
-        #if os(macOS)
-        Text(title)
-        #else
         Text(title).frame(minHeight: 44).contentShape(Rectangle())
-        #endif
     }
 }

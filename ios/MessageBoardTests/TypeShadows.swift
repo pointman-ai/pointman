@@ -1,9 +1,5 @@
 import SwiftUI
-#if os(macOS)
-@testable import Message_Board
-#else
 @testable import MessageBoard
-#endif
 
 // The app's text styles once more, as the test module's own (shared with the Mac's tests). Support/Type.swift's
 // `Font.body`, `.caption`, … shadow SwiftUI's inside the app, where they're the module's own; a test imports both
