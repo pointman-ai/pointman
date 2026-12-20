@@ -9,6 +9,13 @@ struct SplitView: View {
     @Environment(AppModel.self) private var model
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var query = ""
+    @State private var width: CGFloat = 0
+
+    /// Under 1100 pt (iPhone Duo's inner screen, an iPad held upright) the window is an open book: the list on the
+    /// left page and what it opens on the right, half each, with the sidebar over the left page on a swipe or its
+    /// button, as Mail does (MB-1143).
+    static func book(width: CGFloat) -> Bool { width > 0 && width < 1100 }
+    static func listWidth(width: CGFloat) -> CGFloat { book(width: width) ? min(460, max(300, width / 2)) : list }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility) {
@@ -19,7 +26,7 @@ struct SplitView: View {
             middle
                 .overlay { BoardSearchView(query: $query) }   // while searching: the results, over the list
                 .searchable(text: $query, prompt: "Search the board")
-                .navigationSplitViewColumnWidth(min: 300, ideal: Self.list, max: 460)
+                .navigationSplitViewColumnWidth(min: 300, ideal: Self.listWidth(width: width), max: 460)
         } detail: {
             // the right-hand column is tiles (MB-290): a channel opens in the focused panel (or where it's
             // open already), and anything else over the tiles, as it did over the channel
@@ -52,6 +59,8 @@ struct SplitView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: Self.book(width: width)) { _, book in visibility = book ? .doubleColumn : .all }
     }
 
     @Environment(TouchTiles.self) private var tiles

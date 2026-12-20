@@ -156,6 +156,7 @@ struct MainTabs: View {
     @Environment(TouchTiles.self) private var tiles
     @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
     /// the panes' pages moving (PaneStackView.swift)
     @State private var cards = PaneCards()
 
@@ -169,10 +170,16 @@ struct MainTabs: View {
         sizeClass != .regular || typeSize.isAccessibilitySize
     }
 
+    /// The columns: an iPad's regular window, or any window regular both ways, such as iPhone Duo's inner screen
+    /// opened flat (MB-1143). An iPhone turned sideways is regular across but compact tall, so it keeps its tabs.
+    static func wantsColumns(pad: Bool, sizeClass: UserInterfaceSizeClass?, heightClass: UserInterfaceSizeClass?,
+                             typeSize: DynamicTypeSize) -> Bool {
+        (pad || heightClass == .regular) && !usesStack(sizeClass: sizeClass, typeSize: typeSize)
+    }
+
     private var wantsColumns: Bool {
-        guard UIDevice.current.userInterfaceIdiom == .pad,
-              !Self.usesStack(sizeClass: sizeClass, typeSize: typeSize) else { return false }
-        return true
+        Self.wantsColumns(pad: UIDevice.current.userInterfaceIdiom == .pad, sizeClass: sizeClass,
+                          heightClass: heightClass, typeSize: typeSize)
     }
 
     var body: some View {

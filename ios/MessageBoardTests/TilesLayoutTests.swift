@@ -61,5 +61,16 @@ final class TilesLayoutTests: XCTestCase {
         XCTAssertTrue(MainTabs.usesStack(sizeClass: .compact, typeSize: .large))
         XCTAssertTrue(MainTabs.usesStack(sizeClass: .compact, typeSize: .accessibility3))
         XCTAssertTrue(MainTabs.usesStack(sizeClass: nil, typeSize: .large), "no size class yet: not the columns")
+        // iPhone Duo's inner screen is regular both ways: the columns; an iPhone sideways keeps its tabs (MB-1143)
+        XCTAssertTrue(MainTabs.wantsColumns(pad: false, sizeClass: .regular, heightClass: .regular, typeSize: .large))
+        XCTAssertFalse(MainTabs.wantsColumns(pad: false, sizeClass: .regular, heightClass: .compact, typeSize: .large))
+        XCTAssertFalse(MainTabs.wantsColumns(pad: false, sizeClass: .compact, heightClass: .regular, typeSize: .large))
+        XCTAssertTrue(MainTabs.wantsColumns(pad: true, sizeClass: .regular, heightClass: .compact, typeSize: .large))
+        XCTAssertFalse(MainTabs.wantsColumns(pad: false, sizeClass: .regular, heightClass: .regular, typeSize: .accessibility2))
+        // the open book: half each under 1100 pt, the iPad's three columns above
+        XCTAssertTrue(SplitView.book(width: 951))
+        XCTAssertFalse(SplitView.book(width: 1194))
+        XCTAssertEqual(SplitView.listWidth(width: 887), 443.5)
+        XCTAssertEqual(SplitView.listWidth(width: 1194), SplitView.list)
     }
 }
