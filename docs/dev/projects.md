@@ -667,7 +667,7 @@ Unless James says otherwise:
 | GitHub webhooks into evidence, MB's own deploys | `server/github_evidence.py` | patchbay | in review ([PR 4](https://github.com/pointman-ai/pointman/pull/4)) |
 | Epics close when their last task is moved by hand, undone, or changed by a file | moves and file routes | shipwright | in review (`shipwright/after-move`) |
 | Mirrors: tables, the GitHub copy (MB, semantic-router), the Linear copy (Spark) | `extensions/<tool>/tracker.toml`, mirror tables | patchbay | building |
-| Apps: projects, a kanban per project, task view, epics, My work | `ios/`, `macos/` | loupe | designing |
+| Apps: projects, a kanban per project, task view, epics, My work | `ios/`, `macos-next/crates/next-projects` | loupe | designing |
 | MB's own work loaded as project MB | the board | pm | after the deploy |
 | `start` on items, projects and initiatives; `started_at` from the moves (Gantt, MB-79) | `projects/model.py`, `server/projects.py`, `server/v1/items.py` | cairn | live |
 | Creative kinds and version verdicts | | | after v1 |

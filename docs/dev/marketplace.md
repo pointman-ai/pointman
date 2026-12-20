@@ -7,7 +7,7 @@ for search engines. Both read the same API.
 | Part | Where | Who |
 |---|---|---|
 | The index: discovery, checks, tiers, the API | api.pointman.ai (the hosted service) | patchbay |
-| In the apps: viewer, search, manager | `macos/`, `ios/` | loupe |
+| In the apps: viewer, search, manager | `ios/`, `macos-next/` | loupe |
 | On the web: pointman.ai/extensions | the pointman.ai site | gtm |
 
 ## How an extension gets in

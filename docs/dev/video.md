@@ -11,7 +11,7 @@ Four parts, built together against this page:
 |---|---|---|
 | Core: open, key, control relay | `src/messageboard/` | helper vidcore |
 | Node: the extension's frames, sealing, direct paths | `node/` | helper vidnode |
-| Apps: open, attach, draw (Mac, iPad, iPhone) | `macos/`, `ios/` | helper vidapps |
+| Apps: open, attach, draw (iPad, iPhone; the Mac app, Next, shows a pane's pictures) | `ios/`, `macos-next/` | helper vidapps |
 | The `cam` extension | pointman-ai/pointman-cam (new) | helper camext |
 
 ## Opening one

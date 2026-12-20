@@ -248,12 +248,6 @@ Installs or removes the node's background service: a launchd job on a Mac, a sys
 Linux. `pointman init` does this for you; use it to put the service back after removing it. Installing
 needs agent.toml, and it stops the older Python node if it's still there.
 
-On a Mac, the Pointman app can run the node itself instead (the download; Settings › Agents & Extensions ›
-This Mac, [macos/README.md](../../macos/README.md)). Its job is `ai.aurelio.pointman.node`, under Login Items.
-When it starts, it stops a node `init` set up here and keeps that job's plist as `.plist.off`. While the app runs
-the node, `install` (and `init`'s last step) refuses, since two nodes would run. `pointman restart` restarts
-the app's node.
-
 ### `pointman allow`
 
 What this machine lets the apps do. Give one or both of:

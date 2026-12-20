@@ -306,7 +306,7 @@ pub fn check(&self, fd: RawFd) -> Result<(), String> {
 | Node: iroh | `node/src/irohpaths.rs` |
 | Node: keepers (resume) | `node/src/termkeep.rs` |
 | CLI: a terminal in your own terminal | `node/src/cli/attach.rs` (`pointman attach`) |
-| Apps: the terminal view, paths, signing | `macos/` and the shared Swift package (ttyapp's work; [apps.md](apps.md)) |
+| Apps: the terminal view, paths, signing | `ios/` (ttyapp's work; [apps.md](apps.md)); the Mac app's: `macos-next/crates/next-terminal` ([next-terminals.md](next-terminals.md)) |
 | Tests | `tests/test_terminals.py` (core), `node/tests/terminals.rs`, `termkeep.rs`, `attach.rs` |
 
 ## Who built it

@@ -14,7 +14,7 @@ Start with the overview, then architecture, then the page for your area.
 | [How agents talk to Pointman](agent-interface.md) | Design (thread 5918; James settled three of four questions 23 Oct): posts into sessions by their state (stdin, a waiter, the Stop hook, resume), the CLI with the session's own identity, sessionpipe's events, a REPL experiment |
 | [Typed codebase](types.md) | Design for review (TYPES project, thread 5918): one extended-protobuf definition for every message and call, whose options name its web route, MCP tool and CLI command; JSON on the wire unchanged |
 | [CLI](cli.md) | Every `pointman` command, day-to-day first, with examples. A hard rule: the CLI and slash commands mirror each other |
-| [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
+| [Apps](apps.md) | The iPhone and iPad app: AppModel, navigation, screens, composer, builds, tests (the Mac app, Pointman Next: [macos-next/](../../macos-next/README.md)) |
 | [Public repo settings](public-repo.md) | The GitHub settings the public repo needs from day one, as a checklist for the switch |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
 | [Extensions](extensions.md) | Anything added to Pointman, running in core, on nodes or in agents' prompts: the extension manifest, how a node runs one, and Resolve, Blender, Spacesheep, Open Design and GitHub |
