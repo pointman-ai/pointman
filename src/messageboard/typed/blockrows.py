@@ -283,7 +283,8 @@ def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
     if q.author.id != f"mem_{x.p.member_id}":
         raise ApiError(403, "forbidden", "you can only change your own posts")
     rows = read(x.c, [mid]).get(mid, [])
-    draw(rows, q, convert.members_by_handle(x.c, record_handles([q])))
+    by_handle = convert.members_by_handle(x.c, record_handles([q]))
+    draw(rows, q, by_handle, spawn_lives(x.c, [q], by_handle))
     for b in rows:   # what they name with both halves, as GetPost gives them and a change sends them back
         refs.fill(b, x)
     return mid, rows
@@ -405,6 +406,8 @@ HOW = {"answer": B.Ask.Answer.HOW_ANSWER, "asker": B.Ask.Answer.HOW_ASKER, "repl
 QUESTION_KINDS = {"permission": B.Ask.Question.KIND_PERMISSION, "question": B.Ask.Question.KIND_QUESTION}
 SPAWN = {"spawning": B.Spawn.STATE_SPAWNING, "ready": B.Spawn.STATE_READY, "failed": B.Spawn.STATE_FAILED,
          "despawned": B.Spawn.STATE_DESPAWNED, "setup": B.Spawn.STATE_SETUP}
+LIVE = {"working": B.Spawn.LIVE_WORKING, "needs_you": B.Spawn.LIVE_NEEDS_YOU, "idle": B.Spawn.LIVE_IDLE,
+        "online": B.Spawn.LIVE_ONLINE, "offline": B.Spawn.LIVE_OFFLINE}
 
 
 def drawn(b: blocks_pb2.Block) -> str | None:
@@ -480,13 +483,22 @@ def record_handles(qs) -> set[str]:
     return {h for h in out if h}
 
 
-def draw(blocks, q, by_handle: dict[str, int]) -> None:
+def spawn_lives(c, qs, by_handle: dict[str, int]) -> dict[int, str]:
+    """The live states of the agents on these posts' READY spawn cards (spawn_live.py), by member id."""
+    from ..server import spawn_live
+
+    return spawn_live.live(c, [by_handle.get(q.spawn.handle.lstrip("@").lower()) for q in qs
+                               if q.spawn and q.spawn.status == "ready"])
+
+
+def draw(blocks, q, by_handle: dict[str, int], lives: dict[int, str] | None = None) -> None:
     """A post's drawn blocks filled in from its records, as /v1's PostOut `q` carries them (record_handles' members
-    looked up in `by_handle`), each keeping its row's id. One whose record has gone reads as gone."""
+    looked up in `by_handle`, a spawn card's agent's live state in `lives`), each keeping its row's id. One whose
+    record has gone reads as gone."""
     for b, _ in walk(blocks):
         kind = drawn(b)
         if kind == "spawn":
-            b.spawn.CopyFrom(spawn_pb(q.spawn, by_handle))
+            b.spawn.CopyFrom(spawn_pb(q.spawn, by_handle, lives or {}))
         elif kind == "extension_answer":
             b.extension_answer.CopyFrom(extension_answer(q.extension or {}, by_handle))
         elif kind is not None:
@@ -620,13 +632,16 @@ def secret_ask(sr: dict, by_handle) -> blocks_pb2.Ask:
     return out
 
 
-def spawn_pb(sp, by_handle) -> blocks_pb2.Spawn:
-    """/v1's SpawnOut as a Spawn card: one waiting on its setup is in STATE_SETUP, its note saying for whom."""
+def spawn_pb(sp, by_handle, lives: dict[int, str] | None = None) -> blocks_pb2.Spawn:
+    """/v1's SpawnOut as a Spawn card: one waiting on its setup is in STATE_SETUP, its note saying for whom. A READY
+    one carries its agent's live state from `lives` (spawn_live.py, by member id)."""
     if sp is None:
         return B.Spawn()
     out = B.Spawn(state=SPAWN.get(sp.status, B.Spawn.STATE_UNSPECIFIED))
     if (m := member_of(by_handle, sp.handle)) is not None:
         out.agent.CopyFrom(m)
+        if out.state == B.Spawn.STATE_READY and (live := (lives or {}).get(convert.number(m.id))):
+            out.live = LIVE[live]
     if sp.machine:
         out.machine.name = sp.machine
     for name, value in (("harness", sp.type), ("label", sp.label), ("folder", sp.dir), ("task", sp.task),

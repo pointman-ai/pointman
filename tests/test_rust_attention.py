@@ -181,6 +181,11 @@ def test_the_cards_each_post_draws_from_its_record_on_both_cores(tally):  # noqa
         "handle": "scene", "pane": "w1:p2", "kind": "permission", "options": OPTIONS,
         "text": "Bash command\n  rm -rf build\nDo you want to proceed?"}))
     spawned = post(c, james, ch, "/spawn helper claude studio\nCount the takes, then tell @scene.")
+    # ready, its resident pane working: its live state (MB-1152)
+    one(env, f"UPDATE messages SET meta = CAST(jsonb_set(CAST(meta AS jsonb), '{{spawn,status}}', '\"ready\"') AS text) "
+             f"WHERE id = {spawned.split('_')[1]} RETURNING id")
+    one(env, f"INSERT INTO resident_sessions (machine_id, member_id, state, updated_at) SELECT {studio}, id, 'working', 1 "
+             f"FROM members WHERE handle = 'helper' RETURNING member_id")
     # refs to records of each kind: open, done or not the reader's (one that isn't there isn't a ref)
     run = one(env, f"INSERT INTO agent_runs (member_id, channel_id, status, started_at) SELECT id, {n}, 'done', 1 "
                    f"FROM members WHERE handle = 'scene' RETURNING id")
@@ -204,7 +209,7 @@ def test_the_cards_each_post_draws_from_its_record_on_both_cores(tally):  # noqa
     asks = [b["ask"] for b in blocks if "ask" in b]
     assert {b["extensionAnswer"].get("state") for b in blocks if "extensionAnswer" in b} == {
         "STATE_DONE", "STATE_RUNNING"}
-    assert [b["spawn"]["state"] for b in blocks if "spawn" in b] == ["STATE_SPAWNING"]
+    assert [(b["spawn"]["state"], b["spawn"]["live"]) for b in blocks if "spawn" in b] == [("STATE_READY", "LIVE_WORKING")]
     assert any(a.get("choice", {}).get("signIn") for a in asks)
     assert any(a.get("secret", {}).get("title") == "Studio sign-in" and a.get("answer") for a in asks)
     assert any("permission" in a for a in asks) and any("question" in a for a in asks), asks

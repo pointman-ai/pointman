@@ -22,10 +22,10 @@ from .routes import Call
 
 
 def post_pb(q, about: dict[int, refs_pb2.ObjectRef] | None = None, rows: list | None = None,
-            by_handle: dict[str, int] | None = None) -> conversations_pb2.Post:
+            by_handle: dict[str, int] | None = None, lives: dict[int, str] | None = None) -> conversations_pb2.Post:
     """Today's PostOut as a Post: its ids, author, times, what it links (its own item too), and its blocks, its
     `rows`, the drawn ones filled in from its records (`by_handle`: members' ids by handle, for who asked, answered
-    or tapped)."""
+    or tapped; `lives`: spawned agents' live states, by member id)."""
     out = conversations_pb2.Post(id=q.id, channel=refs_pb2.ChannelRef(id=q.channel),
                                  author=refs_pb2.MemberRef(id=q.author.id), created_at=stamp(q.created_at))
     if q.edited_at:
@@ -47,7 +47,7 @@ def post_pb(q, about: dict[int, refs_pb2.ObjectRef] | None = None, rows: list | 
     if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its channel's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])
-    blockrows.draw(out.blocks, q, by_handle or {})
+    blockrows.draw(out.blocks, q, by_handle or {}, lives)
     return out
 
 
@@ -56,7 +56,8 @@ def posts_pb(c, qs) -> tuple[list, list]:
     about = convert.items(c, convert.items_of(qs))
     rows = blockrows.read(c, [convert.number(q.id) for q in qs])
     by_handle = convert.members_by_handle(c, convert.handles_of(qs) | blockrows.record_handles(qs))
-    posts = [post_pb(q, about, rows.get(convert.number(q.id)), by_handle) for q in qs]
+    lives = blockrows.spawn_lives(c, qs, by_handle)
+    posts = [post_pb(q, about, rows.get(convert.number(q.id)), by_handle, lives) for q in qs]
     activity = [convert.activity_pb(q, by_handle, about, None) for q in qs]
     for post, a in zip(posts, activity):
         placed(post, a)

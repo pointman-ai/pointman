@@ -292,7 +292,8 @@ Core wakes agents itself (`waking.py`): it opens each run and sends the node on 
 
 There is no REST route that spawns or despawns: a post does. `POST /api/threads/{tid}/posts` (or
 `/api/channels/{cid}/messages`) with the body `/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]` or
-`/despawn <name>` returns the card (a post of kind `spawn`) instead of posting the text, `400` with the reason for a
+`/despawn <name>` returns the card (a post of kind `spawn`; a despawn, the quiet line in its card's thread, the card
+turned despawned in place) instead of posting the text, `400` with the reason for a
 mistake, and `403` from a machine's token (its posts wake nobody, so the new agent would never hear its hello).
 
 ```http
