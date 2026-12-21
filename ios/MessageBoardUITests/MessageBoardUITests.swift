@@ -1520,6 +1520,30 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "the app is still running")
     }
 
+    /// At the largest text size the thread's Follow and a task's kind and ref stay on one line
+    func testFollowAndATasksRefStayOnOneLineAtTheLargestTextSize() throws {
+        guard let root = env["DAILIES_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_THREAD (a root post in DAILIES_CHANNEL)") }
+        let channel = env["DAILIES_CHANNEL"] ?? "1"
+        let app = try launch(["-DailiesChannel", channel, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        app.open(URL(string: "pointman://channel/\(channel)?thread=\(root)")!)
+        let follow = app.buttons["side-follow"].firstMatch
+        XCTAssertTrue(follow.waitForExistence(timeout: 15), "the thread's Follow")
+        sleep(1)
+        shot(app, "follow-at-ax")
+        XCTAssertLessThan(follow.frame.height, 90, "Follow is one line high, not a letter a line")
+
+        let ref = env["TASK_REF"] ?? "DW-1"
+        app.open(URL(string: "pointman://item/\(ref)")!)
+        let refs = app.staticTexts.matching(NSPredicate(format: "label == %@", ref))
+        XCTAssertTrue(refs.firstMatch.waitForExistence(timeout: 15), "the task's ref")
+        sleep(1)
+        shot(app, "task-ref-at-ax")
+        // the header's, under the title bar's (which says it too)
+        let refText = try XCTUnwrap(refs.allElementsBoundByIndex.max { $0.frame.minY < $1.frame.minY })
+        XCTAssertLessThan(refText.frame.height, 90, "the ref is one line high")
+        XCTAssertGreaterThan(refText.frame.width, refText.frame.height, "the ref runs across, not down")
+    }
+
     func testPostActions() throws {
         let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let last = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swipe me right'")).firstMatch
