@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 // The iPad: the Mac's three columns. The sidebar picks Today, Projects or the Board; the middle
 // column lists it; the right-hand column shows the open channel, with files and profiles opened on
@@ -10,6 +11,8 @@ struct SplitView: View {
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var query = ""
     @State private var width: CGFloat = 0
+    /// made as an iPhone Duo unfolds: the open book, though UIKit puts all three columns back just after (MB-1174)
+    @State private var bookGuard = BookGuard()
 
     /// Under 1100 pt (iPhone Duo's inner screen, an iPad held upright) the window is an open book: the list on the
     /// left page and what it opens on the right, half each, with the sidebar over the left page on a swipe or its
@@ -62,6 +65,11 @@ struct SplitView: View {
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: Self.book(width: width)) { _, book in visibility = book ? .doubleColumn : .all }
+        .onChange(of: visibility) { _, now in
+            if let book = bookGuard.shown(now, book: Self.book(width: width)) { visibility = book }
+        }
+        .onAppear { bookGuard.armed = model.unfolded; model.unfolded = false }
+        .background { if bookGuard.armed { TouchWatch { bookGuard.armed = false } } }
     }
 
     @Environment(TouchTiles.self) private var tiles
@@ -250,5 +258,63 @@ extension AppModel {
             paths[list] = []
             listSheet = list
         }
+    }
+}
+
+/// Unfolding an iPhone Duo (MB-1174) makes the columns afresh from the phone's tabs: they're set to the open book, and
+/// UIKit puts all three back just after, which the 951-pt screen can only show with the sidebar over the rest. Armed by
+/// the unfold, the guard undoes that once (the first all-three while it's a book) and is done. A touch before it (the
+/// sidebar's button, a swipe) disarms it, so all three you ask for stay.
+struct BookGuard {
+    var armed = false
+
+    /// What to show instead of `now`, if anything
+    mutating func shown(_ now: NavigationSplitViewVisibility, book: Bool) -> NavigationSplitViewVisibility? {
+        guard armed, book, now == .all else { return nil }
+        armed = false
+        return .doubleColumn
+    }
+}
+
+/// Calls `touched` at the first touch anywhere in its window, without taking the touch from what's under it.
+struct TouchWatch: UIViewRepresentable {
+    let touched: @MainActor () -> Void
+
+    func makeUIView(context: Context) -> Watcher { Watcher(Recognizer(touched: touched)) }
+    func updateUIView(_ view: Watcher, context: Context) { view.recognizer.touched = touched }
+    static func dismantleUIView(_ view: Watcher, coordinator: ()) {
+        view.recognizer.view?.removeGestureRecognizer(view.recognizer)
+    }
+
+    final class Watcher: UIView {
+        let recognizer: Recognizer
+        init(_ recognizer: Recognizer) {
+            self.recognizer = recognizer
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { nil }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            window?.addGestureRecognizer(recognizer)
+        }
+    }
+
+    final class Recognizer: UIGestureRecognizer {
+        var touched: @MainActor () -> Void
+        init(touched: @escaping @MainActor () -> Void) {
+            self.touched = touched
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+        }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            touched()
+            state = .failed
+        }
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     }
 }

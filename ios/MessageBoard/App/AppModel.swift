@@ -161,6 +161,9 @@ final class AppModel {
     // not to a tab. The right-hand column shows `detailRoot` (a channel, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
     var columns = false
+    /// The columns came from the phone's tabs as the window widened (an iPhone Duo unfolding): SplitView takes it once
+    /// (BookGuard, MB-1174)
+    var unfolded = false
     var sidebarPick: SidebarPick? = .today
     /// On the iPhone, a list that isn't one of your tabs, opened by a ring, a link or a key: in a sheet over the tabs,
     /// with its own stack (paths[its tab]), until Done (loupe, channel 9921 [12943]; the Mac opens those too)
@@ -1924,8 +1927,8 @@ final class AppModel {
         default: break
         }
         if columns { return show(route, from: tab) }
-        // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
-        if tab == nil || tab == self.tab, let pane = panePath() { return pane.wrappedValue.append(route) }
+        // a pane in front of the tabs: in it, where you are, unless another of your tabs is named (MB-1165, MB-1176)
+        if staysHere(tab), let pane = panePath() { return pane.wrappedValue.append(route) }
         // in its tab if that's one of yours; else where you are: the list's sheet in front, or the tab
         guard let tab, tabs.contains(tab) else {
             paths[listSheet ?? self.tab, default: []].append(route)
@@ -1989,13 +1992,28 @@ final class AppModel {
             sidebarPick = SidebarPick(from) ?? sidebarPick
             if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
-            for route in carried { show(route, from: from) }
+            for route in carried {
+                // a thread opens beside its channel in its pane, not as a page over the panes; a resize, not a jump: where
+                // it was read to, with nothing marked (ThreadPlace)
+                if case .thread(let channel, let root, _) = route {
+                    ThreadPlace.carry(root)
+                    detailRoot = .channel(channel)
+                    detailPath = []
+                    Task {           // once its channel's pane is placed, beside it
+                        try? await Task.sleep(for: .milliseconds(100))
+                        NotificationCenter.default.post(name: .openThread, object: ThreadRef(channel: channel, root: root))
+                    }
+                } else {
+                    show(route, from: from)
+                }
+            }
         } else {
             var stack: [Route] = []
             if let detailRoot { stack.append(detailRoot) }
             stack += detailPath
             if detailPath.isEmpty, let t = paneThread?(), stack.last?.channelID == t.channel {
                 stack.append(.thread(t.channel, root: t.root))         // its thread, on top of it, as the phone opens one
+                ThreadPlace.carry(t.root)                       // where it was read to (ThreadPlace)
             }
             let to = sidebarPick?.tab ?? .board
             if tabs.contains(to) { tab = to } else { listSheet = to }      // a row that isn't a tab: its list's sheet
@@ -2106,8 +2124,8 @@ final class AppModel {
             return
         }
         let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
-        // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
-        let pane = tab == nil || tab == self.tab ? panePath() : nil
+        // a pane in front of the tabs: in it, where you are, unless another of your tabs is named (MB-1165, MB-1176)
+        let pane = staysHere(tab) ? panePath() : nil
         if let tab, tabs.contains(tab) { show(tab: tab) }
         var path = pane?.wrappedValue ?? paths[stack] ?? []
         switch path.last {
@@ -2127,6 +2145,13 @@ final class AppModel {
     /// The iPhone's pane in front of the tabs, its stack: where a link followed in it opens (MB-1165). Not while a list's
     /// sheet is over everything.
     private func panePath() -> Binding<[Route]>? { listSheet == nil ? frontPanePath?() : nil }
+
+    /// A link opens where you are unless it names another of your tabs: a tab you don't have (taken out of your tabs)
+    /// counts as none, so in the pane in front it isn't sent to the tab hidden behind it (MB-1176).
+    private func staysHere(_ tab: Tab?) -> Bool {
+        guard let tab, tabs.contains(tab) else { return true }
+        return tab == self.tab
+    }
 
     /// A link's tab in front: over any list's sheet, and over the iPhone's panes when it's another tab (MB-1165)
     private func show(tab: Tab) {

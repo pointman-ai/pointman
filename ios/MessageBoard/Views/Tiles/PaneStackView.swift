@@ -118,6 +118,7 @@ final class PaneCards {
     }
 
     func show(_ card: CardDeck.Card, tiles: TouchTiles) {
+        Perf.switched("pane", card == .board ? "board" : "a pane")
         switch card {
         case .board:
             tiles.stackShown = false
@@ -153,6 +154,8 @@ struct PaneDeck<Board: View>: View {
     @State private var size = CGSize(width: 400, height: 800)
     /// the pane in front pinched, or holding the ring (TileGestures.swift)
     @State private var hands = TileHands()
+    /// the panes that have been in front, the latest last: the last few stay drawn while they're behind (`drawn`)
+    @State private var visited: [UUID] = []
     private var width: CGFloat { size.width }
 
     init(tab: Tab, @ViewBuilder board: () -> Board) {
@@ -172,9 +175,10 @@ struct PaneDeck<Board: View>: View {
                 .environment(\.underCards, offset(.board) == nil)
                 .page(offset(.board), width: width)
             if current {
-                ForEach(shown, id: \.self) { id in
+                ForEach(drawn, id: \.self) { id in
                     if let panel = tiles.tree.panel(id) {
                         StackedPane(panel: panel, hands: hands, size: size)
+                            .environment(\.underCards, offset(.pane(id)) == nil)
                             .scaleEffect(hands.scale(id), anchor: hands.anchor(id))
                             .opacity(hands.pinch?.panel == id ? 0.35 + 0.65 * hands.scale(id) : 1)
                             .accessibilityAction(.escape) { motion.show(.board, tiles: tiles) }
@@ -195,6 +199,7 @@ struct PaneDeck<Board: View>: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = CGSize(width: max($0.width, 1), height: max($0.height, 1)) }
         // under the strip: a safe-area inset would leave the navigation bars' buttons behind it
         .padding(.top, tiles.hasPanes ? PaneStrip.height : 0)
+        .onChange(of: shown, initial: true) { _, now in visited = PaneKeeping.visit(now, after: visited) }
         .gesture(EdgeSwipe(edge: .right, begins: { current && motion.begins(.right, tiles: tiles) },
                            changed: { motion.swiped(.right, $0, width: width, tiles: tiles) }))
         .gesture(EdgeSwipe(edge: .left, begins: { current && motion.begins(.left, tiles: tiles) },
@@ -208,6 +213,40 @@ struct PaneDeck<Board: View>: View {
         }
     }
 
+    /// The panes drawn: those on screen, and the last 3 that have been, of the kinds that cost the most to build again
+    /// and little to keep (a channel's posts, a list, a task), so a pill tapped shows its pane in the next frame,
+    /// as it was left, instead of building it from nothing (about 200 ms on the closed Duo; MB-1164). Behind,
+    /// they're hidden, untouchable and `underCards`, so they don't load or mark anything read. A pane that plays or
+    /// streams (a video, a page, a terminal, a call) still goes when it's left, as before.
+    private var drawn: [UUID] { PaneKeeping.drawn(tiles.order, shown: shown, visited: visited) }
+}
+
+/// Which of a tab's panes the closed screen keeps drawn (PaneDeck.drawn).
+enum PaneKeeping {
+    /// how many panes that have been in front stay drawn: a strip of 10 doesn't hold 10 channels
+    static let keep = 3
+
+    /// in reading order: those on screen, and the last `keep` that have been on screen of a kind that's `kept`
+    static func drawn(_ order: [Panel], shown: [UUID], visited: [UUID]) -> [UUID] {
+        let kinds = Dictionary(order.map { ($0.id, $0.content?.kind) }, uniquingKeysWith: { a, _ in a })
+        let recent = Set(visited.filter { kinds[$0].map(kept) ?? false }.suffix(keep))
+        return order.compactMap { p in shown.contains(p.id) || recent.contains(p.id) ? p.id : nil }
+    }
+
+    /// `visited` with the panes now on screen moved to its end, the latest last; at most 20 kept
+    static func visit(_ shown: [UUID], after visited: [UUID]) -> [UUID] {
+        Array((visited.filter { !shown.contains($0) } + shown).suffix(20))
+    }
+
+    static func kept(_ kind: PanelKind?) -> Bool {
+        switch kind {
+        case .channel?, .inbox?, .project?, .item?, .profile?, .attachments?, .extensions?: true
+        default: false
+        }
+    }
+}
+
+extension PaneDeck {
     /// Where a card is now, as a share of the width across; nil for one that's not on screen.
     private func offset(_ card: CardDeck.Card) -> CGFloat? {
         if let move { return move.offset(card) }
