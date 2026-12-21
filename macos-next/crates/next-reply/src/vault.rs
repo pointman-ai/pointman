@@ -523,7 +523,7 @@ impl ReplyBox {
                         .typed(TypeStyle::Caption, p)
                         .text_color(p.dim)
                         .child(match &panel.only {
-                            Some(name) => format!("No {name} in the vault that you may use."),
+                            Some(name) => format!("No secret called {name}. /secrets list shows yours."),
                             None => "No secrets yet. Add one with /secrets add.".into(),
                         })
                         .into_any_element(),
