@@ -14,11 +14,11 @@ use crate::linked::linked;
 use crate::workspace::{decode, invalid, not_found, pattern, rules};
 use crate::{now, stamp, Call};
 
-const SESSION_SEEN: f64 = 600.0; // an open session is at work while it's been seen in the last 10 minutes
+pub(crate) const SESSION_SEEN: f64 = 600.0; // an open session is at work while it's been seen in the last 10 minutes
 const SESSION_CHANNEL: f64 = 1800.0; // its channel: the newest it read or did something in, in the last 30 minutes
 const SESSION_MOVED: f64 = 7200.0; // its item, when its channel has none: the one it last moved, in the last 2 hours
 const RECENT: usize = 3; // earlier activities on each row
-const OPEN: [&str; 5] = ["busy", "idle", "shell", "open", "waiting"]; // sessions.py OPEN
+pub(crate) const OPEN: [&str; 5] = ["busy", "idle", "shell", "open", "waiting"]; // sessions.py OPEN
 
 /// A session's status as its state (SESSION_STATE): else idle.
 fn session_state(status: &str) -> &'static str {

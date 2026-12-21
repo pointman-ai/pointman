@@ -908,6 +908,14 @@ class Spawn(Message):
         STATE_DESPAWNED = 4
         STATE_SETUP = 5
 
+    class Live(enum.IntEnum):
+        LIVE_UNSPECIFIED = 0
+        LIVE_WORKING = 1
+        LIVE_NEEDS_YOU = 2
+        LIVE_IDLE = 3
+        LIVE_ONLINE = 4
+        LIVE_OFFLINE = 5
+
     agent: MemberRef | None = None
     harness: str | None = None
     machine: MachineRef | None = None
@@ -916,6 +924,7 @@ class Spawn(Message):
     task: str | None = None
     note: str | None = None
     label: str | None = None
+    live: Spawn.Live = 0
 
 
 @dataclass(kw_only=True)
@@ -2364,7 +2373,7 @@ Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('labe
 Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
 Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberRef, 'opt', None), ('decides', 'decides', 'message', MemberRef, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))
 Ask._ONEOFS = {'kind': ('choice', 'permission', 'secret', 'question')}
-Spawn._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None), ('state', 'state', 'enum', Spawn.State, 'one', None), ('task', 'task', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('label', 'label', 'string', None, 'opt', None))
+Spawn._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None), ('state', 'state', 'enum', Spawn.State, 'one', None), ('task', 'task', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('label', 'label', 'string', None, 'opt', None), ('live', 'live', 'enum', Spawn.Live, 'one', None))
 Input.Checklist.Item._SPEC = (('id', 'id', 'string', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('done', 'done', 'bool', None, 'one', None), ('link', 'link', 'string', None, 'opt', None))
 Input.Checklist._SPEC = (('items', 'items', 'message', Input.Checklist.Item, 'rep', None), ('add', 'add', 'bool', None, 'one', None), ('reorder', 'reorder', 'bool', None, 'one', None), ('placeholder', 'placeholder', 'string', None, 'opt', None))
 Input.Actions.Button._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('confirm', 'confirm', 'string', None, 'opt', None))

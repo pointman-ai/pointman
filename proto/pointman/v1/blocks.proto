@@ -426,6 +426,15 @@ message Spawn {
     STATE_DESPAWNED = 4;
     STATE_SETUP = 5;  // waiting for its setup to be approved first (its note says by whom)
   }
+  Live live = 9;  // the agent's live state now; LIVE_UNSPECIFIED unless state is READY
+  enum Live {
+    LIVE_UNSPECIFIED = 0;
+    LIVE_WORKING = 1;    // a run of its is working (any channel)
+    LIVE_NEEDS_YOU = 2;  // a run of its is stopped on a person: a permission or a question
+    LIVE_IDLE = 3;       // a session of its is open with nothing running: answers at once
+    LIVE_ONLINE = 4;     // no session; its machine's node is up, so a mention starts one
+    LIVE_OFFLINE = 5;    // its machine's node not seen for 2 min: mentions wait
+  }
 }
 
 // ---- Input (panels only): things a person fills in or taps; what they do is sent back to the pane.

@@ -800,6 +800,8 @@ def update_card(conn, message_id: int | None, **changes) -> None:
         body = f"⚠️ Couldn't start **{card['handle']}**: {card.get('note') or 'its setup failed'}"
     elif card.get("status") == "ready":
         body = f"✅ **{card['handle']}** is ready: {card.get('label') or card.get('type')} on {card.get('machine')}."
+    elif card.get("status") == "despawned":
+        body = f"🛑 Despawned **{card['handle']}**: no more sessions; its posts stay."
     conn.execute("UPDATE messages SET meta = ?, body = COALESCE(?, body), updated_at = ? WHERE id = ?",
                  (db.dumps(meta), body, db.now(), message_id))
 
@@ -807,7 +809,9 @@ def update_card(conn, message_id: int | None, **changes) -> None:
 def despawn(conn, actor_id: int, name: str, *, channel_id: int | None = None, in_thread: int | None = None) -> dict:
     """Take a spawned agent away: no more sessions (its machine drops it from wake.toml), its token
     revoked, its posts kept. A person can despawn any spawned agent; an agent only those it spawned. Its card goes in
-    `channel_id` (or in_thread's thread), else where the agent's spawn card is."""
+    `channel_id` (or in_thread's thread), else where the agent's spawn card is. With a spawn card the actor can see
+    (MB-1152), that card becomes the despawned one in place instead, and the returned post is one quiet line in its
+    thread."""
     handle = name.strip().lstrip("@")
     handle = handle.lower() if re.fullmatch(r"[A-Za-z0-9_-]*", handle) else board.slug_of(handle)   # "Atlas [Grokbot]"
     m = board.member_by_handle(conn, handle)
@@ -820,10 +824,20 @@ def despawn(conn, actor_id: int, name: str, *, channel_id: int | None = None, in
         raise SpawnError(f"@{handle} was spawned by @{spawner['handle']}: only "
                          + ("a person can despawn it" if spawner["kind"] == "human"
                             else f"@{spawner['handle']} or a person can despawn it"))
+    spawned = conn.execute(f"SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ? "
+                           "ORDER BY id DESC LIMIT 1", (handle,)).fetchone()
+    p = db.loads(spawned["params"], {}) if spawned else {}
+    # its newest card, which becomes the despawned one where it is: one quiet line in its thread, no new card
+    own = conn.execute("SELECT id, channel_id, in_thread FROM messages WHERE id = ? AND kind = 'spawn' AND deleted = 0",
+                       (p.get("card_id") or 0,)).fetchone()
+    if own is not None and board.can_see(conn, board.channel(conn, own["channel_id"]), actor_id):
+        update_card(conn, own["id"], status="despawned")
+        mid = board.post(conn, own["channel_id"], actor_id, f"Despawned by @{actor['handle']} · its posts stay",
+                         in_thread=own["in_thread"] or own["id"], meta={"despawned": handle})
+        rid = _take_away(conn, m, actor)
+        return {"handle": handle, "machine": m["spawned_machine"], "message_id": mid, "request_id": rid,
+                "channel_id": own["channel_id"], "in_thread": own["in_thread"] or own["id"], "card_id": own["id"]}
     if channel_id is None:
-        spawned = conn.execute(f"SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ? "
-                               "ORDER BY id DESC LIMIT 1", (handle,)).fetchone()
-        p = db.loads(spawned["params"], {}) if spawned else {}
         if not p.get("channel_id"):
             raise SpawnError(f"say which channel @{handle}'s despawn card goes in: its id (ch_N)")
         channel_id, in_thread = p["channel_id"], _card_thread(conn, p)
