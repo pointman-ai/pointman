@@ -161,6 +161,9 @@ final class AppModel {
     // not to a tab. The right-hand column shows `detailRoot` (a channel, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
     var columns = false
+    /// The columns came from the phone's tabs as the window widened (an iPhone Duo unfolding): SplitView takes it once
+    /// (BookGuard, MB-1174)
+    var unfolded = false
     var sidebarPick: SidebarPick? = .today
     /// On the iPhone, a list that isn't one of your tabs, opened by a ring, a link or a key: in a sheet over the tabs,
     /// with its own stack (paths[its tab]), until Done (loupe, channel 9921 [12943]; the Mac opens those too)
@@ -1989,13 +1992,28 @@ final class AppModel {
             sidebarPick = SidebarPick(from) ?? sidebarPick
             if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
-            for route in carried { show(route, from: from) }
+            for route in carried {
+                // a thread opens beside its channel in its pane, not as a page over the panes; a resize, not a jump: where
+                // it was read to, with nothing marked (ThreadPlace)
+                if case .thread(let channel, let root, _) = route {
+                    ThreadPlace.carry(root)
+                    detailRoot = .channel(channel)
+                    detailPath = []
+                    Task {           // once its channel's pane is placed, beside it
+                        try? await Task.sleep(for: .milliseconds(100))
+                        NotificationCenter.default.post(name: .openThread, object: ThreadRef(channel: channel, root: root))
+                    }
+                } else {
+                    show(route, from: from)
+                }
+            }
         } else {
             var stack: [Route] = []
             if let detailRoot { stack.append(detailRoot) }
             stack += detailPath
             if detailPath.isEmpty, let t = paneThread?(), stack.last?.channelID == t.channel {
                 stack.append(.thread(t.channel, root: t.root))         // its thread, on top of it, as the phone opens one
+                ThreadPlace.carry(t.root)                       // where it was read to (ThreadPlace)
             }
             let to = sidebarPick?.tab ?? .board
             if tabs.contains(to) { tab = to } else { listSheet = to }      // a row that isn't a tab: its list's sheet

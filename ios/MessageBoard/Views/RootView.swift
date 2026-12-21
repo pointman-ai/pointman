@@ -191,7 +191,10 @@ struct MainTabs: View {
                 tabs.terminalAccessory(model)
             }
         }
-        .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
+        .onChange(of: wantsColumns, initial: true) { old, on in
+            model.unfolded = on && !old && !model.columns
+            model.useColumns(on)
+        }
         // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
         .onChange(of: model.columns, initial: true) { _, on in
             tiles.stacked = !on
