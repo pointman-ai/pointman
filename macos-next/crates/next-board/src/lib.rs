@@ -2589,14 +2589,17 @@ impl FixtureBoard {
         let mut activity = vec![];
         for (i, name) in NAMES.iter().take(n).enumerate() {
             let post = format!("post_{}", 72001 + i);
-            // the last one despawned, the rest ready with their live state
-            let gone = i + 1 == n && n > 1;
+            // the last one despawned, the rest ready with their live state; with more than 6, the first three are the
+            // looks the 6 don't show first (Idle, Offline, Despawned), so a folded roster's still has them
+            let gone = if n > 6 { i == 2 } else { i + 1 == n && n > 1 };
+            let live = if n > 6 { LIVE[(i + 3) % LIVE.len()] } else { LIVE[i % LIVE.len()] };
+            let live = if n > 6 && i == 1 { "LIVE_OFFLINE" } else { live };
             let mut spawn = json!({"agent": {"id": format!("mem_{}", 23000 + i), "name": format!("gtm{name}")}, "harness": "claude",
                 "label": "Claude Code", "machine": {"id": "machine_1", "name": "mac-m4"}, "folder": "~/agents/sgtm-198",
                 "state": if gone { "STATE_DESPAWNED" } else { "STATE_READY" },
                 "task": format!("Own the {name} plan for Q1: what we do now, what's missing, and three moves with owners and dates.")});
             if !gone {
-                spawn["live"] = json!(LIVE[i % LIVE.len()]);
+                spawn["live"] = json!(live);
             }
             posts.push(json!({"id": post, "channel": {"id": id}, "author": {"id": "mem_22300", "name": "gtm"},
                 "createdAt": format!("2026-12-21T02:{:02}:00Z", 1 + i / 4), "blocks": [{"id": format!("block_{}", 82001 + i), "spawn": spawn}]}));

@@ -700,6 +700,11 @@ impl Root {
     fn side_title(&self, side: &Side, cx: &gpui::App) -> String {
         let v = side.posts.read(cx);
         let Some(first) = v.posts().first() else { return "a post".into() };
+        // MB-1153: an agent's thread, opened from its roster row: its name and its live state, "@gtmcontent · Working"
+        if let Some(s) = next_posts::roster::spawn_of(first) {
+            let agent = s.agent.as_option().map(|a| v.ctx().member_handle(&a.id, &a.name)).unwrap_or_default();
+            return format!("@{agent} · {}", next_posts::roster::live_look(s, next_theme::palette(cx)).0);
+        }
         let who = first.author.as_option().map(|a| v.ctx().member_handle(&a.id, &a.name)).unwrap_or_else(|| "someone".into());
         let words: String = next_board::post_text(first).lines().next().unwrap_or_default().chars().take(80).collect();
         if words.is_empty() { format!("{who}'s post") } else { format!("{who}'s post: {words}") }
