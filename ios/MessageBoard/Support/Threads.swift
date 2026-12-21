@@ -356,8 +356,7 @@ struct ThreadView: View {
 
     /// The reply a fold carried it at (ThreadPlace), once it's loaded.
     private var placeLoaded: Int? {
-        guard let place, loaded, posts.contains(where: { $0.id == place }) else { return nil }
-        return place
+        loaded ? ThreadPlace.loaded(place, in: posts) : nil
     }
     /// The post a jump asked for, once it's loaded, and the ask.
     private var landingLoaded: JumpLanding {
