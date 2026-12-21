@@ -225,7 +225,24 @@ enum Threads {
     /// A thread opening beside its channel (what takes `.openSideThread`): an open by you, so it marks its newest reply
     /// (ThreadOpens), unless a jump to one of its posts opened it, whose post is marked instead.
     @MainActor static func opening(_ ref: ThreadRef) {
+        guard !ThreadPlace.carried.contains(ref.root) else { return }      // a fold's, not an open by you
         if PostJumps.shared.fresh(channel: ref.channel, root: ref.root) == nil { ChannelOpens.shared.ask(channel: ref.channel, root: ref.root) }
+    }
+}
+
+/// Where each thread is read to on screen, for a fold (iPhone Duo, MB-1171): a fold makes its view afresh at the other
+/// size, and that view opens where the last one was, unmarked, as a resize does, rather than as an open by you.
+@MainActor
+enum ThreadPlace {
+    /// root → the reply at the top of its view; none: at its end, where a thread opens anyway
+    static var top: [Int: Int] = [:]
+    /// the threads a fold is carrying: the next view of each opens at `top`
+    static var carried: Set<Int> = []
+
+    /// A fold carries `root`'s thread: its next view, made in the next moment, opens where the last one was.
+    static func carry(_ root: Int) {
+        carried.insert(root)
+        Task { try? await Task.sleep(for: .seconds(2)); carried.remove(root) }     // none made: later opens are yours
     }
 }
 
@@ -282,6 +299,10 @@ struct ThreadView: View {
     /// opening it (ThreadOpens, James 649 [17099]): the ask by you that opened it, and whether where it opened is marked
     @State private var openAsk: ChannelOpen?
     @State private var openMarked = false
+    /// carried by a fold (ThreadPlace): the reply to open at, the top of the view, unmarked; nil at its end
+    @State private var place: Int?
+    @State private var placing = false
+    @State private var fromEnd: CGFloat = 0
     /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its channel steps back only from the top)
     @State private var onTop = false
     /// the cursor's in the reply box (Also show in channel shows while you write)
@@ -318,6 +339,11 @@ struct ThreadView: View {
     private var rootKeys: String {
         ""
     }
+    /// The reply a fold carried it at (ThreadPlace), once it's loaded.
+    private var placeLoaded: Int? {
+        guard let place, loaded, posts.contains(where: { $0.id == place }) else { return nil }
+        return place
+    }
     /// The post a jump asked for, once it's loaded, and the ask.
     private var landingLoaded: JumpLanding {
         guard let post = landing.post, posts.contains(where: { $0.id == post }) else { return JumpLanding(ask: landing.ask) }
@@ -348,6 +374,7 @@ struct ThreadView: View {
                     }
                     Color.clear.frame(height: 9).id("bottom")
                 }
+                .scrollTargetLayout()
                 // a short thread sits at the bottom as tall as its room, so it's clicked where it's drawn: put there
                 // by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top, and a
                 // click on the root's Show more did nothing (James, channel 649 [13552]; the channel's own, 1018 [10811])
@@ -376,6 +403,20 @@ struct ThreadView: View {
                          fromEnd: (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded())
             } action: { old, new in
                 if ThreadRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
+                fromEnd = new.fromEnd
+                if new.fromEnd < 40, !placing { ThreadPlace.top[root] = nil }       // at its end: opens there anyway
+            }
+            // the reply at its top, for a fold to open the next view there (ThreadPlace)
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { ids in
+                guard !placing, let first = replies.first(where: { ids.contains($0.id) })?.id else { return }    // the highest on screen
+                if fromEnd >= 40 { ThreadPlace.top[root] = first }
+            }
+            .task(id: placeLoaded) {             // carried by a fold: where it was, with nothing marked
+                guard let post = placeLoaded else { return }
+                try? await Task.sleep(for: .milliseconds(100))
+                proxy.scrollTo(post, anchor: .top)
+                try? await Task.sleep(for: .milliseconds(300))
+                placing = false
             }
             .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
             // over its posts, as a channel's title is, and staying put while they scroll, so it's always clear it's a
@@ -436,6 +477,11 @@ struct ThreadView: View {
         .task { if model.follows == nil { await model.loadFollows() } }
         .onAppear {                              // opened by a jump to one of its posts: it lands there
             onTop = true
+            if ThreadPlace.carried.remove(root) != nil {       // a fold's: where the last view was, nothing marked
+                openMarked = true
+                place = ThreadPlace.top[root]
+                placing = place != nil
+            }
             if posts.isEmpty { Perf.start("thread-\(root)"); showHeld() }      // until its newest post is drawn ("PERF thread")
             if let jump = PostJumps.shared.fresh(channel: channel, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
             if openAsk == nil { openAsk = ChannelOpens.shared.fresh(channel: channel, root: root) ?? pushed }   // you opened it
