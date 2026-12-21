@@ -487,24 +487,46 @@ struct KeyBar: View {
     let box: TerminalScreenBox
 
     var body: some View {
-        HStack(spacing: Space.xs) {
-            key(.esc)
-            Button { toggleCtrl() } label: { cap("Ctrl", on: box.ctrl) }
-                .accessibilityLabel("Control")
-                .accessibilityValue(box.ctrl ? "held for the next key" : "")
-                .accessibilityIdentifier("key-ctrl")
-            key(.tab)
-            Spacer(minLength: Space.xs)
-            key(.left)
-            key(.down)
-            key(.up)
-            key(.right)
-            Button { box.view?.resignFirstResponder() } label: { cap(symbol: "keyboard.chevron.compact.down") }
-                .accessibilityLabel("Hide the keyboard")
+        // as wide as it wants where there's room (the sheet); in a narrow panel (a Duo's, ~260 pt) the keys
+        // scroll sideways and hide stays at the end, so the tile keeps its width (MB-1148)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.xs) {
+                left
+                Spacer(minLength: Space.xs)
+                arrows
+                hide
+            }
+            HStack(spacing: Space.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Space.xs) { left; arrows }
+                }
+                hide
+            }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Space.s).padding(.vertical, Space.xs)
         .background(.bar)
+    }
+
+    @ViewBuilder private var left: some View {
+        key(.esc)
+        Button { toggleCtrl() } label: { cap("Ctrl", on: box.ctrl) }
+            .accessibilityLabel("Control")
+            .accessibilityValue(box.ctrl ? "held for the next key" : "")
+            .accessibilityIdentifier("key-ctrl")
+        key(.tab)
+    }
+
+    @ViewBuilder private var arrows: some View {
+        key(.left)
+        key(.down)
+        key(.up)
+        key(.right)
+    }
+
+    private var hide: some View {
+        Button { box.view?.resignFirstResponder() } label: { cap(symbol: "keyboard.chevron.compact.down") }
+            .accessibilityLabel("Hide the keyboard")
     }
 
     private func key(_ k: TermKey) -> some View {
