@@ -91,11 +91,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/me/devices/{device.id}:leave`.
     /// - Remark: Generated from `#/paths//v1/me/devices/{device.id}:leave/post(leaveDevice)`.
     func leaveDevice(_ input: Operations.LeaveDevice.Input) async throws -> Operations.LeaveDevice.Output
-    /// Add a machine of yours, from this device's app: core makes it, and its node's token, shown this once. A workspace's members, not guests; at most 5 machines each.
-    ///
-    /// - Remark: HTTP `POST /v1/me/machines`.
-    /// - Remark: Generated from `#/paths//v1/me/machines/post(createMyMachine)`.
-    func createMyMachine(_ input: Operations.CreateMyMachine.Input) async throws -> Operations.CreateMyMachine.Output
     /// A one-time code to sign a new device in as you: show its link as a QR.
     ///
     /// - Remark: HTTP `POST /v1/me/pairings`.
@@ -1362,19 +1357,6 @@ extension APIProtocol {
     ) async throws -> Operations.LeaveDevice.Output {
         try await leaveDevice(Operations.LeaveDevice.Input(
             path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Add a machine of yours, from this device's app: core makes it, and its node's token, shown this once. A workspace's members, not guests; at most 5 machines each.
-    ///
-    /// - Remark: HTTP `POST /v1/me/machines`.
-    /// - Remark: Generated from `#/paths//v1/me/machines/post(createMyMachine)`.
-    internal func createMyMachine(
-        headers: Operations.CreateMyMachine.Input.Headers = .init(),
-        body: Operations.CreateMyMachine.Input.Body
-    ) async throws -> Operations.CreateMyMachine.Output {
-        try await createMyMachine(Operations.CreateMyMachine.Input(
             headers: headers,
             body: body
         ))

@@ -13,6 +13,8 @@ struct SpawnInfo: Codable, Hashable {
     var by: String? = nil
     var note: String? = nil
     var task: String? = nil         // what it was spawned to do (the /spawn's lines below the command)
+    /// how it is now, while it's ready (MB-1152): working, needs_you, idle, online, offline; nil from an older core
+    var live: String? = nil
     /// status `setup`: a spawn from a profile waiting on its setup card (AP4; depcore, channel 7431 [13411])
     var setup: SetupWait? = nil
 
@@ -23,6 +25,37 @@ struct SpawnInfo: Codable, Hashable {
         let who: [String]?
 
         enum CodingKeys: String, CodingKey { case approvals, who = "for" }
+    }
+
+    /// Its state as one look everywhere (MB-1151's SPEC §2): a dot and a word. Ready with no `live` (an older core): "Ready".
+    var look: SpawnLook {
+        switch status {
+        case "despawned": return SpawnLook(text: "Despawned", dot: .none, color: .secondary, muted: true)
+        case "failed": return SpawnLook(text: "Couldn't start", dot: .none, color: Tone.needsYou)
+        case "setup": return SpawnLook(text: setupWaiting, dot: .solid, color: Tone.needsYou)
+        case "ready":
+            switch live {
+            case "working": return SpawnLook(text: "Working", dot: .pulse, color: Tone.working)
+            case "needs_you": return SpawnLook(text: "Needs you", dot: .solid, color: Tone.needsYou)
+            case "online": return SpawnLook(text: "Online", dot: .solid, color: .green)
+            case "idle": return SpawnLook(text: "Idle", dot: .ring, color: .green)
+            case "offline": return SpawnLook(text: "Offline", dot: .ring, color: .secondary, muted: true)
+            default: return SpawnLook(text: "Ready", dot: .solid, color: .green)
+            }
+        default: return SpawnLook(text: "Spawning…", dot: .pulse, color: Tone.working)
+        }
+    }
+
+    /// What it runs and where: "Claude Code on mac-m4 · ~/agents/sgtm-198"
+    var place: String? {
+        let run = [label ?? type, machine.map { "on \($0)" }].compactMap { $0 }.joined(separator: " ")
+        let out = [run.isEmpty ? nil : run, dir].compactMap { $0 }.joined(separator: " · ")
+        return out.isEmpty ? nil : out
+    }
+
+    /// Its task's first line, for a roster row
+    var taskLine: String? {
+        task?.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// "Waiting on @james" (its setup card's), short enough for the card's one line on a phone
@@ -153,5 +186,258 @@ struct SpawnCard: View {
         }
         .padding(.leading, 24)                               // under the handle, past the face
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// An agent's live state as the roster, its thread and the Mac draw it: an 8 pt dot and a 13 pt word.
+struct SpawnLook: Equatable {
+    enum Dot { case solid, pulse, ring, none }
+    let text: String
+    let dot: Dot
+    let color: Color
+    /// despawned or offline: the word muted; despawned, its row's face at 50 % and its weight regular
+    var muted = false
+}
+
+struct SpawnLiveBadge: View {
+    let look: SpawnLook
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            switch look.dot {
+            case .solid, .pulse:
+                Circle().fill(look.color).frame(width: 8, height: 8)
+                    .opacity(look.dot == .pulse && dim ? 0.35 : 1)
+                    .onAppear {
+                        guard look.dot == .pulse, !reduceMotion else { return }
+                        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+                    }
+            case .ring: Circle().strokeBorder(look.color, lineWidth: 2).frame(width: 8, height: 8)
+            case .none: EmptyView()
+            }
+            Text(look.text).font(.footnote.weight(look.text == "Despawned" ? .regular : .semibold))
+                .foregroundStyle(look.muted ? AnyShapeStyle(.secondary) : AnyShapeStyle(look.color))
+        }
+    }
+}
+
+/// A run of spawn posts drawn as one roster (MB-1151's SPEC §2): drawn by the apps, not stored.
+enum SpawnRoster {
+    /// rows shown folded, and a page's when unfolded
+    static let folded = 3
+    static let page = 10
+
+    /// A top-level spawn post starts a roster (one alone is a roster of one).
+    static func starts(_ m: Message) -> Bool { m.spawn != nil && m.inThread == nil }
+
+    /// `m` joins the roster ending in `last`: a top-level spawn by the same author within 10 min.
+    static func joins(_ m: Message, after last: Message) -> Bool {
+        starts(m) && m.author?.id == last.author?.id && m.createdAt - last.createdAt <= 600
+    }
+
+    /// "spawned an agent", "spawned two agents" … "spawned nine agents", "spawned 10 agents"
+    static func header(_ n: Int) -> String {
+        let words = ["two", "three", "four", "five", "six", "seven", "eight", "nine"]
+        return n <= 1 ? "spawned an agent" : n <= 9 ? "spawned \(words[n - 2]) agents" : "spawned \(n) agents"
+    }
+
+    /// What every agent runs and where, when they all share it; nil: each row says its own.
+    static func shared(_ infos: [SpawnInfo]) -> String? {
+        let places = Set(infos.map(\.place))
+        return places.count == 1 ? places.first ?? nil : nil
+    }
+
+    /// A row's second line: its own place when the header has none, else its task's first line.
+    static func second(_ info: SpawnInfo, shared: String?) -> (text: String, task: Bool)? {
+        if shared == nil, let place = info.place { return (place, false) }
+        return info.taskLine.map { ($0, true) }
+    }
+
+    static func replies(_ n: Int) -> String? { n == 0 ? nil : n == 1 ? "1 reply" : "\(n) replies" }
+
+    /// What VoiceOver reads for a row: "gtmcontent, Working, 4 replies"
+    static func spoken(_ info: SpawnInfo, replies n: Int) -> String {
+        [info.handle, info.look.text, replies(n)].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The rows shown: folded, the first 3; unfolded, page `p` of 10
+    static func shown(_ count: Int, open: Bool, page p: Int) -> Range<Int> {
+        guard open else { return 0..<min(count, folded) }
+        let start = min(max(0, p), pages(count) - 1) * page
+        return start..<min(count, start + page)
+    }
+
+    static func pages(_ count: Int) -> Int { max(1, (count + page - 1) / page) }
+
+    /// "1–10 of 24"
+    static func range(_ r: Range<Int>, of count: Int) -> String { "\(r.lowerBound + 1)–\(r.upperBound) of \(count)" }
+}
+
+/// The roster under its author's line ("James  14:02  spawned six agents"): what they share, then a row per agent
+/// with its live state and replies; a row opens that agent's thread.
+struct SpawnRosterView: View {
+    let posts: [Message]
+    let onOpen: (Message) -> Void
+    @State private var open = false
+    @State private var page = 0
+    /// a render's: the roster opens unfolded at this page
+    @Environment(\.spawnRosterPage) private var startPage
+
+    private var infos: [SpawnInfo] { posts.compactMap(\.spawn) }
+
+    var body: some View {
+        let shared = SpawnRoster.shared(infos)
+        let shown = SpawnRoster.shown(posts.count, open: open, page: page)
+        VStack(alignment: .leading, spacing: Space.xs) {
+            if let shared { Text(shared).font(.footnote).foregroundStyle(.secondary) }
+            VStack(spacing: 0) {
+                ForEach(Array(posts[shown].enumerated()), id: \.element.id) { i, m in
+                    if i > 0 { Divider().padding(.leading, 48) }
+                    if let info = m.spawn {
+                        SpawnRow(info: info, replies: m.thread?.count ?? 0, second: SpawnRoster.second(info, shared: shared)) { onOpen(m) }
+                    }
+                }
+            }
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if posts.count > SpawnRoster.folded { foot(shown) }
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+        .accessibilityIdentifier("spawn-roster")
+        .onAppear { if let startPage { open = true; page = startPage } }
+    }
+
+    /// "Show 21 more"; unfolded, the pages and "Show fewer"
+    @ViewBuilder private func foot(_ shown: Range<Int>) -> some View {
+        if !open {
+            button("Show \(posts.count - SpawnRoster.folded) more") { open = true; page = 0 }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.m) { pager(shown); Spacer(minLength: 0); fewer }
+                VStack(alignment: .leading, spacing: 0) { pager(shown); fewer }
+            }
+        }
+    }
+
+    @ViewBuilder private func pager(_ shown: Range<Int>) -> some View {
+        if posts.count > SpawnRoster.page {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.m) { pagerParts(shown) }
+                VStack(alignment: .leading, spacing: 0) { pagerParts(shown) }
+            }
+        }
+    }
+
+    @ViewBuilder private func pagerParts(_ shown: Range<Int>) -> some View {
+        button("‹ Previous 10") { page -= 1 }.disabled(page == 0)
+        Text(SpawnRoster.range(shown, of: posts.count)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+        button("Next 10 ›") { page += 1 }.disabled(page >= SpawnRoster.pages(posts.count) - 1)
+    }
+
+    private var fewer: some View { button("Show fewer") { open = false; page = 0 } }
+
+    private func button(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(title) { withAnimation(.snappy(duration: 0.2)) { action() } }
+            .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+    }
+}
+
+extension EnvironmentValues {
+    /// renders only: rosters open unfolded at this page
+    @Entry var spawnRosterPage: Int? = nil
+}
+
+/// One agent in a roster: its face, @handle and second line, its live state and replies; 44 pt tall at least. At the
+/// largest text sizes its parts stack, and only the task line is cut.
+struct SpawnRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let info: SpawnInfo
+    let replies: Int
+    let second: (text: String, task: Bool)?
+    let onOpen: () -> Void
+
+    private var member: Member {
+        model.members.first { $0.handle == info.handle }
+            ?? Member(id: 0, handle: info.handle, name: info.handle, kind: "agent", description: nil, lastSeen: nil, wake: nil)
+    }
+
+    var body: some View {
+        let look = info.look
+        let big = typeSize.isAccessibilitySize
+        let despawned = info.status == "despawned"
+        Button(action: onOpen) {
+            // the largest sizes: the face over the rest, so the words have the row's width
+            let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+            layout {
+                Avatar(member: member, size: 28).opacity(despawned ? 0.5 : 1)
+                VStack(alignment: .leading, spacing: 1) {
+                    // the handle and its state side by side where they fit whole, else stacked: neither is cut
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.s) { handle.fixedSize(); Spacer(minLength: Space.s); trailing(look).fixedSize() }
+                        VStack(alignment: .leading, spacing: 2) { handle; trailing(look) }
+                    }
+                    if let second {
+                        Text(second.text).font(.footnote).foregroundStyle(.secondary).lineLimit(second.task || !big ? 1 : nil)
+                    }
+                }
+                .foregroundStyle(despawned ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            }
+            .padding(.horizontal, Space.m).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SpawnRoster.spoken(info, replies: replies))
+        .accessibilityHint("Opens its thread")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("spawn-row-\(info.handle)")
+    }
+
+    /// a handle longer than the row at the largest sizes shrinks rather than break mid-word
+    private var handle: some View { Text("@\(info.handle)").fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.5) }
+
+    /// its state, replies and chevron in a row; stacked at the largest sizes
+    private func trailing(_ look: SpawnLook) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                                                  : AnyLayout(HStackLayout(spacing: Space.s))
+        return layout {
+            SpawnLiveBadge(look: look)
+            if let words = SpawnRoster.replies(replies) { Text(words).font(.footnote).foregroundStyle(.secondary) }
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+    }
+}
+
+/// A spawn card on top of its own thread, under "James  spawned @gtmcontent  14:02": what it runs and where, then its
+/// task to 3 lines with "Full task".
+struct SpawnThreadRoot: View {
+    let info: SpawnInfo
+    @State private var full = false
+
+    private var place: String? {
+        let out = [info.label ?? info.type, info.machine, info.dir].compactMap { $0 }.joined(separator: " · ")
+        return out.isEmpty ? nil : out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            if let place { Text(place).font(.footnote).foregroundStyle(.secondary) }
+            if let task = info.task, !task.isEmpty {
+                Text(RefText.attributed(task)).font(.callout).lineLimit(full ? nil : 3).textSelection(.enabled)
+                if task.count > 160 || task.split(whereSeparator: \.isNewline).count > 3 {
+                    Button(full ? "Hide task" : "Full task") { withAnimation(.snappy(duration: 0.2)) { full.toggle() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                }
+            }
+            if info.status == "failed", let note = info.note, !note.isEmpty {
+                Text(note).font(.callout).foregroundStyle(Tone.needsYou).textSelection(.enabled)
+            }
+        }
+        .accessibilityIdentifier("spawn-root-\(info.handle)")
     }
 }

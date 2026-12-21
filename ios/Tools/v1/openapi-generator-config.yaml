@@ -39,7 +39,6 @@ filter:
     - createGroup
     - createJob
     - createMcpServer
-    - createMyMachine
     - createNote
     - createPairing
     - createPane
@@ -288,7 +287,6 @@ filter:
     - CreateExtensionRequest
     - CreateFileRequest
     - CreateGithubFollowRequest
-    - CreateMyMachineRequest
     - CreateNoteRequest
     - CreatePaneRequest
     - CreatePaneResponse
@@ -337,8 +335,6 @@ filter:
     - GetProfileResponse
     - GetSignInResponse
     - GetTaskResponse
-    - GetTelemetryResponse
-    - GetThreadResponse
     - GetTodayResponse
     - GetWorkflowResponse
     - GetWorkflowSchemaResponse

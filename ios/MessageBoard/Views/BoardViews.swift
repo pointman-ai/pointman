@@ -241,6 +241,8 @@ private struct ChannelPostRow: View, Equatable {
     let threadWords: String?
     let onQuote: (Int) -> Void
     let onThread: () -> Void
+    /// a roster row: that agent's thread
+    let onOpen: (Message) -> Void
     let onReply: () -> Void
     let onQuoteInChannel: () -> Void
     let onReact: (String) -> Void
@@ -249,7 +251,7 @@ private struct ChannelPostRow: View, Equatable {
 
     /// The actions call back into the channel's own state, which they reach the same way whichever body made them.
     static func == (a: Self, b: Self) -> Bool {
-        a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
+        a.row.message == b.row.message && a.row.roster == b.row.roster && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
             && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.channelTask == b.channelTask
             && a.threadWords == b.threadWords
@@ -265,7 +267,8 @@ private struct ChannelPostRow: View, Equatable {
             MessageRow(message: m, showHeader: row.showHeader, inChannel: true, highlighted: highlighted, expanded: expanded,
                        quote: m.inThread != nil && m.replyTo == m.inThread ? nil : m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
                        onQuoteInChannel: m.inThread == nil ? onQuoteInChannel : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords,
+                       roster: row.roster, onOpen: onOpen)
                 .landedMark(landed, pulse: pulse)
         }
     }
@@ -709,6 +712,7 @@ struct ChannelView: View {
                              threadWords: m.inThread.map { root in posts.first { $0.id == root }?.body ?? "" },
                              onQuote: { id in go(to: id) },
                              onThread: { openThread(m, typing: false) },
+                             onOpen: { openThread($0, typing: false) },
                              onReply: { openThread(m, typing: true) },
                              onQuoteInChannel: { quoteInChannel(m) },
                              onReact: { e in Task { await react(m, e) } },

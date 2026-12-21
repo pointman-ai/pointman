@@ -198,6 +198,9 @@ struct MessageRow: View {
     var threadWords: String? = nil
     /// the root on top of its own thread: its menu offers Pin with thread (MB-624)
     var threadRoot = false
+    /// a run of spawn posts drawn as one roster under this, its first (PostEntry), and a row's tap: its thread
+    var roster: [Message]? = nil
+    var onOpen: (Message) -> Void = { _ in }
     /// its channel is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
     @Environment(\.channelArchived) private var archived
     /// set in a card's sheet (CardSheet): what it asks (Link to task…) shows over it
@@ -241,10 +244,17 @@ struct MessageRow: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if threadRoot, let info = message.spawn {         // "spawned @gtmcontent" on top of its thread (MB-1151)
+                    (Text("spawned ").foregroundStyle(.secondary) + Text("@\(info.handle)").fontWeight(.semibold)).font(.subheadline)
+                }
                 Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
+                if let roster, !typeSize.isAccessibilitySize { Text(SpawnRoster.header(roster.count)).font(.subheadline).foregroundStyle(.secondary) }
                 if message.editedAt != nil && !message.isDailies {
                     Text("edited").font(.caption2).foregroundStyle(.tertiary)
                 }
+            }
+            if let roster, typeSize.isAccessibilitySize {      // its own line at the largest sizes: beside the time, it broke
+                Text(SpawnRoster.header(roster.count)).font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
@@ -279,6 +289,10 @@ struct MessageRow: View {
                 }
                 if message.deleted {
                     Text("Message deleted").font(.subheadline.italic()).foregroundStyle(.secondary)
+                } else if let roster, message.spawn != nil {     // a run of spawns: one roster (MB-1151)
+                    SpawnRosterView(posts: roster, onOpen: onOpen)
+                } else if threadRoot, let info = message.spawn {
+                    SpawnThreadRoot(info: info)
                 } else if let info = message.spawn {
                     SpawnCard(info: info, date: message.date)        // no header above it: its time at the end
                 } else if message.extensionAnswer != nil {     // an extension's answer: its blocks (MB-276)
@@ -329,7 +343,7 @@ struct MessageRow: View {
                 if !message.reactions.isEmpty {
                     ReactionsRow(reactions: message.reactions, onReact: onReact).disabled(archived)
                 }
-                if let thread = message.thread, let onThread {
+                if let thread = message.thread, let onThread, roster == nil {     // a roster's rows say their own
                     ThreadLine(thread: thread, onOpen: onThread)
                 }
             }

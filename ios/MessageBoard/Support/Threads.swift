@@ -271,7 +271,10 @@ struct ThreadView: View {
     private var outgoing: [OutgoingPost] { (model.outbox[channel] ?? []).filter { $0.answer?.inThread == root } }
     private var channelTitle: String? { model.knownChannel(channel)?.title ?? model.channelCache[channel]?.channel.title }
     /// "Thread · @loupe's post" (Replies.sideTitle), as its panel's strip says it
-    private var title: String { rootPost.map { Replies.threadTitle(by: $0.author?.handle) } ?? model.threadTitle(channel: channel, root: root) }
+    private var title: String {
+        if let agent = rootPost?.spawn { return "@\(agent.handle)" }      // a spawn's thread is its agent's (MB-1151)
+        return rootPost.map { Replies.threadTitle(by: $0.author?.handle) } ?? model.threadTitle(channel: channel, root: root)
+    }
     /// "Thread · @loupe's post", the @handle opening their profile (MB-660)
     private var linkedTitle: AttributedString {
         var out = AttributedString(title)
@@ -360,6 +363,13 @@ struct ThreadView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let archive = model.archives.state(of: channel) {     // its channel is archived (MB-638): readable, no replies
                     ArchivedBar(channel: channel, archive: archive)
+                } else if let agent = rootPost?.spawn, agent.status == "despawned" {
+                    Text("@\(agent.handle) is despawned: replies here wake no one.")      // MB-1151
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .skyEdgeBackground(top: false)
+                        .accessibilityIdentifier("spawn-despawned")
                 } else {
                     replyBox(proxy)
                 }
@@ -446,6 +456,7 @@ struct ThreadView: View {
                     }
                     if let channelTitle { Text(linkedChannel(channelTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
+                if let agent = rootPost?.spawn { SpawnLiveBadge(look: agent.look) }     // how its agent is now (MB-1151)
                 Spacer(minLength: Space.s)
                 followButton
                 if let inPanel { panelButtons(inPanel) }

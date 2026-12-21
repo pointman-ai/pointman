@@ -403,7 +403,7 @@ enum V1Models {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
         for (key, value) in [("type", s.harness), ("label", s.label), ("machine", MachineNames.shared.key(s.machine)), ("dir", s.folder), ("note", s.note),
-                             ("task", s.task), ("by", by)] {
+                             ("task", s.task), ("by", by), ("live", BoardV1.word(s.live, "LIVE_"))] {
             if let value { card[key] = .string(value) }
         }
         return .object(card)

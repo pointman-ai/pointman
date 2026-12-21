@@ -7978,6 +7978,10 @@
    },
    "FileFetchResult": {
     "properties": {
+     "board": {
+      "description": "Failing: false when this machine can't take it at all.",
+      "type": "boolean"
+     },
      "delivered": {
       "$ref": "#/components/schemas/FileFetchResultDelivered",
       "description": "Core's, once it's posted."
@@ -8002,10 +8006,6 @@
      "ranges": {
       "format": "uint64",
       "type": "string"
-     },
-     "relay": {
-      "description": "Failing: false when this machine can't take it at all.",
-      "type": "boolean"
      },
      "seconds": {
       "pattern": "^-?\\d+(\\.\\d+)?s$",
@@ -8048,7 +8048,7 @@
     "type": "object"
    },
    "FileFetchResultVia": {
-    "description": "Known values: VIA_UNSPECIFIED, VIA_DIRECT, VIA_LOCAL, VIA_RELAY, VIA_ALREADY",
+    "description": "Known values: VIA_UNSPECIFIED, VIA_DIRECT, VIA_LOCAL, VIA_BOARD, VIA_ALREADY",
     "type": "string"
    },
    "FileImage": {
@@ -8113,6 +8113,10 @@
    },
    "FileOfferResult": {
     "properties": {
+     "board": {
+      "description": "Failing: false when the file can't go by core either.",
+      "type": "boolean"
+     },
      "mime": {
       "type": "string"
      },
@@ -8135,10 +8139,6 @@
      },
      "rel": {
       "type": "string"
-     },
-     "relay": {
-      "description": "Failing: false when the file can't go by core either.",
-      "type": "boolean"
      },
      "sha256": {
       "type": "string"
@@ -8250,12 +8250,12 @@
    },
    "FileUploadResult": {
     "properties": {
+     "board": {
+      "type": "boolean"
+     },
      "delivered": {
       "$ref": "#/components/schemas/FileFetchResultDelivered",
       "description": "Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine."
-     },
-     "relay": {
-      "type": "boolean"
      },
      "seconds": {
       "pattern": "^-?\\d+(\\.\\d+)?s$",
@@ -9661,6 +9661,38 @@
     },
     "type": "object"
    },
+   "HarnessCommandParams": {
+    "description": "harness.command (AGC-99): one of a harness's own [[commands]] (/claude update). A harness has no process of its own, so the node runs its program here with the command's `args` from its manifest, never through a shell.",
+    "properties": {
+     "args": {
+      "description": "What follows the program: its manifest's `args`.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "command": {
+      "description": "The command's kind, as its manifest has it (claude.update).",
+      "type": "string"
+     },
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef"
+     }
+    },
+    "required": [
+     "harness"
+    ],
+    "type": "object"
+   },
+   "HarnessCommandResult": {
+    "description": "What the program printed, its output and errors, as the answer's text.",
+    "properties": {
+     "text": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Health": {
     "description": "One node's health: its parts, and what each needs.",
     "properties": {
@@ -10399,6 +10431,9 @@
      "fileUpload": {
       "$ref": "#/components/schemas/FileUploadParams"
      },
+     "harnessCommand": {
+      "$ref": "#/components/schemas/HarnessCommandParams"
+     },
      "healthCheck": {
       "$ref": "#/components/schemas/HealthCheckParams"
      },
@@ -10523,6 +10558,9 @@
      },
      "fileUpload": {
       "$ref": "#/components/schemas/FileUploadResult"
+     },
+     "harnessCommand": {
+      "$ref": "#/components/schemas/HarnessCommandResult"
      },
      "healthCheck": {
       "$ref": "#/components/schemas/HealthCheckResult"
@@ -12843,6 +12881,10 @@
       "format": "date-time",
       "type": "string"
      },
+     "despawnedBy": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "A despawned agent's: who despawned it (the /despawn's author, or the despawn job's requester; @board for one that never started)."
+     },
      "extension": {
       "$ref": "#/components/schemas/ExtensionRef",
       "description": "The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member."
@@ -14711,6 +14753,10 @@
      "address": {
       "description": "Its address: move_pane, close_pane, set_pane and the terminal calls take it.",
       "type": "string"
+     },
+     "alreadyOpen": {
+      "description": "The same pane was open there already (a page, or an extension's pane with the same open, target and machine): its address, and nothing was added. Their app shows one panel for it, so move_pane or set_pane that one.",
+      "type": "boolean"
      },
      "device": {
       "$ref": "#/components/schemas/DeviceRef",
@@ -19603,6 +19649,10 @@
       "description": "what its harness reads as: Codex CLI, Claude Code",
       "type": "string"
      },
+     "live": {
+      "$ref": "#/components/schemas/SpawnLive",
+      "description": "the agent's live state now; LIVE_UNSPECIFIED unless state is READY"
+     },
      "machine": {
       "$ref": "#/components/schemas/MachineRef"
      },
@@ -19617,6 +19667,10 @@
      }
     },
     "type": "object"
+   },
+   "SpawnLive": {
+    "description": "Known values: LIVE_UNSPECIFIED, LIVE_WORKING, LIVE_NEEDS_YOU, LIVE_IDLE, LIVE_ONLINE, LIVE_OFFLINE",
+    "type": "string"
    },
    "SpawnParams": {
     "description": "spawn: make an agent on this machine (its folder, its token), from a /spawn card.",
@@ -22034,6 +22088,10 @@
      "readThrough": {
       "$ref": "#/components/schemas/PostRef",
       "description": "Read up to this post; unset: the whole channel."
+     },
+     "threads": {
+      "description": "Its threads too: with read_through unset, every thread you follow in it is read to its newest reply.",
+      "type": "boolean"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
