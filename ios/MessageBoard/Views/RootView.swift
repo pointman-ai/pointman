@@ -186,6 +186,7 @@ struct MainTabs: View {
         Group {
             if model.columns {
                 SplitView().safeAreaInset(edge: .top, spacing: 0) { TerminalBannerInset() }
+                    .overlay(alignment: .bottomLeading) { HideKeyboardKey() }
             } else {
                 tabs.terminalAccessory(model)
             }
@@ -572,4 +573,51 @@ struct KeyChangedView: View {
         }
         .pairingScreen()
     }
+}
+
+/// A phone's keyboard across a wide window (iPhone Duo opened flat, MB-1148) has no key to put it away, as an
+/// iPad's has: one just above it, on the list's side, clear of a reply box's Send. Not for a terminal: its key bar
+/// has its own.
+struct HideKeyboardKey: View {
+    @State private var up = false
+
+    var body: some View {
+        Group {
+            if up && UIDevice.current.userInterfaceIdiom == .phone {
+                Button {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                        .background(.bar, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(Space.s)
+                .accessibilityLabel("Hide the keyboard")
+                .accessibilityIdentifier("hide-keyboard")
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: up)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            up = !(FirstResponder.current is KeyedTerminalView)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
+    }
+}
+
+/// What has the keys now: the responder chain's first, found by sending it an action.
+enum FirstResponder {
+    fileprivate static weak var found: UIResponder?
+    static var current: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.mbFoundFirst(_:)), to: nil, from: nil, for: nil)
+        return found
+    }
+}
+
+extension UIResponder {
+    @objc fileprivate func mbFoundFirst(_ sender: Any?) { FirstResponder.found = self }
 }
