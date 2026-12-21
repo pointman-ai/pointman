@@ -47,6 +47,9 @@ final class TouchTiles: TileTree {
     @ObservationIgnored var room: CGSize = .zero
     /// One Rail's (OneRailView, MB-1150): the size every pane shows at, whatever its share of the tree
     @ObservationIgnored var slot: CGSize?
+    /// One Rail's own way with the panel keys (OneRailView, MB-1150): true when it took the key. Its panes stand one
+    /// over the other whatever the tree's shape, so focus, swap and resize go by what's on screen, not by the tree.
+    @ObservationIgnored var railKeys: ((String) -> Bool)?
     /// between two tiles
     static let gap: CGFloat = 8
     /// who's signed in, and whether you're in this agent's channel now (`beside`: the channel its pane

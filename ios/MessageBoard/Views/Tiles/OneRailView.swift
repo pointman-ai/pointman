@@ -83,10 +83,31 @@ struct OneRailView: View {
         }
         .onChange(of: tiles.focused) { _, id in withAnimation(TilesView.spring) { rail.show(id) } }
         .onChange(of: rail) { _, now in now.save(defaults) }
+        .onAppear { tiles.railKeys = { railKey($0) } }
+        .onDisappear { tiles.railKeys = nil }
         .toolbar(.hidden, for: .navigationBar)
         .tileHaptics(hands)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("one-rail")
+    }
+
+    /// A panel key, as the panes on screen stand: ⌥⌘↑ and ↓ go between the top pane and the bottom one, ⌃⇧⌘↑ and ↓ swap
+    /// them, and the rest of the groups' panes, off screen, are never reached by a key (Next's keys reach the panels you
+    /// see). A pane's thread beside its channel is crossed as in the tiles. The halves don't resize. False: the tiles'.
+    private func railKey(_ id: String) -> Bool {
+        guard let d = PanelDirection(action: id) else { return false }
+        let f = tiles.focused
+        if id.hasPrefix("panels.focus_") {
+            if tiles.threads.thread(in: f) != nil,
+               ThreadSplit.across(d, onThread: tiles.threads.onThread(f), axis: tiles.sideAxis(f)) { return false }
+            if let next = rail.neighbour(of: f, d) { tiles.focus(next) }
+            return true
+        }
+        if id.hasPrefix("panels.swap_") {
+            rail.swapShown(f, d)
+            return true
+        }
+        return id.hasPrefix("panels.resize_")
     }
 
     /// Every pane, each at its group's slot, so none reloads when it shows: the shown ones on top, the rest unseen.

@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import MessageBoard
 
 /// One Rail's groups (MB-1150): a phone's own view over the tiles' panes, following the tree as panes open and close,
@@ -143,6 +144,32 @@ final class RailStateTests: XCTestCase {
         XCTAssertEqual(rail.visible, [b])
     }
 
+    /// ⌥⌘↑ and ↓ go between the two panes on screen, whatever the tree's shape (the Mac's side-by-side layout puts a
+    /// and b in Top and c in Bottom); nothing else is reached by a key.
+    func testTheKeysGoBetweenThePanesOnScreenOnly() {
+        var rail = RailState()
+        rail.reconcile([a, b, c])             // top a b, bottom c: a over c on screen
+        XCTAssertEqual(rail.neighbour(of: a, .down), c)
+        XCTAssertEqual(rail.neighbour(of: c, .up), a)
+        XCTAssertNil(rail.neighbour(of: a, .up))
+        XCTAssertNil(rail.neighbour(of: c, .down))
+        XCTAssertNil(rail.neighbour(of: a, .right), "b is in Top's group, off screen")
+        XCTAssertNil(rail.neighbour(of: b, .down), "b isn't on screen")
+        rail.toggle(focused: a)               // one pane: nothing above or below it
+        XCTAssertNil(rail.neighbour(of: a, .down))
+    }
+
+    func testSwappingTheTwoOnScreenTradesTheirPlacesInTheirGroups() {
+        var rail = RailState()
+        rail.reconcile([a, b, c, d])          // top a b, bottom c d
+        XCTAssertTrue(rail.swapShown(a, .down))
+        XCTAssertEqual(rail.top, [c, b])
+        XCTAssertEqual(rail.bottom, [a, d])
+        XCTAssertEqual(rail.visible, [c, a])
+        XCTAssertFalse(rail.swapShown(a, .down), "the bottom pane has nothing below it")
+        XCTAssertEqual(rail.visible, [c, a])
+    }
+
     func testKeptOnThisDevice() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "RailStateTests"))
         defer { UserDefaults().removePersistentDomain(forName: "RailStateTests") }
@@ -171,5 +198,38 @@ final class RailStateTests: XCTestCase {
         // 144 pt from the top edge, 100 from the bottom one (with more below): 100/120 of the way back
         XCTAssertEqual(middle.fade(5).scale, 0.4 + 0.6 * 100 / 120, accuracy: 0.001)
         XCTAssertEqual(middle.fade(5).opacity, 0.2 + 0.8 * 100 / 120, accuracy: 0.001)
+    }
+}
+
+/// The panel keys in One Rail itself: the Mac's layout (three panes side by side) in a phone's columns, where the tree's
+/// neighbours aren't what's on screen.
+@MainActor
+final class RailKeysTests: XCTestCase {
+    func testFocusDownGoesToTheBottomPaneWhateverTheTreesShape() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "rail-keys-tests"))
+        defaults.removePersistentDomain(forName: "rail-keys-tests")
+        let model = AppModel()
+        model.columns = true
+        let tiles = TouchTiles()
+        let a = Panel(content: .channel(1)), b = Panel(content: .channel(2)), c = Panel(content: .channel(3))
+        tiles.adopt(.split(axis: .h, ratio: 0.33, first: .leaf(a), second: .split(axis: .h, ratio: 0.5, first: .leaf(b), second: .leaf(c))))
+        tiles.focus(a.id)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 491, height: 669)
+        window.rootViewController = UIHostingController(rootView: OneRailView(defaults: defaults).environment(model).environment(tiles))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(RailState.load(defaults).visible, [a.id, c.id], "a over c")
+
+        TileKeys.run("panels.focus_down", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, c.id, "⌥⌘↓: the bottom pane")
+        TileKeys.run("panels.focus_right", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, c.id, "⌥⌘→: nothing on screen that way, so not b, off screen in Top")
+        TileKeys.run("panels.focus_up", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, a.id, "⌥⌘↑: the top pane")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(RailState.load(defaults).visible, [a.id, c.id], "the same two on screen")
     }
 }

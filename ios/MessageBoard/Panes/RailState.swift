@@ -80,6 +80,31 @@ struct RailState: Codable, Equatable {
         }
     }
 
+    /// ⌥⌘↑ or ↓ with two panes: the other pane on screen, the top one's below it and the bottom one's above. nil any
+    /// other way: the panes stand one over the other, and the rest of the groups aren't on screen.
+    func neighbour(of id: UUID, _ d: PanelDirection) -> UUID? {
+        let on = visible
+        guard two, on.count == 2, let i = on.firstIndex(of: id) else { return nil }
+        switch d {
+        case .down: return i == 0 ? on[1] : nil
+        case .up: return i == 1 ? on[0] : nil
+        case .left, .right: return nil
+        }
+    }
+
+    /// ⌃⇧⌘↑ or ↓ with two panes: the two on screen change places, each taking the other's spot in its group. False
+    /// when there's no pane that way.
+    @discardableResult
+    mutating func swapShown(_ id: UUID, _ d: PanelDirection) -> Bool {
+        guard neighbour(of: id, d) != nil, let t = shownTop, let b = shownBottom,
+              let i = top.firstIndex(of: t), let j = bottom.firstIndex(of: b) else { return false }
+        top[i] = b
+        bottom[j] = t
+        shownTop = b
+        shownBottom = t
+        return true
+    }
+
     /// A pane held and dragged to the other group, or its menu's Move to Top or Move to Bottom: it joins that group at
     /// `index` (its start when none) and shows there. The group it left shows its next pane, or the one before.
     mutating func move(_ id: UUID, to g: Group, at index: Int? = nil) {

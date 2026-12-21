@@ -627,6 +627,7 @@ struct TileKeys: View {
     static func run(_ id: String, model: AppModel, tiles: TouchTiles) {
         guard model.columns else { return }
         withAnimation(TilesView.spring) {
+            if tiles.railKeys?(id) == true { return }
             switch id {
             case "panels.new": tiles.open(nil)
             case "panels.split_right": tiles.split(.h)
