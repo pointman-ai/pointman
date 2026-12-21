@@ -443,6 +443,39 @@ final class PanesUITests: XCTestCase {
     /// brings the stack up on it, beside the panes there were.
     /// The iPhone's stack (James, 12433 [12440]): a hold and a drag on the pane in front opens the ring, and a kind let go
     /// on opens a pane of it, in front; two fingers pinching in close it.
+    /// Typing stays with the pane in front: a pane you leave with its keyboard up stays drawn behind the next (MB-1177),
+    /// hidden, so it lets go of the keyboard; letters never land in its box, and its draft is there when you come back.
+    /// The board needs channels ch_1 and ch_2.
+    @MainActor
+    func testIPhoneTypingStaysWithThePaneInFront() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
+        let app = try launch()
+        XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 15))
+        app.buttons["pane-chip-1"].tap()
+        // the front pane's reply box: the panes behind are hidden from the accessibility tree
+        let box = app.descendants(matching: .any)["composer"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        box.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()      // the cursor at its end
+        sleep(1)
+        let kept = (box.value as? String).map { $0 == box.placeholderValue ? 0 : $0.count } ?? 0
+        if kept > 0 { box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: kept)) }   // a kept draft
+        box.typeText("abc")
+        shot(app, "typing-1-first-pane")
+        app.buttons["pane-chip-2"].tap()
+        sleep(2)
+        XCTAssertEqual(front(app, of: 2), 2)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard went down with the pane it typed in")
+        if app.keyboards.firstMatch.exists { app.typeText("xyz") }       // where would these go?
+        shot(app, "typing-2-second-pane")
+        app.buttons["pane-chip-1"].tap()
+        sleep(2)
+        XCTAssertEqual(front(app, of: 2), 1)
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "abc", "the first pane's draft, and nothing typed while it was behind")
+        XCTAssertFalse(box.value(forKey: "hasKeyboardFocus") as? Bool ?? false, "it let go of the keyboard")
+    }
+
     @MainActor
     func testIPhonePaneGestures() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }

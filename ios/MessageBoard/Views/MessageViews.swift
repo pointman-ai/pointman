@@ -796,6 +796,9 @@ struct Composer: View {
     @State private var picks: [PhotosPickerItem] = []
     @State private var clipboardImage = false
     @FocusState private var focused: Bool
+    /// a pane that's gone behind another stays drawn, hidden (PaneDeck): it lets go of the keyboard, so typing never
+    /// lands in a box nobody sees
+    @Environment(\.underCards) private var underCards
     /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
     @State private var secret: SecretDraft?
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
@@ -906,6 +909,7 @@ struct Composer: View {
             typing?.wrappedValue = now
         }
         .onChange(of: focusTrigger) { _, _ in focused = true }
+        .onChange(of: underCards) { _, under in if under { focused = false } }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardImage = UIPasteboard.general.hasImages
         }
