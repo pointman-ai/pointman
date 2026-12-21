@@ -303,6 +303,8 @@ struct ThreadView: View {
     @State private var place: Int?
     @State private var placing = false
     @State private var fromEnd: CGFloat = 0
+    @State private var topShown: Int?
+    @State private var scrolling = false
     /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its channel steps back only from the top)
     @State private var onTop = false
     /// the cursor's in the reply box (Also show in channel shows while you write)
@@ -339,6 +341,12 @@ struct ThreadView: View {
     private var rootKeys: String {
         ""
     }
+    /// Where it's read to, for a fold (ThreadPlace): its top reply, or none at its end.
+    private func keepPlace() {
+        guard !placing else { return }
+        ThreadPlace.top[root] = fromEnd < 40 ? nil : topShown
+    }
+
     /// The reply a fold carried it at (ThreadPlace), once it's loaded.
     private var placeLoaded: Int? {
         guard let place, loaded, posts.contains(where: { $0.id == place }) else { return nil }
@@ -403,19 +411,35 @@ struct ThreadView: View {
                          fromEnd: (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded())
             } action: { old, new in
                 if ThreadRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
-                fromEnd = new.fromEnd
-                if new.fromEnd < 40, !placing { ThreadPlace.top[root] = nil }       // at its end: opens there anyway
+            }
+            // where it's read to, for a fold (ThreadPlace): kept as you scroll, not as it's resized, which moves what
+            // shows (a wider view is shorter, and can end up at its end) though nobody read anything
+            .onScrollGeometryChange(for: CGSize.self) { g in
+                CGSize(width: g.containerSize.width.rounded(),
+                       height: (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded())
+            } action: { old, new in
+                fromEnd = new.height
+                if scrolling, old.width == new.width { keepPlace() }
+            }
+            .onScrollPhaseChange { old, phase in
+                scrolling = phase != .idle
+                if old != .idle, phase == .idle { keepPlace() }      // where a scroll came to rest
             }
             // the reply at its top, for a fold to open the next view there (ThreadPlace)
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { ids in
-                guard !placing, let first = replies.first(where: { ids.contains($0.id) })?.id else { return }    // the highest on screen
-                if fromEnd >= 40 { ThreadPlace.top[root] = first }
+                // the highest reply on screen; the root, at the top with none
+                guard !placing, let first = replies.first(where: { ids.contains($0.id) })?.id ?? (ids.contains(root) ? root : nil) else { return }
+                topShown = first           // kept with the scroll's next step (above), which comes with it
             }
             .task(id: placeLoaded) {             // carried by a fold: where it was, with nothing marked
                 guard let post = placeLoaded else { return }
                 try? await Task.sleep(for: .milliseconds(100))
                 proxy.scrollTo(post, anchor: .top)
-                try? await Task.sleep(for: .milliseconds(300))
+                for _ in 0..<2 {                 // again as the rows above it are measured, as a jump does
+                    try? await Task.sleep(for: .milliseconds(150))
+                    proxy.scrollTo(post, anchor: .top)
+                }
+                try? await Task.sleep(for: .milliseconds(150))
                 placing = false
             }
             .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
@@ -441,7 +465,7 @@ struct ThreadView: View {
                 model.settleOutbox(channel, with: posts.suffix(8))
                 // to the newest as it opens, and to your own reply; someone else's never moves where you're reading
                 // (MB-854, James, channel 649 [34401]): Jump to Latest counts it. A jump's post stays in view.
-                guard landing.post == nil, old == nil || (model.me != nil && posts.last?.author?.id == model.me?.id) else { return }
+                guard landing.post == nil, !placing, old == nil || (model.me != nil && posts.last?.author?.id == model.me?.id) else { return }
                 withAnimation { proxy.scrollTo("bottom") }
             }
             .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked
