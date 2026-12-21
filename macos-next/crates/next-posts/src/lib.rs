@@ -32,6 +32,7 @@ pub mod post;
 /// VEL-145: who's in the thread now, as faces under its header's where-line (Presence.swift's PresenceRow)
 pub mod presence;
 pub mod ring;
+pub mod roster;
 // dd-chips (VEL-102): secrets' chips in a post's words
 pub mod secret;
 /// dd-files: an agent's ask for a secret, its card and Add it
@@ -136,7 +137,7 @@ pub struct ThreadView {
 }
 
 /// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
-fn reduce_motion() -> bool {
+pub(crate) fn reduce_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
@@ -973,11 +974,21 @@ impl ThreadView {
         let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
         // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
         let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
-        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || thread_of.is_some() || new_day.is_some() || new_posts.is_some());
         let in_side = self.in_thread.is_some();
+        // MB-1153: in the channel, a run of spawns is one roster, drawn by its first post; the posts after it draw nothing
+        let run = (!in_side).then(|| roster::run_of(&self.posts, ix)).flatten();
+        let in_roster = run.as_ref().is_some_and(|r| r[0] != ix);
+        let roster = run.filter(|r| r[0] == ix).map(|run| self.roster(&post, &run));
+        // a roster has its author line ("gtm spawned six agents"); a lone card from a side thread has none
+        let show_header = roster.is_some()
+            || (!spawn(&post) && (!same_before || after_spawn || quote.is_some() || thread_of.is_some() || new_day.is_some() || new_posts.is_some()));
+        // a roster's mark is its row's tint, not the bar down the post
+        let marked = marked && run_none(&roster, in_roster);
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
         Some(PostItem {
             post,
+            roster,
+            in_roster,
             activity,
             index: ix,
             show_header,
@@ -995,6 +1006,33 @@ impl ThreadView {
             side_replies,
             ctx: self.ctx.clone(),
         })
+    }
+}
+
+/// Whether a post is outside any roster (its mark is its own)
+fn run_none(roster: &Option<roster::Roster>, in_roster: bool) -> bool {
+    roster.is_none() && !in_roster
+}
+
+/// MB-1153: a run of spawns as one roster (roster.rs)
+impl ThreadView {
+    /// The roster the run's first post `head` draws: a row per post of `run`, with its thread's replies; the row the keys
+    /// are on (or a jump landed on) tinted, and unfolded to its page if it was hidden.
+    fn roster(&self, head: &Post, run: &[usize]) -> roster::Roster {
+        let rows: Vec<roster::Row> = run
+            .iter()
+            .filter_map(|&i| {
+                let post = &self.posts[i];
+                let replies = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).and_then(|a| a.thread.as_option().map(|t| t.replies.max(0) as u32)).unwrap_or(0);
+                Some(roster::Row { post: post.id.clone(), spawn: roster::spawn_of(post)?.clone(), replies })
+            })
+            .collect();
+        let here = self.selected.or_else(|| self.landed.as_ref().and_then(|(id, _)| self.posts.iter().position(|p| p.id == *id)));
+        let current = here.and_then(|h| run.iter().position(|&i| i == h));
+        if let Some(row) = current {
+            roster::reveal(&self.ctx, &head.id, rows.len(), row);
+        }
+        roster::Roster { key: head.id.clone(), rows, current }
     }
 }
 

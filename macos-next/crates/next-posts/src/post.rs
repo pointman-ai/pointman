@@ -54,6 +54,10 @@ pub fn base_of(index: usize) -> u64 {
 pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let p = palette(cx);
     let (ctx, post) = (&item.ctx, &item.post);
+    // MB-1153: a later spawn of a run is a row of its first post's roster
+    if item.in_roster {
+        return div().into_any_element();
+    }
     let base = base_of(item.index);
     ctx.seen.borrow_mut().insert(base, item.index);
     // dd-files (VEL-120): what its files' cards say a while after their menus acted (tiles.rs)
@@ -76,7 +80,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .child(div().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).child(name.clone()))
         .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
         .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("edited")))
-        .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("also in channel")));
+        .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("also in channel")))
+        .when_some(item.roster.as_ref(), |d, r| d.child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(crate::roster::spawned_words(r.rows.len()))));
 
     // its tasks and links show while it's selected; at rest a post has its author, time, words and blocks
     // (MessageViews.swift:244)
@@ -165,7 +170,10 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     // dd-calls (VEL-109): a post with `call` set has the call's card under its words, over its other blocks (its
     // transcript), as MessageViews.swift:329 (call_card.rs)
     let mut carded = post.call.as_option().is_none();
-    for (i, b) in post.blocks.iter().enumerate() {
+    if let Some(r) = &item.roster {
+        shown = shown.child(crate::roster::view(r, ctx, item.index, p, crate::reduce_motion()));
+    }
+    for (i, b) in post.blocks.iter().enumerate().filter(|_| item.roster.is_none()) {
         if !carded && !matches!(b.family, Some(Family::Text(_))) {
             carded = true;
             if let Some(card) = crate::call_card::card(post, ctx, p, item.index, fmt::now()) {
@@ -207,7 +215,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         if !a.reactions.is_empty() {
             body = body.child(reactions(item, p, base));
         }
-        if let Some(side) = a.thread.as_option().filter(|s| s.replies > 0 && !item.in_side) {
+        // a roster's replies are on its rows
+        if let Some(side) = a.thread.as_option().filter(|s| s.replies > 0 && !item.in_side && item.roster.is_none()) {
             // "3 replies · 1 new ›" and nothing else (MessageViews.swift:532's QuietSideLine): who replied is in its
             // accessibility label, as the Swift app has it in the tooltip
             let (c2, post_id) = (ctx.clone(), post.id.clone());

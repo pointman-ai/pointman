@@ -1414,7 +1414,11 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let state = s.state.to_i32();
     let despawned = state == 4;
     let (words, symbol, color) = match state {
-        2 => ("Ready", "checkmark.circle.fill", p.done),
+        // MB-1153: a ready agent says its live state (Spawn.live), as its roster row does
+        2 => {
+            let (words, _, color, _) = crate::roster::live_look(s, p);
+            (words, "checkmark.circle.fill", color)
+        }
         3 => ("Couldn't start", "exclamationmark.triangle.fill", p.warm),
         4 => ("Despawned", "moon.zzz.fill", p.dim),
         5 => ("Waiting for its setup", "person.badge.clock", p.warm),
