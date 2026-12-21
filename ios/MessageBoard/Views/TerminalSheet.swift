@@ -485,43 +485,50 @@ struct TerminalScreen: UIViewRepresentable {
 /// arrows, each 44 pt, then the keyboard's own hide. Arrows send what the program asked for.
 struct KeyBar: View {
     let box: TerminalScreenBox
+    @State private var width: CGFloat = 0
+
+    /// Every key at 44 pt with its gaps given way, plus the bar's padding: narrower than this (a Duo's panel,
+    /// ~260 pt) the keys scroll sideways and hide stays at the end, so the tile keeps its width (MB-1148)
+    static let fits: CGFloat = 8 * 44 + 2 * Space.s
 
     var body: some View {
-        // as wide as it wants where there's room (the sheet); in a narrow panel (a Duo's, ~260 pt) the keys
-        // scroll sideways and hide stays at the end, so the tile keeps its width (MB-1148)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Space.xs) {
-                left
-                Spacer(minLength: Space.xs)
-                arrows
-                hide
-            }
-            HStack(spacing: Space.xs) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Space.xs) { left; arrows }
+        Group {
+            if width == 0 || width >= Self.fits {
+                // the gaps give way before a key does (a 393 pt iPhone's sheet): 4 pt, or what's left over
+                HStack(spacing: min(Space.xs, max(0, (width - Self.fits) / 8))) {
+                    key(.esc)
+                    ctrl
+                    key(.tab)
+                    Spacer(minLength: 0)
+                    key(.left)
+                    key(.down)
+                    key(.up)
+                    key(.right)
+                    hide
                 }
-                hide
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: Space.xs) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Space.xs) { key(.esc); ctrl; key(.tab); key(.left); key(.down); key(.up); key(.right) }
+                    }
+                    hide
+                }
             }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Space.s).padding(.vertical, Space.xs)
+        .frame(minWidth: 0, maxWidth: .infinity)          // the room it's given, however wide its keys want to be
+        .clipped()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(.bar)
     }
 
-    @ViewBuilder private var left: some View {
-        key(.esc)
+    private var ctrl: some View {
         Button { toggleCtrl() } label: { cap("Ctrl", on: box.ctrl) }
             .accessibilityLabel("Control")
             .accessibilityValue(box.ctrl ? "held for the next key" : "")
             .accessibilityIdentifier("key-ctrl")
-        key(.tab)
-    }
-
-    @ViewBuilder private var arrows: some View {
-        key(.left)
-        key(.down)
-        key(.up)
-        key(.right)
     }
 
     private var hide: some View {
