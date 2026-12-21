@@ -40,7 +40,8 @@ struct TileContent: View {
                 ThreadSplitView(thread: tiles.threads.thread(in: panel.id),
                               moveOut: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.moveThreadOut(id) } },
                               close: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.closeThread(id) } },
-                              keys: { [tiles, id = panel.id] thread in tiles.focus(id, thread: thread) }) {
+                              keys: { [tiles, id = panel.id] thread in tiles.focus(id, thread: thread) },
+                              focused: tiles.focused == panel.id) {
                     ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
                 }
             } else {
