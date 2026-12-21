@@ -145,7 +145,13 @@ struct TilePanel: View {
     let hands: TileHands
     @State private var hovering = false
 
-    private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
+    /// One Rail: on every pane but where you've hidden it (Hover would name only the focused one of two; hidden, the
+    /// rail still names each, and its icon's menu closes it)
+    private var bar: AppConfig.Bar {
+        guard chrome else { return .hidden }
+        let set = (model.config ?? AppConfig()).panesBar
+        return railShown != nil && set != .hidden ? .always : set
+    }
     /// a page among several, without the focus: covered (Safari's touches never reach the app)
     private var covered: Bool { chrome && !focused && panel.content?.kind == .page }
     /// how much of its own sky it draws (`app.panes.opacity`; alone, it has none of its own)
@@ -245,7 +251,7 @@ struct TilePanel: View {
 
     private var strip: some View {
         HStack(spacing: Space.xs) {
-            handle
+            if railShown == nil { handle }        // One Rail moves panes by its icons: no number to drag
             // held, its name: the panel's menu, whatever it shows; a terminal's and a page's own holds are theirs (MB-1147).
             // Under 200 points there's no room for it: its number, menu and close stay (MB-1149)
             if frame.width >= 200 { name }
@@ -271,7 +277,7 @@ struct TilePanel: View {
             }
             .foregroundStyle(.secondary)
         }
-        .padding(.leading, Space.xs).padding(.trailing, Space.xs)
+        .padding(.leading, railShown == nil ? Space.xs : Space.m).padding(.trailing, Space.xs)
         .frame(width: frame.width, height: 48, alignment: .leading)   // too narrow even so: cut on the right
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
@@ -279,38 +285,30 @@ struct TilePanel: View {
         .onTapGesture { tiles.focus(panel.id) }
     }
 
-    /// Its number: hold it and drag onto another panel to move it there (not in One Rail: its rail's icons move).
-    @ViewBuilder private var handle: some View {
-        if railShown != nil {
-            numberTag.frame(width: 44, height: 44).accessibilityLabel("Panel \(number)")
-        } else {
-            numberTag
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .gesture(LongPressGesture(minimumDuration: 0.25)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("tiles")))
-                    .onChanged { value in
-                        if case .second(true, let drag?) = value { moving = (panel.id, drag.location) }
-                    }
-                    .onEnded { value in
-                        defer { moving = nil }
-                        guard case .second(true, let drag?) = value, let (id, zone) = Self.target(drag.location, moving: panel.id, frames) else { return }
-                        withAnimation(TilesView.spring) { tiles.move(panel.id, onto: id, zone) }
-                    })
-                .sensoryFeedback(.impact(weight: .medium), trigger: moving?.panel == panel.id)
-                .accessibilityLabel("Panel \(number)")
-                .accessibilityHint("Hold and drag onto another panel to move it")
-                .accessibilityIdentifier("tile-handle-\(number)")
-        }
-    }
-
-    private var numberTag: some View {
+    /// Its number: hold it and drag onto another panel to move it there.
+    private var handle: some View {
         Text("\(number)")
             .font(.caption.monospacedDigit().weight(.bold))
             .foregroundStyle(focused ? Tone.ink : .secondary)
             .frame(minWidth: 26, minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.08))))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .gesture(LongPressGesture(minimumDuration: 0.25)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("tiles")))
+                .onChanged { value in
+                    if case .second(true, let drag?) = value { moving = (panel.id, drag.location) }
+                }
+                .onEnded { value in
+                    defer { moving = nil }
+                    guard case .second(true, let drag?) = value, let (id, zone) = Self.target(drag.location, moving: panel.id, frames) else { return }
+                    withAnimation(TilesView.spring) { tiles.move(panel.id, onto: id, zone) }
+                })
+            .sensoryFeedback(.impact(weight: .medium), trigger: moving?.panel == panel.id)
+            .accessibilityLabel("Panel \(number)")
+            .accessibilityHint("Hold and drag onto another panel to move it")
+            .accessibilityIdentifier("tile-handle-\(number)")
     }
 
     private func split(_ axis: PanelAxis) {

@@ -20,6 +20,8 @@ struct OneRailView: View {
     @State private var hands = TileHands()
     /// a pane being dragged over a group or a pane: the group it would join
     @State private var target: RailState.Group?
+    /// a still's pane held over a group: drawn lifted there, as iOS draws a dragged icon under the finger
+    private let lifted: UUID?
     private let defaults: UserDefaults
 
     /// Only a phone shows the columns as One Rail: the iPad keeps its tiles.
@@ -37,10 +39,11 @@ struct OneRailView: View {
     static let leastOpacity: CGFloat = 0.2
 
     /// `moving`: a still's (RenderTests), a pane held over a group
-    init(defaults: UserDefaults = .standard, state: RailState? = nil, moving: RailState.Group? = nil) {
+    init(defaults: UserDefaults = .standard, state: RailState? = nil, moving: (panel: UUID, to: RailState.Group)? = nil) {
         self.defaults = defaults
         _rail = State(initialValue: state ?? RailState.load(defaults))
-        _target = State(initialValue: moving)
+        _target = State(initialValue: moving?.to)
+        lifted = moving?.panel
     }
 
     var body: some View {
@@ -53,7 +56,7 @@ struct OneRailView: View {
                 panes(room: room, slots: slots)
                     .frame(width: room.width)
                 // with two panes the Bottom group starts where the bottom pane does (mid-room while a group is empty)
-                OneRail(rail: $rail, target: $target, split: rail.two ? (slots.count > 1 ? slots[1].minY : room.midY) : nil)
+                OneRail(rail: $rail, target: $target, lifted: lifted, split: rail.two ? (slots.count > 1 ? slots[1].minY : room.midY) : nil)
                     .frame(width: Self.width)
             }
             .onChange(of: [room.width, room.height, slots[0].height], initial: true) { _, _ in
@@ -164,22 +167,23 @@ private struct OneRail: View {
     @Environment(TouchTiles.self) private var tiles
     @Binding var rail: RailState
     @Binding var target: RailState.Group?
+    let lifted: UUID?
     /// with two panes, where the bottom one starts (the rail's own space is the screen's): the Bottom group's top
     let split: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
             if let split {
-                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target)
+                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted)
                     .padding(.top, OneRailView.statusClear)
                     .frame(height: max(OneRailView.statusClear, split), alignment: .top)
                 Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target)
+                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted)
                     .padding(.top, 2)
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 RailGroup(title: nil, ids: rail.top + rail.bottom, group: nil,
-                          rail: $rail, target: $target)
+                          rail: $rail, target: $target, lifted: lifted)
                     .padding(.top, OneRailView.statusClear)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
@@ -223,6 +227,7 @@ private struct RailGroup: View {
     let group: RailState.Group?
     @Binding var rail: RailState
     @Binding var target: RailState.Group?
+    let lifted: UUID?
     @State private var scroll = RailScroll()
 
     var body: some View {
@@ -240,18 +245,24 @@ private struct RailGroup: View {
                 Capsule().fill(Tone.working).frame(width: 40, height: 3).padding(.vertical, 2)
                     .transition(.opacity)
             }
-            ScrollView(.vertical) {
-                LazyVStack(spacing: OneRailView.iconGap) {
-                    ForEach(Array(ids.enumerated()), id: \.element) { i, id in
-                        if let panel = tiles.tree.panel(id) {
-                            RailIcon(panel: panel, number: (tiles.order.firstIndex { $0.id == id } ?? 0) + 1,
-                                     shown: shown(id), group: title == nil ? nil : rail.group(of: id),
-                                     fade: scroll.fade(i), rail: $rail)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: OneRailView.iconGap) {
+                        ForEach(Array(ids.enumerated()), id: \.element) { i, id in
+                            if let panel = tiles.tree.panel(id) {
+                                // the shown one stays whole wherever it is, and in view
+                                RailIcon(panel: panel, number: (tiles.order.firstIndex { $0.id == id } ?? 0) + 1,
+                                         shown: shown(id), group: title == nil ? nil : rail.group(of: id),
+                                         fade: shown(id) ? (1, 1) : scroll.fade(i), rail: $rail)
+                            }
                         }
                     }
+                    .scrollTargetLayout()
+                    .frame(maxWidth: .infinity)
                 }
-                .scrollTargetLayout()
-                .frame(maxWidth: .infinity)
+                .onChange(of: ids.first(where: shown), initial: true) { _, id in
+                    if let id { withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
+                }
             }
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
@@ -276,6 +287,16 @@ private struct RailGroup: View {
                     .fixedSize()
                     .frame(width: 0, alignment: .trailing)
                     .offset(x: -Space.l, y: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if targeted, let lifted, let panel = tiles.tree.panel(lifted) {
+                RailTile(symbol: panel.content?.symbol ?? "plus.square.dashed", shown: true, fresh: false)
+                    .frame(width: 48, height: 48)
+                    .rotationEffect(.degrees(-4))
+                    .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
+                    .offset(x: 18, y: 30)
                     .allowsHitTesting(false)
             }
         }
