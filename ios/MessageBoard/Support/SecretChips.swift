@@ -31,6 +31,12 @@ enum SecretPointers {
         return m.2.map { String($0) == link(String(m.1)) } ?? true
     }
 
+    /// `/secrets get NAME` with no flags: the secret whose chip its answer shows, to reveal and copy (MB-1155).
+    static func gotName(_ text: String) -> String? {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .wholeMatch(of: /\/secrets\s+get\s+([A-Za-z_][A-Za-z0-9_.\-]*)/).map { String($0.1) }
+    }
+
     private static let pointer = /pointman:\/\/secret\/([A-Za-z_][A-Za-z0-9_.\-]*)/
 
     enum Piece: Equatable {

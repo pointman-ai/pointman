@@ -653,7 +653,10 @@ impl ReplyBox {
         if let Some(name) = private {
             let args = text[1..].trim_start()[name.len()..].trim().to_string();
             // `/secrets list`: the vault's rows, read through the board's own ListSecrets, not core's JSON (VEL-130)
-            let list = name == "secrets" && args.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("list"));
+            // `/secrets get NAME` (no flags): that secret's row alone, to reveal and copy (MB-1155)
+            let words: Vec<&str> = args.split_whitespace().collect();
+            let only = (name == "secrets" && words.len() == 2 && words[0].eq_ignore_ascii_case("get") && !words[1].starts_with('-')).then(|| words[1].to_string());
+            let list = only.is_some() || name == "secrets" && words.first().is_some_and(|w| w.eq_ignore_ascii_case("list"));
             let ran = if list { Ok(String::new()) } else { self.board.borrow_mut().run_command(&name, &args, Some(&self.target.thread)) };
             match ran {
                 Ok(reply) => {
@@ -661,7 +664,7 @@ impl ReplyBox {
                     self.answer_scroll = gpui::ScrollHandle::new();
                     self.close_vault(cx);
                     if list {
-                        self.open_vault(cx);
+                        self.open_vault(only, cx);
                     }
                     self.error = None;
                     if let Some(v) = self.vim.as_mut() {
@@ -1929,6 +1932,38 @@ mod tests {
         cx.simulate_input("/token list");
         cx.simulate_keystrokes("escape enter");
         assert!(cx.read_entity(&view, |r, _| r.vault.is_none() && r.answer().is_some_and(|a| a.reply.starts_with("Tokens:"))));
+    }
+
+    /// MB-1155 (James, Bug reports [111477]): `/secrets get NAME` is that secret's row alone in the vault's panel, with
+    /// the keys at once, so V reveals it and C copies it; core's typed get (the item's JSON) isn't run. A name the
+    /// vault hasn't got shows no row; with a flag it's still core's typed get.
+    #[gpui::test]
+    fn secrets_get_is_that_secrets_row_to_reveal_and_copy(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        board.borrow_mut().vault = next_board::fixture_vault(40);
+        opened(&view, cx, Target::thread("ch_28818"));
+        let run = |cx: &mut VisualTestContext, text: &str| {
+            cx.simulate_input(text);
+            if !cx.read_entity(&view, |r, _| r.suggestions().is_empty()) {
+                cx.simulate_keystrokes("escape");
+            }
+            cx.simulate_keystrokes("enter");
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        run(cx, "/secrets get rota.work");
+        assert!(!board.borrow().runs.iter().any(|r| r.2.is_some() && r.0 == "secrets"), "core's typed get never run");
+        assert_eq!(cx.read_entity(&view, |r, _| r.vault_rows().into_iter().map(|r| r.name).collect::<Vec<_>>()), ["rota.work"]);
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert!(node(&f, A_ANSWER).unwrap().label().unwrap().starts_with("Vault · rota.work · only you see this"));
+        assert!(cx.read_entity(&view, |r, _| r.vault_keys()), "its row has the keys at once");
+        cx.simulate_keystrokes("v");
+        assert!(matches!(board.borrow().secret_chip(vault::VAULT, "rota.work").phase, Phase::Shown { .. }), "V reveals it");
+        cx.simulate_keystrokes("escape escape");
+        run(cx, "/secrets get NOPE");
+        assert!(cx.read_entity(&view, |r, _| r.vault.is_some() && r.vault_rows().is_empty()), "no such secret: no row");
+        cx.simulate_keystrokes("escape escape");
+        run(cx, "/secrets get rota.work --log");
+        assert!(cx.read_entity(&view, |r, _| r.vault.is_none()), "with a flag: core's typed get");
     }
 
     /// VEL-130: every row reachable and actable without a pointer. Tab gives the list the keys, ↑ ↓ pick, V reveals

@@ -50,6 +50,8 @@ pub struct Panel {
     pub sel: usize,
     /// the list has the keys
     pub keys: bool,
+    /// MB-1155: `/secrets get NAME`: that secret's row alone
+    pub only: Option<String>,
     opened: Instant,
     /// C on a hidden row: its name, copied as its value comes and never drawn, then hidden again
     copy_when_in: Option<String>,
@@ -60,7 +62,7 @@ pub struct Panel {
 
 impl Panel {
     pub fn new() -> Panel {
-        Panel { sel: 0, keys: false, opened: Instant::now(), copy_when_in: None, copied: None, ticking: false }
+        Panel { sel: 0, keys: false, only: None, opened: Instant::now(), copy_when_in: None, copied: None, ticking: false }
     }
 
     /// the row that says Copied now
@@ -195,14 +197,16 @@ impl ReplyBox {
     pub(crate) fn vault_rows(&self) -> Vec<Row> {
         let b = self.board.borrow();
         let (me, now) = (b.me(), next_board::unix_now());
-        b.secrets().iter().map(|s| row(s, &me, now)).collect()
+        let only = self.vault.as_ref().and_then(|v| v.only.as_deref());
+        b.secrets().iter().filter(|s| only.is_none_or(|n| n.eq_ignore_ascii_case(&s.name))).map(|s| row(s, &me, now)).collect()
     }
 
-    /// the panel's rows, read again from now on
-    pub(crate) fn open_vault(&mut self, cx: &mut Context<Self>) {
+    /// the panel's rows, read again from now on; `only`: one secret's row (`/secrets get NAME`), which has the keys
+    /// at once, so V reveals it and C copies it (MB-1155)
+    pub(crate) fn open_vault(&mut self, only: Option<String>, cx: &mut Context<Self>) {
         self.board.borrow().hide_secret(VAULT, None);
         self.board.borrow_mut().reload_secrets();
-        self.vault = Some(Panel::new());
+        self.vault = Some(Panel { keys: only.is_some(), only, ..Panel::new() });
         self.watch_vault(cx);
     }
 
@@ -408,6 +412,9 @@ impl ReplyBox {
 
     /// "Vault · 12 secrets · only you see this"
     pub(crate) fn vault_title(&self) -> String {
+        if let Some(name) = self.vault.as_ref().and_then(|v| v.only.as_deref()) {
+            return format!("Vault · {name} · only you see this");
+        }
         let n = self.board.borrow().secrets().len();
         match n {
             0 => "Vault · only you see this".into(),
@@ -515,7 +522,10 @@ impl ReplyBox {
                         .py(pt(Space::XS))
                         .typed(TypeStyle::Caption, p)
                         .text_color(p.dim)
-                        .child("No secrets yet. Add one with /secrets add.")
+                        .child(match &panel.only {
+                            Some(name) => format!("No secret called {name}. /secrets list shows yours."),
+                            None => "No secrets yet. Add one with /secrets add.".into(),
+                        })
                         .into_any_element(),
                 ],
                 _ => vec![],
