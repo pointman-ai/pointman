@@ -161,6 +161,9 @@ final class AppModel {
     // not to a tab. The right-hand column shows `detailRoot` (a channel, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
     var columns = false
+    /// The columns came from the phone's tabs as the window widened (an iPhone Duo unfolding): SplitView takes it once
+    /// (BookGuard, MB-1174)
+    var unfolded = false
     var sidebarPick: SidebarPick? = .today
     /// On the iPhone, a list that isn't one of your tabs, opened by a ring, a link or a key: in a sheet over the tabs,
     /// with its own stack (paths[its tab]), until Done (loupe, channel 9921 [12943]; the Mac opens those too)
@@ -647,8 +650,10 @@ final class AppModel {
         // The Keychain is read off the main thread (MB-739), from now, not once the main actor gets to it: on 31 Oct the
         // reads hadn't started 10 s into a launch whose window was stuck (MB-738), and Settings asked first, so it got nil
         // for the account and read who signed this build on the main thread. `loadKeychain` sets the board when they're
-        // done, and the window shows nothing until then. Tests and unpaired launches have nothing to wait for.
-        if PairedBoard.usable, UserDefaults.standard.url(forKey: "serverURL") != nil {
+        // done, and the window shows nothing until then. Tests and unpaired launches have nothing to wait for, unless the app
+        // signs in to Pointman accounts: Settings › Account asks for yours, and a board given at launch (UI tests) opened it
+        // before it was read, a cold read on the main thread (MB-1172).
+        if PairedBoard.usable, UserDefaults.standard.url(forKey: "serverURL") != nil || AccountsConfig.current != nil {
             let reads = Task.detached(priority: .userInitiated) { await Self.readKeychain() }
             Task { await loadKeychain(after: reads) }
         } else {
