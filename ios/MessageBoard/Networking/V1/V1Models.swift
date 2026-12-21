@@ -232,7 +232,7 @@ enum V1Models {
         return NeedRecord(id: id, state: state, kind: BoardV1.word(r.kind, "KIND_"), app: r.app, title: r.title, msg: r.msg,
                           progress: r.progress.map(Int.init), action: action, version: r.version.flatMap { Int($0) } ?? 0,
                           updatedAt: at, alert: r.alert ?? false, node: r.node?.id, agentHandle: linked.member(r.agent)?.handle,
-                          channel: r.channel?.number)
+                          channel: r.channel?.number, post: r.post?.number)
     }
 
     /// Search's posts, the channels they're in (each with its matching posts), files by name, and tasks in core's order.

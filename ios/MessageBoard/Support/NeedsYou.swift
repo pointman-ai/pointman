@@ -195,7 +195,7 @@ struct NeedsRecordRow: View {
         HStack(alignment: .top, spacing: 10) {
             mark
             VStack(alignment: .leading, spacing: Space.xs) {
-                channelLink {
+                targetLink {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         header
                         Text(record.name).fontWeight(.semibold)
@@ -213,8 +213,11 @@ struct NeedsRecordRow: View {
                             .accessibilityLabel("\(progress) percent")
                         }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)   // the whole width, 44 pt at least
+                    .contentShape(Rectangle())
                     .accessibilityElement(children: .combine)
                 }
+                .modifier(NeedsVoiceActions(target: .record(record)))   // Mark complete, Dismiss on what VoiceOver reads
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }     // under the text, as a post's is
                 if !place.isEmpty || button != nil {
                     // where it is, and its button whole beside it; under it when they don't fit side by side
@@ -242,13 +245,18 @@ struct NeedsRecordRow: View {
             WorkflowChip(look: WorkflowStates.shared.look(workflow), written: workflow, url: WorkflowRefs.url(workflow))
                 .task { await WorkflowStates.shared.refresh(model?.api) }
         } else if !place.isEmpty {
-            HStack(spacing: 4) {
-                Image(systemName: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
+            // at the largest sizes one under another: in a line, the machine's chip pushed the row off the screen's edge
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 4))
+            layout {
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
+                }
                 if let agent = record.agent {
                     RefLink(Ref.member(agent)) { Text("@\(agent)") }
                 }
                 if let machine = record.machine {
-                    if record.agent != nil { Text("·") }
+                    if record.agent != nil, !typeSize.isAccessibilitySize { Text("·") }
                     if let model {               // the machine with its state, opening it (MB-660)
                         RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
                     } else {
@@ -256,7 +264,7 @@ struct NeedsRecordRow: View {
                     }
                 }
                 if let app = record.app {
-                    if record.agent != nil || record.machine != nil { Text("·") }
+                    if record.agent != nil || record.machine != nil, !typeSize.isAccessibilitySize { Text("·") }
                     Text(app)
                 }
             }
@@ -264,14 +272,27 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// what it is and says opens the channel it's about, when core says which (MB-611's record.channel); else it's words
-    @ViewBuilder private func channelLink(@ViewBuilder _ content: () -> some View) -> some View {
-        if let channel = record.channel {
-            RefLink(Ref.channel(channel)) { content() }
-        } else {
+    /// What it is and says opens what it's about (MB-1159; record.target): the post or channel its button links, the
+    /// button's own link, its workflow, an agent's session where it waits for you, the agent, the machine. The lists leave
+    /// out a record with none (AppModel.showRecords).
+    @ViewBuilder private func targetLink(@ViewBuilder _ content: () -> some View) -> some View {
+        switch target {
+        case .link(let url)?:
+            RefLink(url) { content() }
+                .accessibilityHint(RecordTarget.link(url).hint)
+                .accessibilityIdentifier("needs-record-row")
+        case .session(let handle)?:
+            Button { Task { await model?.openSession(handle) } } label: { content() }
+                .buttonStyle(.plain)
+                .accessibilityHint(RecordTarget.session(handle).hint)
+                .accessibilityIdentifier("needs-record-row")
+        case nil:
             content()
         }
     }
+
+    /// where a tap on it goes: an agent's session only for those who can open one (the workspace's owners)
+    private var target: RecordTarget? { record.target(sessions: model?.canOpenTerminals ?? false) }
 
     /// What it names, for its row's menu and the selection's references: its channel, the agent, the machine.
     static func refs(_ record: NeedRecord) -> [RefTarget] {
@@ -318,8 +339,21 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// "Blocked · waiting for permission", and when
-    private var header: some View {
+    /// "Blocked · waiting for permission", and when; at the largest sizes when goes under it, as a post's row has it
+    @ViewBuilder private var header: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                (Text(Image(systemName: symbol)).foregroundStyle(tint)
+                 + Text(" " + record.stateLabel).fontWeight(.semibold) + Text(record.kindWords.map { " · \($0)" } ?? ""))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                Text(Fmt.ago(record.updatedAt)).font(.mono(.caption)).foregroundStyle(.secondary)
+            }
+        } else {
+            wideHeader
+        }
+    }
+
+    private var wideHeader: some View {
         HStack(spacing: 5) {
             Image(systemName: symbol).font(.caption2).foregroundStyle(tint)
             (Text(record.stateLabel).fontWeight(.semibold) + Text(record.kindWords.map { " · \($0)" } ?? ""))

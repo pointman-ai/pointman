@@ -115,6 +115,25 @@ struct NeedsSwipe: ViewModifier {
                     .tint(.gray)
             }
         }
+        .modifier(NeedsVoiceActions(target: target))
+    }
+}
+
+/// Mark complete and Dismiss as VoiceOver's actions on a row (MB-1159), as the swipe has them: a row's settle is one
+/// flick away, not only behind a swipe VoiceOver can't make.
+struct NeedsVoiceActions: ViewModifier {
+    /// optional: a row drawn without the app's model (a render test) has no acts
+    @Environment(AppModel.self) private var model: AppModel?
+    let target: NeedsTarget
+
+    func body(content: Content) -> some View {
+        if let model, model.canAct(on: target) {
+            content
+                .accessibilityAction(named: NeedsAct.complete.short) { model.needs(.complete, target) }
+                .accessibilityAction(named: NeedsAct.dismissed.short) { model.needs(.dismissed, target) }
+        } else {
+            content
+        }
     }
 }
 

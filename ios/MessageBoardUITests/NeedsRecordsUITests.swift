@@ -62,6 +62,105 @@ final class NeedsRecordsUITests: XCTestCase {
         }
     }
 
+    /// Every Needs you row opens what it's about, and one with nothing to open isn't there (MB-1159; James, 1018 [112406]:
+    /// "Needs you displays alerts I can't do anything about / click"). James's tabs (Home, Threads, Inbox, You), Needs you
+    /// from its row on Home, against a local core seeded with an agent's own record linking its post, a session waiting for
+    /// permission, a machine's disk error and a record of core's with nothing to open:
+    ///   TEST_RUNNER_ROWS_SERVER=… TEST_RUNNER_ROWS_TOKEN=mb_… [TEST_RUNNER_ROWS_LOOK=dark] [TEST_RUNNER_ROWS_TEXT=AccessibilityXXXL]
+    ///   [TEST_RUNNER_ROWS_STILL_ONLY=1: the still, no taps (a build from before)]
+    func testEachNeedsYouRowOpensWhatItsAbout() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["ROWS_SERVER"], let token = env["ROWS_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_ROWS_SERVER and TEST_RUNNER_ROWS_TOKEN")
+        }
+        setSidebarItems(nil, server: server, token: token)
+        resetLayout(server: server, token: token)
+        XCUIDevice.shared.appearance = env["ROWS_LOOK"] == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "board"]
+        if let text = env["ROWS_TEXT"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(text)"] }
+        app.launch()
+        defer { XCUIDevice.shared.appearance = .light }
+        let has = { (words: String) in app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+        let needsYou = app.descendants(matching: .any)["place-needsYou"]
+        XCTAssertTrue(needsYou.waitForExistence(timeout: 20), "Home's Needs you row")
+        needsYou.tap()
+        XCTAssertTrue(app.navigationBars["Needs you"].waitForExistence(timeout: 20))
+        sleep(2)
+        let look = "\(env["ROWS_LOOK"] ?? "light")-\(env["ROWS_TEXT"] ?? "default")"
+        shot(app, "needs-you-\(look)")
+        let permission = has("waiting for permission")
+        for _ in 0..<6 where !(permission.exists && permission.isHittable) { app.swipeUp() }      // the largest text: further down
+        XCTAssertTrue(permission.exists, "a session waiting for permission is shown")
+        if env["ROWS_TEXT"] != nil { shot(app, "needs-you-\(look)-records") }
+        if env["ROWS_STILL_ONLY"] != nil || env["ROWS_TEXT"] != nil { return }     // the taps at the default size
+        XCTAssertFalse(has("An empty record").exists, "a record with nothing to open isn't shown")
+
+        // each row opens what it's about: the disk error, its machine (over Needs you, so Back comes back); the agent's
+        // own, the post it links in its thread (its channel and thread pushed, as every jump to a post)
+        let back = { app.buttons["BackButton"].firstMatch.tap() }       // the rail's Back on the Duo, the bar's elsewhere
+        has("Disk nearly full").tap()
+        XCTAssertTrue(has("Disk nearly full").waitForNonExistence(timeout: 10), "its machine, over Needs you")
+        shot(app, "needs-you-opened-machine")
+        back()
+        XCTAssertTrue(has("Pick phase 1").waitForExistence(timeout: 10), "back on Needs you")
+        has("Pick phase 1").tap()
+        XCTAssertTrue(has("four calls are yours").waitForExistence(timeout: 10), "the post it links, in its thread")
+        shot(app, "needs-you-opened-post")
+    }
+
+    /// A channel's status line that cites a post opens that post in its thread (MB-1159; James, 1018 [112406]: the line
+    /// above the reply box had a chevron, and a tap did nothing). Against a local core where an agent's newest post in
+    /// the channel, a reply in a thread, waits on you:
+    ///   TEST_RUNNER_STATUS_SERVER=http://127.0.0.1:8797 TEST_RUNNER_STATUS_TOKEN=mb_… TEST_RUNNER_STATUS_CHANNEL=2
+    ///   TEST_RUNNER_STATUS_AGENT=applesheep TEST_RUNNER_STATUS_WORDS="four calls are yours" xcodebuild test-without-building …
+    func testAStatusLineOpensThePostItCites() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["STATUS_SERVER"], let token = env["STATUS_TOKEN"], let channel = env["STATUS_CHANNEL"],
+              let agent = env["STATUS_AGENT"], let words = env["STATUS_WORDS"] else {
+            throw XCTSkip("set TEST_RUNNER_STATUS_SERVER, _TOKEN, _CHANNEL, _AGENT and _WORDS")
+        }
+        setSidebarItems(testedTabs, server: server, token: token)
+        if let root = env["STATUS_PANES"] {                  // panes in the stack's strip, as James's Duo had (a channel, a shell)
+            setLayout(root, server: server, token: token)
+        } else {
+            resetLayout(server: server, token: token)
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "board", "-DailiesChannel", channel]
+        app.launch()
+        let line = app.descendants(matching: .any)["thread-status-\(agent)"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20), "the agent's line over the reply box")
+        XCTAssertTrue(line.isHittable, "it can be tapped")
+        shot(app, "status-line")
+        line.tap()
+        let post = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        XCTAssertTrue(post.waitForExistence(timeout: 10), "the post it cites, in its thread")
+        shot(app, "status-line-opened")
+    }
+
+    /// Your saved layout's front tab as `root` (UpdatePaneLayout's tree, JSON), at whatever version is there.
+    private func setLayout(_ root: String, server: String, token: String) {
+        func call(_ method: String, _ body: Data?) -> [String: Any] {
+            var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/layout")!)
+            req.httpMethod = method
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+            var out: [String: Any] = [:]
+            let done = expectation(description: method)
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                out = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 10)
+            return out
+        }
+        let version = (call("GET", nil)["layout"] as? [String: Any])?["version"] as? Int ?? 0
+        let body = #"{"version": \#(version), "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": \#(root)}]}]}"#
+        XCTAssertNil(call("PATCH", Data(body.utf8))["error"], "core took the layout")
+    }
+
     /// The ids of the records core lists for you now (ListNeedRecords, as the app asks).
     private func records(_ server: String, _ token: String) -> [String] {
         var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/needRecords")!)

@@ -648,6 +648,8 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     var agentHandle: String? = nil
     /// the channel its button opens (core's, MB-611): its row's menu there has its acts too (MB-623)
     var channel: Int? = nil
+    /// the post its button opens (core's, MB-611): a tap on its row opens it, in its thread (MB-1159)
+    var post: Int? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]
@@ -714,6 +716,65 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     var button: (label: String, url: URL)? {
         guard let action, let url = action.opens else { return nil }
         return (action.label, url)
+    }
+
+    /// an agent's session on a machine, blocked on you or stopped (`<machine>/sessions/<handle>/…`): Claude Code asks
+    /// its question, permission or sign-in in that session's terminal
+    var isSession: Bool {
+        let parts = id.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count > 2 && parts[1] == "sessions" && machine != nil
+    }
+
+    /// the machine core's own record is about, where only its id says so: `core/read-cards/<machine>`, a machine reading
+    /// your Needs you and DMs (PT-10)
+    private var readCardMachine: String? {
+        let prefix = "core/read-cards/"
+        guard id.hasPrefix(prefix), id.count > prefix.count else { return nil }
+        return String(id.dropFirst(prefix.count))
+    }
+
+    /// What a tap on its row opens (MB-1159; James, 1018 [112406]: "alerts I can't do anything about / click"): the post
+    /// or channel its button links, else the button's own link (a terminal, a call, a page), its workflow, an agent's
+    /// blocked session (where it asks; `sessions` false: the agent, for someone who can't open sessions), the agent
+    /// that raised it, the machine. Nil: nothing to open, and it isn't shown.
+    func target(sessions: Bool) -> RecordTarget? {
+        if let post { return .link(Ref.message(post)) }
+        if let channel { return .link(Ref.channel(channel)) }
+        if let button { return .link(button.url) }
+        if let workflow = WorkflowRefs.workflow(of: self) { return .link(WorkflowRefs.url(workflow)) }
+        if let agent { return isSession && sessions ? .session(agent) : .link(Ref.member(agent)) }
+        if let machine = machine ?? readCardMachine { return .link(Ref.machine(machine)) }
+        return nil
+    }
+
+    /// it has something to open: Needs you shows it, and counts it
+    var opensSomething: Bool { target(sessions: false) != nil }
+}
+
+/// Where a Needs you record's row goes (NeedRecord.target).
+enum RecordTarget: Equatable {
+    /// a link the app opens as any other: a post, a channel, a terminal, a call, a page, a workflow, an agent, a machine
+    case link(URL)
+    /// the agent's session, by handle: its terminal, where it waits for you
+    case session(String)
+
+    /// what a tap does, for VoiceOver: "Opens the post"
+    var hint: String {
+        switch self {
+        case .session(let handle): return "Opens @\(handle)'s session, where it's waiting"
+        case .link(let url):
+            if AppModel.terminalID(in: url) != nil { return "Opens the terminal" }
+            switch url.scheme == "https" ? "https" : url.host {
+            case "https": return "Opens the page"
+            case "message": return "Opens the post"
+            case "channel": return url.query?.contains("post=") == true || url.query?.contains("thread=") == true ? "Opens the post" : "Opens the channel"
+            case "member": return "Opens @\(url.lastPathComponent)'s profile"
+            case "machine": return "Opens the machine"
+            case "workflow": return "Opens the workflow"
+            case "call": return "Opens the call"
+            default: return "Opens it"
+            }
+        }
     }
 }
 
