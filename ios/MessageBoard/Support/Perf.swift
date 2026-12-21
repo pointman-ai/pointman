@@ -38,6 +38,17 @@ enum Perf {
     /// the click or screen that started last, for a stall's line
     private static var lastStarted: (name: String, at: UInt64)?
 
+    /// A switch the person made (a pane's pill): "PERF <what> <ms> ms <detail>" from the tap to the next frame, once
+    /// what it changed is committed, then the longest frame of the half second after, where work the new screen put
+    /// off would show.
+    static func switched(_ what: String, _ detail: String) {
+        start(what)
+        FrameClock.next {
+            end(what, detail)
+            FrameClock.longest(for: 0.5) { mark("\(what): longest frame \(Int($0)) ms in the next 0.5 s") }
+        }
+    }
+
     /// A moment worth timing against another, by the log's own clock: "MARK <what>".
     static func mark(_ what: String) {
         log.notice("MARK \(what, privacy: .public)")

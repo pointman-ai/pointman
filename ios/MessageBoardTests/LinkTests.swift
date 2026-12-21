@@ -270,6 +270,31 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(tiles.paths[tiles.focused], pane)
     }
 
+    /// A link that names a tab you don't have (one taken out of your tabs), followed in the pane in front, opens in that
+    /// pane, as a link naming none does: it went to the tab hidden behind the pane, so it seemed to do nothing (MB-1176).
+    func testALinkToATabYouDontHaveOpensInThePaneInFront() throws {
+        let model = try JumpBoard.model()
+        model.columns = false
+        model.tab = .board
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "pane-links-gone-tab"))
+        kept.removePersistentDomain(forName: "pane-links-gone-tab")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.set(tiles.focused, content: .channel(5000))
+        tiles.connect(model)
+        tiles.stacked = true
+        tiles.stackShown = true
+        let all: [MessageBoard.Tab] = [.today, .needsYou, .extensions, .board, .inbox, .projects, .mac, .workflows, .pinned, .threads, .you]
+        let gone = try XCTUnwrap(all.first { !model.tabs.contains($0) }, "a tab that isn't one of yours")
+        model.open(.profile("scout"), in: gone)
+        XCTAssertEqual(tiles.paths[tiles.focused]?.last, .profile("scout"), "in the pane in front")
+        XCTAssertTrue(tiles.stackShown)
+        XCTAssertEqual(model.tab, .board)
+        XCTAssertEqual(model.paths[.board] ?? [], [], "not on the tab behind it")
+        model.open(.channel(30210, focus: 31000), in: gone)      // a jump to a post, the same
+        XCTAssertEqual(tiles.paths[tiles.focused]?.last, .channel(30210, focus: 31000))
+        XCTAssertEqual(model.paths[.board] ?? [], [])
+    }
+
     /// The iPad: a jump to a post in the channel its tile shows lands every time. A link to a post in it; the same link
     /// again after scrolling away (it did nothing, its post unchanged); a post further back than the loaded page (loaded
     /// back to); a post in a thread (its thread opens beside the channel inside its tile); a gone one, which says so.

@@ -27,6 +27,7 @@ struct ProjectItemView: View {
     @State private var endShown = false
     /// the Board's tabs are under a pane's card (PaneStackView): the card's off screen too
     @Environment(\.underCards) private var underCards
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// `id` is its id, or its ref when a link opened it (`pointman://item/MB-12`, a post's task chip)
     private var item: BoardV1.Item? { model.projects.item(id) }
@@ -125,9 +126,15 @@ struct ProjectItemView: View {
 
     private func header(_ item: BoardV1.Item) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            HStack(spacing: Space.s) {
-                KindMark(kind: item.kind)
-                if let ref = item.ref { Text(ref).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary) }
+            // its project under its kind and ref at the accessibility sizes, where they were squeezed a letter a line (MB-1179)
+            let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(spacing: Space.s))
+            line {
+                HStack(spacing: Space.s) {
+                    KindMark(kind: item.kind)
+                    if let ref = item.ref { Text(ref).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary) }
+                }
+                .lineLimit(1).fixedSize()
+                .accessibilityIdentifier("task-kind-ref")
                 if let key = item.projectKey { project(key) }
             }
             Text(item.title).font(.title2.weight(.bold)).textSelection(.enabled)
