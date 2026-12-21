@@ -1989,7 +1989,14 @@ final class AppModel {
             sidebarPick = SidebarPick(from) ?? sidebarPick
             if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
-            for route in carried { show(route, from: from) }
+            for route in carried {
+                // a thread opens beside its channel in its pane, as a link opens one here, not as a page over the panes
+                if case .thread(let channel, let root, let focus) = route {
+                    show(PostJump(channel: channel, post: focus ?? root, root: root), in: from)
+                } else {
+                    show(route, from: from)
+                }
+            }
         } else {
             var stack: [Route] = []
             if let detailRoot { stack.append(detailRoot) }
