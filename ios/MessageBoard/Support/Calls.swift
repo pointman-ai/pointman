@@ -404,7 +404,8 @@ struct CallProblem: LocalizedError, Equatable {
                 ended[gone.id] = gone
             }
         } catch {
-            failure = LoadFailure.line("Couldn't load the channel's call", error)
+            // a channel left before core answered (a pane showing another, a fold) isn't a failure
+            if !Task.isCancelled { failure = LoadFailure.line("Couldn't load the channel's call", error) }
         }
     }
 
