@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 //
 // The rail: with two panes a Top group beside the top pane and a Bottom group from the bottom pane's top edge; with
 // one, one list. Its icons start below the system's time and status ring, which iOS draws at the top of this edge.
-// A tap shows that pane in its group's slot; a hold gives its menu (Move to Top or Bottom, Close), and a drag moves it
+// A tap shows that pane in its group's slot; a hold gives its menu (Move to Top or Bottom with two panes, and Close), and a drag moves it
 // to the other group. Each group scrolls on its own, an icon at a time, and its icons shrink and fade towards an end
 // with more beyond. The foot key switches between one pane and two (⌘\).
 
@@ -161,7 +161,7 @@ enum RailDrag {
     static func panel(_ s: String) -> UUID? { s.hasPrefix(prefix) ? UUID(uuidString: String(s.dropFirst(prefix.count))) : nil }
 }
 
-/// The rail: the groups' icons and the foot key, on the surface colour with a hairline at its left.
+/// The rail: the groups' icons and the foot key, on the pane strip's bar with a hairline at its left.
 private struct OneRail: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
@@ -191,7 +191,8 @@ private struct OneRail: View {
                 .padding(.bottom, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RailColours.surface)
+        // the pane strip's surface, as its own layer: `.background(.bar)` would make the shown tiles' fills vibrant
+        .background { Rectangle().fill(.bar) }
         .overlay(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Panes")
@@ -367,24 +368,24 @@ private struct RailIcon: View {
                 .scaleEffect(fade.scale)
                 .opacity(fade.opacity)
                 .frame(width: OneRailView.icon, height: OneRailView.icon)
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .frame(width: OneRailView.icon, height: OneRailView.icon)
         .contextMenu {
-            let mine = rail.group(of: panel.id)
-            if mine != .top {
+            // the one list has no groups: only Close
+            if group == .bottom {
                 Button { withAnimation(TilesView.spring) { rail.move(panel.id, to: .top) }; tiles.focus(panel.id) } label: {
                     Label("Move to Top", systemImage: "arrow.up.square")
                 }
             }
-            if mine != .bottom {
+            if group == .top {
                 Button { withAnimation(TilesView.spring) { rail.move(panel.id, to: .bottom) }; tiles.focus(panel.id) } label: {
                     Label("Move to Bottom", systemImage: "arrow.down.square")
                 }
             }
             if tiles.count > 1 {
-                Divider()
+                if group != nil { Divider() }
                 Button(role: .destructive) { withAnimation(TilesView.spring) { tiles.close(panel.id) } } label: {
                     Label("Close Pane", systemImage: "xmark")
                 }
@@ -403,16 +404,25 @@ private struct RailIcon: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(shown ? .isSelected : [])
         .accessibilityValue(fresh ? "New" : "")
-        .accessibilityHint("Shows it. Hold for Move to \(group == .top ? "Bottom" : "Top").")
+        .accessibilityHint(hint)
         .accessibilityActions {
-            if rail.group(of: panel.id) != .top {
+            if group == .bottom {
                 Button("Move to Top") { rail.move(panel.id, to: .top); tiles.focus(panel.id) }
             }
-            if rail.group(of: panel.id) != .bottom {
+            if group == .top {
                 Button("Move to Bottom") { rail.move(panel.id, to: .bottom); tiles.focus(panel.id) }
             }
         }
         .accessibilityIdentifier("rail-icon-\(number)")
+    }
+
+    /// the one list has no groups, so no move
+    private var hint: String {
+        switch group {
+        case .top?: "Shows it. Hold for Move to Bottom."
+        case .bottom?: "Shows it. Hold for Move to Top."
+        case nil: "Shows it."
+        }
     }
 
     private var label: String {
@@ -431,7 +441,7 @@ private struct RailTile: View {
     let fresh: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         Image(systemName: symbol)
             .font(.system(size: 19, weight: .regular))
             .foregroundStyle(shown ? Color(uiColor: .systemBackground) : Color.secondary)
@@ -439,18 +449,17 @@ private struct RailTile: View {
             .background { if shown { shape.fill(Color.primary) } }
             .overlay(alignment: .topTrailing) {
                 if fresh {
-                    Circle().fill(Tone.working).frame(width: 8, height: 8).padding(7)
+                    Circle().fill(Tone.new).frame(width: 8, height: 8).padding(7)
                 }
             }
     }
 }
 
-/// A pane a dragged icon would show in.
+/// A pane a dragged icon would show in: the tiles' own drop look, so a drop reads the same in both (the rail's pill
+/// says where it goes).
 private struct RailDropTarget: View {
     var body: some View {
-        Rectangle().fill(Tone.working.opacity(0.08))
-            .overlay(Rectangle().strokeBorder(Tone.working, lineWidth: 2))
-            .allowsHitTesting(false)
+        TileDropLook().allowsHitTesting(false)
     }
 }
 
@@ -467,8 +476,3 @@ private struct RailKey: View {
     }
 }
 
-enum RailColours {
-    /// the rail's surface: a step off the page, as the design's (#f5f5f5, #0f0f0f)
-    static let surface = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.06, alpha: 1) : UIColor(white: 0.96, alpha: 1) })
-}

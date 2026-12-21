@@ -509,6 +509,15 @@ private struct TileDivider: View {
     }
 }
 
+/// How a drop target looks, on the tiles and in One Rail's panes: a tinted card with a dashed edge.
+struct TileDropLook: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        shape.fill(Tone.working.opacity(Fill.chip))
+            .overlay(shape.strokeBorder(Tone.working, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+    }
+}
+
 /// Where a moved panel lands: the half that lights up for an edge, the whole panel for a swap.
 private struct TileDropHighlight: View {
     let zone: PanelDropZone
@@ -516,9 +525,7 @@ private struct TileDropHighlight: View {
 
     var body: some View {
         let r = rect
-        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-        shape.fill(Tone.working.opacity(Fill.chip))
-            .overlay(shape.strokeBorder(Tone.working, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+        TileDropLook()
             .overlay {
                 Label(label, systemImage: zone == .middle ? "arrow.left.arrow.right" : "rectangle.split.2x1")
                     .font(.callout.weight(.semibold))
