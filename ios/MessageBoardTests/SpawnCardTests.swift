@@ -56,6 +56,8 @@ final class SpawnCardTests: XCTestCase {
         XCTAssertTrue(look("ready", "offline").muted)
         XCTAssertEqual(look("despawned").dot, .none)
         XCTAssertTrue(look("despawned").muted)
+        XCTAssertTrue(look("despawned").despawned, "its weight and face come from the flag, not the word")
+        XCTAssertFalse(look("ready", "offline").despawned)
         XCTAssertEqual(look("failed").text, "Couldn't start")
         XCTAssertEqual(look("spawning").text, "Spawning…")
         XCTAssertEqual(SpawnInfo(handle: "x", status: "setup", setup: .init(approvals: nil, who: ["@james"])).look.text, "Waiting on @james")

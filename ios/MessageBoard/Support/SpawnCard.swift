@@ -30,7 +30,7 @@ struct SpawnInfo: Codable, Hashable {
     /// Its state as one look everywhere (MB-1151's SPEC §2): a dot and a word. Ready with no `live` (an older core): "Ready".
     var look: SpawnLook {
         switch status {
-        case "despawned": return SpawnLook(text: "Despawned", dot: .none, color: .secondary, muted: true)
+        case "despawned": return SpawnLook(text: "Despawned", dot: .none, color: .secondary, muted: true, despawned: true)
         case "failed": return SpawnLook(text: "Couldn't start", dot: .none, color: Tone.needsYou)
         case "setup": return SpawnLook(text: setupWaiting, dot: .solid, color: Tone.needsYou)
         case "ready":
@@ -195,8 +195,10 @@ struct SpawnLook: Equatable {
     let text: String
     let dot: Dot
     let color: Color
-    /// despawned or offline: the word muted; despawned, its row's face at 50 % and its weight regular
+    /// despawned or offline: the word muted
     var muted = false
+    /// despawned: its word regular, not semibold, and its row's face at 50 % (a flag, so rewording can't change it)
+    var despawned = false
 }
 
 struct SpawnLiveBadge: View {
@@ -217,7 +219,7 @@ struct SpawnLiveBadge: View {
             case .ring: Circle().strokeBorder(look.color, lineWidth: 2).frame(width: 8, height: 8)
             case .none: EmptyView()
             }
-            Text(look.text).font(.footnote.weight(look.text == "Despawned" ? .regular : .semibold))
+            Text(look.text).font(.footnote.weight(look.despawned ? .regular : .semibold))
                 .foregroundStyle(look.muted ? AnyShapeStyle(.secondary) : AnyShapeStyle(look.color))
         }
     }
@@ -348,8 +350,9 @@ extension EnvironmentValues {
     @Entry var spawnRosterPage: Int? = nil
 }
 
-/// One agent in a roster: its face, @handle and second line, its live state and replies; 44 pt tall at least. At the
-/// largest text sizes its parts stack, and only the task line is cut.
+/// One agent in a roster, 44 pt tall at least. Every row has the same two lines, so a roster scans down its columns:
+/// @handle on the left and the live state on the right, then the second line on the left and the replies and › on the
+/// right. At the accessibility sizes its parts stack, and only the task line is cut.
 struct SpawnRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -366,21 +369,14 @@ struct SpawnRow: View {
     var body: some View {
         let look = info.look
         let big = typeSize.isAccessibilitySize
-        let despawned = info.status == "despawned"
+        let despawned = look.despawned
         Button(action: onOpen) {
             // the largest sizes: the face over the rest, so the words have the row's width
             let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
             layout {
                 Avatar(member: member, size: 28).opacity(despawned ? 0.5 : 1)
-                VStack(alignment: .leading, spacing: 1) {
-                    // the handle and its state side by side where they fit whole, else stacked: neither is cut
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: Space.s) { handle.fixedSize(); Spacer(minLength: Space.s); trailing(look).fixedSize() }
-                        VStack(alignment: .leading, spacing: 2) { handle; trailing(look) }
-                    }
-                    if let second {
-                        Text(second.text).font(.footnote).foregroundStyle(.secondary).lineLimit(second.task || !big ? 1 : nil)
-                    }
+                Group {
+                    if big { stacked(look) } else { lines(look) }
                 }
                 .foregroundStyle(despawned ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             }
@@ -396,21 +392,41 @@ struct SpawnRow: View {
         .accessibilityIdentifier("spawn-row-\(info.handle)")
     }
 
-    /// a handle longer than the row at the largest sizes shrinks rather than break mid-word
-    private var handle: some View { Text("@\(info.handle)").fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.5) }
-
-    /// its state, replies and chevron in a row; stacked at the largest sizes
-    private func trailing(_ look: SpawnLook) -> some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                                  : AnyLayout(HStackLayout(spacing: Space.s))
-        return layout {
-            SpawnLiveBadge(look: look)
-            if let words = SpawnRoster.replies(replies) { Text(words).font(.footnote).foregroundStyle(.secondary) }
-            if !typeSize.isAccessibilitySize {
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+    /// Below the accessibility sizes, one shape for every row: the handle has line 1 to itself beside the state, and the
+    /// second line is cut to one beside the replies and ›. The state and replies keep their room (`fixedSize`).
+    private func lines(_ look: SpawnLook) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: Space.s) {
+                handle
+                Spacer(minLength: Space.s)
+                SpawnLiveBadge(look: look).fixedSize()
+            }
+            HStack(spacing: Space.s) {
+                if let second { Text(second.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                Spacer(minLength: Space.s)
+                HStack(spacing: Space.s) {
+                    if let words = SpawnRoster.replies(replies) { Text(words).font(.footnote).foregroundStyle(.secondary) }
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .fixedSize()
             }
         }
     }
+
+    /// The accessibility sizes: the handle, its state, its replies and the second line each on their own line
+    private func stacked(_ look: SpawnLook) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            handle
+            SpawnLiveBadge(look: look)
+            if let words = SpawnRoster.replies(replies) { Text(words).font(.footnote).foregroundStyle(.secondary) }
+            if let second {
+                Text(second.text).font(.footnote).foregroundStyle(.secondary).lineLimit(second.task ? 1 : nil)
+            }
+        }
+    }
+
+    /// a handle longer than the row shrinks rather than break mid-word
+    private var handle: some View { Text("@\(info.handle)").fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.5) }
 }
 
 /// A spawn card on top of its own thread, under "James  spawned @gtmcontent  14:02": what it runs and where, then its
