@@ -281,6 +281,20 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(PostJumps.shared.latest, asked, "a resize, not a jump: no post marked")
     }
 
+    /// A fold's place once its thread loads (MB-1180): kept if the reply is there; none if it's gone (deleted in the fold,
+    /// or past what loads), so the view opens at its end as any other does, and isn't left waiting to scroll.
+    func testACarriedPlaceThatIsntLoadedOpensAtTheEnd() {
+        func post(_ id: Int) -> Message {
+            Message(id: id, channelId: 649, author: nil, body: "words", kind: "message", meta: [:], createdAt: Double(id),
+                    editedAt: nil, deleted: false, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        let thread = [post(901), post(902), post(903)]
+        XCTAssertEqual(ThreadPlace.loaded(902, in: thread), 902, "there: opens at it")
+        XCTAssertNil(ThreadPlace.loaded(950, in: thread), "gone: at its end")
+        XCTAssertNil(ThreadPlace.loaded(902, in: []), "nothing loaded")
+        XCTAssertNil(ThreadPlace.loaded(nil, in: thread), "carried at its end")
+    }
+
     /// The iPad's columns: a project's row and the Roadmap's open their tiles every time, the row picked while it shows
     /// (James, 2141 [15646], [16126]).
     func testTheColumnsOpenAProjectInATile() {
