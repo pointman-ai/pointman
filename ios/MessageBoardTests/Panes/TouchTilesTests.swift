@@ -262,6 +262,25 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(model.paths[model.tab], [.channel(650)], "a channel with no thread open: only it")
     }
 
+    /// iPhone Duo unfolded (MB-1164): a thread open on the phone opens beside its channel in its pane, as a link
+    /// opens one in the columns, not as a page pushed over the panes.
+    func testUnfoldingOpensThePhonesThreadInItsPaneNotOverThePanes() async {
+        let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.useColumns(false)
+        model.tab = .board
+        model.paths[.board] = [.channel(649), .thread(649, root: 901)]
+        let opened = expectation(forNotification: .openThread, object: nil) { note in
+            (note.object as? ThreadRef) == ThreadRef(channel: 649, root: 901)
+        }
+        let asked = PostJumps.shared.latest
+        model.useColumns(true)
+        XCTAssertTrue(ThreadPlace.carried.contains(901), "its view opens where the phone's was")
+        XCTAssertEqual(model.detailPath, [], "nothing pushed over the panes")
+        XCTAssertEqual(model.detailRoot?.channelID, 649, "its channel in the panes")
+        await fulfillment(of: [opened], timeout: 2)
+        XCTAssertEqual(PostJumps.shared.latest, asked, "a resize, not a jump: no post marked")
+    }
+
     /// The iPad's columns: a project's row and the Roadmap's open their tiles every time, the row picked while it shows
     /// (James, 2141 [15646], [16126]).
     func testTheColumnsOpenAProjectInATile() {
