@@ -456,8 +456,10 @@ final class PanesUITests: XCTestCase {
         // the front pane's reply box: the panes behind are hidden from the accessibility tree
         let box = app.descendants(matching: .any)["composer"].firstMatch
         XCTAssertTrue(box.waitForExistence(timeout: 10))
-        box.tap()
+        box.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()      // the cursor at its end
         sleep(1)
+        let kept = (box.value as? String).map { $0 == box.placeholderValue ? 0 : $0.count } ?? 0
+        if kept > 0 { box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: kept)) }   // a kept draft
         box.typeText("abc")
         shot(app, "typing-1-first-pane")
         app.buttons["pane-chip-2"].tap()
