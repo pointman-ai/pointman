@@ -620,7 +620,7 @@ class Ask(_message.Message):
     def __init__(self, state: _Optional[_Union[Ask.State, str]] = ..., asker: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., decides: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., answer: _Optional[_Union[Ask.Answer, _Mapping]] = ..., choice: _Optional[_Union[Ask.Choice, _Mapping]] = ..., permission: _Optional[_Union[Ask.Permission, _Mapping]] = ..., secret: _Optional[_Union[Ask.Secret, _Mapping]] = ..., question: _Optional[_Union[Ask.Question, _Mapping]] = ...) -> None: ...
 
 class Spawn(_message.Message):
-    __slots__ = ("agent", "harness", "machine", "folder", "state", "task", "note", "label")
+    __slots__ = ("agent", "harness", "machine", "folder", "state", "task", "note", "label", "live")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[Spawn.State]
@@ -635,6 +635,20 @@ class Spawn(_message.Message):
     STATE_FAILED: Spawn.State
     STATE_DESPAWNED: Spawn.State
     STATE_SETUP: Spawn.State
+    class Live(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        LIVE_UNSPECIFIED: _ClassVar[Spawn.Live]
+        LIVE_WORKING: _ClassVar[Spawn.Live]
+        LIVE_NEEDS_YOU: _ClassVar[Spawn.Live]
+        LIVE_IDLE: _ClassVar[Spawn.Live]
+        LIVE_ONLINE: _ClassVar[Spawn.Live]
+        LIVE_OFFLINE: _ClassVar[Spawn.Live]
+    LIVE_UNSPECIFIED: Spawn.Live
+    LIVE_WORKING: Spawn.Live
+    LIVE_NEEDS_YOU: Spawn.Live
+    LIVE_IDLE: Spawn.Live
+    LIVE_ONLINE: Spawn.Live
+    LIVE_OFFLINE: Spawn.Live
     AGENT_FIELD_NUMBER: _ClassVar[int]
     HARNESS_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
@@ -643,6 +657,7 @@ class Spawn(_message.Message):
     TASK_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
     harness: str
     machine: _refs_pb2.MachineRef
@@ -651,7 +666,8 @@ class Spawn(_message.Message):
     task: str
     note: str
     label: str
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+    live: Spawn.Live
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ..., live: _Optional[_Union[Spawn.Live, str]] = ...) -> None: ...
 
 class Input(_message.Message):
     __slots__ = ("checklist", "actions", "form", "credential")
