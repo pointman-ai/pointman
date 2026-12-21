@@ -15,6 +15,8 @@ struct PostEntry: Identifiable {
     /// the first post you hadn't read when the channel opened: the new-posts line above it
     let firstUnread: Bool
     let showHeader: Bool
+    /// a run of spawn posts drawn as one roster under this, its first (MB-1151): the run, this first; nil for any other post
+    var roster: [Message]? = nil
     var id: Int { message.id }
 
     /// Long channels open on their latest posts, and "Show earlier posts" brings in this many more:
@@ -31,19 +33,42 @@ struct PostEntry: Identifiable {
         return start
     }
 
+    /// The row that draws post `id`: a later spawn in a run is drawn in its roster, whose row is the run's first post's.
+    /// A jump or the new-posts line scrolls to this, so it lands on the roster rather than on no row at all.
+    static func drawn(_ id: Int, in posts: [Message]) -> Int {
+        rows(posts, firstUnread: nil).first { $0.roster?.contains { $0.id == id } ?? false }?.id ?? id
+    }
+
+    /// A run of spawn posts (SpawnRoster.joins) is one entry, its roster; replies shown in the channel between them
+    /// don't end the run, and come after it.
     static func rows(_ posts: [Message], firstUnread: Int?) -> [PostEntry] {
-        posts.indices.map { i in
+        var taken = Set<Int>()                  // the run's later posts, drawn in its first's roster
+        return posts.indices.compactMap { i in
+            guard !taken.contains(i) else { return nil }
             let m = posts[i]
             let prev: Message? = i > 0 ? posts[i - 1] : nil
+            var roster: [Message]? = nil
+            if SpawnRoster.starts(m) {
+                var run = [m]
+                for j in posts.indices.dropFirst(i + 1) {
+                    if posts[j].inThread != nil { continue }
+                    guard SpawnRoster.joins(posts[j], after: run[run.count - 1]) else { break }
+                    run.append(posts[j])
+                    taken.insert(j)
+                }
+                roster = run
+            }
             return PostEntry(
                 message: m,
                 newDay: prev.map { !Calendar.current.isDate($0.date, inSameDayAs: m.date) } ?? false,
-                firstUnread: m.id == firstUnread,
-                showHeader: showsHeader(m, after: prev, firstUnread: firstUnread))
+                firstUnread: (roster ?? [m]).contains { $0.id == firstUnread },
+                showHeader: roster != nil || showsHeader(m, after: prev, firstUnread: firstUnread),
+                roster: roster)
         }
     }
 
-    /// Whether a post shows its header (its face, name and time) after `prev`: a spawn card is its own line, with no header;
+    /// Whether a post shows its header (its face, name and time) after `prev`: a spawn card is its own line, with no header
+    /// (a roster has its author's: rows);
     /// the post after one has its header back, and so does one by someone else, or 5 minutes on.
     static func showsHeader(_ m: Message, after prev: Message?, firstUnread: Int?) -> Bool {
         m.spawn == nil && (prev.map {

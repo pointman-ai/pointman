@@ -7268,48 +7268,6 @@ extension Components {
                 case mcpServer
             }
         }
-        /// - Remark: Generated from `#/components/schemas/CreateMyMachineRequest`.
-        internal struct CreateMyMachineRequest: Codable, Hashable, Sendable {
-            /// The machine: its name, letters, digits, - and _ (up to 32), and not `all`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateMyMachineRequest/myMachine`.
-            internal var myMachine: Components.Schemas.MyMachine
-            /// Creates a new `CreateMyMachineRequest`.
-            ///
-            /// - Parameters:
-            ///   - myMachine: The machine: its name, letters, digits, - and _ (up to 32), and not `all`.
-            internal init(myMachine: Components.Schemas.MyMachine) {
-                self.myMachine = myMachine
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case myMachine
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/CreateMyMachineResponse`.
-        internal struct CreateMyMachineResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CreateMyMachineResponse/myMachine`.
-            internal var myMachine: Components.Schemas.MyMachine?
-            /// The node's own token, bound to this machine and shown this once: keep it there. It's a node's, never yours.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateMyMachineResponse/token`.
-            internal var token: Swift.String?
-            /// Creates a new `CreateMyMachineResponse`.
-            ///
-            /// - Parameters:
-            ///   - myMachine:
-            ///   - token: The node's own token, bound to this machine and shown this once: keep it there. It's a node's, never yours.
-            internal init(
-                myMachine: Components.Schemas.MyMachine? = nil,
-                token: Swift.String? = nil
-            ) {
-                self.myMachine = myMachine
-                self.token = token
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case myMachine
-                case token
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/CreateNoteRequest`.
         internal struct CreateNoteRequest: Codable, Hashable, Sendable {
             /// The file.
@@ -12764,6 +12722,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileFetchResult`.
         internal struct FileFetchResult: Codable, Hashable, Sendable {
+            /// Failing: false when this machine can't take it at all.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/board`.
+            internal var board: Swift.Bool?
             /// Core's, once it's posted.
             ///
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/delivered`.
@@ -12780,10 +12742,6 @@ extension Components {
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/ranges`.
             internal var ranges: Swift.String?
-            /// Failing: false when this machine can't take it at all.
-            ///
-            /// - Remark: Generated from `#/components/schemas/FileFetchResult/relay`.
-            internal var relay: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/seconds`.
             internal var seconds: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/sha256`.
@@ -12797,6 +12755,7 @@ extension Components {
             /// Creates a new `FileFetchResult`.
             ///
             /// - Parameters:
+            ///   - board: Failing: false when this machine can't take it at all.
             ///   - delivered: Core's, once it's posted.
             ///   - drops:
             ///   - fetched:
@@ -12804,13 +12763,13 @@ extension Components {
             ///   - next:
             ///   - path:
             ///   - ranges:
-            ///   - relay: Failing: false when this machine can't take it at all.
             ///   - seconds:
             ///   - sha256:
             ///   - size:
             ///   - via:
             ///   - way:
             internal init(
+                board: Swift.Bool? = nil,
                 delivered: Components.Schemas.FileFetchResultDelivered? = nil,
                 drops: Swift.Int64? = nil,
                 fetched: Swift.String? = nil,
@@ -12818,13 +12777,13 @@ extension Components {
                 next: Components.Schemas.JobRef? = nil,
                 path: Swift.String? = nil,
                 ranges: Swift.String? = nil,
-                relay: Swift.Bool? = nil,
                 seconds: Swift.String? = nil,
                 sha256: Swift.String? = nil,
                 size: Swift.String? = nil,
                 via: Components.Schemas.FileFetchResultVia? = nil,
                 way: Swift.String? = nil
             ) {
+                self.board = board
                 self.delivered = delivered
                 self.drops = drops
                 self.fetched = fetched
@@ -12832,7 +12791,6 @@ extension Components {
                 self.next = next
                 self.path = path
                 self.ranges = ranges
-                self.relay = relay
                 self.seconds = seconds
                 self.sha256 = sha256
                 self.size = size
@@ -12840,6 +12798,7 @@ extension Components {
                 self.way = way
             }
             internal enum CodingKeys: String, CodingKey {
+                case board
                 case delivered
                 case drops
                 case fetched
@@ -12847,7 +12806,6 @@ extension Components {
                 case next
                 case path
                 case ranges
-                case relay
                 case seconds
                 case sha256
                 case size
@@ -12896,7 +12854,7 @@ extension Components {
                 case via
             }
         }
-        /// Known values: VIA_UNSPECIFIED, VIA_DIRECT, VIA_LOCAL, VIA_RELAY, VIA_ALREADY
+        /// Known values: VIA_UNSPECIFIED, VIA_DIRECT, VIA_LOCAL, VIA_BOARD, VIA_ALREADY
         ///
         /// - Remark: Generated from `#/components/schemas/FileFetchResultVia`.
         internal typealias FileFetchResultVia = Swift.String
@@ -13003,6 +12961,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileOfferResult`.
         internal struct FileOfferResult: Codable, Hashable, Sendable {
+            /// Failing: false when the file can't go by core either.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/board`.
+            internal var board: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/mime`.
             internal var mime: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/mtime`.
@@ -13019,10 +12981,6 @@ extension Components {
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/rel`.
             internal var rel: Swift.String?
-            /// Failing: false when the file can't go by core either.
-            ///
-            /// - Remark: Generated from `#/components/schemas/FileOfferResult/relay`.
-            internal var relay: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/sha256`.
             internal var sha256: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/size`.
@@ -13030,6 +12988,7 @@ extension Components {
             /// Creates a new `FileOfferResult`.
             ///
             /// - Parameters:
+            ///   - board: Failing: false when the file can't go by core either.
             ///   - mime:
             ///   - mtime:
             ///   - name:
@@ -13037,10 +12996,10 @@ extension Components {
             ///   - offer:
             ///   - path:
             ///   - rel:
-            ///   - relay: Failing: false when the file can't go by core either.
             ///   - sha256:
             ///   - size:
             internal init(
+                board: Swift.Bool? = nil,
                 mime: Swift.String? = nil,
                 mtime: Foundation.Date? = nil,
                 name: Swift.String? = nil,
@@ -13048,10 +13007,10 @@ extension Components {
                 offer: Components.Schemas.FileOffer? = nil,
                 path: Swift.String? = nil,
                 rel: Swift.String? = nil,
-                relay: Swift.Bool? = nil,
                 sha256: Swift.String? = nil,
                 size: Swift.String? = nil
             ) {
+                self.board = board
                 self.mime = mime
                 self.mtime = mtime
                 self.name = name
@@ -13059,11 +13018,11 @@ extension Components {
                 self.offer = offer
                 self.path = path
                 self.rel = rel
-                self.relay = relay
                 self.sha256 = sha256
                 self.size = size
             }
             internal enum CodingKeys: String, CodingKey {
+                case board
                 case mime
                 case mtime
                 case name
@@ -13071,7 +13030,6 @@ extension Components {
                 case offer
                 case path
                 case rel
-                case relay
                 case sha256
                 case size
             }
@@ -13248,12 +13206,12 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileUploadResult`.
         internal struct FileUploadResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileUploadResult/board`.
+            internal var board: Swift.Bool?
             /// Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
             ///
             /// - Remark: Generated from `#/components/schemas/FileUploadResult/delivered`.
             internal var delivered: Components.Schemas.FileFetchResultDelivered?
-            /// - Remark: Generated from `#/components/schemas/FileUploadResult/relay`.
-            internal var relay: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/FileUploadResult/seconds`.
             internal var seconds: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileUploadResult/sha256`.
@@ -13263,27 +13221,27 @@ extension Components {
             /// Creates a new `FileUploadResult`.
             ///
             /// - Parameters:
+            ///   - board:
             ///   - delivered: Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
-            ///   - relay:
             ///   - seconds:
             ///   - sha256:
             ///   - size:
             internal init(
+                board: Swift.Bool? = nil,
                 delivered: Components.Schemas.FileFetchResultDelivered? = nil,
-                relay: Swift.Bool? = nil,
                 seconds: Swift.String? = nil,
                 sha256: Swift.String? = nil,
                 size: Swift.String? = nil
             ) {
+                self.board = board
                 self.delivered = delivered
-                self.relay = relay
                 self.seconds = seconds
                 self.sha256 = sha256
                 self.size = size
             }
             internal enum CodingKeys: String, CodingKey {
+                case board
                 case delivered
-                case relay
                 case seconds
                 case sha256
                 case size
@@ -15488,6 +15446,58 @@ extension Components {
                 case id
             }
         }
+        /// harness.command (AGC-99): one of a harness's own [[commands]] (/claude update). A harness has no process of its own, so the node runs its program here with the command's `args` from its manifest, never through a shell.
+        ///
+        /// - Remark: Generated from `#/components/schemas/HarnessCommandParams`.
+        internal struct HarnessCommandParams: Codable, Hashable, Sendable {
+            /// What follows the program: its manifest's `args`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HarnessCommandParams/args`.
+            internal var args: [Swift.String]?
+            /// The command's kind, as its manifest has it (claude.update).
+            ///
+            /// - Remark: Generated from `#/components/schemas/HarnessCommandParams/command`.
+            internal var command: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HarnessCommandParams/harness`.
+            internal var harness: Components.Schemas.ExtensionRef
+            /// Creates a new `HarnessCommandParams`.
+            ///
+            /// - Parameters:
+            ///   - args: What follows the program: its manifest's `args`.
+            ///   - command: The command's kind, as its manifest has it (claude.update).
+            ///   - harness:
+            internal init(
+                args: [Swift.String]? = nil,
+                command: Swift.String? = nil,
+                harness: Components.Schemas.ExtensionRef
+            ) {
+                self.args = args
+                self.command = command
+                self.harness = harness
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case args
+                case command
+                case harness
+            }
+        }
+        /// What the program printed, its output and errors, as the answer's text.
+        ///
+        /// - Remark: Generated from `#/components/schemas/HarnessCommandResult`.
+        internal struct HarnessCommandResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HarnessCommandResult/text`.
+            internal var text: Swift.String?
+            /// Creates a new `HarnessCommandResult`.
+            ///
+            /// - Parameters:
+            ///   - text:
+            internal init(text: Swift.String? = nil) {
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case text
+            }
+        }
         /// One node's health: its parts, and what each needs.
         ///
         /// - Remark: Generated from `#/components/schemas/Health`.
@@ -16758,6 +16768,8 @@ extension Components {
             internal var fileOffer: Components.Schemas.FileOfferParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/fileUpload`.
             internal var fileUpload: Components.Schemas.FileUploadParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/harnessCommand`.
+            internal var harnessCommand: Components.Schemas.HarnessCommandParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/healthCheck`.
             internal var healthCheck: Components.Schemas.HealthCheckParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/healthFix`.
@@ -16830,6 +16842,7 @@ extension Components {
             ///   - fileFetch:
             ///   - fileOffer:
             ///   - fileUpload:
+            ///   - harnessCommand:
             ///   - healthCheck:
             ///   - healthFix:
             ///   - mcpChanged:
@@ -16877,6 +16890,7 @@ extension Components {
                 fileFetch: Components.Schemas.FileFetchParams? = nil,
                 fileOffer: Components.Schemas.FileOfferParams? = nil,
                 fileUpload: Components.Schemas.FileUploadParams? = nil,
+                harnessCommand: Components.Schemas.HarnessCommandParams? = nil,
                 healthCheck: Components.Schemas.HealthCheckParams? = nil,
                 healthFix: Components.Schemas.HealthFixParams? = nil,
                 mcpChanged: Components.Schemas.McpChangedParams? = nil,
@@ -16924,6 +16938,7 @@ extension Components {
                 self.fileFetch = fileFetch
                 self.fileOffer = fileOffer
                 self.fileUpload = fileUpload
+                self.harnessCommand = harnessCommand
                 self.healthCheck = healthCheck
                 self.healthFix = healthFix
                 self.mcpChanged = mcpChanged
@@ -16972,6 +16987,7 @@ extension Components {
                 case fileFetch
                 case fileOffer
                 case fileUpload
+                case harnessCommand
                 case healthCheck
                 case healthFix
                 case mcpChanged
@@ -17048,6 +17064,8 @@ extension Components {
             internal var fileOffer: Components.Schemas.FileOfferResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/fileUpload`.
             internal var fileUpload: Components.Schemas.FileUploadResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/harnessCommand`.
+            internal var harnessCommand: Components.Schemas.HarnessCommandResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/healthCheck`.
             internal var healthCheck: Components.Schemas.HealthCheckResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/healthFix`.
@@ -17108,6 +17126,7 @@ extension Components {
             ///   - fileFetch:
             ///   - fileOffer:
             ///   - fileUpload:
+            ///   - harnessCommand:
             ///   - healthCheck:
             ///   - healthFix:
             ///   - mcpChanged:
@@ -17144,6 +17163,7 @@ extension Components {
                 fileFetch: Components.Schemas.FileFetchResult? = nil,
                 fileOffer: Components.Schemas.FileOfferResult? = nil,
                 fileUpload: Components.Schemas.FileUploadResult? = nil,
+                harnessCommand: Components.Schemas.HarnessCommandResult? = nil,
                 healthCheck: Components.Schemas.HealthCheckResult? = nil,
                 healthFix: Components.Schemas.HealthFixResult? = nil,
                 mcpChanged: Components.Schemas.McpChangedResult? = nil,
@@ -17180,6 +17200,7 @@ extension Components {
                 self.fileFetch = fileFetch
                 self.fileOffer = fileOffer
                 self.fileUpload = fileUpload
+                self.harnessCommand = harnessCommand
                 self.healthCheck = healthCheck
                 self.healthFix = healthFix
                 self.mcpChanged = mcpChanged
@@ -17217,6 +17238,7 @@ extension Components {
                 case fileFetch
                 case fileOffer
                 case fileUpload
+                case harnessCommand
                 case healthCheck
                 case healthFix
                 case mcpChanged
@@ -20541,6 +20563,10 @@ extension Components {
             internal var description: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/despawnedAt`.
             internal var despawnedAt: Foundation.Date?
+            /// A despawned agent's: who despawned it (the /despawn's author, or the despawn job's requester; @board for one that never started).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/despawnedBy`.
+            internal var despawnedBy: Components.Schemas.MemberRef?
             /// The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/extension`.
@@ -20591,6 +20617,7 @@ extension Components {
             ///   - avatarUrl: Their picture, a 512 px square WebP, signed; unset: their initials.
             ///   - description: Their profile: what they work on, what they're good at.
             ///   - despawnedAt:
+            ///   - despawnedBy: A despawned agent's: who despawned it (the /despawn's author, or the despawn job's requester; @board for one that never started).
             ///   - _extension: The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
             ///   - handle: Without the @.
             ///   - harness: An agent's harness, from its settings; unset for people and robots.
@@ -20608,6 +20635,7 @@ extension Components {
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
                 despawnedAt: Foundation.Date? = nil,
+                despawnedBy: Components.Schemas.MemberRef? = nil,
                 _extension: Components.Schemas.ExtensionRef? = nil,
                 handle: Swift.String? = nil,
                 harness: Components.Schemas.ExtensionRef? = nil,
@@ -20625,6 +20653,7 @@ extension Components {
                 self.avatarUrl = avatarUrl
                 self.description = description
                 self.despawnedAt = despawnedAt
+                self.despawnedBy = despawnedBy
                 self._extension = _extension
                 self.handle = handle
                 self.harness = harness
@@ -20643,6 +20672,7 @@ extension Components {
                 case avatarUrl
                 case description
                 case despawnedAt
+                case despawnedBy
                 case _extension = "extension"
                 case handle
                 case harness
@@ -21203,49 +21233,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case task
-            }
-        }
-        /// A machine you added from one of your devices (the Mac app setting up its node): yours, with its node's own token.
-        ///
-        /// - Remark: Generated from `#/components/schemas/MyMachine`.
-        internal struct MyMachine: Codable, Hashable, Sendable {
-            /// The app that added it; unset once that app is signed out.
-            ///
-            /// - Remark: Generated from `#/components/schemas/MyMachine/app`.
-            internal var app: Components.Schemas.AppRef?
-            /// - Remark: Generated from `#/components/schemas/MyMachine/createdAt`.
-            internal var createdAt: Foundation.Date?
-            /// When its node last called core.
-            ///
-            /// - Remark: Generated from `#/components/schemas/MyMachine/lastSeenAt`.
-            internal var lastSeenAt: Foundation.Date?
-            /// The machine. Its name is what `--nodes` takes, the same across workspaces, and never `all`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/MyMachine/machine`.
-            internal var machine: Components.Schemas.MachineRef?
-            /// Creates a new `MyMachine`.
-            ///
-            /// - Parameters:
-            ///   - app: The app that added it; unset once that app is signed out.
-            ///   - createdAt:
-            ///   - lastSeenAt: When its node last called core.
-            ///   - machine: The machine. Its name is what `--nodes` takes, the same across workspaces, and never `all`.
-            internal init(
-                app: Components.Schemas.AppRef? = nil,
-                createdAt: Foundation.Date? = nil,
-                lastSeenAt: Foundation.Date? = nil,
-                machine: Components.Schemas.MachineRef? = nil
-            ) {
-                self.app = app
-                self.createdAt = createdAt
-                self.lastSeenAt = lastSeenAt
-                self.machine = machine
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case app
-                case createdAt
-                case lastSeenAt
-                case machine
             }
         }
         /// What you've done, counted for the looks you unlock.
@@ -23639,6 +23626,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/address`.
             internal var address: Swift.String?
+            /// The same pane was open there already (a page, or an extension's pane with the same open, target and machine): its address, and nothing was added. Their app shows one panel for it, so move_pane or set_pane that one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/alreadyOpen`.
+            internal var alreadyOpen: Swift.Bool?
             /// The device it's on, when they have devices.
             ///
             /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/device`.
@@ -23661,6 +23652,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - address: Its address: move_pane, close_pane, set_pane and the terminal calls take it.
+            ///   - alreadyOpen: The same pane was open there already (a page, or an extension's pane with the same open, target and machine): its address, and nothing was added. Their app shows one panel for it, so move_pane or set_pane that one.
             ///   - device: The device it's on, when they have devices.
             ///   - linked:
             ///   - openNow: Whether their app is open there now, so they see it at once; else it's there the next time they open it.
@@ -23668,6 +23660,7 @@ extension Components {
             ///   - version: Their layout's version now.
             internal init(
                 address: Swift.String? = nil,
+                alreadyOpen: Swift.Bool? = nil,
                 device: Components.Schemas.DeviceRef? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 openNow: Swift.Bool? = nil,
@@ -23675,6 +23668,7 @@ extension Components {
                 version: Swift.Int32? = nil
             ) {
                 self.address = address
+                self.alreadyOpen = alreadyOpen
                 self.device = device
                 self.linked = linked
                 self.openNow = openNow
@@ -23683,6 +23677,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case address
+                case alreadyOpen
                 case device
                 case linked
                 case openNow
@@ -30448,6 +30443,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Spawn/label`.
             internal var label: Swift.String?
+            /// the agent's live state now; LIVE_UNSPECIFIED unless state is READY
+            ///
+            /// - Remark: Generated from `#/components/schemas/Spawn/live`.
+            internal var live: Components.Schemas.SpawnLive?
             /// - Remark: Generated from `#/components/schemas/Spawn/machine`.
             internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Spawn/note`.
@@ -30463,6 +30462,7 @@ extension Components {
             ///   - folder:
             ///   - harness:
             ///   - label: what its harness reads as: Codex CLI, Claude Code
+            ///   - live: the agent's live state now; LIVE_UNSPECIFIED unless state is READY
             ///   - machine:
             ///   - note:
             ///   - state:
@@ -30472,6 +30472,7 @@ extension Components {
                 folder: Swift.String? = nil,
                 harness: Swift.String? = nil,
                 label: Swift.String? = nil,
+                live: Components.Schemas.SpawnLive? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 note: Swift.String? = nil,
                 state: Components.Schemas.SpawnState? = nil,
@@ -30481,6 +30482,7 @@ extension Components {
                 self.folder = folder
                 self.harness = harness
                 self.label = label
+                self.live = live
                 self.machine = machine
                 self.note = note
                 self.state = state
@@ -30491,12 +30493,17 @@ extension Components {
                 case folder
                 case harness
                 case label
+                case live
                 case machine
                 case note
                 case state
                 case task
             }
         }
+        /// Known values: LIVE_UNSPECIFIED, LIVE_WORKING, LIVE_NEEDS_YOU, LIVE_IDLE, LIVE_ONLINE, LIVE_OFFLINE
+        ///
+        /// - Remark: Generated from `#/components/schemas/SpawnLive`.
+        internal typealias SpawnLive = Swift.String
         /// spawn: make an agent on this machine (its folder, its token), from a /spawn card.
         ///
         /// - Remark: Generated from `#/components/schemas/SpawnParams`.
@@ -34304,6 +34311,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/readThrough`.
             internal var readThrough: Components.Schemas.PostRef?
+            /// Its threads too: with read_through unset, every thread you follow in it is read to its newest reply.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/threads`.
+            internal var threads: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateChannelReadStateRequest`.
@@ -34311,19 +34322,23 @@ extension Components {
             /// - Parameters:
             ///   - channel: The channel.
             ///   - readThrough: Read up to this post; unset: the whole channel.
+            ///   - threads: Its threads too: with read_through unset, every thread you follow in it is read to its newest reply.
             ///   - workspace:
             internal init(
                 channel: Components.Schemas.ChannelRef,
                 readThrough: Components.Schemas.PostRef? = nil,
+                threads: Swift.Bool? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
                 self.readThrough = readThrough
+                self.threads = threads
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
                 case readThrough
+                case threads
                 case workspace
             }
         }
