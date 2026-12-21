@@ -124,10 +124,14 @@ struct TilesView: View {
 /// One panel: with several, a strip on top (its number, what it is, split, more and close: its bar) and
 /// a ring while it has the focus; alone, just what it shows, under the column's own bar. The bar follows
 /// `app.panes.bar` (James, 4841 [5719]): on top; over the panel's top while it has the focus or the
-/// pointer (a touch has no hover), so what's under keeps its size; or not at all.
-private struct TilePanel: View {
+/// pointer (a touch has no hover), so what's under keeps its size; or not at all. One Rail (OneRailView, MB-1150) draws
+/// these too, flush and square, one or two at a time: there its strip keeps its menu and close, but nothing moves the
+/// tree's panels round (the rail's groups are the phone's own).
+struct TilePanel: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
+    /// One Rail's: how many panes are on screen (nil: the tiles)
+    @Environment(\.railShown) private var railShown
     let panel: Panel
     let number: Int
     let chrome: Bool
@@ -148,7 +152,7 @@ private struct TilePanel: View {
     private var opacity: Double { chrome ? (model.config ?? AppConfig()).panesOpacity : 1 }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: railShown == nil ? Radius.card : 0, style: .continuous)
         VStack(spacing: 0) {
             if bar == .always { strip }
             TileContent(panel: panel, focused: focused, splits: true)
@@ -201,7 +205,8 @@ private struct TilePanel: View {
         .background { if chrome { PaneSky(opacity: opacity) } }
         .clipShape(shape)
         .overlay {
-            if chrome {
+            // One Rail: a hairline parts its panes, and the ring shows which of two has the keys
+            if chrome && (railShown == nil || focused && railShown! > 1) {
                 shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.12)),
                                    lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
@@ -252,7 +257,7 @@ private struct TilePanel: View {
             // a screen pane: Control, its Mac's pointer and keys from here (EXT-60)
             if let pane = model.shownPane(panel), pane.control != nil { PaneControlSwitch(pane: pane, compact: narrow) }
             Group {
-                if !narrow {
+                if !narrow && railShown == nil {
                     Button { split(.h) } label: { Image(systemName: "rectangle.split.2x1").frame(width: 40, height: 44) }
                         .accessibilityLabel("Split right")
                         .accessibilityIdentifier("tile-split-\(number)")
@@ -274,30 +279,38 @@ private struct TilePanel: View {
         .onTapGesture { tiles.focus(panel.id) }
     }
 
-    /// Its number: hold it and drag onto another panel to move it there.
-    private var handle: some View {
+    /// Its number: hold it and drag onto another panel to move it there (not in One Rail: its rail's icons move).
+    @ViewBuilder private var handle: some View {
+        if railShown != nil {
+            numberTag.frame(width: 44, height: 44).accessibilityLabel("Panel \(number)")
+        } else {
+            numberTag
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .gesture(LongPressGesture(minimumDuration: 0.25)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("tiles")))
+                    .onChanged { value in
+                        if case .second(true, let drag?) = value { moving = (panel.id, drag.location) }
+                    }
+                    .onEnded { value in
+                        defer { moving = nil }
+                        guard case .second(true, let drag?) = value, let (id, zone) = Self.target(drag.location, moving: panel.id, frames) else { return }
+                        withAnimation(TilesView.spring) { tiles.move(panel.id, onto: id, zone) }
+                    })
+                .sensoryFeedback(.impact(weight: .medium), trigger: moving?.panel == panel.id)
+                .accessibilityLabel("Panel \(number)")
+                .accessibilityHint("Hold and drag onto another panel to move it")
+                .accessibilityIdentifier("tile-handle-\(number)")
+        }
+    }
+
+    private var numberTag: some View {
         Text("\(number)")
             .font(.caption.monospacedDigit().weight(.bold))
             .foregroundStyle(focused ? Tone.ink : .secondary)
             .frame(minWidth: 26, minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.08))))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            .gesture(LongPressGesture(minimumDuration: 0.25)
-                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("tiles")))
-                .onChanged { value in
-                    if case .second(true, let drag?) = value { moving = (panel.id, drag.location) }
-                }
-                .onEnded { value in
-                    defer { moving = nil }
-                    guard case .second(true, let drag?) = value, let (id, zone) = Self.target(drag.location, moving: panel.id, frames) else { return }
-                    withAnimation(TilesView.spring) { tiles.move(panel.id, onto: id, zone) }
-                })
-            .sensoryFeedback(.impact(weight: .medium), trigger: moving?.panel == panel.id)
-            .accessibilityLabel("Panel \(number)")
-            .accessibilityHint("Hold and drag onto another panel to move it")
-            .accessibilityIdentifier("tile-handle-\(number)")
     }
 
     private func split(_ axis: PanelAxis) {
@@ -310,7 +323,7 @@ private struct TilePanel: View {
         if model.shownPane(panel)?.control?.on == true { return false }     // its fingers are the Mac's (EXT-60)
         switch g {
         case .pinch: return tiles.count > 1
-        case .move: return tiles.count > 1 && tiles.zoomed == nil
+        case .move: return tiles.count > 1 && tiles.zoomed == nil && railShown == nil
         case .ring: return true
         }
     }
@@ -343,6 +356,7 @@ private struct TileMenu: View {
 private struct TileMenuItems: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
+    @Environment(\.railShown) private var railShown
     let panel: Panel
     let number: Int
     let closes: Bool
@@ -375,15 +389,19 @@ private struct TileMenuItems: View {
                 Button { tiles.set(panel.id, content: content) } label: { Label(content.label, systemImage: content.symbol) }
             }
         }
-        Button { withAnimation(TilesView.spring) { tiles.even() } } label: { Label("Even Out", systemImage: "equal.square") }
+        if railShown == nil {        // One Rail shows each pane whole: nothing to even out or fill
+            Button { withAnimation(TilesView.spring) { tiles.even() } } label: { Label("Even Out", systemImage: "equal.square") }
+        }
         if tiles.canReopen {
             Button { withAnimation(TilesView.spring) { tiles.reopen() } } label: { Label("Reopen Closed Panel", systemImage: "arrow.uturn.backward") }
         }
         if !tiles.isSingle {
-            let full = tiles.zoomed == panel.id
-            Button { withAnimation(TilesView.spring) { tiles.toggleZoom(panel.id) } } label: {
-                Label(full ? "Exit Full Screen" : "Full Screen",
-                      systemImage: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            if railShown == nil {
+                let full = tiles.zoomed == panel.id
+                Button { withAnimation(TilesView.spring) { tiles.toggleZoom(panel.id) } } label: {
+                    Label(full ? "Exit Full Screen" : "Full Screen",
+                          systemImage: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                }
             }
             if closes {
                 Divider()
@@ -620,4 +638,9 @@ struct TileKeys: View {
             }
         }
     }
+}
+
+extension EnvironmentValues {
+    /// One Rail's panes (OneRailView, MB-1150): how many are on screen; nil in the tiles
+    @Entry var railShown: Int? = nil
 }
