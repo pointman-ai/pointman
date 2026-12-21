@@ -92,6 +92,16 @@ struct RailState: Codable, Equatable {
         }
     }
 
+    /// ⌥⌘→ or ←: the next or previous pane in `id`'s group, in the rail's order (with one pane, the one list), as a tab
+    /// strip's ⌃Tab steps; nil at an end, and up or down.
+    func stepInGroup(_ id: UUID, _ d: PanelDirection) -> UUID? {
+        guard d == .left || d == .right else { return nil }
+        let list = !two ? top + bottom : group(of: id) == .bottom ? bottom : top
+        guard let i = list.firstIndex(of: id) else { return nil }
+        let j = d == .right ? i + 1 : i - 1
+        return list.indices.contains(j) ? list[j] : nil
+    }
+
     /// ⌃⇧⌘↑ or ↓ with two panes: the two on screen change places, each taking the other's spot in its group. False
     /// when there's no pane that way.
     @discardableResult

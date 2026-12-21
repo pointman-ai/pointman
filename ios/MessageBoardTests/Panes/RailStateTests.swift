@@ -159,6 +159,21 @@ final class RailStateTests: XCTestCase {
         XCTAssertNil(rail.neighbour(of: a, .down))
     }
 
+    /// ⌥⌘→ and ← step through the focused pane's group in the rail's order, and stop at its ends; with one pane, the
+    /// one list.
+    func testLeftAndRightStepThroughTheFocusedPanesGroup() {
+        var rail = RailState()
+        rail.reconcile([a, b, c, d])          // top a b, bottom c d
+        XCTAssertEqual(rail.stepInGroup(a, .right), b)
+        XCTAssertNil(rail.stepInGroup(b, .right), "the end of Top: not on into Bottom")
+        XCTAssertEqual(rail.stepInGroup(b, .left), a)
+        XCTAssertNil(rail.stepInGroup(a, .left))
+        XCTAssertEqual(rail.stepInGroup(c, .right), d)
+        XCTAssertNil(rail.stepInGroup(a, .down), "up and down are neighbour's")
+        rail.toggle(focused: a)
+        XCTAssertEqual(rail.stepInGroup(b, .right), c, "one pane: the one list, Top then Bottom")
+    }
+
     func testSwappingTheTwoOnScreenTradesTheirPlacesInTheirGroups() {
         var rail = RailState()
         rail.reconcile([a, b, c, d])          // top a b, bottom c d
@@ -226,10 +241,21 @@ final class RailKeysTests: XCTestCase {
         TileKeys.run("panels.focus_down", model: model, tiles: tiles)
         XCTAssertEqual(tiles.focused, c.id, "⌥⌘↓: the bottom pane")
         TileKeys.run("panels.focus_right", model: model, tiles: tiles)
-        XCTAssertEqual(tiles.focused, c.id, "⌥⌘→: nothing on screen that way, so not b, off screen in Top")
+        XCTAssertEqual(tiles.focused, c.id, "⌥⌘→: c is alone in Bottom, so it stays (never b, in Top)")
         TileKeys.run("panels.focus_up", model: model, tiles: tiles)
         XCTAssertEqual(tiles.focused, a.id, "⌥⌘↑: the top pane")
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(RailState.load(defaults).visible, [a.id, c.id], "the same two on screen")
+
+        TileKeys.run("panels.focus_right", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, b.id, "⌥⌘→: the next in Top's group")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(RailState.load(defaults).visible, [b.id, c.id], "b shows over c")
+        TileKeys.run("panels.focus_right", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, b.id, "the end of Top: it stays")
+        TileKeys.run("panels.focus_left", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, a.id, "⌥⌘←: back to a")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(RailState.load(defaults).visible, [a.id, c.id])
     }
 }
