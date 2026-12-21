@@ -152,7 +152,9 @@ private struct TilePanel: View {
         VStack(spacing: 0) {
             if bar == .always { strip }
             TileContent(panel: panel, focused: focused, splits: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // exactly its room, however wide what's in it wants to be: a terminal's opener in a narrow panel
+                // spread over its neighbours (James's Duo, MB-1149). What doesn't fit is cut at its edge.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 // a workflow's instructions on top (FLOW-4), under where a hover bar shows (the strip's 48 points)
                 .paneInstructions(panel, top: bar == .hover ? 48 : 0) { [tiles, id = panel.id] in
                     if let c = tiles.tree.panel(id)?.content { tiles.set(id, content: c.withoutInstructions) }
@@ -213,9 +215,9 @@ private struct TilePanel: View {
         .accessibilityIdentifier("tile-\(number)")
     }
 
-    private var strip: some View {
+    /// Its kind and name: hold it for the panel's menu.
+    private var name: some View {
         HStack(spacing: Space.xs) {
-            handle
             Image(systemName: panel.content?.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 0) {
                 Text(TileTitles.title(panel.content, model: model)).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -224,6 +226,25 @@ private struct TilePanel: View {
                 }
             }
             Spacer(minLength: Space.xs)
+        }
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .tileMenu(true) {
+            TileMenuItems(panel: panel, number: number, closes: chrome)
+        } preview: {
+            TileMenuPreview(number: number, symbol: panel.content?.symbol ?? "plus.square.dashed",
+                            title: TileTitles.title(panel.content, model: model))
+        }
+        .accessibilityIdentifier("tile-name-\(number)")
+    }
+
+    private var strip: some View {
+        HStack(spacing: Space.xs) {
+            handle
+            // held, its name: the panel's menu, whatever it shows; a terminal's and a page's own holds are theirs (MB-1147).
+            // Under 200 points there's no room for it: its number, menu and close stay (MB-1149)
+            if frame.width >= 200 { name }
+            Spacer(minLength: 0)
             // an agent's session: read-only until its keys are taken, here on its bar (James, 5179 [10123])
             if let session = TerminalTile.session(panel, in: model), TerminalKeysButton.offered(session) {
                 TerminalKeysButton(session: session, compact: narrow).controlSize(.small).font(.smallControl)
@@ -246,7 +267,7 @@ private struct TilePanel: View {
             .foregroundStyle(.secondary)
         }
         .padding(.leading, Space.xs).padding(.trailing, Space.xs)
-        .frame(height: 48)
+        .frame(width: frame.width, height: 48, alignment: .leading)   // too narrow even so: cut on the right
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
         .contentShape(Rectangle())
