@@ -176,6 +176,9 @@ final class AppModel {
     /// The thread open in the focused pane, beside its channel or in a pane of its own; TouchTiles.connect sets it. A fold
     /// to the iPhone's tabs (iPhone Duo closed) puts it on top of its channel, so you're still in it (MB-1164).
     @ObservationIgnored var paneThread: (() -> ThreadRef?)?
+    /// On the iPhone, the stack of the pane in front of the tabs while one is (nil while a tab's in front): a link
+    /// followed there opens in it, not on the tab hidden behind it (MB-1165); TouchTiles.connect sets it
+    @ObservationIgnored var frontPanePath: (() -> Binding<[Route]>?)?
     /// your tabs, in your order: the iPhone's own (app.phone.tabs), an iPad's as its sidebar (app.sidebar.items)
     var tabs: [Tab] { UIDevice.current.userInterfaceIdiom == .pad ? sidebarLayout.tabs : PhoneTabs(config).tabs }
 
@@ -1916,6 +1919,8 @@ final class AppModel {
         default: break
         }
         if columns { return show(route, from: tab) }
+        // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
+        if tab == nil || tab == self.tab, let pane = panePath() { return pane.wrappedValue.append(route) }
         // in its tab if that's one of yours; else where you are: the list's sheet in front, or the tab
         guard let tab, tabs.contains(tab) else {
             paths[listSheet ?? self.tab, default: []].append(route)
@@ -2097,19 +2102,27 @@ final class AppModel {
             return
         }
         let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
+        // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
+        let pane = tab == nil || tab == self.tab ? panePath() : nil
         if let tab, tabs.contains(tab) { listSheet = nil; self.tab = tab }
-        switch paths[stack]?.last {
+        var path = pane?.wrappedValue ?? paths[stack] ?? []
+        switch path.last {
         case .thread(let t, let r, _)? where t == jump.channel && (r == jump.root || jump.root == nil):
             break        // its thread on top goes there itself, or back to its channel for one in the main stream
         case .thread(let t, _, _)? where t == jump.channel:
-            if let thread { paths[stack, default: []].append(thread) }     // another thread of the channel under it
+            if let thread { path.append(thread) }     // another thread of the channel under it
         case .channel(let t, _)? where t == jump.channel:
-            if let thread { paths[stack, default: []].append(thread) }
+            if let thread { path.append(thread) }
         default:
-            paths[stack, default: []].append(.channel(jump.channel, focus: jump.inChannel))
-            if let thread { paths[stack, default: []].append(thread) }
+            path.append(.channel(jump.channel, focus: jump.inChannel))
+            if let thread { path.append(thread) }
         }
+        if let pane { pane.wrappedValue = path } else if path != paths[stack] ?? [] { paths[stack] = path }
     }
+
+    /// The iPhone's pane in front of the tabs, its stack: where a link followed in it opens (MB-1165). Not while a list's
+    /// sheet is over everything.
+    private func panePath() -> Binding<[Route]>? { listSheet == nil ? frontPanePath?() : nil }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
     /// dailies:// as older posts have them.

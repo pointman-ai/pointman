@@ -230,6 +230,30 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(model.paths[.board], [.channel(5000)])
     }
 
+    /// The iPhone's stack (MB-1165): a link followed in the pane in front of the tabs (a status line's post, a profile)
+    /// opens in that pane, where you are, not on the tab hidden behind it; with the tabs in front, on the tab as before.
+    func testALinkInThePaneInFrontOpensInThatPane() throws {
+        let model = try JumpBoard.model()
+        model.columns = false
+        model.tab = .board
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "pane-links"))
+        kept.removePersistentDomain(forName: "pane-links")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.set(tiles.focused, content: .channel(5000))
+        tiles.connect(model)
+        tiles.stacked = true
+        tiles.stackShown = true
+        _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://channel/30210?thread=31000")))
+        XCTAssertEqual(tiles.paths[tiles.focused] ?? [], [.channel(30210, focus: 31000), .thread(30210, root: 31000)], "in the pane in front")
+        XCTAssertEqual(model.paths[.board] ?? [], [], "not on the tab behind it")
+        _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://member/scout")))
+        XCTAssertEqual(tiles.paths[tiles.focused]?.last, .profile("scout"))
+        XCTAssertEqual(model.paths[.board] ?? [], [])
+        tiles.stackShown = false                    // the tabs in front: on the tab, as before
+        _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://member/bob")))
+        XCTAssertEqual(model.paths[.board], [.profile("bob")])
+    }
+
     /// The iPad: a jump to a post in the channel its tile shows lands every time. A link to a post in it; the same link
     /// again after scrolling away (it did nothing, its post unchanged); a post further back than the loaded page (loaded
     /// back to); a post in a thread (its thread opens beside the channel inside its tile); a gone one, which says so.
