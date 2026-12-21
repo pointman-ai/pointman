@@ -159,6 +159,36 @@ final class NeedsRecordsUITests: XCTestCase {
         shot(app, "status-line-opened")
     }
 
+    /// The same line in a channel pane at the front of the iPhone's stack (James's Duo, closed: a channel and a shell in
+    /// the strip, MB-1159): its tap shows the post it cites, rather than opening it on the tab behind the pane.
+    func testAStatusLineInAPaneOpensThePostItCites() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["STATUS_SERVER"], let token = env["STATUS_TOKEN"], let channel = env["STATUS_CHANNEL"],
+              let agent = env["STATUS_AGENT"], let words = env["STATUS_WORDS"] else {
+            throw XCTSkip("set TEST_RUNNER_STATUS_SERVER, _TOKEN, _CHANNEL, _AGENT and _WORDS")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's stack") }
+        setSidebarItems(testedTabs, server: server, token: token)
+        let shell = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
+        setLayout(#"{"split": {"axis": "AXIS_H", "children": [{"pane": {"kind": "channel", "channel": "ch_\#(channel)"}}, \#(shell)]}}"#,
+                  server: server, token: token)
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "board"]
+        app.launch()
+        let pill = app.buttons["pane-chip-1"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 20), "the channel's pane in the strip")
+        pill.tap()
+        let line = app.descendants(matching: .any)["thread-status-\(agent)"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20), "the agent's line over the pane's reply box")
+        XCTAssertTrue(line.isHittable, "it can be tapped")
+        shot(app, "pane-status-line")
+        line.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()   // by its chevron: the names are links of their own
+        let post = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        let shown = post.waitForExistence(timeout: 10) && { for _ in 0..<10 where !post.isHittable { usleep(300_000) }; return post.isHittable }()
+        shot(app, "pane-status-line-opened")
+        XCTAssertTrue(shown, "the post it cites, on screen (not on the tab behind the pane)")
+    }
+
     /// Your saved layout's front tab as `root` (UpdatePaneLayout's tree, JSON), at whatever version is there.
     private func setLayout(_ root: String, server: String, token: String) {
         func call(_ method: String, _ body: Data?) -> [String: Any] {

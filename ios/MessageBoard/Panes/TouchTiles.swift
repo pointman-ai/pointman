@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 // The iPad's and iPhone's panes (MB-290, MB-342): the same tree of panels as the Mac's Tiles
 // (PanelTree.swift), kept as your layout in core through LayoutSync. The iPad draws it as tiles
@@ -575,6 +576,12 @@ extension TouchTiles {
             if let c = focusedPanel?.content, let channel = c.channel, let root = c.root { return ThreadRef(channel: channel, root: root) }
             return threads.thread(in: focused)
         }
+        model.frontPanePath = { [weak self] in                                   // the iPhone's pane in front (MB-1165)
+            guard let self, self.stacked, self.stackShown else { return nil }
+            let id = self.focused
+            return Binding(get: { self.paths[id] ?? [] }, set: { self.paths[id] = $0 })
+        }
+        model.hideFrontPanes = { [weak self] in self?.stackShown = false }    // a link's other tab in front (MB-1165)
         model.openExtension = { [weak self] page in self?.openExtensions(page) }   // pointman://extension/ID (MB-660)
         inChannel = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }
