@@ -686,9 +686,19 @@ struct UpTo: Layout {
     private init() {
         watch = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
                                                        object: nil, queue: .main) { [weak self] note in
-            let top = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
-            MainActor.assumeIsolated { if let top { self?.top = top } }
+            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            MainActor.assumeIsolated {
+                guard let frame else { return }
+                // the screen's coordinates, and the list's are its window's: an iPad window needn't start at the top
+                let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                    .flatMap(\.windows).first { $0.isKeyWindow }
+                let origin = window.map { $0.convert(CGPoint.zero, to: $0.screen.coordinateSpace) } ?? .zero
+                self?.top = Self.top(frame, windowAt: origin)
+            }
         }
     }
+
+    /// The keyboard's top (its frame on the screen) in a window whose top-left is at `origin` on the screen.
+    nonisolated static func top(_ keyboard: CGRect, windowAt origin: CGPoint) -> CGFloat { keyboard.minY - origin.y }
 }
 #endif
