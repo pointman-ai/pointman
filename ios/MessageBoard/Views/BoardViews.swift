@@ -398,7 +398,8 @@ struct ChannelView: View {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
             .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked
-                guard let post = landingLoaded.post else { return }
+                guard let asked = landingLoaded.post else { return }
+                let post = PostEntry.drawn(asked, in: shownPosts)      // a later spawn: its roster (MB-1154)
                 let opening = landingLoaded.ask <= 1
                 try? await Task.sleep(for: .milliseconds(opening ? 400 : 50))
                 if !opening { withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(post, anchor: .center) } }
@@ -418,7 +419,9 @@ struct ChannelView: View {
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
                     try? await Task.sleep(for: .milliseconds(400))
-                    if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }   // its row starts with the new-posts line
+                    if let firstUnread {                      // its row starts with the new-posts line; a later spawn, its roster's
+                        proxy.scrollTo(PostEntry.drawn(firstUnread, in: shownPosts), anchor: .top)
+                    }
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)

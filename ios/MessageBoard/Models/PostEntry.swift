@@ -33,6 +33,12 @@ struct PostEntry: Identifiable {
         return start
     }
 
+    /// The row that draws post `id`: a later spawn in a run is drawn in its roster, whose row is the run's first post's.
+    /// A jump or the new-posts line scrolls to this, so it lands on the roster rather than on no row at all.
+    static func drawn(_ id: Int, in posts: [Message]) -> Int {
+        rows(posts, firstUnread: nil).first { $0.roster?.contains { $0.id == id } ?? false }?.id ?? id
+    }
+
     /// A run of spawn posts (SpawnRoster.joins) is one entry, its roster; replies shown in the channel between them
     /// don't end the run, and come after it.
     static func rows(_ posts: [Message], firstUnread: Int?) -> [PostEntry] {

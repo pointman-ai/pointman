@@ -105,6 +105,17 @@ final class SpawnCardTests: XCTestCase {
         XCTAssertTrue(rows[3].showHeader, "the post after a roster has its header back")
     }
 
+    func testAJumpToALaterSpawnLandsOnItsRoster() {
+        let posts = [said(1, at: 0), spawn(2, "a", at: 10), spawn(3, "b", at: 20), said(4, by: Self.loupe, at: 25, inThread: 2),
+                     spawn(5, "c", at: 30), said(6, at: 40)]
+        XCTAssertEqual(PostEntry.drawn(3, in: posts), 2, "a later spawn has no row: its roster's")
+        XCTAssertEqual(PostEntry.drawn(5, in: posts), 2)
+        XCTAssertEqual(PostEntry.drawn(2, in: posts), 2)
+        XCTAssertEqual(PostEntry.drawn(4, in: posts), 4, "a reply shown in the channel keeps its own row")
+        XCTAssertEqual(PostEntry.drawn(6, in: posts), 6)
+        XCTAssertEqual(PostEntry.drawn(99, in: posts), 99, "one not loaded yet: itself")
+    }
+
     func testASpawnInAThreadIsNotARoster() {
         let rows = PostEntry.rows([said(1, at: 0), spawn(2, "a", at: 10, inThread: 1)], firstUnread: nil)
         XCTAssertNil(rows[1].roster)

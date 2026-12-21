@@ -37,10 +37,10 @@ struct SpawnInfo: Codable, Hashable {
             switch live {
             case "working": return SpawnLook(text: "Working", dot: .pulse, color: Tone.working)
             case "needs_you": return SpawnLook(text: "Needs you", dot: .solid, color: Tone.needsYou)
-            case "online": return SpawnLook(text: "Online", dot: .solid, color: .green)
-            case "idle": return SpawnLook(text: "Idle", dot: .ring, color: .green)
+            case "online": return SpawnLook(text: "Online", dot: .solid, color: Tone.done)
+            case "idle": return SpawnLook(text: "Idle", dot: .ring, color: Tone.done)
             case "offline": return SpawnLook(text: "Offline", dot: .ring, color: .secondary, muted: true)
-            default: return SpawnLook(text: "Ready", dot: .solid, color: .green)
+            default: return SpawnLook(text: "Ready", dot: .solid, color: Tone.done)
             }
         default: return SpawnLook(text: "Spawning…", dot: .pulse, color: Tone.working)
         }
@@ -212,8 +212,12 @@ struct SpawnLiveBadge: View {
             case .solid, .pulse:
                 Circle().fill(look.color).frame(width: 8, height: 8)
                     .opacity(look.dot == .pulse && dim ? 0.35 : 1)
-                    .onAppear {
-                        guard look.dot == .pulse, !reduceMotion else { return }
+                    // on its dot, not on appearing: a row that turns Working on screen starts pulsing, and one that stops, stops
+                    .onChange(of: look.dot, initial: true) { _, dot in
+                        guard dot == .pulse, !reduceMotion else {
+                            withAnimation(nil) { dim = false }
+                            return
+                        }
                         withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
                     }
             case .ring: Circle().strokeBorder(look.color, lineWidth: 2).frame(width: 8, height: 8)
@@ -302,7 +306,7 @@ struct SpawnRosterView: View {
                     }
                 }
             }
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             if posts.count > SpawnRoster.folded { foot(shown) }
         }
         .frame(maxWidth: 560, alignment: .leading)
