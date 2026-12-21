@@ -581,6 +581,7 @@ extension TouchTiles {
             let id = self.focused
             return Binding(get: { self.paths[id] ?? [] }, set: { self.paths[id] = $0 })
         }
+        model.hideFrontPanes = { [weak self] in self?.stackShown = false }    // a link's other tab in front (MB-1165)
         model.openExtension = { [weak self] page in self?.openExtensions(page) }   // pointman://extension/ID (MB-660)
         inChannel = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }

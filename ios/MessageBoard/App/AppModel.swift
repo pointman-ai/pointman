@@ -179,6 +179,9 @@ final class AppModel {
     /// On the iPhone, the stack of the pane in front of the tabs while one is (nil while a tab's in front): a link
     /// followed there opens in it, not on the tab hidden behind it (MB-1165); TouchTiles.connect sets it
     @ObservationIgnored var frontPanePath: (() -> Binding<[Route]>?)?
+    /// On the iPhone, takes the panes in front down, as tapping a tab does: a link that opens on another tab shows that
+    /// tab (MB-1165); TouchTiles.connect sets it
+    @ObservationIgnored var hideFrontPanes: (() -> Void)?
     /// your tabs, in your order: the iPhone's own (app.phone.tabs), an iPad's as its sidebar (app.sidebar.items)
     var tabs: [Tab] { UIDevice.current.userInterfaceIdiom == .pad ? sidebarLayout.tabs : PhoneTabs(config).tabs }
 
@@ -1926,8 +1929,7 @@ final class AppModel {
             paths[listSheet ?? self.tab, default: []].append(route)
             return
         }
-        listSheet = nil
-        self.tab = tab
+        show(tab: tab)
         paths[tab, default: []].append(route)
     }
 
@@ -2104,7 +2106,7 @@ final class AppModel {
         let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
         // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
         let pane = tab == nil || tab == self.tab ? panePath() : nil
-        if let tab, tabs.contains(tab) { listSheet = nil; self.tab = tab }
+        if let tab, tabs.contains(tab) { show(tab: tab) }
         var path = pane?.wrappedValue ?? paths[stack] ?? []
         switch path.last {
         case .thread(let t, let r, _)? where t == jump.channel && (r == jump.root || jump.root == nil):
@@ -2123,6 +2125,13 @@ final class AppModel {
     /// The iPhone's pane in front of the tabs, its stack: where a link followed in it opens (MB-1165). Not while a list's
     /// sheet is over everything.
     private func panePath() -> Binding<[Route]>? { listSheet == nil ? frontPanePath?() : nil }
+
+    /// A link's tab in front: over any list's sheet, and over the iPhone's panes when it's another tab (MB-1165)
+    private func show(tab: Tab) {
+        listSheet = nil
+        if tab != self.tab { hideFrontPanes?() }
+        self.tab = tab
+    }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
     /// dailies:// as older posts have them.

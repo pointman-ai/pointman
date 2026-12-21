@@ -252,6 +252,22 @@ final class LinkTests: XCTestCase {
         tiles.stackShown = false                    // the tabs in front: on the tab, as before
         _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://member/bob")))
         XCTAssertEqual(model.paths[.board], [.profile("bob")])
+        // a link that names another tab: the panes come down, as a tapped tab takes them, so you land on that tab
+        let other = try XCTUnwrap(model.tabs.first { $0 != .board }, "another of your tabs")
+        let pane = tiles.paths[tiles.focused]
+        tiles.stackShown = true
+        model.open(.profile("cairn"), in: other)
+        XCTAssertFalse(tiles.stackShown, "the panes down")
+        XCTAssertEqual(model.tab, other)
+        XCTAssertEqual(model.paths[other]?.last, .profile("cairn"))
+        XCTAssertEqual(tiles.paths[tiles.focused], pane, "the pane as it was")
+        model.tab = .board                          // a jump to a post, the same
+        tiles.stackShown = true
+        model.open(.channel(30210, focus: 31000), in: other)
+        XCTAssertFalse(tiles.stackShown, "the panes down")
+        XCTAssertEqual(model.tab, other)
+        XCTAssertEqual(model.paths[other]?.last, .channel(30210, focus: 31000))
+        XCTAssertEqual(tiles.paths[tiles.focused], pane)
     }
 
     /// The iPad: a jump to a post in the channel its tile shows lands every time. A link to a post in it; the same link
