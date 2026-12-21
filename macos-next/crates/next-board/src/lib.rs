@@ -184,6 +184,10 @@ pub fn fixture() -> SharedBoard {
     let terminals = TerminalsLook::from_env(std::env::var("POINTMAN_NEXT_TERMINALS").ok().as_deref());
     let b = FixtureBoard::new().with_mode(mode).with_terminals(terminals);
     let b = if std::env::var("POINTMAN_NEXT_SIGN_INS").is_ok_and(|v| v == "1") { b.with_sign_ins() } else { b };
+    let b = match std::env::var("POINTMAN_NEXT_SPAWNS").ok().and_then(|v| v.parse().ok()) {
+        Some(n) => b.with_spawns(n),
+        None => b,
+    };
     std::rc::Rc::new(std::cell::RefCell::new(b))
 }
 
@@ -2566,6 +2570,52 @@ impl FixtureBoard {
             self.posts.push((id.to_string(), std::sync::Arc::new(got.posts.clone())));
             self.context.push((id.to_string(), got));
         }
+        self
+    }
+
+    /// MB-1153: a channel more, "spacesheep-gtm" (ch_30007): james's ask, then gtm's `n` spawns a minute apart, each
+    /// agent in another live state (Spawn.live, MB-1152) and with a few replies, so they draw as one roster. Not in the
+    /// fixture unless asked for (POINTMAN_NEXT_SPAWNS=6 or 24 for stills), so other tests' counts stay as they are.
+    pub fn with_spawns(mut self, n: usize) -> FixtureBoard {
+        const NAMES: [&str; 24] = [
+            "content", "listings", "events", "market", "funnel", "comply", "seo", "ads", "social", "email", "press", "partners",
+            "pricing", "docs", "launch", "onboard", "retain", "refer", "teams", "edu", "regions", "video", "survey", "community",
+        ];
+        const LIVE: [&str; 6] = ["LIVE_WORKING", "LIVE_NEEDS_YOU", "LIVE_ONLINE", "LIVE_IDLE", "LIVE_WORKING", "LIVE_OFFLINE"];
+        let id = "ch_30007";
+        let mut posts = vec![json!({"id": "post_72000", "channel": {"id": id}, "author": {"id": "mem_2", "name": "james"},
+            "createdAt": "2026-12-21T01:59:00Z", "blocks": [{"id": "block_82000", "text": {"markdown":
+            "@gtm lets work on gathering our GTM planning for the next quarter please. First the current efforts: content, listings and events."}}]})];
+        let mut activity = vec![];
+        for (i, name) in NAMES.iter().take(n).enumerate() {
+            let post = format!("post_{}", 72001 + i);
+            // the last one despawned, the rest ready with their live state; with more than 6, the first three are the
+            // looks the 6 don't show first (Idle, Offline, Despawned), so a folded roster's still has them
+            let gone = if n > 6 { i == 2 } else { i + 1 == n && n > 1 };
+            let live = if n > 6 { LIVE[(i + 3) % LIVE.len()] } else { LIVE[i % LIVE.len()] };
+            let live = if n > 6 && i == 1 { "LIVE_OFFLINE" } else { live };
+            let mut spawn = json!({"agent": {"id": format!("mem_{}", 23000 + i), "name": format!("gtm{name}")}, "harness": "claude",
+                "label": "Claude Code", "machine": {"id": "machine_1", "name": "mac-m4"}, "folder": "~/agents/sgtm-198",
+                "state": if gone { "STATE_DESPAWNED" } else { "STATE_READY" },
+                "task": format!("Own the {name} plan for Q1: what we do now, what's missing, and three moves with owners and dates.")});
+            if !gone {
+                spawn["live"] = json!(live);
+            }
+            posts.push(json!({"id": post, "channel": {"id": id}, "author": {"id": "mem_22300", "name": "gtm"},
+                "createdAt": format!("2026-12-21T02:{:02}:00Z", 1 + i / 4), "blocks": [{"id": format!("block_{}", 82001 + i), "spawn": spawn}]}));
+            let replies = [4, 5, 0, 7, 1, 0][i % 6];
+            if replies > 0 {
+                activity.push(json!({"post": {"id": post}, "thread": {"post": {"id": post}, "replies": replies}}));
+            }
+        }
+        let got: ListPostsResponse = from(json!({"posts": posts, "activity": activity}));
+        self.channels.push(from(json!({"id": id, "kind": "KIND_CHANNEL", "name": "spacesheep-gtm", "group": {"id": "grp_5"}, "joined": true,
+            "createdBy": {"id": "mem_2", "name": "james"}, "postCount": got.posts.len(), "lastPostAt": "2026-12-21T02:06:00Z"})));
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_5") {
+            g.channels.push(from(json!({"id": id})));
+        }
+        self.posts.push((id.to_string(), std::sync::Arc::new(got.posts.clone())));
+        self.context.push((id.to_string(), got));
         self
     }
 

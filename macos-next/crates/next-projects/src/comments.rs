@@ -149,6 +149,8 @@ impl ProjectsView {
             for (ix, post) in posts.1.iter().enumerate() {
                 let item = PostItem {
                     post: post.clone(),
+                    roster: None,
+                    in_roster: false,
                     activity: None,
                     index: ix,
                     show_header: true,

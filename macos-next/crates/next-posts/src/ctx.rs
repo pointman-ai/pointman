@@ -100,6 +100,8 @@ pub struct UiState {
     pub expanded: HashSet<String>,
     /// how much of each spawn card's line fits its width, as it last measured itself (blocks.rs `SpawnLine::fit`)
     pub spawn_fit: HashMap<String, u8>,
+    /// MB-1153: each unfolded roster's page of 10, by its first post's id (roster.rs)
+    pub roster_page: HashMap<String, usize>,
     /// VEL-232: the code blocks whose lines wrap in their box, by their id (Wrap pressed); the rest scroll sideways
     pub wrapped: HashSet<String>,
     /// VEL-232: each code box's sideways scroll, by its id: kept, so its offset lasts from frame to frame and its
@@ -284,6 +286,10 @@ pub fn image_format(b: &[u8]) -> Option<gpui::ImageFormat> {
 /// A post with everything drawn around it: what `post_view` takes.
 pub struct PostItem {
     pub post: Post,
+    /// MB-1153: the first post of a run of spawns draws them all as one roster (roster.rs)
+    pub roster: Option<crate::roster::Roster>,
+    /// a later post of a run: its row is in the first post's roster, so it draws nothing
+    pub in_roster: bool,
     pub activity: Option<PostActivity>,
     /// its place in the thread (the list row; the node ids come from it)
     pub index: usize,

@@ -1413,13 +1413,8 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let name = agent.map(|a| ctx.member_name(&a.id, &handle)).unwrap_or_else(|| handle.clone());
     let state = s.state.to_i32();
     let despawned = state == 4;
-    let (words, symbol, color) = match state {
-        2 => ("Ready", "checkmark.circle.fill", p.done),
-        3 => ("Couldn't start", "exclamationmark.triangle.fill", p.warm),
-        4 => ("Despawned", "moon.zzz.fill", p.dim),
-        5 => ("Waiting for its setup", "person.badge.clock", p.warm),
-        _ => ("Spawning…", "hourglass", p.accent),
-    };
+    // MB-1153: one look for a spawn's state everywhere: the same dot and words as its roster row (roster::live_view)
+    let (words, mark, _, strong) = crate::roster::live_look(s, p);
     let task = s.task.clone().filter(|t| !t.is_empty() && !despawned);
     let note = s.note.clone().filter(|n| !n.is_empty());
     let folder = s.folder.clone().filter(|f| !f.is_empty());
@@ -1452,7 +1447,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
             .child(dot())
     });
     let measure = {
-        let need = SpawnLine { handle: format!("@{handle}"), words, kind: kind.is_some(), machine: machine.is_some(), folds };
+        let need = SpawnLine { handle: format!("@{handle}"), words, dot: mark != crate::roster::Dot::None, strong, kind: kind.is_some(), machine: machine.is_some(), folds };
         let (c2, index) = (ctx.clone(), bx.index);
         canvas(
             move |bounds, window, cx| {
@@ -1480,17 +1475,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(format!("@{handle}")))
         .child(dot())
         .children(runs)
-        .child(
-            div()
-                .debug_selector(|| format!("spawn-state {key}"))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(pt(3.))
-                .text_color(color)
-                .child(icon(symbol).size(TypeStyle::Callout.size()).color(color))
-                .child(words),
-        )
+        .child(div().debug_selector(|| format!("spawn-state {key}")).flex().flex_none().child(crate::roster::live_view(s, key, p, crate::reduce_motion())))
         .child(div().flex_1())
         .when(folds, |d| {
             d.child(icon(if open { "chevron.down" } else { "chevron.right" }).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
@@ -1556,6 +1541,9 @@ const FIT_NONE: u8 = 2;
 struct SpawnLine {
     handle: String,
     words: &'static str,
+    /// its state has a dot before its words, and its words are semibold (roster::live_look)
+    dot: bool,
+    strong: bool,
     kind: bool,
     machine: bool,
     folds: bool,
@@ -1575,9 +1563,10 @@ impl SpawnLine {
         };
         let gap = at(6.);
         let dot = wide("·", ts.font_weight, window);
-        // without the piece: its face, @handle, "·", its state (icon, 3 pt, words), the spacer, the chevron, their gaps
+        // without the piece: its face, @handle, "·", its state (dot, 6 pt, words), the spacer, the chevron, their gaps
         let items = 5 + self.folds as usize;
-        let state = at(TypeStyle::Callout.size() * 1.2 + 3.) + wide(self.words, ts.font_weight, window);
+        let mark = if self.dot { at(Parts::DOT + 6.) } else { px(0.) };
+        let state = mark + wide(self.words, if self.strong { FontWeight::SEMIBOLD } else { ts.font_weight }, window);
         let chevron = if self.folds { at(TypeStyle::Caption2.size() * 1.2) } else { px(0.) };
         let fixed = at(18.) + wide(&self.handle, FontWeight::SEMIBOLD, window) + dot + state + chevron + gap * (items - 1) as f32;
         // what's left for the piece, past its own gap, with 2 px to spare

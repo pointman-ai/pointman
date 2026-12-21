@@ -32,6 +32,7 @@ pub mod post;
 /// VEL-145: who's in the thread now, as faces under its header's where-line (Presence.swift's PresenceRow)
 pub mod presence;
 pub mod ring;
+pub mod roster;
 // dd-chips (VEL-102): secrets' chips in a post's words
 pub mod secret;
 /// dd-files: an agent's ask for a secret, its card and Add it
@@ -136,7 +137,7 @@ pub struct ThreadView {
 }
 
 /// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
-fn reduce_motion() -> bool {
+pub fn reduce_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
@@ -204,6 +205,7 @@ impl ThreadView {
                 if let Some(v) = w3.upgrade() {
                     v.update(cx, |v, cx| {
                         if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
+                            v.reveal_row(ix);
                             reveal(&l3, ix);
                             // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038), with
                             // a jump's flash
@@ -452,6 +454,7 @@ impl ThreadView {
         if let Some(ix) = self.wanted.as_ref().and_then(|(w, _)| self.posts.iter().position(|p| p.id == *w)) {
             self.wanted = None;
             self.selected = Some(ix);
+            self.reveal_row(ix);
             reveal(&self.list, ix);
         }
         // opened before its posts came: it lands now they're in
@@ -636,6 +639,7 @@ impl ThreadView {
             self.ctx.ring.borrow_mut().take();
         }
         if let Some(i) = self.selected {
+            self.reveal_row(i);
             reveal(&self.list, i);
         }
         cx.notify();
@@ -764,6 +768,8 @@ impl ThreadView {
             self.selected = Some(ix);
             self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
             self.flash_on(ix);
+            // a link to an agent's spawn lands on its row, its roster unfolded to that page
+            self.reveal_row(ix);
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
     }
@@ -973,11 +979,23 @@ impl ThreadView {
         let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
         // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
         let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
-        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || thread_of.is_some() || new_day.is_some() || new_posts.is_some());
         let in_side = self.in_thread.is_some();
+        // MB-1153: in the channel, a run of spawns is one roster, drawn by its first post; the posts after it draw nothing
+        let run = (!in_side).then(|| roster::run_of(&self.posts, ix)).flatten();
+        let in_roster = run.as_ref().is_some_and(|r| r[0] != ix);
+        let roster = run.filter(|r| r[0] == ix).map(|run| self.roster(&post, &run));
+        // a roster has its author line ("gtm spawned six agents"), and so has an agent's thread's first post ("gtm spawned
+        // @gtmcontent"); a lone card from a side thread has none
+        let show_header = roster.is_some()
+            || (in_side && ix == 0 && spawn(&post))
+            || (!spawn(&post) && (!same_before || after_spawn || quote.is_some() || thread_of.is_some() || new_day.is_some() || new_posts.is_some()));
+        // a roster's post has the bar while any of its rows is where you are (that row tinted too)
+        let marked = marked || roster.as_ref().is_some_and(|r| r.current.is_some());
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
         Some(PostItem {
             post,
+            roster,
+            in_roster,
             activity,
             index: ix,
             show_header,
@@ -995,6 +1013,54 @@ impl ThreadView {
             side_replies,
             ctx: self.ctx.clone(),
         })
+    }
+}
+
+/// MB-1153: a run of spawns as one roster (roster.rs)
+impl ThreadView {
+    /// The roster the run's first post `head` draws: a row per post of `run`, with its thread's replies; the row the keys
+    /// are on (or a jump landed on) tinted, and unfolded to its page if it was hidden.
+    fn roster(&self, head: &Post, run: &[usize]) -> roster::Roster {
+        let rows: Vec<roster::Row> = run
+            .iter()
+            .filter_map(|&i| {
+                let post = &self.posts[i];
+                let replies = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).and_then(|a| a.thread.as_option().map(|t| t.replies.max(0) as u32)).unwrap_or(0);
+                Some(roster::Row { post: post.id.clone(), spawn: roster::spawn_of(post)?.clone(), replies })
+            })
+            .collect();
+        let here = self.selected.or_else(|| self.landed.as_ref().and_then(|(id, _)| self.posts.iter().position(|p| p.id == *id)));
+        let current = here.and_then(|h| run.iter().position(|&i| i == h));
+        roster::Roster { key: head.id.clone(), rows, current }
+    }
+
+    /// Post `ix` is a roster's row, hidden (folded, or on another page): unfold its roster to the page that shows it, and
+    /// measure the roster's post again. The keys go through every agent.
+    fn reveal_row(&mut self, ix: usize) {
+        if self.in_thread.is_some() {
+            return;
+        }
+        let Some(run) = roster::run_of(&self.posts, ix) else { return };
+        let row = run.iter().position(|&i| i == ix).unwrap_or(0);
+        if roster::reveal(&self.ctx, &self.posts[run[0]].id, run.len(), row) {
+            self.list.splice(run[0]..run[0] + 1, 1);
+        }
+    }
+
+    /// What VoiceOver says of a spawn in a roster: its row, "gtmcontent, Working, 4 replies", and the roster's first post
+    /// says the run first, "gtm spawned six agents". None: not in one.
+    fn roster_label(&self, ix: usize, p: &next_theme::Palette) -> Option<String> {
+        let run = self.in_thread.is_none().then(|| roster::run_of(&self.posts, ix)).flatten()?;
+        let post = &self.posts[ix];
+        let spawn = roster::spawn_of(post)?;
+        let handle = spawn.agent.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
+        let replies = self.activity.iter().find(|a| a.post.as_option().is_some_and(|q| q.id == post.id)).and_then(|a| a.thread.as_option().map(|t| t.replies.max(0) as u32)).unwrap_or(0);
+        let row = roster::row_label(&handle, &roster::Row { post: post.id.clone(), spawn: spawn.clone(), replies }, p);
+        if run[0] != ix {
+            return Some(row);
+        }
+        let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
+        Some(format!("{who} {}: {row}", roster::spawned_words(run.len())))
     }
 }
 
@@ -1415,7 +1481,7 @@ impl Screen for ThreadView {
                 let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
                 let words: String = text_of(post).chars().take(80).collect();
                 let mut n = Node::new(Role::ListItem);
-                n.set_label(format!("{who}, {}: {words}", fmt::time(at, now)));
+                n.set_label(self.roster_label(ix, palette(cx)).unwrap_or_else(|| format!("{who}, {}: {words}", fmt::time(at, now))));
                 if let Some(d) = self.tree_description(ix) {
                     n.set_description(d);
                 }
@@ -1434,7 +1500,7 @@ impl Screen for ThreadView {
             let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
             let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
             let mut n = Node::new(Role::ListItem);
-            n.set_label(format!("{who}, {}: {}", fmt::time(at, now), text_of(post)));
+            n.set_label(self.roster_label(ix, palette(cx)).unwrap_or_else(|| format!("{who}, {}: {}", fmt::time(at, now), text_of(post))));
             n.add_action(A11yAction::ScrollIntoView);
             n.add_action(A11yAction::Click);
             n.add_action(A11yAction::Focus);
@@ -2952,11 +3018,112 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_narrow_spawn_card_cuts_its_machine_chip_and_keeps_its_state(cx: &mut TestAppContext) {
+    fn a_run_of_spawns_is_one_roster_and_the_keys_reveal_its_hidden_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board: next_board::SharedBoard = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_spawns(24)));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30007", cx));
+        view.update(cx, |v, cx| {
+            let head = v.posts().iter().position(|p| roster::spawn_of(p).is_some()).expect("a spawn");
+            let it = v.item(head).unwrap();
+            assert!(it.show_header && !it.in_roster, "its first spawn has gtm's author line");
+            let r = it.roster.expect("and draws the roster");
+            assert_eq!((r.rows.len(), r.rows[0].replies, r.current), (24, 4, None));
+            assert!((head + 1..head + 24).all(|i| v.item(i).is_some_and(|it| it.in_roster && it.roster.is_none())), "the rest draw nothing");
+            assert!(v.item(0).is_some_and(|it| it.roster.is_none() && !it.in_roster), "james's ask is a post");
+            let key = v.posts()[head].id.clone();
+            let shown = |v: &ThreadView| {
+                let s = v.ctx.state.borrow();
+                roster::shown(24, s.expanded.contains(&roster::open_key(&key)), s.roster_page.get(&key).copied().unwrap_or(0))
+            };
+            assert_eq!(shown(v), 0..3, "folded: the first 3");
+            // the keys onto row 15 (gtmlaunch): unfolded at its page, 11–20, and tinted
+            v.select(Some(head + 14), cx);
+            assert_eq!(shown(v), 10..20);
+            let it = v.item(head).unwrap();
+            assert_eq!((it.roster.unwrap().current, it.marked), (Some(14), true), "the row tinted, the roster's post marked");
+            assert!(v.roster_label(head + 14, palette(cx)).is_some_and(|l| l.starts_with("gtmlaunch, ")), "VoiceOver: its row");
+            assert!(v.roster_label(head, palette(cx)).is_some_and(|l| l.starts_with("gtm spawned 24 agents: gtmcontent, Idle")));
+        });
+    }
+
+    /// MB-1153: a link to a spawn whose row is hidden (folded, or on another page) lands on its row: the roster
+    /// unfolds to the page that has it.
+    #[gpui::test]
+    fn a_link_to_a_hidden_rows_spawn_unfolds_its_roster_to_that_page(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_spawns(24)));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30007", cx));
+        cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(800.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (head, ix) = view.read_with(cx, |v, _| {
+            let ix = v.posts().iter().position(|p| p.id == "post_72013").expect("the 13th spawn");
+            (v.posts().iter().find(|p| roster::spawn_of(p).is_some()).map(|p| p.id.clone()).unwrap(), ix)
+        });
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let s = v.ctx.state.borrow();
+                (s.expanded.contains(&roster::open_key(&head)), s.roster_page.get(&head).copied().unwrap_or(0))
+            })
+        };
+        assert_eq!(shown(cx), (false, 0), "folded at first");
+        view.update(cx, |v, cx| v.land(ix, cx));
+        assert_eq!(shown(cx), (true, 1), "unfolded at 11–20, which has row 13");
+    }
+
+    /// MB-1153 (spec §2): an agent's thread opens on "velocity spawned @vel23-gpui", where it runs and its task in 3
+    /// lines, not its card; Full task shows all of it.
+    #[gpui::test]
+    fn an_agents_thread_opens_on_who_spawned_it_where_and_its_task(cx: &mut TestAppContext) {
         use gpui::px;
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
+        let root = board
+            .borrow()
+            .posts("ch_28818")
+            .iter()
+            .find(|p| roster::spawn_of(p).and_then(|s| s.agent.as_option()).is_some_and(|a| a.name == "vel23-gpui"))
+            .map(|p| p.id.clone())
+            .expect("vel23-gpui's spawn");
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "ch_28818", &root, cx));
+        cx.simulate_resize(gpui::size(px(700.), px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let at = |cx: &mut gpui::VisualTestContext, what: String| cx.debug_bounds(Box::leak(what.into_boxed_str()));
+        assert!(at(cx, format!("spawn-root {root}")).is_some(), "the root's lines");
+        assert!(at(cx, format!("spawn-root-task {root}")).is_some(), "its task, folded");
+        assert!(at(cx, format!("spawn-card {root}-b0")).is_none(), "no card at the root");
+        assert!(view.read_with(cx, |v, _| v.item(0).is_some_and(|i| i.show_header)), "its author line: velocity spawned @vel23-gpui");
+        let task = view.read_with(cx, |v, _| roster::spawn_of(&v.posts()[0]).and_then(|s| s.task.clone()));
+        assert!(task.is_some_and(|t| !t.is_empty()), "the fixture's spawn has a task");
+        // Full task: its words whole
+        view.update(cx, |v, _| {
+            v.ctx.state.borrow_mut().expanded.insert(format!("{root}-task-open"));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let _ = at(cx, format!("spawn-root {root}")).expect("still the root's lines");
+    }
+
+    #[gpui::test]
+    fn a_narrow_spawn_card_cuts_its_machine_chip_and_keeps_its_state(cx: &mut TestAppContext) {
+        use gpui::px;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        // MB-1153: in the channel a spawn is a roster's row, and its own thread opens on its root's lines (roster::
+        // thread_root): a lone card is a spawn posted as a reply, here in vel23-gpui's thread
+        let mut f = next_board::FixtureBoard::new();
+        let spawned = next_board::Board::posts(&f, "ch_28818")
+            .iter()
+            .find(|p| roster::spawn_of(p).and_then(|s| s.agent.as_option()).is_some_and(|a| a.name == "vel23-gpui"))
+            .cloned()
+            .expect("vel23-gpui's spawn");
+        let root = spawned.id.clone();
+        let mut reply = serde_json::to_value(&spawned).unwrap();
+        reply["id"] = "post_99001".into();
+        reply["inThread"] = serde_json::json!({"id": root});
+        f.arrive(serde_json::from_value(reply).unwrap());
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "ch_28818", &root, cx));
         let draw = |w: f32, cx: &mut gpui::VisualTestContext| {
             cx.simulate_resize(gpui::size(px(w), px(700.)));
             // drawn, measured, drawn again as it fits
@@ -2969,7 +3136,7 @@ mod tests {
         // it fits (0 all, 1 all but its kind, 2 neither its kind nor its machine), and only what's drawn is measured
         let bounds = |cx: &mut gpui::VisualTestContext, what: &str, key: &str| cx.debug_bounds(Box::leak(format!("spawn-{what} {key}").into_boxed_str()));
         let fit = |cx: &mut gpui::VisualTestContext, key: &str| view.read_with(cx, |v, _| v.ctx.state.borrow().spawn_fit.get(&format!("{key}-fit")).copied().unwrap_or(0));
-        // the spawn card at the top of the window: "@vel23-gpui · Claude Code on jamess-macbook-air · Ready" under "2 new"
+        // the spawn card at the top of its thread: "@vel23-gpui · Claude Code on jamess-macbook-air · Ready"
         draw(900., cx);
         let keys: Vec<String> = view.read_with(cx, |v, _| {
             let spawn = |b: &next_board::pb::Block| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_)));
@@ -2982,7 +3149,11 @@ mod tests {
             .map(|(_, k)| k)
             .expect("a spawn card in the window");
         let mut seen = vec![];
-        for w in (240..=900).rev().step_by(20) {
+        // a side thread is never narrower than the app's layout::MIN_REMS, 20 rem: 320 pt at BASE_REM. Down to 20 under
+        // that; the card's narrowest whole line ("@vel23-gpui · ● Ready") is about 200 pt
+        const SIDE_MIN_REMS: f32 = 20.;
+        let least = (SIDE_MIN_REMS * next_theme::zoom::BASE_REM) as usize - 20;
+        for w in (least..=900).rev().step_by(20) {
             draw(w as f32, cx);
             let card = bounds(cx, "card", &key).expect("the card");
             let state = bounds(cx, "state", &key).expect("its state");
@@ -3009,7 +3180,7 @@ mod tests {
         // narrower only ever shows less, and each step is seen: the kind goes first, then "on", the chip and the "·"
         assert!(seen.windows(2).all(|p| p[1].1 >= p[0].1), "{seen:?}");
         assert!((0..=2).all(|l| seen.iter().any(|s| s.1 == l)), "all, all but its kind, and neither: {seen:?}");
-        assert_eq!(seen.last().map(|s| s.1), Some(2), "at 240: \"@vel23-gpui · ✓ Ready\" {seen:?}");
+        assert_eq!(seen.last().map(|s| s.1), Some(2), "at {least}: \"@vel23-gpui · ● Ready\" {seen:?}");
     }
 
     #[gpui::test]
