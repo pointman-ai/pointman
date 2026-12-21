@@ -470,7 +470,7 @@ struct ThreadView: View {
         VStack(alignment: .leading, spacing: Space.s) {
             HStack(spacing: Space.s) {
                 if let back = inPanel?.back {
-                    Button(action: back) { Image(systemName: "chevron.backward").frame(width: 36, height: 36) }
+                    Button(action: back) { Image(systemName: "chevron.backward").frame(width: 44, height: 44) }
                         .background { if inPanel?.backKeys == true { backKeys(back) } }
                         .accessibilityLabel(channelTitle.map { "Back to \($0)" } ?? "Back to the channel")
                         .accessibilityIdentifier("side-back")
@@ -482,13 +482,9 @@ struct ThreadView: View {
                         Text(linkedTitle).font(.headline).lineLimit(1)
                             .accessibilityIdentifier("side-title")
                     }
-                    if let channelTitle {
-                        if let back = inPanel?.back {          // its channel is under it: back to it, not a link to it
-                            Button(action: back) { Text("in \(channelTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                                .buttonStyle(.plain)
-                        } else {
-                            Text(linkedChannel(channelTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
+                    // filling a short pane: one row, as the pane's own strip names the channel already (MB-1173)
+                    if let channelTitle, inPanel?.back == nil {
+                        Text(linkedChannel(channelTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 if let agent = rootPost?.spawn { SpawnLiveBadge(look: agent.look) }     // how its agent is now (MB-1151)
@@ -496,9 +492,11 @@ struct ThreadView: View {
                 followButton
                 if let inPanel { panelButtons(inPanel) }
             }
-            if let r = rootPost { ThreadRootLine(root: r, keys: rootKeys) { goToRoot() } }
+            // filling a short pane, its root is its first row: no quote of it too
+            if let r = rootPost, inPanel?.back == nil { ThreadRootLine(root: r, keys: rootKeys) { goToRoot() } }
         }
-        .padding(.horizontal, Space.l).padding(.top, Space.m).padding(.bottom, Space.s)
+        .padding(.horizontal, inPanel?.back == nil ? Space.l : Space.s)
+        .padding(.top, inPanel?.back == nil ? Space.m : 0).padding(.bottom, inPanel?.back == nil ? Space.s : 0)
         .frame(maxWidth: .infinity)
         .skyEdgeBackground(top: true)
         .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 1).padding(.horizontal, Space.l) }
