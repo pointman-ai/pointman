@@ -115,6 +115,8 @@ struct ThreadSplitView<Main: View>: View {
     var keys: (Bool) -> Void = { _ in }
     /// its panel has the focus
     var focused = true
+    /// whether the thread fills the panel, each time that changes (for the keys: TouchTiles.sideFills)
+    var filled: (Bool) -> Void = { _ in }
     @ViewBuilder var main: Main
     @AppStorage(ThreadSplit.shareH) private var shareH = ThreadSplit.shareStart.h
     @AppStorage(ThreadSplit.shareV) private var shareV = ThreadSplit.shareStart.v
@@ -147,6 +149,7 @@ struct ThreadSplitView<Main: View>: View {
                         .transition(.move(edge: axis == .h ? .trailing : .bottom).combined(with: .opacity))
                 }
             }
+            .onChange(of: fills, initial: true) { _, now in filled(now) }
         }
     }
 

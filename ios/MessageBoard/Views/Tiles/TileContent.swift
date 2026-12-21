@@ -41,7 +41,8 @@ struct TileContent: View {
                               moveOut: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.moveThreadOut(id) } },
                               close: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.closeThread(id) } },
                               keys: { [tiles, id = panel.id] thread in tiles.focus(id, thread: thread) },
-                              focused: tiles.focused == panel.id) {
+                              focused: tiles.focused == panel.id,
+                              filled: { [tiles, id = panel.id] in if $0 { tiles.filling.insert(id) } else { tiles.filling.remove(id) } }) {
                     ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
                 }
             } else {

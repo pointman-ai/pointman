@@ -432,8 +432,10 @@ final class TouchTiles: TileTree {
     /// How a tile's thread sits in it now: beside its channel, or under it in a narrow tile (SideSplit).
     func sideAxis(_ id: UUID) -> PanelAxis { ThreadSplit.axis(sideSize(id)) }
 
-    /// Whether a tile's thread fills it, over its channel: too short to stack the two (ThreadSplit.fills).
-    func sideFills(_ id: UUID) -> Bool { ThreadSplit.fills(sideSize(id)) }
+    /// Whether a tile's thread fills it, over its channel (ThreadSplit.fills), as its ThreadSplitView last laid it out.
+    func sideFills(_ id: UUID) -> Bool { threads.thread(in: id) != nil && filling.contains(id) }
+    /// the tiles whose thread fills them, as ThreadSplitView lays them out
+    @ObservationIgnored var filling: Set<UUID> = []
 
     private func sideSize(_ id: UUID) -> CGSize {
         if let slot { return slot }
