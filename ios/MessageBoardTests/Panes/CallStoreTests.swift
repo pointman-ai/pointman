@@ -33,6 +33,19 @@ final class CallStoreTests: XCTestCase {
         XCTAssertNil(calls.myMember, "not in its members until its pane attaches: the node says who's in")
     }
 
+    /// A channel's pane shows another (or the Duo folds) before core answers ListCalls: the cancelled ask is no failure,
+    /// so no "Couldn't load the channel's call: Cancelled." (MB-1164).
+    func testAChannelLeftBeforeCoreAnswersIsntAFailure() async throws {
+        let core = StandInCalls()
+        await core.waitOnList()
+        let (calls, _) = store(core)
+        let asking = Task { await calls.refresh(channel: 7) }
+        try await Task.sleep(for: .milliseconds(200))
+        asking.cancel()
+        await asking.value
+        XCTAssertNil(calls.failure)
+    }
+
     func testAStartingCallIsJoinedAndOpenedOnceItsNodeTakesIt() async throws {
         let core = StandInCalls(startAs: .starting)
         let (calls, opened) = store(core)
@@ -709,8 +722,13 @@ actor StandInCalls: CallsAPI {
         return try got(call)
     }
 
+    /// ListCalls answers only once its asker gives up (a channel left before core answered)
+    private var listWaits = false
+    func waitOnList() { listWaits = true }
+
     func list(channel: Int?, live: Bool?) async throws -> [CallState] {
-        calls.values.filter { (channel == nil || $0.channel == channel) && (live == nil || $0.live == live) }
+        if listWaits { try await Task.sleep(for: .seconds(30)) }
+        return calls.values.filter { (channel == nil || $0.channel == channel) && (live == nil || $0.live == live) }
             .sorted { $0.id > $1.id }
     }
 }
