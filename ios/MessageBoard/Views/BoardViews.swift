@@ -241,6 +241,8 @@ private struct ChannelPostRow: View, Equatable {
     let threadWords: String?
     let onQuote: (Int) -> Void
     let onThread: () -> Void
+    /// a roster row: that agent's thread
+    let onOpen: (Message) -> Void
     let onReply: () -> Void
     let onQuoteInChannel: () -> Void
     let onReact: (String) -> Void
@@ -249,7 +251,7 @@ private struct ChannelPostRow: View, Equatable {
 
     /// The actions call back into the channel's own state, which they reach the same way whichever body made them.
     static func == (a: Self, b: Self) -> Bool {
-        a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
+        a.row.message == b.row.message && a.row.roster == b.row.roster && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
             && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.channelTask == b.channelTask
             && a.threadWords == b.threadWords
@@ -265,7 +267,8 @@ private struct ChannelPostRow: View, Equatable {
             MessageRow(message: m, showHeader: row.showHeader, inChannel: true, highlighted: highlighted, expanded: expanded,
                        quote: m.inThread != nil && m.replyTo == m.inThread ? nil : m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
                        onQuoteInChannel: m.inThread == nil ? onQuoteInChannel : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords,
+                       roster: row.roster, onOpen: onOpen)
                 .landedMark(landed, pulse: pulse)
         }
     }
@@ -395,7 +398,8 @@ struct ChannelView: View {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
             .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked
-                guard let post = landingLoaded.post else { return }
+                guard let asked = landingLoaded.post else { return }
+                let post = PostEntry.drawn(asked, in: shownPosts)      // a later spawn: its roster (MB-1154)
                 let opening = landingLoaded.ask <= 1
                 try? await Task.sleep(for: .milliseconds(opening ? 400 : 50))
                 if !opening { withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(post, anchor: .center) } }
@@ -415,7 +419,9 @@ struct ChannelView: View {
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
                     try? await Task.sleep(for: .milliseconds(400))
-                    if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }   // its row starts with the new-posts line
+                    if let firstUnread {                      // its row starts with the new-posts line; a later spawn, its roster's
+                        proxy.scrollTo(PostEntry.drawn(firstUnread, in: shownPosts), anchor: .top)
+                    }
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
@@ -709,6 +715,7 @@ struct ChannelView: View {
                              threadWords: m.inThread.map { root in posts.first { $0.id == root }?.body ?? "" },
                              onQuote: { id in go(to: id) },
                              onThread: { openThread(m, typing: false) },
+                             onOpen: { openThread($0, typing: false) },
                              onReply: { openThread(m, typing: true) },
                              onQuoteInChannel: { quoteInChannel(m) },
                              onReact: { e in Task { await react(m, e) } },
