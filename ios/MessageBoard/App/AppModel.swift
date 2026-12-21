@@ -173,6 +173,9 @@ final class AppModel {
     /// On the iPad, a project or the Roadmap picked in Projects, in a tile as a channel goes (James, channel 2141 [15646],
     /// [16126]); TouchTiles.connect sets it
     @ObservationIgnored var showBoard: ((PanelContent) -> Void)?
+    /// The thread open in the focused pane, beside its channel or in a pane of its own; TouchTiles.connect sets it. A fold
+    /// to the iPhone's tabs (iPhone Duo closed) puts it on top of its channel, so you're still in it (MB-1164).
+    @ObservationIgnored var paneThread: (() -> ThreadRef?)?
     /// your tabs, in your order: the iPhone's own (app.phone.tabs), an iPad's as its sidebar (app.sidebar.items)
     var tabs: [Tab] { UIDevice.current.userInterfaceIdiom == .pad ? sidebarLayout.tabs : PhoneTabs(config).tabs }
 
@@ -1981,9 +1984,13 @@ final class AppModel {
         } else {
             var stack: [Route] = []
             if let detailRoot { stack.append(detailRoot) }
+            stack += detailPath
+            if detailPath.isEmpty, let t = paneThread?(), stack.last?.channelID == t.channel {
+                stack.append(.thread(t.channel, root: t.root))         // its thread, on top of it, as the phone opens one
+            }
             let to = sidebarPick?.tab ?? .board
             if tabs.contains(to) { tab = to } else { listSheet = to }      // a row that isn't a tab: its list's sheet
-            paths[to] = stack + detailPath
+            paths[to] = stack
             columns = false
             detailRoot = nil
             detailPath = []

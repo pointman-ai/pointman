@@ -570,6 +570,11 @@ extension TouchTiles {
             }
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])
+        model.paneThread = { [weak self] in                                       // a fold to the tabs keeps it (MB-1164)
+            guard let self else { return nil }
+            if let c = focusedPanel?.content, let channel = c.channel, let root = c.root { return ThreadRef(channel: channel, root: root) }
+            return threads.thread(in: focused)
+        }
         model.openExtension = { [weak self] page in self?.openExtensions(page) }   // pointman://extension/ID (MB-660)
         inChannel = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }
