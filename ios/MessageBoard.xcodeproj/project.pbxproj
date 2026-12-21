@@ -119,6 +119,7 @@
 		454CDF39CE179C401767269A /* SignInCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC2B3CF33A2AB3908B880F0 /* SignInCardTests.swift */; };
 		45803512FC397AE47C99FE16 /* Drafts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 838BAA1F8845249B455077AF /* Drafts.swift */; };
 		459CF026FC59DC5A78155337 /* PaneLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AFB6ED6648C45CEDCCBBD4 /* PaneLayoutTests.swift */; };
+		D05B1177A1B2C3D4E5F60718 /* PaneKeepingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D05B1177A1B2C3D4E5F60719 /* PaneKeepingTests.swift */; };
 		469789E4637E258718369F2B /* CallStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29776AE104B05FA9EBAB8F94 /* CallStoreTests.swift */; };
 		47EC1B994C2B999953B710F0 /* CardDeckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1850031FA183863A43F493B3 /* CardDeckTests.swift */; };
 		480927860F9E0BF8C0DC909A /* VoicePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1EA479073E9961375EEA88 /* VoicePicker.swift */; };
@@ -593,6 +594,7 @@
 		74341A11F8FD74F598C5EB0F /* Timings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timings.swift; sourceTree = "<group>"; };
 		750E2DC1C72430707C8D9803 /* WorkflowGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGraph.swift; sourceTree = "<group>"; };
 		75AFB6ED6648C45CEDCCBBD4 /* PaneLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneLayoutTests.swift; sourceTree = "<group>"; };
+		D05B1177A1B2C3D4E5F60719 /* PaneKeepingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneKeepingTests.swift; sourceTree = "<group>"; };
 		76BB4FFDE3537B8FF94C8648 /* PaneCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCallView.swift; sourceTree = "<group>"; };
 		76F887E1511EDD8A0AC0F969 /* Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extensions.swift; sourceTree = "<group>"; };
 		78376CE72D7CDD87742D148A /* MessageBoardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MessageBoardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1261,6 +1263,7 @@
 				269DD26F1AE71AAB14FECCEE /* PaneInputTests.swift */,
 				B739F78273E4F7A8D7454EEB /* PaneInstructionsTests.swift */,
 				75AFB6ED6648C45CEDCCBBD4 /* PaneLayoutTests.swift */,
+				D05B1177A1B2C3D4E5F60719 /* PaneKeepingTests.swift */,
 				3C38CA228FFB10AC6AE0FD43 /* PanelRoomTests.swift */,
 				D79F3BD3D68612D063F00B2E /* PaneMemoryTests.swift */,
 				2CF27AF880B2E1575ED5BB46 /* PanePageTests.swift */,
@@ -1897,6 +1900,7 @@
 				B4ACEA808B9A282BDBC3AB96 /* PaneInputTests.swift in Sources */,
 				1D1DE922B8CA38BF99272B31 /* PaneInstructionsTests.swift in Sources */,
 				459CF026FC59DC5A78155337 /* PaneLayoutTests.swift in Sources */,
+				D05B1177A1B2C3D4E5F60718 /* PaneKeepingTests.swift in Sources */,
 				39C2E08810A6B4CB9AF09D54 /* PaneMemoryTests.swift in Sources */,
 				230C22CB34D1AEB5AA51819E /* PanePageTests.swift in Sources */,
 				896BA9A28C702DE523B0F9C0 /* PaneSessionTests.swift in Sources */,

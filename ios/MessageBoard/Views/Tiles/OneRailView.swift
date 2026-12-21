@@ -23,6 +23,8 @@ struct OneRailView: View {
     /// a still's pane held over a group: drawn lifted there, as iOS draws a dragged icon under the finger
     private let lifted: UUID?
     private let defaults: UserDefaults
+    /// the window's height, the keyboard's room in it too (MB-1163)
+    @State private var whole: CGFloat = 0
 
     /// Only a phone shows the columns as One Rail: the iPad keeps its tiles.
     static var applies: Bool { UIDevice.current.userInterfaceIdiom == .phone }
@@ -49,8 +51,11 @@ struct OneRailView: View {
     var body: some View {
         GeometryReader { geo in
             let inset = geo.safeAreaInsets
+            // the keyboard shortens `geo` and is in its bottom inset as well: count it once (MB-1163; James, its thread
+            // went up too far in full screen, a 79 pt pane for 374 pt of room over the keyboard)
+            let below = max(0, inset.bottom - max(0, whole - geo.size.height))
             let room = CGRect(x: 0, y: inset.top, width: max(0, geo.size.width - Self.width),
-                              height: max(0, geo.size.height - inset.top - inset.bottom))
+                              height: max(0, geo.size.height - inset.top - below))
             let slots = Self.slots(rail, in: room)
             HStack(spacing: 0) {
                 panes(room: room, slots: slots)
@@ -65,6 +70,7 @@ struct OneRailView: View {
             }
         }
         .ignoresSafeArea(.container, edges: [.top, .bottom, .trailing])
+        .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { whole = $0 }.ignoresSafeArea() }
         .background { TileKeys() }
         .background { RailKey { withAnimation(TilesView.spring) { rail.toggle(focused: tiles.focused) } } }
         .background {

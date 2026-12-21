@@ -1927,8 +1927,8 @@ final class AppModel {
         default: break
         }
         if columns { return show(route, from: tab) }
-        // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
-        if tab == nil || tab == self.tab, let pane = panePath() { return pane.wrappedValue.append(route) }
+        // a pane in front of the tabs: in it, where you are, unless another of your tabs is named (MB-1165, MB-1176)
+        if staysHere(tab), let pane = panePath() { return pane.wrappedValue.append(route) }
         // in its tab if that's one of yours; else where you are: the list's sheet in front, or the tab
         guard let tab, tabs.contains(tab) else {
             paths[listSheet ?? self.tab, default: []].append(route)
@@ -2124,8 +2124,8 @@ final class AppModel {
             return
         }
         let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
-        // a pane in front of the tabs: in it, where you are, unless another tab's named (MB-1165)
-        let pane = tab == nil || tab == self.tab ? panePath() : nil
+        // a pane in front of the tabs: in it, where you are, unless another of your tabs is named (MB-1165, MB-1176)
+        let pane = staysHere(tab) ? panePath() : nil
         if let tab, tabs.contains(tab) { show(tab: tab) }
         var path = pane?.wrappedValue ?? paths[stack] ?? []
         switch path.last {
@@ -2145,6 +2145,13 @@ final class AppModel {
     /// The iPhone's pane in front of the tabs, its stack: where a link followed in it opens (MB-1165). Not while a list's
     /// sheet is over everything.
     private func panePath() -> Binding<[Route]>? { listSheet == nil ? frontPanePath?() : nil }
+
+    /// A link opens where you are unless it names another of your tabs: a tab you don't have (taken out of your tabs)
+    /// counts as none, so in the pane in front it isn't sent to the tab hidden behind it (MB-1176).
+    private func staysHere(_ tab: Tab?) -> Bool {
+        guard let tab, tabs.contains(tab) else { return true }
+        return tab == self.tab
+    }
 
     /// A link's tab in front: over any list's sheet, and over the iPhone's panes when it's another tab (MB-1165)
     private func show(tab: Tab) {
