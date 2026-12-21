@@ -240,6 +240,13 @@ enum ThreadPlace {
     static var carried: Set<Int> = []
 
     /// A fold carries `root`'s thread: its next view, made in the next moment, opens where the last one was.
+    /// A carried place once its thread has loaded, or failed to: itself if it's among the posts; none if it isn't (gone
+    /// in the fold, or the load failed), and the view opens as any other does, at its end (MB-1180)
+    static func loaded(_ place: Int?, in posts: [Message]) -> Int? {
+        guard let place, posts.contains(where: { $0.id == place }) else { return nil }
+        return place
+    }
+
     static func carry(_ root: Int) {
         carried.insert(root)
         Task { try? await Task.sleep(for: .seconds(2)); carried.remove(root) }     // none made: later opens are yours
@@ -350,8 +357,7 @@ struct ThreadView: View {
 
     /// The reply a fold carried it at (ThreadPlace), once it's loaded.
     private var placeLoaded: Int? {
-        guard let place, loaded, posts.contains(where: { $0.id == place }) else { return nil }
-        return place
+        loaded ? ThreadPlace.loaded(place, in: posts) : nil
     }
     /// The post a jump asked for, once it's loaded, and the ask.
     private var landingLoaded: JumpLanding {
@@ -733,6 +739,7 @@ struct ThreadView: View {
                 model.threadRoots[root] = handle            // its panel's name, before its channel has loaded
             }
             failure = nil
+            if placing { place = ThreadPlace.loaded(place, in: got); placing = place != nil }     // a fold's, if it's still there
             if !loaded { markOpening() }          // its replies and what's unread, before this load marks them read
             loaded = true
             if got.count == 1 { opened() }        // the root alone, drawn before it landed
@@ -740,6 +747,7 @@ struct ThreadView: View {
         } catch {
             failure = LoadFailure(error)
             if !loaded { posts = [] }              // a copy shows only while its read is on its way: this one failed
+            if placing { place = nil; placing = false }
         }
     }
 

@@ -1142,6 +1142,7 @@ final class ChannelKeyboardTests: XCTestCase {
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertLessThan(hiddenBelow(scroll), 2, "the newest post stays above the keyboard")
     }
+
 }
 
 /// A post's text with its pills, as LivePillText draws it, with the states given.
@@ -1531,4 +1532,111 @@ final class TelemetryRenderTests: XCTestCase {
         }
     }
 
+}
+
+// MB-1163 (James: "Threads scroll up too far when I open the keyboard while in full screen on the duo"): One Rail on
+// iPhone Duo's open screen (951 × 669, regular both ways, a 21 pt home bar), a thread taller than its pane, the real
+// keyboard brought up on its reply box. `DUO_STILLS_DIR` keeps a still of each before and after (`DUO_KEYS_LOOK`: light,
+// dark or largest; at the largest text the open Duo shows the phone's stack, which `book` is).
+extension RenderTests {
+    func testAThreadInOneRailKeepsItsNewestReplyOverTheKeyboard() async throws {
+        let model = try model()
+        let channel = try decode(Channel.self, ["id": 650, "kind": "channel", "title": "duo-keys", "created_at": now - 86_400,
+                                                "last_post_at": now, "post_count": 26, "unread": 0, "mentions": 0, "joined": true])
+        model.channels = [channel]
+        let author: [String: Any] = ["id": 3, "handle": "shipwright", "name": "Shipwright", "kind": "agent"]
+        let thread: [[String: Any]] = (0...24).map { i in
+            var post: [String: Any] = ["id": 1 + i, "channel_id": 650, "author": author, "kind": "message", "meta": [:],
+                                       "deleted": false, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
+            post["body"] = i == 0 ? "Where should the relay go?" : "Reply \(i) of 24: a line or two of words, so the thread is taller than its pane."
+            post["created_at"] = now - Double(25 - i) * 60
+            if i > 0 { post["in_thread"] = 1; post["reply_to"] = 1 }
+            return post
+        }
+        let posts = try thread.map { try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: $0)) }
+        model.channelCache[650] = ChannelDetail(channel: channel, posts: [posts[0]])
+        model.hold(posts, channel: 650, root: 1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let env = ProcessInfo.processInfo.environment
+        let dir = env["DUO_STILLS_DIR"].map { URL(filePath: $0) }
+        let look = env["DUO_KEYS_LOOK"] ?? "light"
+        defer { UserDefaults.standard.removeObject(forKey: RailState.key) }
+        // full: One Rail filling the window (the list put away), a thread beside its channel, a thread pane of its own,
+        // two panes; book: the open book's list beside One Rail, as MainTabs lays it out
+        for name in ["full", "full-pane", "full-two", "book"] {
+            let tiles = TouchTiles(defaults: UserDefaults(suiteName: "mb1163-\(UUID())")!)
+            tiles.show(channel: 650)
+            if name == "full-pane" { tiles.set(tiles.tree.leaves[0].id, content: .thread(650, root: 1)) }
+            else { tiles.openThread(ThreadRef(channel: 650, root: 1)) }
+            if name == "full-two" { tiles.split(.v, content: .list(.inbox)) }
+            let ids = tiles.tree.leaves.map(\.id)
+            var rail = RailState()
+            rail.reconcile(ids)
+            for id in ids { rail.show(id) }
+            if ids.count == 1 { rail.toggle(focused: ids[0]) }
+            tiles.focus(ids[0])
+            rail.save(.standard)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+            let root = name == "book" ? AnyView(MainTabs().environment(model).environment(tiles))
+                : AnyView(NavigationStack { OneRailView(state: rail) }.environment(model).environment(tiles))
+            let host = UIHostingController(rootView: root)
+            host.additionalSafeAreaInsets.bottom = 21                     // the home bar
+            host.traitOverrides.horizontalSizeClass = .regular
+            host.traitOverrides.verticalSizeClass = .regular
+            if look == "largest" { host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
+            window.overrideUserInterfaceStyle = look == "dark" ? .dark : .light
+            window.windowLevel = .alert + 1
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(2500))
+            func still(_ step: String) throws {
+                guard let dir else { return }
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                try XCTUnwrap(image.pngData()).write(to: dir.appending(path: "keys-\(look)-\(name)-\(step).png"))
+            }
+            // the thread's posts: the tallest scroll view; its reply box: the text input under them
+            var inputs: [UIView] = [], scrolls: [UIScrollView] = []
+            func walk(_ v: UIView) {
+                if v is UITextView || v is UITextField { inputs.append(v) }
+                else if let s = v as? UIScrollView { scrolls.append(s) }
+                v.subviews.forEach(walk)
+            }
+            walk(window)
+            let scroll = try XCTUnwrap(scrolls.max { $0.contentSize.height < $1.contentSize.height })
+            let at = { (v: UIView) in v.convert(v.bounds, to: nil) }
+            let box = try XCTUnwrap(inputs.filter { at($0).minX < at(scroll).maxX && at($0).maxX > at(scroll).minX && at($0).minY > at(scroll).minY }
+                .min { at($0).minY < at($1).minY }, name)
+            let end = { scroll.convert(CGPoint(x: 0, y: scroll.contentSize.height), to: nil).y }   // the newest reply's foot
+            let top = at(scroll).minY
+            try still("1-opened")
+
+            var keyboard: CGRect?
+            let seen = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) {
+                keyboard = $0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            }
+            box.becomeFirstResponder()
+            try await Task.sleep(for: .milliseconds(2500))
+            NotificationCenter.default.removeObserver(seen)
+            try still("2-keyboard")
+            guard !(name == "book" && look == "largest") else { box.resignFirstResponder(); continue }   // the stack: a still only
+            let keys = try XCTUnwrap(keyboard, "the keyboard came up (\(name))")
+            print("keys:", look, name, "keyboard", keys.minY, "box", at(box), "end", end(), "posts", at(scroll))
+            XCTAssertLessThanOrEqual(at(box).maxY, keys.minY + 1, "\(name): the reply box is above the keyboard")
+            XCTAssertLessThanOrEqual(end(), at(box).minY + 1, "\(name): the newest reply isn't behind the reply box")
+            // with only the Also show in channel row between (taller at the largest text)
+            XCTAssertLessThan(at(box).minY - end(), at(box).height + 60, "\(name): the newest reply is right above the reply box")
+            if name != "full-two" {                 // one pane: it reaches down to the keyboard
+                XCTAssertLessThan(keys.minY - at(box).maxY, 24, "\(name): the reply box sits on the keyboard")
+            }
+            if name.hasPrefix("full"), name != "full-two" {   // the thread fills it: its posts start where they did
+                XCTAssertEqual(at(scroll).minY, top, accuracy: 1, "\(name): the thread keeps its place under its header")
+            }
+            box.resignFirstResponder()
+            try await Task.sleep(for: .milliseconds(800))
+        }
+    }
 }
