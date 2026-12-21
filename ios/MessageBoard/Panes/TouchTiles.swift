@@ -412,22 +412,36 @@ final class TouchTiles: TileTree {
     /// channel 649 [18017]); from a half, a tile beside takes the keys at its near half.
     @discardableResult
     func moveFocus(_ d: PanelDirection) -> Bool {
-        if threads.thread(in: focused) != nil, ThreadSplit.across(d, onThread: threads.onThread(focused), axis: sideAxis(focused)) {
+        if crossesSide(d) {
             focus(focused, thread: !threads.onThread(focused))
             return true
         }
         guard let next = tree.neighbour(of: focused, d) else { return false }
-        if threads.thread(in: next) != nil { threads.setKeys(next, thread: d.axis == sideAxis(next) && !d.forward) }
+        if threads.thread(in: next) != nil {
+            threads.setKeys(next, thread: sideFills(next) || (d.axis == sideAxis(next) && !d.forward))
+        }
         focus(next)
         return true
     }
 
+    /// Whether ⌥⌘ and an arrow go from the focused tile's half to its other half: not when its thread fills it.
+    func crossesSide(_ d: PanelDirection) -> Bool {
+        threads.thread(in: focused) != nil && !sideFills(focused)
+            && ThreadSplit.across(d, onThread: threads.onThread(focused), axis: sideAxis(focused))
+    }
+
     /// How a tile's thread sits in it now: beside its channel, or under it in a narrow tile (SideSplit).
-    func sideAxis(_ id: UUID) -> PanelAxis {
-        if let slot { return ThreadSplit.axis(slot) }
+    func sideAxis(_ id: UUID) -> PanelAxis { ThreadSplit.axis(sideSize(id)) }
+
+    /// Whether a tile's thread fills it, over its channel (ThreadSplit.fills), as its ThreadSplitView last laid it out.
+    func sideFills(_ id: UUID) -> Bool { threads.thread(in: id) != nil && filling.contains(id) }
+    /// the tiles whose thread fills them, as ThreadSplitView lays them out
+    @ObservationIgnored var filling: Set<UUID> = []
+
+    private func sideSize(_ id: UUID) -> CGSize {
+        if let slot { return slot }
         let all = CGRect(origin: .zero, size: room)
-        let frame = zoomed == id ? all : tree.frames(in: all, gap: Self.gap)[id] ?? all
-        return ThreadSplit.axis(frame.size)
+        return (zoomed == id ? all : tree.frames(in: all, gap: Self.gap)[id] ?? all).size
     }
 
     /// ⌃⌘ and an arrow: the focused panel changes places with the one that way, and keeps the focus.

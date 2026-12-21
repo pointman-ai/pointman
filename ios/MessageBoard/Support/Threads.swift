@@ -67,6 +67,12 @@ enum ThreadSplit {
 
     static func axis(_ size: CGSize) -> PanelAxis { size.width >= wide ? .h : .v }
 
+    /// the least height for each of the two stacked
+    static let tall: CGFloat = 320
+    /// Too narrow for the two side by side and too short to stack them (one of iPhone Duo's two panes open, 435×300):
+    /// the thread fills the panel over its channel, as the phone shows a thread, and goes back to it (MB-1173).
+    static func fills(_ size: CGSize) -> Bool { axis(size) == .v && size.height < 2 * tall }
+
     /// the channel's share of the panel, side by side and stacked, as the line between them was last left (SideSplitView)
     static let shareH = "sideSplit.h"
     static let shareV = "sideSplit.v"
@@ -107,6 +113,10 @@ struct ThreadSplitView<Main: View>: View {
     let close: () -> Void
     /// a touch or click in a half: the keys to it (true: the thread's)
     var keys: (Bool) -> Void = { _ in }
+    /// its panel has the focus
+    var focused = true
+    /// whether the thread fills the panel, each time that changes (for the keys: TouchTiles.sideFills)
+    var filled: (Bool) -> Void = { _ in }
     @ViewBuilder var main: Main
     @AppStorage(ThreadSplit.shareH) private var shareH = ThreadSplit.shareStart.h
     @AppStorage(ThreadSplit.shareV) private var shareV = ThreadSplit.shareStart.v
@@ -116,23 +126,30 @@ struct ThreadSplitView<Main: View>: View {
         GeometryReader { geo in
             let axis = ThreadSplit.axis(geo.size)
             let halves = ThreadSplit.halves(CGRect(origin: .zero, size: geo.size), share: axis == .h ? shareH : shareV)
-            let layout = axis == .h ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            // too short to stack: the thread over the channel, which stays (hidden) with its draft and place
+            let fills = thread != nil && ThreadSplit.fills(geo.size)
+            let layout = fills ? AnyLayout(ZStackLayout()) : axis == .h ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 main
-                    .frame(width: thread == nil ? geo.size.width : halves.main.width,
-                           height: thread == nil ? geo.size.height : halves.main.height)
+                    .frame(width: thread == nil || fills ? geo.size.width : halves.main.width,
+                           height: thread == nil || fills ? geo.size.height : halves.main.height)
+                    .opacity(fills ? 0 : 1)
+                    .allowsHitTesting(!fills)
+                    .accessibilityHidden(fills)
                     // a finger down in a half gives it the keys, as one in a tile focuses the tile (TilePanel)
                     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(false) },
                                          including: thread == nil ? .subviews : .all)
                 if let thread {
-                    divider(axis, geo.size)
-                    ThreadView(channel: thread.channel, root: thread.root, inPanel: InPanelThread(moveOut: moveOut, close: close))
+                    if !fills { divider(axis, geo.size) }
+                    ThreadView(channel: thread.channel, root: thread.root,
+                               inPanel: InPanelThread(moveOut: moveOut, close: close, back: fills ? close : nil, backKeys: focused))
                         .id(thread.root)
-                        .frame(width: halves.thread.width, height: halves.thread.height)
+                        .frame(width: fills ? geo.size.width : halves.thread.width, height: fills ? geo.size.height : halves.thread.height)
                         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(true) })
                         .transition(.move(edge: axis == .h ? .trailing : .bottom).combined(with: .opacity))
                 }
             }
+            .onChange(of: fills, initial: true) { _, now in filled(now) }
         }
     }
 
@@ -165,6 +182,10 @@ struct ThreadSplitView<Main: View>: View {
 struct InPanelThread {
     let moveOut: () -> Void
     let close: () -> Void
+    /// filling its panel (ThreadSplit.fills): back to the channel under it, at the place it had
+    var back: (() -> Void)? = nil
+    /// its panel has the focus: Esc and ⌘[ are its way back
+    var backKeys = false
 }
 
 extension Notification.Name {
@@ -448,22 +469,34 @@ struct ThreadView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             HStack(spacing: Space.s) {
-                Image(systemName: Replies.threadSymbol).foregroundStyle(.secondary)
+                if let back = inPanel?.back {
+                    Button(action: back) { Image(systemName: "chevron.backward").frame(width: 44, height: 44) }
+                        .background { if inPanel?.backKeys == true { backKeys(back) } }
+                        .accessibilityLabel(channelTitle.map { "Back to \($0)" } ?? "Back to the channel")
+                        .accessibilityIdentifier("side-back")
+                } else {
+                    Image(systemName: Replies.threadSymbol).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     if showsTitle {
                         Text(linkedTitle).font(.headline).lineLimit(1)
                             .accessibilityIdentifier("side-title")
                     }
-                    if let channelTitle { Text(linkedChannel(channelTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    // filling a short pane: one row, as the pane's own strip names the channel already (MB-1173)
+                    if let channelTitle, inPanel?.back == nil {
+                        Text(linkedChannel(channelTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 if let agent = rootPost?.spawn { SpawnLiveBadge(look: agent.look) }     // how its agent is now (MB-1151)
                 Spacer(minLength: Space.s)
                 followButton
                 if let inPanel { panelButtons(inPanel) }
             }
-            if let r = rootPost { ThreadRootLine(root: r, keys: rootKeys) { goToRoot() } }
+            // filling a short pane, its root is its first row: no quote of it too
+            if let r = rootPost, inPanel?.back == nil { ThreadRootLine(root: r, keys: rootKeys) { goToRoot() } }
         }
-        .padding(.horizontal, Space.l).padding(.top, Space.m).padding(.bottom, Space.s)
+        .padding(.horizontal, inPanel?.back == nil ? Space.l : Space.s)
+        .padding(.top, inPanel?.back == nil ? Space.m : 0).padding(.bottom, inPanel?.back == nil ? Space.s : 0)
         .frame(maxWidth: .infinity)
         .skyEdgeBackground(top: true)
         .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 1).padding(.horizontal, Space.l) }
@@ -480,6 +513,15 @@ struct ThreadView: View {
         .buttonStyle(.bordered).controlSize(.small)
         .disabled(on == nil)
         .accessibilityIdentifier("side-follow")
+    }
+
+    /// Esc and ⌘[ go back to the channel, in the focused panel only
+    private func backKeys(_ back: @escaping () -> Void) -> some View {
+        ZStack {
+            Button("", action: back).keyboardShortcut(.escape, modifiers: [])
+            Button("", action: back).keyboardShortcut("[", modifiers: .command)
+        }
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     /// Inside its channel's panel: to a panel of its own, as threads opened before (James, channel 649 [18017]), and

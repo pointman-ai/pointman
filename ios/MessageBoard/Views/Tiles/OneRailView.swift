@@ -98,9 +98,10 @@ struct OneRailView: View {
         guard let d = PanelDirection(action: id) else { return false }
         let f = tiles.focused
         if id.hasPrefix("panels.focus_") {
-            if tiles.threads.thread(in: f) != nil,
-               ThreadSplit.across(d, onThread: tiles.threads.onThread(f), axis: tiles.sideAxis(f)) { return false }
-            if let next = rail.neighbour(of: f, d) ?? rail.stepInGroup(f, d) { tiles.focus(next) }
+            if tiles.crossesSide(d) { return false }        // to its thread's other half, unless the thread fills it
+            if let next = rail.neighbour(of: f, d) ?? rail.stepInGroup(f, d) {
+                tiles.focus(next, thread: tiles.sideFills(next) || tiles.threads.onThread(next))   // a thread filling it: there
+            }
             return true
         }
         if id.hasPrefix("panels.swap_") {

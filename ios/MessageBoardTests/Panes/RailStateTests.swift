@@ -259,3 +259,48 @@ final class RailKeysTests: XCTestCase {
         XCTAssertEqual(RailState.load(defaults).visible, [a.id, c.id])
     }
 }
+
+/// A thread in one of two panes on iPhone Duo's open screen (MB-1173): too short to stack under its channel, it fills
+/// the pane, and the keys don't go into the channel hidden under it.
+@MainActor
+final class ThreadFillsTests: XCTestCase {
+    func testAThreadTooShortToStackFillsItsPane() {
+        XCTAssertTrue(ThreadSplit.fills(CGSize(width: 435, height: 300)), "one of two panes on the open Duo")
+        XCTAssertFalse(ThreadSplit.fills(CGSize(width: 435, height: 669)), "one pane: stacked, as before")
+        XCTAssertFalse(ThreadSplit.fills(CGSize(width: 880, height: 300)), "wide: side by side, as before")
+    }
+
+    func testTheKeysDontGoIntoTheChannelUnderAThreadThatFillsItsPane() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "thread-fills-tests"))
+        defaults.removePersistentDomain(forName: "thread-fills-tests")
+        let model = AppModel()
+        model.columns = true
+        let tiles = TouchTiles()
+        let a = Panel(content: .channel(1)), c = Panel(content: .channel(3))
+        tiles.adopt(.split(axis: .v, ratio: 0.5, first: .leaf(a), second: .leaf(c)))
+        tiles.focus(a.id)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 491, height: 669)
+        window.rootViewController = UIHostingController(rootView: OneRailView(defaults: defaults).environment(model).environment(tiles))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(RailState.load(defaults).visible, [a.id, c.id], "a over c")
+        let slot = try XCTUnwrap(tiles.slot)
+        XCTAssertLessThan(slot.height, 2 * ThreadSplit.tall, "two panes: each too short to stack a thread")
+
+        tiles.openThread(ThreadRef(channel: 1, root: 10))
+        tiles.focus(a.id, thread: true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(tiles.sideFills(a.id), "the thread fills a")
+        TileKeys.run("panels.focus_up", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, a.id)
+        XCTAssertTrue(tiles.threads.onThread(a.id), "⌥⌘↑: nothing above, and never the hidden channel")
+        TileKeys.run("panels.focus_down", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, c.id, "⌥⌘↓: the bottom pane")
+        TileKeys.run("panels.focus_up", model: model, tiles: tiles)
+        XCTAssertEqual(tiles.focused, a.id, "⌥⌘↑: back to a")
+        XCTAssertTrue(tiles.threads.onThread(a.id), "at its thread, the half that shows")
+    }
+}
