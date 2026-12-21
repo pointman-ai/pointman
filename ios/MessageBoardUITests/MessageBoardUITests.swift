@@ -1508,6 +1508,18 @@ final class MessageBoardUITests: XCTestCase {
         box.typeText(XCUIKeyboardKey.delete.rawValue)
     }
 
+    /// Settings › Account on a board given at launch: it reads your Pointman account from the Keychain, which wasn't
+    /// read yet without a paired board, so the app stopped (debug) or hid Switch Workspace (MB-1172).
+    func testAccountSettingsOpenOnABoardGivenAtLaunch() throws {
+        let app = try launch()
+        app.open(URL(string: "pointman://settings/account")!)
+        // the page's own title, not any bar (every Settings page has one); Switch Workspace shows only with a Pointman
+        // account saved, which a board given at launch hasn't
+        XCTAssertTrue(app.staticTexts["Account & devices"].waitForExistence(timeout: 10), "Settings › Account is open")
+        shot(app, "settings-account")
+        XCTAssertEqual(app.state, .runningForeground, "the app is still running")
+    }
+
     func testPostActions() throws {
         let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let last = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swipe me right'")).firstMatch
