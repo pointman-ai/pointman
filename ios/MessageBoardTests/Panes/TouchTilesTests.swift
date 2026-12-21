@@ -2,6 +2,7 @@ import XCTest
 @testable import MessageBoard
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342): the tree's changes, core's layout adopted
 /// keeping panels' ids, kept between launches, the stack's order, and the badge rule for a pane an agent
@@ -849,5 +850,96 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertTrue(TouchTiles.inAgentsChannel("cairn", beside: nil, viewing: 7, present: [here], now: now), "it's here now")
         XCTAssertFalse(TouchTiles.inAgentsChannel("cairn", beside: nil, viewing: 7, present: [here], now: 2_000), "it left")
         XCTAssertFalse(TouchTiles.inAgentsChannel("shipwright", beside: 5, viewing: 7, present: [here], now: now))
+    }
+}
+
+/// iPhone Duo unfolding (MB-1174): the columns come up as the open book, the list beside what it opens, with the
+/// sidebar away; not with all three, which the 951-pt screen can only show with the sidebar over the rest.
+@MainActor
+final class UnfoldBookTests: XCTestCase {
+    func testTheGuardUndoesTheFirstAllThreeInTheBookOnly() {
+        var guarded = BookGuard(armed: true)
+        XCTAssertNil(guarded.shown(.doubleColumn, book: true), "the book is what it's for")
+        XCTAssertNil(guarded.shown(.all, book: false), "all three fit: the iPad's columns")
+        XCTAssertEqual(guarded.shown(.all, book: true), .doubleColumn, "UIKit's all three, just after the book")
+        XCTAssertNil(guarded.shown(.all, book: true), "once: all three after it are yours")
+        var unarmed = BookGuard()
+        XCTAssertNil(unarmed.shown(.all, book: true), "not made by an unfold (launched open)")
+    }
+
+    func testUnfoldingOpensTheBookNotTheSidebarOverThePanes() async throws {
+        let (window, host, model) = try await unfold()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1500))           // the columns coming up, UIKit's putting back included
+        XCTAssertTrue(model.columns, "the columns")
+        let split = try XCTUnwrap(Self.split(in: host))
+        XCTAssertEqual(split.preferredDisplayMode, .oneBesideSecondary, "the open book: the list beside the panes")
+        XCTAssertNotEqual(split.displayMode, .twoOverSecondary, "no sidebar over them")
+    }
+
+    /// The sidebar's button straight after unfolding can't be undone: UIKit's putting back of all three comes before
+    /// the columns can be touched, so the guard is done by then (and after it, all three are yours: the test above). A
+    /// hosted test can't press the button itself: SwiftUI's split has no action on `displayModeButtonItem`, and
+    /// `show(.primary)` doesn't reach the `columnVisibility` binding.
+    func testTheGuardIsDoneBeforeTheColumnsCanBeTouched() async throws {
+        let (window, host, _) = try await unfold()
+        defer { window.isHidden = true }
+        var split: UISplitViewController?
+        for _ in 0..<40 where split == nil {
+            split = Self.split(in: host)
+            if split == nil { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        _ = try XCTUnwrap(split, "the columns")
+        XCTAssertNil(window.gestureRecognizers?.first { $0 is TouchWatch.Recognizer },
+                     "the guard disarmed by UIKit's putting back, before any touch can come")
+    }
+
+    /// The guard's touch: seen anywhere in the window, never taken from what's under it.
+    func testATouchAnywhereDisarmsWithoutTakingIt() async throws {
+        final class Count { var touches = 0 }
+        let count = Count()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        window.rootViewController = UIHostingController(rootView: TouchWatch { count.touches += 1 })
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(200))
+        let watch = try XCTUnwrap(window.gestureRecognizers?.first { $0 is TouchWatch.Recognizer } as? TouchWatch.Recognizer,
+                                  "on the window")
+        XCTAssertFalse(watch.cancelsTouchesInView, "the touch goes on to what's under it")
+        XCTAssertFalse(watch.delaysTouchesBegan)
+        let tap = UITapGestureRecognizer()
+        XCTAssertFalse(watch.canPrevent(tap), "it never blocks another gesture")
+        XCTAssertFalse(watch.canBePrevented(by: tap), "nor is it blocked")
+        watch.touchesBegan([], with: UIEvent())
+        XCTAssertEqual(count.touches, 1)
+    }
+
+    /// RootView on the closed screen with a thread open, then the open screen.
+    private func unfold() async throws -> (UIWindow, UIViewController, AppModel) {
+        let model = AppModel(api: API(baseURL: URL(string: "https://book-\(UUID().uuidString).example")!, token: "mb_test"))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: AnyView(RootView().environment(model).environment(TouchTiles())))
+        window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)                 // closed: the phone's tabs
+        host.traitOverrides.horizontalSizeClass = .compact
+        host.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(800))
+        model.tab = .board
+        model.paths[.board] = [.channel(649), .thread(649, root: 901)]
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(model.columns, "closed: the phone's tabs")
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)                 // unfolded
+        host.traitOverrides.horizontalSizeClass = .regular
+        return (window, host, model)
+    }
+
+    private static func split(in vc: UIViewController) -> UISplitViewController? {
+        if let s = vc as? UISplitViewController { return s }
+        for child in vc.children { if let s = split(in: child) { return s } }
+        return nil
     }
 }

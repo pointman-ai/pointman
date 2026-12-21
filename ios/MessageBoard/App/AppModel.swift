@@ -161,6 +161,9 @@ final class AppModel {
     // not to a tab. The right-hand column shows `detailRoot` (a channel, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
     var columns = false
+    /// The columns came from the phone's tabs as the window widened (an iPhone Duo unfolding): SplitView takes it once
+    /// (BookGuard, MB-1174)
+    var unfolded = false
     var sidebarPick: SidebarPick? = .today
     /// On the iPhone, a list that isn't one of your tabs, opened by a ring, a link or a key: in a sheet over the tabs,
     /// with its own stack (paths[its tab]), until Done (loupe, channel 9921 [12943]; the Mac opens those too)
