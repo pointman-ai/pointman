@@ -399,6 +399,8 @@ struct TerminalTile: View {
             .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .padding(.horizontal, Space.s)
+            // the keys taken: what the on-screen keyboard lacks and its hide, as under the sheet's (MB-1148)
+            if session.isOpen && session.keysOn { KeyBar(box: screen) }
             if keysBelow && TerminalKeysButton.offered(session) {
                 HStack {
                     Spacer()
