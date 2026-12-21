@@ -164,6 +164,11 @@ fn main() {
                 else if let Some(text) = std::env::var("POINTMAN_NEXT_OPEN").ok().and_then(|v| v.trim().strip_prefix("slash:").map(String::from)) {
                     pointman_next::slash_at_launch(root, &text, window, cx);
                 }
+                // POINTMAN_NEXT_OPEN=link:<a board link>: that link opened as a tap would, for a still (MB-1153: a spawn's
+                // post, its roster unfolded to its row's page)
+                else if let Some(link) = std::env::var("POINTMAN_NEXT_OPEN").ok().and_then(|v| v.trim().strip_prefix("link:").map(String::from)) {
+                    root.open_link(&link, cx);
+                }
                 // POINTMAN_NEXT_SEARCH=<words>: the sidebar's search with those words and their results, for a still
                 if let Ok(words) = std::env::var("POINTMAN_NEXT_SEARCH") {
                     root.search_at_launch(&words, cx);

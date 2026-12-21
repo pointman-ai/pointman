@@ -205,6 +205,7 @@ impl ThreadView {
                 if let Some(v) = w3.upgrade() {
                     v.update(cx, |v, cx| {
                         if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
+                            v.reveal_row(ix);
                             reveal(&l3, ix);
                             // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038), with
                             // a jump's flash
@@ -453,6 +454,7 @@ impl ThreadView {
         if let Some(ix) = self.wanted.as_ref().and_then(|(w, _)| self.posts.iter().position(|p| p.id == *w)) {
             self.wanted = None;
             self.selected = Some(ix);
+            self.reveal_row(ix);
             reveal(&self.list, ix);
         }
         // opened before its posts came: it lands now they're in
@@ -766,6 +768,8 @@ impl ThreadView {
             self.selected = Some(ix);
             self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
             self.flash_on(ix);
+            // a link to an agent's spawn lands on its row, its roster unfolded to that page
+            self.reveal_row(ix);
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
     }
@@ -3040,12 +3044,37 @@ mod tests {
         });
     }
 
+    /// MB-1153: a link to a spawn whose row is hidden (folded, or on another page) lands on its row: the roster
+    /// unfolds to the page that has it.
     #[gpui::test]
-    fn a_narrow_spawn_card_cuts_its_machine_chip_and_keeps_its_state(cx: &mut TestAppContext) {
+    fn a_link_to_a_hidden_rows_spawn_unfolds_its_roster_to_that_page(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_spawns(24)));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30007", cx));
+        cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(800.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (head, ix) = view.read_with(cx, |v, _| {
+            let ix = v.posts().iter().position(|p| p.id == "post_72013").expect("the 13th spawn");
+            (v.posts().iter().find(|p| roster::spawn_of(p).is_some()).map(|p| p.id.clone()).unwrap(), ix)
+        });
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let s = v.ctx.state.borrow();
+                (s.expanded.contains(&roster::open_key(&head)), s.roster_page.get(&head).copied().unwrap_or(0))
+            })
+        };
+        assert_eq!(shown(cx), (false, 0), "folded at first");
+        view.update(cx, |v, cx| v.land(ix, cx));
+        assert_eq!(shown(cx), (true, 1), "unfolded at 11–20, which has row 13");
+    }
+
+    /// MB-1153 (spec §2): an agent's thread opens on "velocity spawned @vel23-gpui", where it runs and its task in 3
+    /// lines, not its card; Full task shows all of it.
+    #[gpui::test]
+    fn an_agents_thread_opens_on_who_spawned_it_where_and_its_task(cx: &mut TestAppContext) {
         use gpui::px;
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        // MB-1153: in the channel a spawn is a roster's row; its card is its own thread's first post
         let root = board
             .borrow()
             .posts("ch_28818")
@@ -3053,6 +3082,44 @@ mod tests {
             .find(|p| roster::spawn_of(p).and_then(|s| s.agent.as_option()).is_some_and(|a| a.name == "vel23-gpui"))
             .map(|p| p.id.clone())
             .expect("vel23-gpui's spawn");
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "ch_28818", &root, cx));
+        cx.simulate_resize(gpui::size(px(700.), px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let at = |cx: &mut gpui::VisualTestContext, what: String| cx.debug_bounds(Box::leak(what.into_boxed_str()));
+        assert!(at(cx, format!("spawn-root {root}")).is_some(), "the root's lines");
+        assert!(at(cx, format!("spawn-root-task {root}")).is_some(), "its task, folded");
+        assert!(at(cx, format!("spawn-card {root}-b0")).is_none(), "no card at the root");
+        let task = view.read_with(cx, |v, _| roster::spawn_of(&v.posts()[0]).and_then(|s| s.task.clone()));
+        assert!(task.is_some_and(|t| !t.is_empty()), "the fixture's spawn has a task");
+        // Full task: its words whole
+        view.update(cx, |v, _| {
+            v.ctx.state.borrow_mut().expanded.insert(format!("{root}-task-open"));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let _ = at(cx, format!("spawn-root {root}")).expect("still the root's lines");
+    }
+
+    #[gpui::test]
+    fn a_narrow_spawn_card_cuts_its_machine_chip_and_keeps_its_state(cx: &mut TestAppContext) {
+        use gpui::px;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        // MB-1153: in the channel a spawn is a roster's row, and its own thread opens on its root's lines (roster::
+        // thread_root): a lone card is a spawn posted as a reply, here in vel23-gpui's thread
+        let mut f = next_board::FixtureBoard::new();
+        let spawned = next_board::Board::posts(&f, "ch_28818")
+            .iter()
+            .find(|p| roster::spawn_of(p).and_then(|s| s.agent.as_option()).is_some_and(|a| a.name == "vel23-gpui"))
+            .cloned()
+            .expect("vel23-gpui's spawn");
+        let root = spawned.id.clone();
+        let mut reply = serde_json::to_value(&spawned).unwrap();
+        reply["id"] = "post_99001".into();
+        reply["inThread"] = serde_json::json!({"id": root});
+        f.arrive(serde_json::from_value(reply).unwrap());
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "ch_28818", &root, cx));
         let draw = |w: f32, cx: &mut gpui::VisualTestContext| {
             cx.simulate_resize(gpui::size(px(w), px(700.)));
@@ -3079,8 +3146,11 @@ mod tests {
             .map(|(_, k)| k)
             .expect("a spawn card in the window");
         let mut seen = vec![];
-        // down to 300: held to its thread's width, the card's narrowest whole line ("@vel23-gpui · ✓ Ready") is 203 pt
-        for w in (300..=900).rev().step_by(20) {
+        // a side thread is never narrower than the app's layout::MIN_REMS, 20 rem: 320 pt at BASE_REM. Down to 20 under
+        // that; the card's narrowest whole line ("@vel23-gpui · ● Ready") is about 200 pt
+        const SIDE_MIN_REMS: f32 = 20.;
+        let least = (SIDE_MIN_REMS * next_theme::zoom::BASE_REM) as usize - 20;
+        for w in (least..=900).rev().step_by(20) {
             draw(w as f32, cx);
             let card = bounds(cx, "card", &key).expect("the card");
             let state = bounds(cx, "state", &key).expect("its state");
@@ -3107,7 +3177,7 @@ mod tests {
         // narrower only ever shows less, and each step is seen: the kind goes first, then "on", the chip and the "·"
         assert!(seen.windows(2).all(|p| p[1].1 >= p[0].1), "{seen:?}");
         assert!((0..=2).all(|l| seen.iter().any(|s| s.1 == l)), "all, all but its kind, and neither: {seen:?}");
-        assert_eq!(seen.last().map(|s| s.1), Some(2), "at 300: \"@vel23-gpui · ✓ Ready\" {seen:?}");
+        assert_eq!(seen.last().map(|s| s.1), Some(2), "at {least}: \"@vel23-gpui · ● Ready\" {seen:?}");
     }
 
     #[gpui::test]

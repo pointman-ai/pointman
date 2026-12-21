@@ -257,7 +257,8 @@ impl Root {
     pub(crate) fn side_keys(&mut self, key: &str, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(side) = self.side_of_key(key) else { return };
         let (posts, reply) = (side.posts.clone(), side.reply.clone());
-        if typing {
+        // a despawned agent's thread has no box (despawned_words): its posts have the keys
+        if typing && despawned_words(side, cx).is_none() {
             reply.update(cx, |r, cx| r.focus(cx));
         } else {
             window.focus(&posts.focus_handle(cx));
@@ -544,6 +545,8 @@ impl Root {
             });
             (title, v.thread_title(), root)
         };
+        // MB-1153: a despawned agent's thread: replying to it wakes no one, so its box says that instead
+        let despawned = despawned_words(side, cx);
         let following = self.board.borrow().following(&side.root);
         let icon_button = |symbol: &'static str, part: u64| {
             div()
@@ -656,7 +659,18 @@ impl Root {
             .child(track(&self.rects, base + S_SIDE))
             .child(header)
             .child(div().relative().flex_1().w_full().min_h_0().child(side.posts.clone()))
-            .child(div().relative().child(side.reply.clone()))
+            .child(match despawned {
+                Some(words) => div()
+                    .debug_selector(|| "side-despawned".to_string())
+                    .px(pt(Space::L))
+                    .py(pt(Space::M))
+                    .border_t_1()
+                    .border_color(p.edge)
+                    .typed(TypeStyle::Footnote, &p)
+                    .text_color(p.dim)
+                    .child(words),
+                None => div().relative().child(side.reply.clone()),
+            })
             .into_any_element()
     }
 
@@ -821,4 +835,13 @@ impl Root {
 /// The header's Follow: Following while you do (Swift's SideThread header).
 fn follow_label(on: Option<bool>) -> &'static str {
     if on == Some(true) { "Following" } else { "Follow" }
+}
+
+/// MB-1153: what a despawned agent's thread says in its reply box's place, "@gtmcontent is despawned: replies here wake
+/// no one."; None: any other thread, which has its box
+pub(crate) fn despawned_words(side: &Side, cx: &gpui::App) -> Option<String> {
+    let v = side.posts.read(cx);
+    let s = v.posts().first().and_then(next_posts::roster::spawn_of).filter(|s| s.state.to_i32() == 4)?;
+    let agent = s.agent.as_option().map(|a| v.ctx().member_handle(&a.id, &a.name)).unwrap_or_default();
+    Some(format!("@{agent} is despawned: replies here wake no one."))
 }

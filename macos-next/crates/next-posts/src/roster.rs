@@ -176,6 +176,61 @@ pub fn shared_where(rows: &[Row]) -> Option<String> {
     (!first.is_empty() && rows.iter().all(|r| where_of(&r.spawn, " on ") == first)).then_some(first)
 }
 
+/// The lines of its task shown before "Full task", in an agent's thread
+pub const TASK_LINES: usize = 3;
+
+/// An agent's thread's first post, its spawn (spec §2): under "gtm spawned @gtmcontent", where it runs ("Claude Code ·
+/// mac-m4 · ~/agents/sgtm-198"), then its task in 3 lines and "Full task", which shows all of it as markdown.
+pub fn thread_root(s: &Spawn, post: &str, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette) -> AnyElement {
+    let task = s.task.clone().filter(|t| !t.trim().is_empty());
+    let open_id = format!("{post}-task-open");
+    let open = ctx.state.borrow().expanded.contains(&open_id);
+    let where_ = Some(where_of(s, " · ")).filter(|w| !w.is_empty());
+    let toggle = task.as_ref().map(|_| {
+        let c2 = ctx.clone();
+        div().flex().child(
+            div()
+                .id(SharedString::from(format!("{post}-task-fold")))
+                .typed(TypeStyle::Footnote, p)
+                .text_color(p.accent)
+                .cursor_pointer()
+                .child(if open { "Hide task" } else { "Full task" })
+                .on_click(move |_, _, cx| {
+                    {
+                        let mut st = c2.state.borrow_mut();
+                        if !st.expanded.remove(&open_id) {
+                            st.expanded.insert(open_id.clone());
+                        }
+                    }
+                    (c2.refresh)(index, cx);
+                }),
+        )
+    });
+    let words = task.map(|t| {
+        if open {
+            crate::text::markdown_at(&t, &[], p, ctx, post, 0, None, None)
+        } else {
+            // its words run on, in 3 lines: what it's asked at a glance
+            let flat = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            div()
+                .debug_selector(|| format!("spawn-root-task {post}"))
+                .line_clamp(TASK_LINES)
+                .child(crate::text::rich(SharedString::from(format!("{post}-task")), &crate::md::inline(&flat), &crate::text::Base::new(p), p, ctx, None))
+                .into_any_element()
+        }
+    });
+    div()
+        .debug_selector(|| format!("spawn-root {post}"))
+        .flex()
+        .flex_col()
+        .gap(pt(Space::XS))
+        .max_w(pt(640.))
+        .when_some(where_, |d, w| d.child(div().typed(TypeStyle::Footnote, p).text_color(p.dim).child(w)))
+        .children(words)
+        .children(toggle)
+        .into_any_element()
+}
+
 /// The rows shown, and the page: folded, the first 3; unfolded, page `page` of 10
 pub fn shown(n: usize, open: bool, page: usize) -> std::ops::Range<usize> {
     if !open {
@@ -256,7 +311,7 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
                     .min_w_0()
                     .typed(TypeStyle::Body, p)
                     .when(despawned, |d| d.text_color(p.dim))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(handle.clone()))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("@{handle}")))
                     .when_some(second, |d, s| d.child(div().typed(TypeStyle::Footnote, p).text_color(p.dim).truncate().child(s))),
             )
             .child(div().flex_none().min_w(pt(108.)).child(live_view(&row.spawn, &row.post, p, still)))
@@ -266,9 +321,9 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
                     .w(pt(84.))
                     .flex()
                     .justify_end()
+                    // grey, as the iPhone's: the accent is Working's
                     .typed(TypeStyle::Callout, p)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.accent)
+                    .text_color(p.dim)
                     .children(replies_words(row.replies)),
             )
             .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post.clone()), cx))
@@ -329,7 +384,7 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(pt(Radius::CARD + 2.))
+        .rounded(pt(Radius::CARD))
         .border_1()
         .border_color(p.edge)
         // the band's top edge is the box's own: the first row's line only under a band

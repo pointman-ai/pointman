@@ -70,6 +70,9 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let name = author.map(|a| ctx.member_name(&a.id, &handle)).unwrap_or_else(|| "Someone".into());
     let agent = author.is_some_and(|a| ctx.member_is_agent(&a.id) || ctx.member_is_robot(&a.id)) || handle == "mac";
     let id = SharedString::from(post.id.clone());
+    // MB-1153: an agent's thread opens on its spawn: "gtm spawned @gtmcontent", then where it runs and its task
+    let spawn_root = (item.in_side && item.side_replies.is_some()).then(|| crate::roster::spawn_of(post)).flatten();
+    let spawned = spawn_root.and_then(|s| s.agent.as_option()).map(|a| format!("@{}", ctx.member_handle(&a.id, &a.name)));
 
     // header: name, time, edited: the name medium in the text, the rest dim (the Extensions pane's card); no mark says
     // what kind of member wrote it (VEL-228)
@@ -78,6 +81,10 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .items_baseline()
         .gap(pt(Space::S))
         .child(div().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).child(name.clone()))
+        .when_some(spawned, |d, agent| {
+            d.child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child("spawned"))
+                .child(div().typed(TypeStyle::Callout, p).font_weight(FontWeight::SEMIBOLD).child(agent))
+        })
         .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
         .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("edited")))
         .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("also in channel")))
@@ -173,7 +180,12 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     if let Some(r) = &item.roster {
         shown = shown.child(crate::roster::view(r, ctx, item.index, p, crate::reduce_motion()));
     }
-    for (i, b) in post.blocks.iter().enumerate().filter(|_| item.roster.is_none()) {
+    if let Some(s) = spawn_root {
+        shown = shown.child(crate::roster::thread_root(s, &post.id, ctx, item.index, p));
+    }
+    // its spawn block is the root's lines over
+    let is_spawn = |b: &&next_board::pb::Block| spawn_root.is_some() && matches!(b.family, Some(Family::Spawn(_)));
+    for (i, b) in post.blocks.iter().enumerate().filter(|_| item.roster.is_none()).filter(|(_, b)| !is_spawn(b)) {
         if !carded && !matches!(b.family, Some(Family::Text(_))) {
             carded = true;
             if let Some(card) = crate::call_card::card(post, ctx, p, item.index, fmt::now()) {
