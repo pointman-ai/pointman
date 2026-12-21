@@ -19,6 +19,8 @@ pub const RUN_SECONDS: i64 = 10 * 60;
 pub const FEW: usize = 3;
 /// Rows a page shows, unfolded
 pub const PAGE: usize = 10;
+/// The narrowest a row's handle goes, in points: a few letters and its "…"
+pub const HANDLE_LEAST: f32 = 96.;
 
 /// The agents of one run, as its first post draws them
 #[derive(Clone)]
@@ -308,23 +310,35 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
+                    // its handle keeps room for a few letters and its "…"; the state and replies give way first
+                    .min_w(pt(HANDLE_LEAST))
                     .typed(TypeStyle::Body, p)
                     .when(despawned, |d| d.text_color(p.dim))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("@{handle}")))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(format!("@{handle}")))
                     .when_some(second, |d, s| d.child(div().typed(TypeStyle::Footnote, p).text_color(p.dim).truncate().child(s))),
             )
-            .child(div().flex_none().min_w(pt(108.)).child(live_view(&row.spawn, &row.post, p, still)))
+            // the state and replies in their columns; at the largest text, where they'd squeeze the handle, the replies
+            // go under the state
             .child(
                 div()
-                    .flex_none()
-                    .w(pt(84.))
+                    .debug_selector(|| format!("roster-trail {}", row.post))
                     .flex()
+                    .flex_wrap()
                     .justify_end()
-                    // grey, as the iPhone's: the accent is Working's
-                    .typed(TypeStyle::Callout, p)
-                    .text_color(p.dim)
-                    .children(replies_words(row.replies)),
+                    .items_center()
+                    .gap_x(pt(Space::M))
+                    .child(div().flex_none().min_w(pt(108.)).child(live_view(&row.spawn, &row.post, p, still)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(pt(84.))
+                            .flex()
+                            .justify_end()
+                            // grey, as the iPhone's: the accent is Working's
+                            .typed(TypeStyle::Callout, p)
+                            .text_color(p.dim)
+                            .children(replies_words(row.replies)),
+                    ),
             )
             .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post.clone()), cx))
     });

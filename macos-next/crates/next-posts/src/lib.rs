@@ -137,7 +137,7 @@ pub struct ThreadView {
 }
 
 /// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
-pub(crate) fn reduce_motion() -> bool {
+pub fn reduce_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
@@ -984,8 +984,10 @@ impl ThreadView {
         let run = (!in_side).then(|| roster::run_of(&self.posts, ix)).flatten();
         let in_roster = run.as_ref().is_some_and(|r| r[0] != ix);
         let roster = run.filter(|r| r[0] == ix).map(|run| self.roster(&post, &run));
-        // a roster has its author line ("gtm spawned six agents"); a lone card from a side thread has none
+        // a roster has its author line ("gtm spawned six agents"), and so has an agent's thread's first post ("gtm spawned
+        // @gtmcontent"); a lone card from a side thread has none
         let show_header = roster.is_some()
+            || (in_side && ix == 0 && spawn(&post))
             || (!spawn(&post) && (!same_before || after_spawn || quote.is_some() || thread_of.is_some() || new_day.is_some() || new_posts.is_some()));
         // a roster's post has the bar while any of its rows is where you are (that row tinted too)
         let marked = marked || roster.as_ref().is_some_and(|r| r.current.is_some());
@@ -3090,6 +3092,7 @@ mod tests {
         assert!(at(cx, format!("spawn-root {root}")).is_some(), "the root's lines");
         assert!(at(cx, format!("spawn-root-task {root}")).is_some(), "its task, folded");
         assert!(at(cx, format!("spawn-card {root}-b0")).is_none(), "no card at the root");
+        assert!(view.read_with(cx, |v, _| v.item(0).is_some_and(|i| i.show_header)), "its author line: velocity spawned @vel23-gpui");
         let task = view.read_with(cx, |v, _| roster::spawn_of(&v.posts()[0]).and_then(|s| s.task.clone()));
         assert!(task.is_some_and(|t| !t.is_empty()), "the fixture's spawn has a task");
         // Full task: its words whole

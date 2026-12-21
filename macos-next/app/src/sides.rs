@@ -530,7 +530,7 @@ impl Root {
         let base = A_SIDES + Self::side_place(tile) * 10;
         // SideThread.swift:513's header: what it is and whose post, the thread it's in, Follow, and (inside a panel) out
         // and close; then the post it's on as a quote's line, which goes to it in the thread
-        let (title, thread_title, root) = {
+        let (title, thread_title, root, agent) = {
             let v = side.posts.read(cx);
             let first = v.posts().first();
             let handle = first.and_then(|f| f.author.as_option()).map(|a| v.ctx().member_handle(&a.id, &a.name));
@@ -540,10 +540,19 @@ impl Root {
                 let h = handle.clone().unwrap_or_default();
                 let name = a.map(|a| v.ctx().member_name(&a.id, &h)).unwrap_or_else(|| "Someone".into());
                 let agent = a.is_some_and(|a| v.ctx().member_is_agent(&a.id) || v.ctx().member_is_robot(&a.id));
-                let words: String = next_board::post_text(f).replace('\n', " ").chars().take(160).collect();
+                // MB-1153: an agent's thread's first post is its spawn: "spawned @gtmcontent", not "[spawn]"
+                let words: String = match next_posts::roster::spawn_of(f).and_then(|s| s.agent.as_option()) {
+                    Some(a) => format!("spawned @{}", v.ctx().member_handle(&a.id, &a.name)),
+                    None => next_board::post_text(f).replace('\n', " ").chars().take(160).collect(),
+                };
                 (h, name, agent, words)
             });
-            (title, v.thread_title(), root)
+            // MB-1153: an agent's thread is titled with the agent and its live state, as its roster row says it
+            let agent = first.and_then(|f| next_posts::roster::spawn_of(f)).map(|s| {
+                let h = s.agent.as_option().map(|a| v.ctx().member_handle(&a.id, &a.name)).unwrap_or_default();
+                (format!("@{h}"), s.clone())
+            });
+            (title, v.thread_title(), root, agent)
         };
         // MB-1153: a despawned agent's thread: replying to it wakes no one, so its box says that instead
         let despawned = despawned_words(side, cx);
@@ -595,7 +604,16 @@ impl Root {
                     .flex_1()
                     .min_w_0()
                     .gap(pt(1.))
-                    .child(div().typed(TypeStyle::Headline, &p).truncate().child(title))
+                    .child(match agent {
+                        Some((handle, spawn)) => div()
+                            .flex()
+                            .items_center()
+                            .gap(pt(Space::S))
+                            .min_w_0()
+                            .child(div().typed(TypeStyle::Headline, &p).truncate().child(handle))
+                            .child(next_posts::roster::live_view(&spawn, &format!("side-{}", side.root), &p, next_posts::reduce_motion())),
+                        None => div().typed(TypeStyle::Headline, &p).truncate().child(title),
+                    })
                     .when_some(thread_title, |d, t| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(format!("in {t}")))),
             )
             .child(follow)
