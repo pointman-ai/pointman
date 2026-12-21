@@ -240,6 +240,27 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.count, 3)
     }
 
+    /// iPhone Duo folded closed (MB-1164): the columns become the tabs, and a thread open in the focused pane comes
+    /// with its channel, on top of it, so you're still in it; with none open, only the channel.
+    func testFoldingToTheTabsKeepsThePanesThread() {
+        let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.columns = true
+        let t = tiles()
+        t.connect(model)
+        t.show(channel: 649)
+        model.detailRoot = .channel(649)
+        t.openThread(ThreadRef(channel: 649, root: 901))
+        model.useColumns(false)
+        XCTAssertEqual(model.paths[model.tab], [.channel(649), .thread(649, root: 901)], "the thread, over its channel")
+
+        model.useColumns(true)
+        model.detailPath = []
+        t.show(channel: 650)
+        model.detailRoot = .channel(650)
+        model.useColumns(false)
+        XCTAssertEqual(model.paths[model.tab], [.channel(650)], "a channel with no thread open: only it")
+    }
+
     /// The iPad's columns: a project's row and the Roadmap's open their tiles every time, the row picked while it shows
     /// (James, 2141 [15646], [16126]).
     func testTheColumnsOpenAProjectInATile() {
