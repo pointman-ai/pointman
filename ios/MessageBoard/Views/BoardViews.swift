@@ -1311,6 +1311,7 @@ struct InboxView: View {
                     switch entry {
                     case .post(let item):
                         Button { open(item) } label: { NeedsYouRow(item: item) }
+                            .accessibilityHint("Opens the post in its thread")
                             .buttonStyle(.plain)
                             .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.channel(item.channel.id))))
                             .needsSwipe(.post(item.id))
@@ -1340,6 +1341,7 @@ struct InboxView: View {
             Section {
                 ForEach(asked) { item in
                     Button { open(item) } label: { NeedsYouRow(item: item, asked: true) }
+                        .accessibilityHint("Opens the post in its thread")
                         .buttonStyle(.plain)
                         .listRowBackground(AskedRowBackground(open: model.isOpen(.channel(item.channel.id))))
                         .needsSwipe(.post(item.id))
@@ -1446,6 +1448,7 @@ struct NeedsYouView: View {
                 switch entry {
                 case .post(let item):
                     Button { open(item) } label: { NeedsYouRow(item: item) }
+                        .accessibilityHint("Opens the post in its thread")
                         .buttonStyle(.plain)
                         .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.channel(item.channel.id))))
                         .needsSwipe(.post(item.id))

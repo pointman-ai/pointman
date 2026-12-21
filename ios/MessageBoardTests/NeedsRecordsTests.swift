@@ -115,6 +115,57 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertNil(NeedAction(label: "Run", open: "https://example.com", command: "rerun").opens)
     }
 
+    // MARK: what a row opens (MB-1159)
+
+    /// Every record's row opens what it's about (James, 1018 [112406]: "alerts I can't do anything about / click"): the
+    /// post its button links (in its thread), a terminal, a page, an agent's session where it waits (for those who can
+    /// open one; else the agent), a machine for a button the app can't run, and a machine reading your Needs you.
+    func testEachRecordOpensWhatItsAbout() throws {
+        let typed = try records()
+        let by = Dictionary(uniqueKeysWithValues: typed.map { ($0.id, $0) })
+        XCTAssertEqual(by["mac-m4/terminals/term_42/id/build"]?.target(sessions: true), .link(URL(string: "pointman://terminal/term_42")!))
+        let session = try XCTUnwrap(by["mac-m4/sessions/scene/question"])
+        XCTAssertTrue(session.isSession)
+        XCTAssertEqual(session.target(sessions: true), .session("scene"), "a question in Claude Code: its session")
+        XCTAssertEqual(session.target(sessions: false), .link(Ref.member("scene")), "someone who can't open sessions: the agent")
+        XCTAssertEqual(by["nixos/terminals/term_9/root"]?.target(sessions: true), .link(Ref.machine("nixos")),
+                       "a command button the app can't run yet: its machine")
+        XCTAssertEqual(by["agents/shipwright/deploy"]?.target(sessions: true), .link(URL(string: "https://board.example.com/healthz")!))
+
+        let post = try records(#"{"needRecords": [{"id": "core/stuck/7", "state": "STATE_BLOCKED", "kind": "KIND_DECISION", "action": {"label": "Open", "open": "pointman://channel/40?post=1170"}, "channel": {"id": "ch_40"}, "post": {"id": "post_1170"}, "version": "1", "updatedAt": "2026-12-21T09:50:56Z"}]}"#)[0]
+        XCTAssertEqual(post.post, 1170, "core's post is read")
+        XCTAssertEqual(post.target(sessions: true), .link(Ref.message(1170)), "the post, which opens in its thread")
+        XCTAssertEqual(RecordTarget.link(Ref.message(1170)).hint, "Opens the post")
+
+        let reads = NeedRecord(id: "core/read-cards/mac-m4", state: "done", app: "pointman", title: "pointman on ttys003 reads your Needs you and DMs",
+                               version: 1, updatedAt: 0)
+        XCTAssertEqual(reads.target(sessions: true), .link(Ref.machine("mac-m4")), "the machine reading them")
+        XCTAssertEqual(NeedRecord(id: "workflows/release/draft", state: "blocked", version: 1, updatedAt: 0).target(sessions: true),
+                       .link(WorkflowRefs.url("release")))
+        XCTAssertEqual(NeedRecord(id: "core/builds/7", state: "error", version: 1, updatedAt: 0).target(sessions: true), nil,
+                       "core's own with no button, post, channel, agent or machine: nothing to open")
+    }
+
+    /// A record with nothing to open and nothing to say isn't shown and isn't counted in the badge; every other one is,
+    /// an agent's session waiting for permission among them (loupe and shipwright, 1018 [112428], [112429]), and core's
+    /// words with nothing to open, the relays' bytes, whose row has Done (shipwright, [112507]).
+    func testARecordWithNothingToOpenOrSayIsntShownOrCounted() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
+        let empty = NeedRecord(id: "core/builds/7", state: "error", version: 1, updatedAt: 10)
+        let blank = NeedRecord(id: "core/builds/8", state: "error", title: "", msg: "", version: 1, updatedAt: 10)
+        let bytes = NeedRecord(id: "core/relays/bytes", state: "error", app: "pointman", title: "Our relays sent 1.2 TB this month",
+                               msg: "1.2 TB sent this month (UTC), past RELAY_MONTH_ALERT_GB (1000 GB).", version: 3, updatedAt: 15)
+        let permission = NeedRecord(id: "mac-m4/sessions/applesheep/permission", state: "blocked", kind: "permission", app: "claude-code",
+                                    title: "@applesheep is waiting for permission", version: 2, updatedAt: 20)
+        model.keepNeedsRecords(try records() + [empty, blank, bytes, permission])
+        XCTAssertFalse(model.needsRecords.contains { $0.id == empty.id || $0.id == blank.id }, "nothing to open or say: not shown")
+        XCTAssertNil(bytes.target(sessions: true), "the relays' bytes open nothing")
+        XCTAssertTrue(model.needsRecords.contains { $0.id == bytes.id }, "but say something: shown, with Done")
+        XCTAssertTrue(model.needsRecords.contains { $0.id == permission.id }, "a permission is shown")
+        XCTAssertEqual(model.needsRecords.count, 6, "the four of core's it shows, the bytes and the permission")
+        XCTAssertEqual(model.needsYou, 6, "the badge counts what's shown, not the empty ones")
+    }
+
     // MARK: the list
 
     /// Posts and records in one list, newest first; each of core's lists keeps its own order, and at the same moment
