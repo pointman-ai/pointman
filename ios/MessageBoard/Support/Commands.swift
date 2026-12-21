@@ -320,15 +320,18 @@ struct PrivateCommandSheet: View {
     @State var reply: String? = nil
     @State var problem: String? = nil
     @State private var asked = false
+    /// `/secrets get NAME`: the secret whose chip is the whole answer
+    private var secret: String? { SecretPointers.gotName(run.text) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.m) {
                     Text(run.text).font(.mono(.callout)).foregroundStyle(.secondary).textSelection(.enabled)
-                    if let reply {
-                        // `/secrets get NAME`: its chip first, to reveal and copy (MB-1155)
-                        if let name = SecretPointers.gotName(run.text) { SecretChip(name: name) }
+                    if let secret {
+                        // `/secrets get NAME`: its chip at once, to reveal and copy; core's typed get isn't run (MB-1155)
+                        SecretChip(name: secret).accessibilityIdentifier("command-secret")
+                    } else if let reply {
                         ForEach(Array(PostSegments.split(reply).enumerated()), id: \.offset) { _, part in
                             switch part {
                             case .text(let text): MessageText(text: text)
@@ -363,7 +366,7 @@ struct PrivateCommandSheet: View {
 
     /// Once: a second run could make a second token.
     private func go() async {
-        guard !asked, reply == nil, problem == nil, let api = model.api else { return }
+        guard secret == nil, !asked, reply == nil, problem == nil, let api = model.api else { return }
         asked = true
         do { reply = try await api.runCommand(run.text, channel: run.channel) } catch { problem = LoadFailure(error).message }
     }

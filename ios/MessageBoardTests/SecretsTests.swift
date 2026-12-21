@@ -556,6 +556,36 @@ final class SecretRenderTests: XCTestCase {
     }
 }
 
+/// MB-1155: `/secrets get NAME`'s answer, drawn: the sheet with the secret's chip alone, light and dark, as PNGs in
+/// SECRET_RENDER_DIR. Skipped without it.
+@MainActor
+final class SecretGetRenderTests: XCTestCase {
+    func testRenderSecretsGet() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SECRET_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SECRET_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = AppModel(api: API(baseURL: URL(string: "https://secrets.test")!, token: "mb_renders"))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let sheet = PrivateCommandSheet(run: PrivateRun(text: "/secrets get OPENAI_API_KEY", name: "secrets"))
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: sheet.environment(model).lookScheme())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2.5))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("iphone-secrets-get-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+}
+
 /// A sign-in that finishes by itself (EXT-69; James, channel 17421 [19057], [19059]): core's `waiting` state with the code to
 /// enter on the page, shown large with Copy and no field to send anything back; a paste-back sign-in (rota's) keeps its
 /// field. With SIGNIN_RENDER_DIR (TEST_RUNNER_SIGNIN_RENDER_DIR) set, GitHub's form waiting goes there, light and dark.
