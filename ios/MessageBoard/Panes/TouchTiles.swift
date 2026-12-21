@@ -45,6 +45,8 @@ final class TouchTiles: TileTree {
     @ObservationIgnored var stacked = false
     /// the tiles' room (TilesView's), for where a new one goes (PanelPlacement)
     @ObservationIgnored var room: CGSize = .zero
+    /// One Rail's (OneRailView, MB-1150): the size every pane shows at, whatever its share of the tree
+    @ObservationIgnored var slot: CGSize?
     /// between two tiles
     static let gap: CGFloat = 8
     /// who's signed in, and whether you're in this agent's channel now (`beside`: the channel its pane
@@ -418,6 +420,7 @@ final class TouchTiles: TileTree {
 
     /// How a tile's thread sits in it now: beside its channel, or under it in a narrow tile (SideSplit).
     func sideAxis(_ id: UUID) -> PanelAxis {
+        if let slot { return ThreadSplit.axis(slot) }
         let all = CGRect(origin: .zero, size: room)
         let frame = zoomed == id ? all : tree.frames(in: all, gap: Self.gap)[id] ?? all
         return ThreadSplit.axis(frame.size)

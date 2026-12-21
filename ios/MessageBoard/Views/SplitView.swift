@@ -32,7 +32,8 @@ struct SplitView: View {
             // open already), and anything else over the tiles, as it did over the channel
             @Bindable var model = model
             NavigationStack(path: $model.detailPath) {
-                TilesView()
+                // a phone's columns (iPhone Duo open): one pane or two, picked from a rail (One Rail, MB-1150)
+                Group { if OneRailView.applies { OneRailView() } else { TilesView() } }
                     .navigationDestination(for: Route.self) { RouteView(route: $0) }
             }
             .onChange(of: model.detailRoot, initial: true) { _, root in place(root) }
