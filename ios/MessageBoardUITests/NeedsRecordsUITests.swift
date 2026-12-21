@@ -89,12 +89,32 @@ final class NeedsRecordsUITests: XCTestCase {
         sleep(2)
         let look = "\(env["ROWS_LOOK"] ?? "light")-\(env["ROWS_TEXT"] ?? "default")"
         shot(app, "needs-you-\(look)")
+        if env["ROWS_TEXT"] != nil {          // the largest text: the plan row's button, in the row's width
+            let open = app.buttons["needs-record-open"].firstMatch
+            for _ in 0..<6 where !(open.exists && open.isHittable) { app.swipeUp() }
+            XCTAssertLessThanOrEqual(open.frame.maxX, app.descendants(matching: .any)["needs-record-row"].firstMatch.frame.maxX + 1,
+                                     "Open the post stays in the row")
+            shot(app, "needs-you-\(env["ROWS_LOOK"] ?? "light")-\(env["ROWS_TEXT"]!)-button")
+        }
         let permission = has("waiting for permission")
         for _ in 0..<6 where !(permission.exists && permission.isHittable) { app.swipeUp() }      // the largest text: further down
         XCTAssertTrue(permission.exists, "a session waiting for permission is shown")
         if env["ROWS_TEXT"] != nil { shot(app, "needs-you-\(look)-records") }
         if env["ROWS_STILL_ONLY"] != nil || env["ROWS_TEXT"] != nil { return }     // the taps at the default size
-        XCTAssertFalse(has("An empty record").exists, "a record with nothing to open isn't shown")
+        XCTAssertFalse(has("empty-build").exists, "a record with nothing to open or say isn't shown")
+
+        // core's words with nothing to open (the relays' bytes): Done, 44 pt, marks it complete with Undo
+        let relays = has("Our relays sent")
+        XCTAssertTrue(relays.exists, "words with nothing to open are shown")
+        let done = app.buttons["needs-record-done"].firstMatch
+        XCTAssertTrue(done.exists, "its Done")
+        XCTAssertGreaterThanOrEqual(done.frame.height, 44, "Done is 44 pt tall")
+        done.tap()
+        XCTAssertTrue(relays.waitForNonExistence(timeout: 5), "Done takes it off")
+        let undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), "with Undo")
+        undo.tap()
+        XCTAssertTrue(relays.waitForExistence(timeout: 5), "Undo brings it back")
 
         // each row opens what it's about: the disk error, its machine (over Needs you, so Back comes back); the agent's
         // own, the post it links in its thread (its channel and thread pushed, as every jump to a post)

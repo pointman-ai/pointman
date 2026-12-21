@@ -146,18 +146,24 @@ final class NeedsRecordsTests: XCTestCase {
                        "core's own with no button, post, channel, agent or machine: nothing to open")
     }
 
-    /// A record with nothing to open isn't shown and isn't counted in the badge; every other one is, an agent's
-    /// session waiting for permission among them (loupe and shipwright, 1018 [112428], [112429]).
-    func testARecordWithNothingToOpenIsntShownOrCounted() throws {
+    /// A record with nothing to open and nothing to say isn't shown and isn't counted in the badge; every other one is,
+    /// an agent's session waiting for permission among them (loupe and shipwright, 1018 [112428], [112429]), and core's
+    /// words with nothing to open, the relays' bytes, whose row has Done (shipwright, [112507]).
+    func testARecordWithNothingToOpenOrSayIsntShownOrCounted() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
-        let empty = NeedRecord(id: "core/builds/7", state: "error", title: "Build", version: 1, updatedAt: 10)
+        let empty = NeedRecord(id: "core/builds/7", state: "error", version: 1, updatedAt: 10)
+        let blank = NeedRecord(id: "core/builds/8", state: "error", title: "", msg: "", version: 1, updatedAt: 10)
+        let bytes = NeedRecord(id: "core/relays/bytes", state: "error", app: "pointman", title: "Our relays sent 1.2 TB this month",
+                               msg: "1.2 TB sent this month (UTC), past RELAY_MONTH_ALERT_GB (1000 GB).", version: 3, updatedAt: 15)
         let permission = NeedRecord(id: "mac-m4/sessions/applesheep/permission", state: "blocked", kind: "permission", app: "claude-code",
                                     title: "@applesheep is waiting for permission", version: 2, updatedAt: 20)
-        model.keepNeedsRecords(try records() + [empty, permission])
-        XCTAssertFalse(model.needsRecords.contains { $0.id == "core/builds/7" }, "nothing to open: not shown")
+        model.keepNeedsRecords(try records() + [empty, blank, bytes, permission])
+        XCTAssertFalse(model.needsRecords.contains { $0.id == empty.id || $0.id == blank.id }, "nothing to open or say: not shown")
+        XCTAssertNil(bytes.target(sessions: true), "the relays' bytes open nothing")
+        XCTAssertTrue(model.needsRecords.contains { $0.id == bytes.id }, "but say something: shown, with Done")
         XCTAssertTrue(model.needsRecords.contains { $0.id == permission.id }, "a permission is shown")
-        XCTAssertEqual(model.needsRecords.count, 5, "the four of core's it shows, and the permission")
-        XCTAssertEqual(model.needsYou, 5, "the badge counts what's shown, not the empty one")
+        XCTAssertEqual(model.needsRecords.count, 6, "the four of core's it shows, the bytes and the permission")
+        XCTAssertEqual(model.needsYou, 6, "the badge counts what's shown, not the empty ones")
     }
 
     // MARK: the list

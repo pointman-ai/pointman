@@ -747,8 +747,9 @@ struct NeedRecord: Codable, Hashable, Identifiable {
         return nil
     }
 
-    /// it has something to open: Needs you shows it, and counts it
-    var opensSomething: Bool { target(sessions: false) != nil }
+    /// Needs you shows it, and counts it: it opens something, or it says something (core/relays/bytes, words only: its
+    /// row has Done). Left out: nothing to open and no title or message.
+    var isShown: Bool { target(sessions: false) != nil || !(title ?? "").isEmpty || !(msg ?? "").isEmpty }
 }
 
 /// Where a Needs you record's row goes (NeedRecord.target).

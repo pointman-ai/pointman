@@ -198,8 +198,8 @@ struct NeedsRecordRow: View {
                 targetLink {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         header
-                        Text(record.name).fontWeight(.semibold)
-                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        Text(record.name).fontWeight(.semibold)      // the largest sizes: all of it (MB-1159)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                         if let msg = record.msg, !msg.isEmpty {
                             Text(msg).font(.subheadline).foregroundStyle(.secondary)
                                 .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
@@ -219,7 +219,13 @@ struct NeedsRecordRow: View {
                 }
                 .modifier(NeedsVoiceActions(target: .record(record)))   // Mark complete, Dismiss on what VoiceOver reads
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }     // under the text, as a post's is
-                if !place.isEmpty || button != nil {
+                if typeSize.isAccessibilitySize, !place.isEmpty || button != nil || offersDone {
+                    // the largest sizes: one under the other, the button wrapping in the row's width (MB-1159)
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        placeLabel
+                        buttonView
+                    }
+                } else if !place.isEmpty || button != nil || offersDone {
                     // where it is, and its button whole beside it; under it when they don't fit side by side
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .center, spacing: Space.s) {
@@ -257,7 +263,10 @@ struct NeedsRecordRow: View {
                 }
                 if let machine = record.machine {
                     if record.agent != nil, !typeSize.isAccessibilitySize { Text("·") }
-                    if let model {               // the machine with its state, opening it (MB-660)
+                    if let model, typeSize.isAccessibilitySize {     // the chip doesn't wrap: its words, which do
+                        let look = model.look(machine: machine)
+                        RefLink(Ref.machine(machine)) { Text([look.label, look.state].compactMap { $0 }.joined(separator: " · ")) }
+                    } else if let model {               // the machine with its state, opening it (MB-660)
                         RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
                     } else {
                         RefLink(Ref.machine(machine)) { Text(MachineNames.shared.name(machine)) }
@@ -268,7 +277,7 @@ struct NeedsRecordRow: View {
                     Text(app)
                 }
             }
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
         }
     }
 
@@ -306,17 +315,36 @@ struct NeedsRecordRow: View {
     /// the one button: a terminal's link opens that terminal, a page opens as links do; an agent's call's Join joins it
     /// too, beside its card (VOICE-25)
     @ViewBuilder private var buttonView: some View {
-        if let button {
+        if offersDone, let model {
+            doneView(model)          // nothing to open: Done is what there is to do, in sight (MB-1159)
+        } else if let button {
             Button {
                 open?(button.url)
                 if let call = record.call, let model { CallToggle.join(call, model: model) }
             } label: {
                 Label(button.label, systemImage: record.call != nil ? "phone.fill" : record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
-                    .labelStyle(.titleAndIcon).lineLimit(1)
+                    .labelStyle(.titleAndIcon).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
             }
-            .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize()
+            .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
+            // whole on a line, or at the largest sizes wrapping in the row's width: never under the system's strip
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
             .accessibilityIdentifier("needs-record-open")
         }
+    }
+
+    /// nothing to open, and it can be marked complete: its row has Done
+    private var offersDone: Bool { target == nil && model?.canAct(on: .record(record)) == true }
+
+    /// Done, on a row with nothing to open (core's words only, as core/relays/bytes): marks it complete, with Undo, as
+    /// the swipe's Complete does
+    private func doneView(_ model: AppModel) -> some View {
+        Button { withAnimation(.snappy) { model.needs(.complete, .record(record)) } } label: {
+            Label("Done", systemImage: "checkmark").labelStyle(.titleAndIcon)
+                .frame(minHeight: 36)      // 44 pt with the bordered button's own inset (NeedsRecordsUITests measures it)
+        }
+        .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize()
+        .accessibilityHint("Marks it complete")
+        .accessibilityIdentifier("needs-record-done")
     }
 
     /// the state's mark in a circle the size of a post's face, or the agent's face
@@ -346,6 +374,7 @@ struct NeedsRecordRow: View {
                 (Text(Image(systemName: symbol)).foregroundStyle(tint)
                  + Text(" " + record.stateLabel).fontWeight(.semibold) + Text(record.kindWords.map { " · \($0)" } ?? ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)      // its lines, never cut short (MB-1159)
                 Text(Fmt.ago(record.updatedAt)).font(.mono(.caption)).foregroundStyle(.secondary)
             }
         } else {

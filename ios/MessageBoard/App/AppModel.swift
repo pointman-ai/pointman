@@ -690,7 +690,7 @@ final class AppModel {
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
         if needsRecords.isEmpty, let kept = disk.needsRecords() {
             coreRecords = kept
-            needsRecords = kept.filter(\.opensSomething)      // as showRecords leaves them (MB-1159)
+            needsRecords = kept.filter(\.isShown)      // as showRecords leaves them (MB-1159)
         }
         if config == nil { config = disk.config() }
         if channels.isEmpty, let kept = disk.board() {
@@ -1485,12 +1485,12 @@ final class AppModel {
     }
 
     /// What Needs you shows: core's records less the done ones seen here at that version, whose seen core may not
-    /// have had when it sent them, and less those with nothing to open (MB-1159: no post, channel, button, workflow,
-    /// agent or machine), which aren't counted either.
+    /// have had when it sent them, and less those with nothing to open or say (MB-1159: no post, channel, button,
+    /// workflow, agent or machine, and no title or message), which aren't counted either.
     private func showRecords() {
         let shown = coreRecords.filter {
             !($0.isDone && (recordsSeen[$0.id] ?? 0) >= $0.version) && (recordsDismissed[$0.id] ?? 0) < $0.version
-                && $0.opensSomething
+                && $0.isShown
         }
         if shown != needsRecords { needsRecords = shown }
         countNeedsYou()
