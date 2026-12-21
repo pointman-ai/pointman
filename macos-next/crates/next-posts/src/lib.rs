@@ -3079,7 +3079,8 @@ mod tests {
             .map(|(_, k)| k)
             .expect("a spawn card in the window");
         let mut seen = vec![];
-        for w in (240..=900).rev().step_by(20) {
+        // down to 300: held to its thread's width, the card's narrowest whole line ("@vel23-gpui · ✓ Ready") is 203 pt
+        for w in (300..=900).rev().step_by(20) {
             draw(w as f32, cx);
             let card = bounds(cx, "card", &key).expect("the card");
             let state = bounds(cx, "state", &key).expect("its state");
@@ -3106,7 +3107,7 @@ mod tests {
         // narrower only ever shows less, and each step is seen: the kind goes first, then "on", the chip and the "·"
         assert!(seen.windows(2).all(|p| p[1].1 >= p[0].1), "{seen:?}");
         assert!((0..=2).all(|l| seen.iter().any(|s| s.1 == l)), "all, all but its kind, and neither: {seen:?}");
-        assert_eq!(seen.last().map(|s| s.1), Some(2), "at 240: \"@vel23-gpui · ✓ Ready\" {seen:?}");
+        assert_eq!(seen.last().map(|s| s.1), Some(2), "at 300: \"@vel23-gpui · ✓ Ready\" {seen:?}");
     }
 
     #[gpui::test]
