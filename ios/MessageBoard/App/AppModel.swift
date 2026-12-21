@@ -1992,13 +1992,28 @@ final class AppModel {
             sidebarPick = SidebarPick(from) ?? sidebarPick
             if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
-            for route in carried { show(route, from: from) }
+            for route in carried {
+                // a thread opens beside its channel in its pane, not as a page over the panes; a resize, not a jump: where
+                // it was read to, with nothing marked (ThreadPlace)
+                if case .thread(let channel, let root, _) = route {
+                    ThreadPlace.carry(root)
+                    detailRoot = .channel(channel)
+                    detailPath = []
+                    Task {           // once its channel's pane is placed, beside it
+                        try? await Task.sleep(for: .milliseconds(100))
+                        NotificationCenter.default.post(name: .openThread, object: ThreadRef(channel: channel, root: root))
+                    }
+                } else {
+                    show(route, from: from)
+                }
+            }
         } else {
             var stack: [Route] = []
             if let detailRoot { stack.append(detailRoot) }
             stack += detailPath
             if detailPath.isEmpty, let t = paneThread?(), stack.last?.channelID == t.channel {
                 stack.append(.thread(t.channel, root: t.root))         // its thread, on top of it, as the phone opens one
+                ThreadPlace.carry(t.root)                       // where it was read to (ThreadPlace)
             }
             let to = sidebarPick?.tab ?? .board
             if tabs.contains(to) { tab = to } else { listSheet = to }      // a row that isn't a tab: its list's sheet
