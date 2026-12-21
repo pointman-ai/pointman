@@ -189,6 +189,9 @@ final class SecretPointerTests: XCTestCase {
             XCTAssertFalse(SecretPointers.isShare(text), text)
             XCTAssertEqual(PrivateCommands.name(text, commands: core), "secrets", "the typed get, run for you: \(text)")
         }
+        XCTAssertEqual(SecretPointers.gotName("  /secrets get rota.work\n"), "rota.work", "its answer leads with its chip")
+        XCTAssertNil(SecretPointers.gotName("/secrets get OPENAI_KEY --log"))
+        XCTAssertNil(SecretPointers.gotName("/secrets list"))
         XCTAssertEqual(SecretPointers.got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY")
         XCTAssertEqual(SecretPointers.blocks(SecretPointers.got("OPENAI_KEY")),
                        [.line([.text("/secrets get "), .secret("OPENAI_KEY")])], "an old chip, named once")

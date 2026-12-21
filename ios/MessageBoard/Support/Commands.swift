@@ -327,6 +327,8 @@ struct PrivateCommandSheet: View {
                 VStack(alignment: .leading, spacing: Space.m) {
                     Text(run.text).font(.mono(.callout)).foregroundStyle(.secondary).textSelection(.enabled)
                     if let reply {
+                        // `/secrets get NAME`: its chip first, to reveal and copy (MB-1155)
+                        if let name = SecretPointers.gotName(run.text) { SecretChip(name: name) }
                         ForEach(Array(PostSegments.split(reply).enumerated()), id: \.offset) { _, part in
                             switch part {
                             case .text(let text): MessageText(text: text)
