@@ -548,6 +548,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("needs_you_done", &["member_id", "message_id"]),
     ("agent_runs", &["trigger_message_id", "started_at"]),
     ("members", &["wake_machine_id", "spawned_machine_id"]),
+    ("questions", &["member_id"]),
+    ("permission_requests", &["created_at"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
     // batch C2a (channels.rs, status.rs, readstate.rs)

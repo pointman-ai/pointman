@@ -12,7 +12,7 @@ const PRESENCE_SECONDS: f64 = 120.0; // board.py: an agent's face stays this lon
 const LIVE_SECONDS: f64 = 600.0; // board.py: seen this recently, a session is using the board now
 const OPEN: [&str; 5] = ["busy", "idle", "shell", "open", "waiting"]; // sessions.py OPEN
 const QUIET: f64 = 15.0 * 60.0; // thread_status.py: a run with nothing for this long may be stuck
-const OFFLINE: f64 = 120.0; // a node not seen for this long is offline
+pub(crate) const OFFLINE: f64 = 120.0; // a node not seen for this long is offline
 const RECENT: f64 = 48.0 * 3600.0; // promises and waits older than this are left out
 
 /// Python's str.isspace, which counts the separators U+001C to U+001F too.

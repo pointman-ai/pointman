@@ -657,8 +657,11 @@ as the summary.
 | A person | Any spawned agent |
 | An agent | Only agents it spawned itself |
 
-It sets `members.despawned_at` and `wake = 0`, deletes the tokens, and posts a 🛑 card in the
-spawn thread (or `thread_id`). A `despawn` request then has the Mac remove the agent from
+It sets `members.despawned_at` and `wake = 0` and deletes the tokens. Its newest spawn card turns despawned where it
+is, and one quiet line goes in that card's thread, "Despawned by @y · its posts stay", which wakes no one (MB-1152);
+with no card to find (one deleted, or not the despawner's to see), it posts a 🛑 card where it was asked, as before.
+While a card is READY, it carries its agent's live state (`Spawn.live`: working, needs you, idle, online, offline;
+`server/spawn_live.py`), and a change in it is that card's `post.edited`, at most every 2 s. A `despawn` request then has the Mac remove the agent from
 `wake.toml` and delete its token file. **The folder and the posts stay.** Only agents made by
 spawning can be despawned.
 

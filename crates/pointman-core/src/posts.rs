@@ -4,7 +4,7 @@
 //! words name, convert.py `activity_pb`), in a fixed number of reads however many posts. A post naming what only
 //! Python resolves (a workflow, its run, a pane, terminal, milestone, sprint or Needs you record) goes to Python.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -191,6 +191,17 @@ pub async fn render(call: &Call, w: &Workspace, ids: &[i64]) -> Result<(Vec<Valu
             .collect()
     };
 
+    // the live states of the agents on READY spawn cards (blockrows.spawn_lives)
+    let ready: Vec<i64> = rows
+        .iter()
+        .filter(|r| r.kind == "spawn")
+        .filter_map(|r| spawn_card(&r.meta))
+        .filter(|s| s.get("status").and_then(Value::as_str) == Some("ready"))
+        .filter_map(|s| s.get("handle").and_then(Value::as_str))
+        .filter_map(|h| by_handle.get(&h.trim_start_matches('@').to_lowercase()).copied())
+        .collect();
+    let lives = spawn_lives(call, &ready).await?;
+
     // blocks, from their rows (blockrows.read)
     let mut blocks = blocks_of(call, &ids).await?;
 
@@ -269,7 +280,7 @@ pub async fn render(call: &Call, w: &Workspace, ids: &[i64]) -> Result<(Vec<Valu
         }
         let mut own = blocks.remove(&r.id).unwrap_or_default();
         for b in own.iter_mut() {
-            draw(b, r, &questions, &permissions, &by_handle)?;
+            draw(b, r, &questions, &permissions, &by_handle, &lives)?;
         }
 
         let mut a = json!({"post": {"id": format!("post_{}", r.id)}});
@@ -458,9 +469,10 @@ fn draw(
     questions: &HashMap<i64, Value>,
     permissions: &HashMap<i64, Value>,
     by_handle: &HashMap<String, i64>,
+    lives: &HashMap<i64, &'static str>,
 ) -> Result<(), ApiError> {
     if b.get("spawn").is_some() {
-        b["spawn"] = spawn(r, by_handle);
+        b["spawn"] = spawn(r, by_handle, lives);
     } else if b.get("extensionAnswer").is_some() {
         b["extensionAnswer"] = extension_answer(r.meta.get("extension").filter(|e| truthy(e)), by_handle)?;
     } else if let Some(ask) = b.get("ask") {
@@ -469,7 +481,7 @@ fn draw(
     }
     with_kids(b, &mut |_, kids| {
         for k in kids {
-            draw(k, r, questions, permissions, by_handle)?;
+            draw(k, r, questions, permissions, by_handle, lives)?;
         }
         Ok(())
     })
@@ -601,8 +613,8 @@ fn spawn_card(meta: &Map<String, Value>) -> Option<&Map<String, Value>> {
     (card.get("handle").is_some_and(truthy) && card.get("status").is_some_and(truthy)).then_some(card)
 }
 
-/// A /spawn card (blockrows.spawn_pb).
-fn spawn(r: &Row, by_handle: &HashMap<String, i64>) -> Value {
+/// A /spawn card (blockrows.spawn_pb): a READY one with its agent's live state from `lives`.
+fn spawn(r: &Row, by_handle: &HashMap<String, i64>, lives: &HashMap<i64, &'static str>) -> Value {
     let Some(card) = spawn_card(&r.meta).filter(|_| r.kind == "spawn") else { return json!({}) };
     let states = [
         ("spawning", "SPAWNING"),
@@ -616,6 +628,10 @@ fn spawn(r: &Row, by_handle: &HashMap<String, i64>) -> Value {
         out["state"] = s.into();
     }
     if let Some(m) = member_of(by_handle, card.get("handle")) {
+        let id = m["id"].as_str().and_then(|i| i.strip_prefix("mem_")).and_then(|n| n.parse::<i64>().ok());
+        if let Some(live) = id.and_then(|i| lives.get(&i)).filter(|_| out["state"] == "STATE_READY") {
+            out["live"] = format!("LIVE_{}", live.to_uppercase()).into();
+        }
         out["agent"] = m;
     }
     if let Some(m) = card.get("machine").filter(|m| truthy(m)) {
@@ -628,6 +644,80 @@ fn spawn(r: &Row, by_handle: &HashMap<String, i64>) -> Value {
         }
     }
     out
+}
+
+/// These agents' live states, by member id (spawn_live.py `live`): offline, needs_you, working, idle or online.
+async fn spawn_lives(call: &Call, ids: &[i64]) -> Result<HashMap<i64, &'static str>, ApiError> {
+    use crate::at_work::{OPEN, SESSION_SEEN};
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (db, now) = (&call.db, crate::now());
+    let members = db
+        .query(
+            "SELECT id, session_id, session_status, session_seen, (SELECT name FROM machines \
+             WHERE id = COALESCE(wake_machine_id, spawned_machine_id, machine_id)) FROM members WHERE id = ANY($1)",
+            &[&ids],
+        )
+        .await?;
+    let names: Vec<String> = members.iter().filter_map(|r| r.get::<_, Option<String>>(4)).collect();
+    let seen: HashMap<String, f64> = db
+        .query("SELECT name, last_seen FROM agents WHERE name = ANY($1)", &[&names])
+        .await?
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    let set = |rows: Vec<tokio_postgres::Row>| rows.iter().map(|r| r.get(0)).collect::<HashSet<i64>>();
+    let running = set(db
+        .query(
+            "SELECT DISTINCT member_id FROM agent_runs WHERE member_id = ANY($1) AND status IN ('running', 'cancelling')",
+            &[&ids],
+        )
+        .await?);
+    let asked = set(db
+        .query(
+            "SELECT member_id FROM questions WHERE member_id = ANY($1) AND state = 'open' UNION \
+             SELECT p.asked_by FROM permission_requests p WHERE p.asked_by = ANY($1) AND p.state = 'open' \
+             AND p.created_at >= COALESCE((SELECT MAX(started_at) FROM agent_runs r WHERE r.member_id = p.asked_by), 0)",
+            &[&ids],
+        )
+        .await?);
+    // its busiest resident pane, on any machine: blocked, working, idle
+    let mut resident: HashMap<i64, usize> = HashMap::new();
+    for r in db.query("SELECT member_id, state FROM resident_sessions WHERE member_id = ANY($1)", &[&ids]).await? {
+        if let Some(i) = ["blocked", "working", "idle"].iter().position(|s| *s == r.get::<_, String>(1)) {
+            let e = resident.entry(r.get(0)).or_insert(i);
+            *e = (*e).min(i);
+        }
+    }
+    let mut out = HashMap::new();
+    for m in &members {
+        let id: i64 = m.get(0);
+        let (sid, status, session_seen): (Option<String>, Option<String>, Option<f64>) = (m.get(1), m.get(2), m.get(3));
+        let session = status.as_deref().filter(|s| {
+            sid.as_deref().is_some_and(|s| !s.is_empty())
+                && OPEN.contains(s)
+                && session_seen.unwrap_or(0.0) > now - SESSION_SEEN
+        });
+        let pane = resident.get(&id).copied();
+        let node = m.get::<_, Option<String>>(4).and_then(|n| seen.get(&n).copied());
+        let state = if node.is_some_and(|t| now - t > crate::status::OFFLINE) {
+            "offline"
+        } else if asked.contains(&id) || pane == Some(0) || session == Some("waiting") {
+            "needs_you"
+        } else if running.contains(&id) || pane == Some(1) || session == Some("busy") {
+            "working"
+        } else if session.is_some() || pane == Some(2) {
+            "idle"
+        } else {
+            "online"
+        };
+        out.insert(id, state);
+    }
+    Ok(out)
 }
 
 /// An extension's answer as ext_commands.py keeps it on the post (blockrows.extension_answer).

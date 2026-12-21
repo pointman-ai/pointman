@@ -239,11 +239,14 @@ def test_agents_spawn_help_and_despawn_it(world):
                                      "dir": "~/agents/helper", "status": "spawning", "by": "scene"}
     node.take("spawn")
     assert _post(c, james, mid)["meta"]["spawn"]["status"] == "ready"
-    # done with it: /despawn, as the agent that spawned it
+    # done with it: /despawn, as the agent that spawned it: its card turns despawned where it is, and one quiet line
+    # goes in the card's thread, no new card (MB-1152)
     text, err = call(c, scene, "create_post", channel=f"ch_{ch}", blocks=["/despawn helper"])
-    assert not err and re.search(r'\] spawn: \{"agent":\{"id":"mem_\d+","name":"helper"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
-    card = _post(c, james, post_id(text))
+    assert not err and "Despawned by @scene · its posts stay" in text and f"in_thread: post_{mid}" in text, text
+    card = _post(c, james, mid)
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
+    assert card["meta"]["spawn"]["dir"] == "~/agents/helper" and card["body"].startswith("🛑 Despawned **helper**")
+    assert [p["id"] for p in posts_in(c, world["data"], james, ch) if p["kind"] == "spawn"] == [mid]
     assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
     assert "helper" not in [m["handle"] for m in members(c, james)]
     assert _post(c, james, mid)["author"]["handle"] == "scene"          # posts stay
@@ -263,7 +266,7 @@ def test_a_handle_as_shown_spawns_and_despawns(world):
     assert board.shown_names(conn) == [("Atlas [Grokbot]", "atlas-grokbot")]        # mentioned as written
     conn.close()
     text, err = call(c, james, "create_post", channel=ch, blocks=['/despawn "Atlas [Grokbot]"'])
-    assert not err and "STATE_DESPAWNED" in text, text
+    assert not err and "Despawned by @james · its posts stay" in text, text
     assert node.take("despawn")["params"]["handle"] == "atlas-grokbot"
     # brought back under a new spelling of the same handle: that's its name now, mentioned as written
     text, err = call(c, james, "create_post", channel=ch, blocks=['/spawn "Atlas (Grokbot)" codex studio'])
@@ -290,7 +293,7 @@ def test_a_persons_spawn_and_despawn_wake_no_one_else_in_the_channel(world):
     gone = say("/despawn helper")
     items = {i["id"]: i for i in board.pending_wakes(conn)["scene"]}
     conn.close()
-    assert items[card].get("skip") and items[gone].get("skip") and items.get(hello, {"skip": True}).get("skip"), items
+    assert items[card].get("skip") and all(items.get(i, {"skip": True}).get("skip") for i in (gone, hello)), items
 
 
 def didnt_run(world, who) -> str:
@@ -313,10 +316,12 @@ def test_who_may_despawn(world):
     assert not err and "only @scene or a person" in didnt_run(world, james), text
     # a person can take away any of them; something never spawned can't be
     r = c.post(f"/api/channels/{ch}/messages", json={"body": "/despawn helper"}, headers=james)
-    assert r.status_code == 200 and r.json()["kind"] == "spawn" and r.json()["author"]["handle"] == "james"
+    assert r.status_code == 200 and r.json()["body"] == "Despawned by @james · its posts stay"
+    assert r.json()["author"]["handle"] == "james"
     r = c.post(f"/api/channels/{ch}/messages", json={"body": "/despawn scene"}, headers=james)
     assert r.status_code == 400 and "wasn't spawned" in r.json()["detail"]
-    assert c.post(f"/api/channels/{ch}/messages", json={"body": "/despawn thumbs"}, headers=james).json()["kind"] == "spawn"
+    assert c.post(f"/api/channels/{ch}/messages", json={"body": "/despawn thumbs"}, headers=james).json()["body"] == (
+        "Despawned by @james · its posts stay")
 
 
 def test_a_post_is_the_only_way_to_spawn_and_the_card_shows_who_posted(world):
@@ -526,10 +531,12 @@ def test_spawn_and_despawn_as_the_terminal_does(world):
     assert f"says hello in ch_{ch}" in said
     assert posts_in(c, world["data"], james, ch)[-1]["meta"]["spawn"]["handle"] == "thumbs"
     world["node"].take("spawn")                        # this node sets it up
-    # a despawn with no channel goes where the agent was spawned
+    # a despawn with no channel goes where the agent was spawned: its card, turned despawned, and a line under it
     said = run(c, james, "/despawn thumbs").json()["reply"]
     assert said.replace("**", "").startswith("Despawned thumbs: no more sessions on studio")
-    assert posts_in(c, world["data"], james, ch)[-1]["meta"]["spawn"]["status"] == "despawned"
+    *posts, line = posts_in(c, world["data"], james, ch)
+    assert [p["meta"]["spawn"]["status"] for p in posts if p["kind"] == "spawn"] == ["despawned"]
+    assert line["body"] == "Despawned by @james · its posts stay"
     # no machine named: core picks one, as /spawn does; one it doesn't know is refused
     assert "Codex CLI on studio" in run(c, james, "/spawn docs codex", ch).json()["reply"]
     r = run(c, james, "/spawn more codex nixos", ch)
@@ -757,11 +764,14 @@ def test_v1_posts_carry_the_spawn_card(world):
     assert spawn["label"] and post["author"] == {"id": james_id, "name": "james"}
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
     node.take("spawn")                                 # studio's node sets it up
-    assert card(posts()[f"post_{mid}"])["state"] == "STATE_READY"
+    ready = card(posts()[f"post_{mid}"])
+    assert ready["state"] == "STATE_READY" and ready["live"].startswith("LIVE_"), ready   # with its live state
+    # a despawn turns the same card despawned, with no live state (MB-1152)
     gone = c.post(f"/api/channels/{ch}/messages", json={"body": "/despawn helper"}, headers=james).json()["id"]
-    despawned = posts()[f"post_{gone}"]
-    assert (card(despawned)["agent"], card(despawned)["state"], despawned["author"]) == (
-        {"id": helper, "name": "helper"}, "STATE_DESPAWNED", {"id": james_id, "name": "james"})
+    despawned = posts()[f"post_{mid}"]
+    assert (card(despawned)["agent"], card(despawned)["state"], despawned["author"], "live" in card(despawned)) == (
+        {"id": helper, "name": "helper"}, "STATE_DESPAWNED", {"id": james_id, "name": "james"}, False)
+    assert card(c.get(f"{BASE}/posts/post_{gone}", headers=james).json()["post"]) is None
     # a failed one says why
     bad = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
     node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")
@@ -808,3 +818,81 @@ def test_a_node_hears_which_agents_are_despawned(world, monkeypatch):
     r = c.get("/v1/node/agents", params={"machine": "laptop"}, headers=mac)
     assert r.status_code == 403 and "studio" in r.json()["error"]["message"], r.text
     assert c.get("/v1/node/agents", headers=mac).status_code == 422
+
+
+def test_a_spawn_card_shows_its_agents_live_state(world):
+    """MB-1152 (MB-1151's Agent Thread): a READY card carries what its agent is doing now, from what core knows: its
+    runs, its resident panes and questions, and its machine's node. A change gives its card a post.edited, so the
+    apps redraw it with no polling."""
+    from messageboard.server import spawn_live
+
+    c, james, ch, node, data = (world[k] for k in ("c", "james", "ch", "node", "data"))
+    mid = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn helper codex studio"}, headers=james).json()["id"]
+    node.take("spawn")
+    conn = db.connect(data / "board.db")
+    helper = board.member_by_handle(conn, "helper")["id"]
+    studio = names.known_machine(conn, "studio")
+    now = db.now()
+
+    def state(sql: str = "", *args) -> str:
+        if sql:
+            conn.execute(sql, args)
+        return spawn_live.live(conn, [helper], now)[helper]
+
+    conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?) ON CONFLICT (name) DO UPDATE "
+                 "SET last_seen = excluded.last_seen", (now,))
+    conn.execute("UPDATE agent_runs SET status = 'done' WHERE member_id = ?", (helper,))
+    known: dict[int, str] = {}
+    assert spawn_live.changed(conn, known, now) == [] and known[helper] == "online"   # the first pass only learns
+    assert state() == "online"
+    assert state("INSERT INTO resident_sessions (machine_id, member_id, state, updated_at) VALUES (?, ?, 'idle', ?)",
+                 studio, helper, now) == "idle"
+    assert state("UPDATE resident_sessions SET state = 'working' WHERE member_id = ?", helper) == "working"
+    assert state("UPDATE resident_sessions SET state = 'blocked' WHERE member_id = ?", helper) == "needs_you"
+    assert state("DELETE FROM resident_sessions WHERE member_id = ?", helper) == "online"
+    run = open_run(data, "helper", mid)
+    assert state() == "working"
+    # stopped on a person: a permission it asked for since its run started; one from before it doesn't count
+    conn.execute("""INSERT INTO permission_requests (workspace_id, channel_id, message_id, asked_by, machine_id, rule,
+                    list, file, why, created_at, updated_at) VALUES (1, ?, ?, ?, ?, 'Bash(x)', 'allow', 'f', 'w', ?, ?)""",
+                 (ch, mid, helper, studio, now + 1, now + 1))
+    assert state() == "needs_you"
+    assert state("UPDATE permission_requests SET created_at = 0 WHERE asked_by = ?", helper) == "working"
+    # its node unseen for 2 minutes: offline, whatever else
+    assert state("UPDATE agents SET last_seen = ? WHERE name = 'studio'", now - 121) == "offline"
+    # the card says so, and the change was the card's post.edited
+    edited = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events WHERE kind = 'post.edited' AND subject = ?",
+                          (mid,)).fetchone()[0]
+    assert spawn_live.changed(conn, known, now) == [mid] and known[helper] == "offline"
+    assert conn.execute("SELECT 1 FROM events WHERE kind = 'post.edited' AND subject = ? AND id > ?",
+                        (mid, edited)).fetchone()
+    assert spawn_live.changed(conn, known, now) == []          # nothing new, nothing sent
+    spawn = next(b["spawn"] for b in c.get(f"{BASE}/posts/post_{mid}", headers=james).json()["post"]["blocks"]
+                 if "spawn" in b)
+    assert (spawn["state"], spawn["live"]) == ("STATE_READY", "LIVE_OFFLINE")
+    conn.execute("UPDATE agent_runs SET status = 'done' WHERE id = ?", (run,))
+    conn.close()
+
+
+def test_a_despawn_line_wakes_no_one_following_the_cards_thread(world):
+    """MB-1152: the despawn's quiet line goes in its card's thread, where other agents may follow: it's for people,
+    and wakes none of them. An agent with no card to find (its card deleted) gets today's card where it was asked."""
+    c, james, ch, node, data = (world[k] for k in ("c", "james", "ch", "node", "data"))
+    say = lambda body, **kw: c.post(f"/api/channels/{ch}/messages", json={"body": body, **kw},  # noqa: E731
+                                   headers=james).json()["id"]
+    card = say("/spawn helper codex studio")
+    node.take("spawn")
+    scene = make_token(data, "scene", "member", "agent")
+    conn = db.connect(data / "board.db")
+    conn.execute("UPDATE members SET wake = 1 WHERE handle = 'scene'")
+    conn.execute("INSERT INTO thread_follows (member_id, post_id, reason, followed_at) VALUES "
+                 "((SELECT id FROM members WHERE handle = 'scene'), ?, 'manual', 0)", (card,))
+    line = say("/despawn helper")
+    assert board.message(conn, line)["in_thread"] == card and board.message(conn, line)["kind"] == "message"
+    assert all(i["id"] != line or i.get("skip") for i in board.pending_wakes(conn).get("scene", []))
+    say("/spawn thumbs codex studio")
+    node.take("spawn")
+    conn.execute("UPDATE messages SET deleted = 1 WHERE kind = 'spawn' AND body LIKE '%thumbs%'")
+    gone = say("/despawn thumbs")
+    assert board.message(conn, gone)["kind"] == "spawn" and board.message(conn, gone)["in_thread"] is None
+    conn.close()

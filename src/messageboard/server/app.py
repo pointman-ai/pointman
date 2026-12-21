@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawn_live, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1 import secrets as v1_secrets
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
@@ -897,6 +897,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("auto mode's ready check failed")
                 await asyncio.sleep(30)
 
+        async def spawn_live_watch():
+            """Spawn cards' live state (spawn_live.py, MB-1152): an agent's cards get a post.edited when its state
+            changes, at most every EVERY seconds, and every 30 s for what time alone changes (a node gone offline)."""
+            known: dict[int, str] = {}
+            while not changes.closing:
+                if await db.moving(db_path):
+                    continue
+                seen = changes.version
+                try:
+                    await asyncio.to_thread(spawn_live.watch, db_path, known)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("spawn cards' live state: a pass failed")
+                await asyncio.sleep(spawn_live.EVERY)
+                await changes.wait(seen, 30)
+
         async def needs_you_watch():
             """Each person's Needs you, looked at again when a post, a mention or a DM changes (at most once a
             second), and every 30 s for what time alone changes (a run gone quiet): a change is their
@@ -985,6 +1000,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         calls_task = asyncio.create_task(calls_clock())
         workflows_task = asyncio.create_task(workflows_clock())
         needs_you = asyncio.create_task(needs_you_watch())
+        spawn_lives = asyncio.create_task(spawn_live_watch())
         mirror = asyncio.create_task(mirroring())
         clock_task = asyncio.create_task(clock())
         waker = asyncio.create_task(core_wakes())
@@ -1015,6 +1031,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             calls_task.cancel()
             workflows_task.cancel()
             needs_you.cancel()
+            spawn_lives.cancel()
             router.cancel()
             indexer.cancel()
             note_writer.cancel()
