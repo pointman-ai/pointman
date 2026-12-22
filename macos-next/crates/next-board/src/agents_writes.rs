@@ -348,11 +348,15 @@ impl FixtureAgents {
 
     /// A form's Sign in yourself: browser's `signin` pane at once, waiting for Save; a form without `start` (gdrive's),
     /// the go link to open in your browser.
-    pub fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
+    pub fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>, post: Option<&str>) -> Result<(), String> {
         if let Some(why) = self.refuse.take() {
             return Err(format!("{SIGN_IN_REFUSED}: {why}"));
         }
-        self.form_acts.push(format!("CreateSignIn {ext}/{form} {label} on {machine}{}", start.map(|s| format!(" at {s}")).unwrap_or_default()));
+        self.form_acts.push(format!(
+            "CreateSignIn {ext}/{form} {label} on {machine}{}{}",
+            start.map(|s| format!(" at {s}")).unwrap_or_default(),
+            post.map(|p| format!(" for {p}")).unwrap_or_default()
+        ));
         let item = format!("{ext}.{label}");
         let made = match start {
             Some(_) => serde_json::json!({"id": "sgn_1", "state": "STATE_CODE", "secret": {"name": item}, "pane": {"open": "signin", "target": {"session": "sgn_1"}}}),

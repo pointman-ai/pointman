@@ -584,6 +584,9 @@ fn ws(id: &str) -> Value {
     json!({"id": id})
 }
 
+/// MB-1190: RunCommand ran a form's verb but answered no card (a core from before MB-1190 refuses it instead)
+pub const FORM_CARD_MISSING: &str = "Core made no card for it, so nothing would show how it went. Try again in a moment.";
+
 /// RunCommand's request: the command's name, the rest of the line, and the thread it was typed in.
 fn run_command_request(command: &str, args: &str, thread: Option<&str>) -> Value {
     let mut req = json!({"command": command, "args": args});
@@ -1860,6 +1863,7 @@ fn apply(shared: &Shared, event: pb::Event) {
                 // its thread's files, and the files it shows, again (files.rs)
                 files::post_moved(shared, &thread, Some(&post));
                 sign_in_cards::read_again(shared, p.activity.as_option());
+                sign_in_cards::read_card_again(shared, Some(&post));
                 warm::replied(&mut shared.state.lock().unwrap(), &post);
                 sides::keep(shared, post, p.activity.into_option());
             }
@@ -1874,6 +1878,7 @@ fn apply(shared: &Shared, event: pb::Event) {
             let p = *p;
             files::post_moved(shared, &thread, p.post.as_option());
             sign_in_cards::read_again(shared, p.activity.as_option());
+            sign_in_cards::read_card_again(shared, p.post.as_option());
             sides::changed(shared, p.post.into_option(), p.activity.into_option());
             shared.changed();
         }
@@ -2577,6 +2582,39 @@ impl Board for LiveBoard {
             }
             Err(e) => Err(next_board::SendError(e)),
         }
+    }
+
+    /// MB-1190: a form's verb, run where it was typed: core's card for it, which the form then passes on. Refused or
+    /// offline: core's words, and the line stays in the box.
+    fn run_form_command(&mut self, command: &str, args: &str, channel: &str, in_thread: Option<&str>) -> Result<String, next_board::SendError> {
+        if let Some(why) = self.withheld(&format!("/{command}"), None) {
+            return Err(next_board::SendError(why));
+        }
+        let mut req = run_command_request(command, args, Some(channel));
+        if let Some(root) = in_thread {
+            req["inThread"] = json!({"id": root});
+        }
+        let done: Result<pb::RunCommandResponse, String> = call(&self.client, "RunCommand", req);
+        let post = done.map_err(next_board::SendError)?.post.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty());
+        // the card shows up through the thread's events; ask again in case it's late
+        self.shared.want(Want::Posts(channel.to_string()));
+        post.ok_or_else(|| next_board::SendError(FORM_CARD_MISSING.into()))
+    }
+
+    /// MB-1190: CancelCommand on a command's card, on the writer, so the form closes at once; core moves the card (and
+    /// says no to anyone but whoever ran it), and a refusal's line waits for the app (`take_refused`).
+    fn cancel_command(&mut self, post: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("cancelling a command", None) {
+            return Err(why);
+        }
+        writes::send(&self.shared, &self.client, writes::Job {
+            method: "CancelCommand",
+            req: json!({"post": {"id": post}}),
+            late: None,
+            back: Box::new(|_, e| Some(format!("Couldn't cancel it: {}", writes::words(e)))),
+            took: Box::new(|_, _| {}),
+        });
+        Ok(())
     }
 
     /// Zeroes its counts here at once, and tells core. Needs you keeps it (VEL-160), and so does the Inbox (VEL-197).
@@ -4079,13 +4117,17 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().approvals.sign_in.clone()
     }
 
-    fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
+    fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>, post: Option<&str>) -> Result<(), String> {
         if let Some(why) = self.withheld("signing in", None) {
             return Err(why);
         }
         let mut req = json!({"extension": {"id": ext}, "nodes": [{"name": machine}], "form": form, "label": label});
         if let Some(start) = start {
             req["start"] = json!(start);
+        }
+        // MB-1190: the command's card: core moves it as the sign-in goes
+        if let Some(post) = post {
+            req["post"] = json!({"id": post});
         }
         approvals::start_form_sign_in(&self.shared, &self.client, req);
         Ok(())

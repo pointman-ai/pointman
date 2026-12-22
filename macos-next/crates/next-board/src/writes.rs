@@ -99,7 +99,7 @@ pub fn provisional(post: &Post, thread: &str, thread_title: &str, channel: Optio
 }
 
 impl FixtureBoard {
-    fn find_post(&self, id: &str) -> Option<(String, Post)> {
+    pub(crate) fn find_post(&self, id: &str) -> Option<(String, Post)> {
         for (thread, posts) in &self.posts {
             if let Some(p) = posts.iter().find(|p| p.id == id) {
                 return Some((thread.clone(), p.clone()));

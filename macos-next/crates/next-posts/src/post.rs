@@ -194,6 +194,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         }
         match (left.as_mut(), &b.family) {
             (Some(0), Some(Family::Text(_))) => {}
+            // MB-1190: a form's card says what its words say
+            (_, Some(Family::Text(_))) if crate::command_card::hides_words(post) => {}
             (Some(l), Some(Family::Text(t))) => {
                 let (words, used) = fold::cut(&t.markdown, *l);
                 *l -= used;

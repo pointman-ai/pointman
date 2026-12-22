@@ -32,6 +32,12 @@ pub fn holds_secret(text: &str) -> bool {
     secret_add(text).is_some_and(|(_, value)| value.is_some())
 }
 
+/// MB-1190: a core from before command cards turns a form's verb down as only the app's to open ("Open /gdrive add in
+/// the app to fill in its Google account"): the form then opens without a card, as it did before.
+pub fn older_core(why: &str) -> bool {
+    why.contains("Open /") && why.contains(" in the app to fill in ")
+}
+
 /// `/secrets add NAME [value]` (VEL-205): its name, and the value when one follows it, for the store form. None for
 /// anything else, and for the exact pointer a store posts (`/secrets add NAME pointman://secret/NAME`), which is core's.
 pub fn secret_add(text: &str) -> Option<(String, Option<String>)> {
