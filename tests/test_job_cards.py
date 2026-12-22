@@ -180,3 +180,26 @@ def test_a_sign_in_cancelled_from_its_card_stores_nothing(node):  # noqa: F811
     assert got["used_at"] is not None and got["error"] == "cancelled by whoever ran it"
     assert "finish-sign-in#" not in c.get(urlparse(url).path, follow_redirects=False).headers.get("location", "")
     assert card(c, app, post)[1]["cancelled"] is True
+
+
+def test_a_sign_in_that_never_registers_expires(node):  # noqa: F811
+    """Its start job ends done, but no sign-in ever comes: the card expires 30 minutes after it was made, as a form's
+    card does (loupe, [116296]), rather than staying In progress for good."""
+    c = node["c"]
+    app = app_token(node["data"], "james", "iPhone")
+    ch = f"ch_{channel(node['data'], 'Sheep', 'james', 'hi')}"
+    post = slash(c, app, "/sign-in sheep --nodes studio", channel={"id": ch}).json()["post"]["id"]
+    conn = db.connect(node["data"] / "board.db")
+    try:
+        with db.transaction(conn):     # the stand-in node registers at once: here, nothing did
+            conn.execute("UPDATE job_cards SET sign_in_id = NULL WHERE post_id = ?", (int(post[5:]),))
+            conn.execute("UPDATE requests SET status = 'done' WHERE post_id = ?", (int(post[5:]),))
+        job_cards.sweep(conn)
+        assert card(c, app, post)[1]["state"] == "STATE_RUNNING"                # not yet: it may still come
+        with db.transaction(conn):
+            conn.execute("UPDATE job_cards SET started_at = started_at - 1801 WHERE post_id = ?", (int(post[5:]),))
+        assert job_cards.sweep(conn) == 1
+    finally:
+        conn.close()
+    said, a = card(c, app, post)
+    assert (a["state"], a["expired"]) == ("STATE_FAILED", True) and said.endswith("expired.")

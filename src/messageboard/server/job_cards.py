@@ -20,6 +20,7 @@ jobs end. Run anywhere else (the CLI with no channel), each keeps today's privat
 from __future__ import annotations
 
 from . import board, db, names
+from .form_cards import UNSTARTED
 
 VERBS = {"add": ("Adding", "Added", "on"), "remove": ("Removing", "Removed", "from"),
          "upgrade": ("Upgrading", "Upgraded", "on")}
@@ -172,6 +173,8 @@ def _sign_in(conn, c) -> None:
         if start is not None and start["status"] in ("failed", "cancelled"):
             _end(conn, c, "failed", f"Signing in to {c['name']} didn't work: "
                  f"{_sentence(start['message'] or 'it failed')}", why=start["message"])
+        elif db.now() - c["started_at"] > UNSTARTED:     # no sign-in ever registered: as a form's card (loupe, [116296])
+            _end(conn, c, "expired", f"Signing in to {c['name']} expired.")
         return
     s = load(conn, c["workspace_id"], [c["sign_in_id"]]).get(str(c["sign_in_id"]))
     if s is None or s["state"] in ("waiting", "finishing"):
