@@ -1087,15 +1087,22 @@ pub fn list_rows(
     let id = format!("{key}-all");
     let all = ctx.state.borrow().expanded.contains(&id);
     let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
-    let shown = match limit {
-        Some(n) if !all => l.items.len().min(n),
-        _ => l.items.len(),
+    // EXT-231: with `page` too, the spawn roster's pager: `limit` rows, then "Show N more" opens pages of `page`
+    let paged = limit.zip(l.page.filter(|n| *n > 0).map(|n| (n as usize).min(100)));
+    let shown = match (paged, limit) {
+        (Some((few, per)), _) => {
+            let (s, k): (_, &str) = (ctx.state.borrow(), key.as_ref());
+            let open = s.expanded.contains(&crate::roster::open_key(k));
+            crate::roster::shown_in(l.items.len(), open, s.roster_page.get(k).copied().unwrap_or(0), few, per)
+        }
+        (None, Some(n)) if !all => 0..l.items.len().min(n),
+        _ => 0..l.items.len(),
     };
     let style = l.style.to_i32();
     let now = fmt::now();
     let mut col = div().flex().flex_col().gap(rems(if style == 2 { 0.5 } else { 0.0 }));
     let base = Base::new(p);
-    for (i, it) in l.items.iter().take(shown).enumerate() {
+    for (i, it) in l.items.iter().enumerate().skip(shown.start).take(shown.len()) {
         let sub = it
             .markdown
             .as_deref()
@@ -1112,6 +1119,7 @@ pub fn list_rows(
         let c2 = ctx.clone();
         let el = div()
             .id(SharedString::from(format!("{key}-{i}")))
+            .debug_selector(|| format!("list-row {key}-{i}"))
             .flex()
             .gap(rems(0.6))
             .text_size(rems(0.875))
@@ -1123,7 +1131,7 @@ pub fn list_rows(
                 )
             })
             .when(style == 2, |d| d.p(rems(0.7)).rounded(rems(0.6)).bg(p.surface).border_1().border_color(p.edge))
-            .when(style == 1 && i > 0, |d| d.border_t_1().border_color(p.edge))
+            .when(style == 1 && i > shown.start, |d| d.border_t_1().border_color(p.edge))
             .when(style == 1, |d| d.py(rems(0.5)))
             .when(style == 3, |d| d.py(rems(0.15)))
             .when(style == 4, |d| d.pb(rems(0.6)))
@@ -1152,7 +1160,9 @@ pub fn list_rows(
             });
         col = col.child(row(i, it, el));
     }
-    if limit.is_some_and(|n| l.items.len() > n) {
+    if let Some((few, per)) = paged {
+        col = col.children(crate::roster::pager(key, l.items.len(), few, per, ctx, bx.index, p));
+    } else if limit.is_some_and(|n| l.items.len() > n) {
         let (c2, index) = (ctx.clone(), bx.index);
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", l.items.len()) };
         col = col.child(more_button(p, SharedString::from(id.clone()), label, move |_, cx| {
