@@ -311,6 +311,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands/{command}:run`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/{command}:run/post(runCommand)`.
     func runCommand(_ input: Operations.RunCommand.Input) async throws -> Operations.RunCommand.Output
+    /// Stop a command you ran, by its card (MB-1190): a form verb's card is Cancelled and its sign-in's jobs cancelled; an extension verb still running has its job cancelled. Only whoever ran it. One that has ended already is left as it is, and answered.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands:cancel/post(cancelCommand)`.
+    func cancelCommand(_ input: Operations.CancelCommand.Input) async throws -> Operations.CancelCommand.Output
     /// Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.
@@ -1990,6 +1995,21 @@ extension APIProtocol {
         body: Operations.RunCommand.Input.Body
     ) async throws -> Operations.RunCommand.Output {
         try await runCommand(Operations.RunCommand.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Stop a command you ran, by its card (MB-1190): a form verb's card is Cancelled and its sign-in's jobs cancelled; an extension verb still running has its job cancelled. Only whoever ran it. One that has ended already is left as it is, and answered.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands:cancel/post(cancelCommand)`.
+    internal func cancelCommand(
+        path: Operations.CancelCommand.Input.Path,
+        headers: Operations.CancelCommand.Input.Headers = .init(),
+        body: Operations.CancelCommand.Input.Body
+    ) async throws -> Operations.CancelCommand.Output {
+        try await cancelCommand(Operations.CancelCommand.Input(
             path: path,
             headers: headers,
             body: body

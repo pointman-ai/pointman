@@ -410,9 +410,9 @@ enum ExtensionSignIn {
 
     /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (channel 10562 [10822]).
     /// `start`: the https page Sign in yourself opens at (EXT-156).
-    static func start(_ f: ExtensionForm, label: String, start: String? = nil, api: API, ws: String) async throws -> State {
+    static func start(_ f: ExtensionForm, label: String, start: String? = nil, post: Int? = nil, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) {
-            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, start: start, in: ws)
+            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, start: start, post: post, in: ws)
         }
     }
 

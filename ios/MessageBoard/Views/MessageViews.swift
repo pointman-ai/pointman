@@ -851,8 +851,9 @@ struct Composer: View {
                     .accessibilityIdentifier("composer")
                 Button {
                     if let taken = SecretDraft.taken(from: text, model: model, channel: mentions.channel) {
-                        text = ""                         // never posted
-                        secret = taken
+                        let typed = text
+                        text = ""                         // never posted: a form's command leaves its card (MB-1190)
+                        CommandCard.open(taken, typed: typed, thread: mentions.thread, model: model, text: $text, draft: $secret)
                         return
                     }
                     if let name = PrivateCommands.name(text, commands: model.boardCommands) {
@@ -885,7 +886,7 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
-        .secretCommands($text, draft: $secret, channel: mentions.channel) { line in
+        .secretCommands($text, draft: $secret, channel: mentions.channel, thread: mentions.thread) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()
@@ -980,6 +981,8 @@ private extension UITextInput where Self: UIView {
 struct MentionContext: Hashable {
     var channel: Int? = nil
     var asset: Int? = nil
+    /// the thread the box replies in, by its first post: where a command's card goes (MB-1190)
+    var thread: Int? = nil
 }
 
 /// While the word being typed starts with @: who's in this channel, then the

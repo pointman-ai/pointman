@@ -4450,6 +4450,48 @@ extension Components {
                 case since
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CancelCommandRequest`.
+        internal struct CancelCommandRequest: Codable, Hashable, Sendable {
+            /// The command's card: the post RunCommand answered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CancelCommandRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// - Remark: Generated from `#/components/schemas/CancelCommandRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CancelCommandRequest`.
+            ///
+            /// - Parameters:
+            ///   - post: The command's card: the post RunCommand answered.
+            ///   - workspace:
+            internal init(
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.post = post
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CancelCommandResponse`.
+        internal struct CancelCommandResponse: Codable, Hashable, Sendable {
+            /// The card, as it is now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CancelCommandResponse/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// Creates a new `CancelCommandResponse`.
+            ///
+            /// - Parameters:
+            ///   - post: The card, as it is now.
+            internal init(post: Components.Schemas.PostRef? = nil) {
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
         internal struct CancelFrame: Codable, Hashable, Sendable {
             /// The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
@@ -7832,6 +7874,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/note`.
             internal var note: Swift.String?
+            /// The card it belongs to (MB-1190): the form verb's post RunCommand made, run by you. Core moves that card once it's sealed; with it, `channel` is ignored and no second post is made.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/post`.
+            internal var post: Components.Schemas.PostRef?
             /// The post of an agent's request for it, which this answers on its card.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/request`.
@@ -7849,6 +7895,7 @@ extension Components {
             ///   - channel: The channel it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
             ///   - expiresIn: Only for something short-lived: how long it lasts, at most a year.
             ///   - note: What it's for.
+            ///   - post: The card it belongs to (MB-1190): the form verb's post RunCommand made, run by you. Core moves that card once it's sealed; with it, `channel` is ignored and no second post is made.
             ///   - request: The post of an agent's request for it, which this answers on its card.
             ///   - secret: The item, like GRAFANA_API_KEY.
             ///   - workspace:
@@ -7857,6 +7904,7 @@ extension Components {
                 channel: Components.Schemas.ChannelRef? = nil,
                 expiresIn: Swift.String? = nil,
                 note: Swift.String? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 request: Components.Schemas.PostRef? = nil,
                 secret: Components.Schemas.SecretRef,
                 workspace: Components.Schemas.WorkspaceRef? = nil
@@ -7865,6 +7913,7 @@ extension Components {
                 self.channel = channel
                 self.expiresIn = expiresIn
                 self.note = note
+                self.post = post
                 self.request = request
                 self.secret = secret
                 self.workspace = workspace
@@ -7874,6 +7923,7 @@ extension Components {
                 case channel
                 case expiresIn
                 case note
+                case post
                 case request
                 case secret
                 case workspace
@@ -7926,6 +7976,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/nodes`.
             internal var nodes: [Components.Schemas.MachineRef]?
+            /// The card it belongs to (MB-1190): the form verb's post RunCommand made, run by you, for this extension. Core moves that card as the sign-in goes; with it, `channel` is ignored and no second post is made.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/post`.
+            internal var post: Components.Schemas.PostRef?
             /// Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/start`.
@@ -7940,6 +7994,7 @@ extension Components {
             ///   - form: One of its accounts: the credential form's id.
             ///   - label: For a form whose item has {label}: which account.
             ///   - nodes: The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
+            ///   - post: The card it belongs to (MB-1190): the form verb's post RunCommand made, run by you, for this extension. Core moves that card as the sign-in goes; with it, `channel` is ignored and no second post is made.
             ///   - start: Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
             ///   - workspace:
             internal init(
@@ -7948,6 +8003,7 @@ extension Components {
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
                 nodes: [Components.Schemas.MachineRef]? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 start: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
@@ -7956,6 +8012,7 @@ extension Components {
                 self.form = form
                 self.label = label
                 self.nodes = nodes
+                self.post = post
                 self.start = start
                 self.workspace = workspace
             }
@@ -7965,6 +8022,7 @@ extension Components {
                 case form
                 case label
                 case nodes
+                case post
                 case start
                 case workspace
             }
@@ -11796,6 +11854,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/askedOn`.
             internal var askedOn: Components.Schemas.DeviceRef?
+            /// Given up by whoever ran it (MB-1190): state stays STATE_FAILED, so an app from before this draws it as failed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/cancelled`.
+            internal var cancelled: Swift.Bool?
             /// The command, by its kind (resolve.render).
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/command`.
@@ -11804,12 +11866,24 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/error`.
             internal var error: Swift.String?
+            /// Nobody finished it in time (MB-1190): core sets it at the sign-in's give-up time, 30 minutes for a form that never started one. State stays STATE_FAILED, as for `cancelled`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/expired`.
+            internal var expired: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/extension`.
             internal var _extension: Components.Schemas.ExtensionRef?
+            /// A form verb's card: the credential form's id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/form`.
+            internal var form: Swift.String?
             /// The job that runs it, on its machine's node.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/job`.
             internal var job: Components.Schemas.JobRef?
+            /// A form verb's card: the account's label (aurelio), if the form has one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/label`.
+            internal var label: Swift.String?
             /// The machine it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/machine`.
@@ -11826,6 +11900,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/problems`.
             internal var problems: [Swift.String]?
+            /// A form verb's card (MB-1190, `/gdrive add aurelio`): the sign-in it started, once there is one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/signIn`.
+            internal var signIn: Components.Schemas.SignInRef?
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/state`.
             internal var state: Components.Schemas.ExtensionAnswerState?
             /// The button tapped to run it again, by its title, and who tapped it.
@@ -11834,65 +11912,93 @@ extension Components {
             internal var tapped: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/tappedBy`.
             internal var tappedBy: Components.Schemas.MemberRef?
+            /// The command as typed (/gdrive add aurelio).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/text`.
+            internal var text: Swift.String?
             /// Creates a new `ExtensionAnswer`.
             ///
             /// - Parameters:
             ///   - askedBy: Who asked for it.
             ///   - askedOn: The device a pane its answer opens goes to: the asking app's.
+            ///   - cancelled: Given up by whoever ran it (MB-1190): state stays STATE_FAILED, so an app from before this draws it as failed.
             ///   - command: The command, by its kind (resolve.render).
             ///   - error: Failed: why.
+            ///   - expired: Nobody finished it in time (MB-1190): core sets it at the sign-in's give-up time, 30 minutes for a form that never started one. State stays STATE_FAILED, as for `cancelled`.
             ///   - _extension:
+            ///   - form: A form verb's card: the credential form's id.
             ///   - job: The job that runs it, on its machine's node.
+            ///   - label: A form verb's card: the account's label (aurelio), if the form has one.
             ///   - machine: The machine it runs on.
             ///   - name: The extension's name, as people know it.
             ///   - pane: The pane its answer opened.
             ///   - problems: Done, with what its answer couldn't hold, or a pane it couldn't open.
+            ///   - signIn: A form verb's card (MB-1190, `/gdrive add aurelio`): the sign-in it started, once there is one.
             ///   - state:
             ///   - tapped: The button tapped to run it again, by its title, and who tapped it.
             ///   - tappedBy:
+            ///   - text: The command as typed (/gdrive add aurelio).
             internal init(
                 askedBy: Components.Schemas.MemberRef? = nil,
                 askedOn: Components.Schemas.DeviceRef? = nil,
+                cancelled: Swift.Bool? = nil,
                 command: Swift.String? = nil,
                 error: Swift.String? = nil,
+                expired: Swift.Bool? = nil,
                 _extension: Components.Schemas.ExtensionRef? = nil,
+                form: Swift.String? = nil,
                 job: Components.Schemas.JobRef? = nil,
+                label: Swift.String? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 name: Swift.String? = nil,
                 pane: Components.Schemas.ExtensionAnswerPane? = nil,
                 problems: [Swift.String]? = nil,
+                signIn: Components.Schemas.SignInRef? = nil,
                 state: Components.Schemas.ExtensionAnswerState? = nil,
                 tapped: Swift.String? = nil,
-                tappedBy: Components.Schemas.MemberRef? = nil
+                tappedBy: Components.Schemas.MemberRef? = nil,
+                text: Swift.String? = nil
             ) {
                 self.askedBy = askedBy
                 self.askedOn = askedOn
+                self.cancelled = cancelled
                 self.command = command
                 self.error = error
+                self.expired = expired
                 self._extension = _extension
+                self.form = form
                 self.job = job
+                self.label = label
                 self.machine = machine
                 self.name = name
                 self.pane = pane
                 self.problems = problems
+                self.signIn = signIn
                 self.state = state
                 self.tapped = tapped
                 self.tappedBy = tappedBy
+                self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
                 case askedBy
                 case askedOn
+                case cancelled
                 case command
                 case error
+                case expired
                 case _extension = "extension"
+                case form
                 case job
+                case label
                 case machine
                 case name
                 case pane
                 case problems
+                case signIn
                 case state
                 case tapped
                 case tappedBy
+                case text
             }
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionAnswerPane`.
@@ -28577,7 +28683,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/RunCommandResponse`.
         internal struct RunCommandResponse: Codable, Hashable, Sendable {
-            /// The post it made, if it did.
+            /// The post it made, if it did. A form verb run from a person's app in a channel (MB-1190, /gdrive add aurelio): its card, in progress, which the app passes to CreateSignIn or CreateSecretVersion as `post`.
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandResponse/post`.
             internal var post: Components.Schemas.PostRef?
@@ -28592,7 +28698,7 @@ extension Components {
             /// Creates a new `RunCommandResponse`.
             ///
             /// - Parameters:
-            ///   - post: The post it made, if it did.
+            ///   - post: The post it made, if it did. A form verb run from a person's app in a channel (MB-1190, /gdrive add aurelio): its card, in progress, which the app passes to CreateSignIn or CreateSecretVersion as `post`.
             ///   - reply: For whoever ran it only: it can hold a new token or a pairing link, so show it once.
             ///   - setup: A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
             internal init(

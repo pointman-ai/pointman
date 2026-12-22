@@ -102,6 +102,14 @@ struct SecretDraft: Identifiable {
     var rows: OpenRows? = nil
     /// why storing it at once didn't work: the form then opens with it, the value still there
     var problem: String? = nil
+    /// the card of the command that opened it (MB-1190, `/gdrive add aurelio`): passed on as the sign-in starts or the key's
+    /// stored, so core moves that card; closing the form cancels it
+    var post: Int? = nil
+
+    /// Something's typed in it that closing would lose: a value, a field, an open form's row (MB-1190).
+    var typedSomething: Bool {
+        !value.isEmpty || vars.values.contains { !$0.isEmpty } || (rows?.rows.contains { !$0.value.isEmpty } ?? false)
+    }
 
     /// The form's needed: an extension's, no value yet, or storing it at once failed. A reply box's
     /// `/secrets add NAME value` is stored without it (SecretCompose).
@@ -159,7 +167,8 @@ enum VaultWrite {
         let note = draft.note.trimmingCharacters(in: .whitespacesAndNewlines)
         let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init($0) },
                                                                channel: draft.channel.map { .init($0) },
-                                                               note: note.isEmpty ? nil : note, request: draft.request.map { .init($0) }, secret: .init(draft.name))
+                                                               note: note.isEmpty ? nil : note, post: draft.post.map { .init($0) },
+                                                               request: draft.request.map { .init($0) }, secret: .init(draft.name))
         let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
             switch try await v1.client.createSecretVersion(path: .init(workspace_id: ws, secret_id: draft.name), body: .json(ask)) {
             case .created(let made):
@@ -306,6 +315,11 @@ struct SecretSheet: View {
     var onPointer: ((String) -> Void)? = nil
     /// a reply box's form kept outside it (KeptSecretForm, the Mac): what's typed goes there too, to come back as it was
     var kept: KeptSecretForm? = nil
+    /// how it closed, for where it's placed: a swipe down closes it without it knowing (MB-1190)
+    var ending: FormEnding? = nil
+    /// its help's web links, opened over it (MB-1190): the form, and what's typed in it, stay
+    @State var links = FormLinks()
+    @Environment(\.openURL) private var openURL
     @State var others = ""
     /// who else may use it, picked from the list (chips on the phone); typed handles join them on Store
     @State var picked: [MentionCandidate] = []
@@ -351,10 +365,15 @@ struct SecretSheet: View {
                 }
                 fields
             }
+            // a command's form, once something's typed in it, closes by Cancel only (MB-1190): a stray swipe loses no key.
+            // Nothing typed, a swipe closes it and cancels its card, as Cancel does
+            .interactiveDismissDisabled(draft.post != nil && draft.typedSomething)
+            .sheet(item: Bindable(links).reading) { SafariView(url: $0.url).ignoresSafeArea() }
+            .onAppear { ending?.opened(draft.post) }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() }.accessibilityIdentifier("secret-cancel") }
                 ToolbarItem(placement: .confirmationAction) {
                     if storing { MarkLoader() } else {
                         Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }.disabled(!canStore).accessibilityIdentifier("secret-store")
@@ -393,7 +412,14 @@ struct SecretSheet: View {
         }
     }
 
+    /// Cancel: closed by the person, so a command's card is Cancelled too (MB-1190), its sign-in with it.
     private func cancel() {
+        if let post = draft.post { CommandCard.cancel(post, model: model) }
+        clear()
+    }
+
+    /// Closed with nothing kept; a command's card is left as it is (a link opened from the form, MB-1190).
+    private func clear() {
         draft.value = ""
         draft.vars = [:]
         draft.rows = nil
@@ -410,13 +436,15 @@ struct SecretSheet: View {
         kept?.pane = request
     }
 
-    /// What a link in the form does first: the iPhone's and iPad's sheet goes, as Cancel, so what it opens isn't behind
-    /// it; the Mac's form is in place, beside what opens.
+    /// What an app link in the form does first (an extension's or a machine's page): the iPhone's and iPad's sheet goes,
+    /// as Cancel, so what it opens isn't behind it; the Mac's form is in place, beside what opens. A command's card is
+    /// Cancelled with it, and Try again brings the form back (MB-1190). Web links don't close it (`links`).
     private var beforeLink: () -> Void {
         cancel
     }
 
     private func finish() {
+        ending?.closedByForm = true
         if let close { close() } else { dismiss() }
     }
 
@@ -431,14 +459,21 @@ struct SecretSheet: View {
         let signs = f.form.signIn == true
         if let help = f.form.help, !help.isEmpty {
             Section {
+                // where to get the key: its page opens over the form, which stays as it is (MB-1190)
                 Text((try? AttributedString(markdown: help)) ?? AttributedString(help)).font(.callout)
+                    .environment(\.openURL, OpenURLAction { url in
+                        if links.open(url, browser: (model.config ?? AppConfig()).linksOpen == .browser) { return .handled }
+                        if links.leaves(url) { return .systemAction }
+                        openURL(url)
+                        return .handled
+                    })
             }
         }
         if signs {
             if f.form.asksLabel {
                 Section { labelField } footer: { labelProblem(f) }
             }
-            SignInSection(form: f, label: draft.label, go: signInGo, save: signInSave, kept: kept, beforeLink: beforeLink,
+            SignInSection(form: f, label: draft.label, post: draft.post, go: signInGo, save: signInSave, kept: kept, beforeLink: beforeLink,
                           onPane: { showPane($0) }) { signedIn($0, f) }
         }
         if f.form.isOpen {
@@ -483,7 +518,7 @@ struct SecretSheet: View {
 
     /// The extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words.
     private func itemFooter(_ f: ExtensionForm) -> some View {
-        Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
+        Text(AttributedString("Stored as \(item(f)) for ") + FormLinks.named(f.ext, Ref.ext(f.ext), card: draft.post)
              + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
             .linksClose(beforeLink)
     }
@@ -789,6 +824,15 @@ struct SignInSection: View {
     @Environment(\.openURL) private var openURL
     let form: ExtensionForm
     let label: String
+    /// the command's card the form came from (MB-1190): the sign-in names it, and core moves it
+    var post: Int? = nil
+
+    /// "Google Drive on mac-m4": their pages' links, or plain words in a command's form (MB-1190)
+    private var where_: AttributedString {
+        let ext: AttributedString = FormLinks.named(form.ext, Ref.ext(form.ext), card: post)
+        let machine: AttributedString = FormLinks.named(MachineNames.shared.name(form.machine), Ref.machine(form.machine), card: post)
+        return ext + AttributedString(" on ") + machine
+    }
     /// bumped by Return in the form's label: starts the sign-in as the button would
     var go = 0
     /// bumped by Save the Sign-in's key (form.save_sign_in, the Mac): Save, as its button would
@@ -813,11 +857,12 @@ struct SignInSection: View {
     @Environment(\.webAuthenticationSession) private var webSession
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
-    init(form: ExtensionForm, label: String, go: Int = 0, save: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
-         beforeLink: @escaping () -> Void = {}, onPane: @escaping (PaneRequest?) -> Void = { _ in },
+    init(form: ExtensionForm, label: String, post: Int? = nil, go: Int = 0, save: Int = 0, now: ExtensionSignIn.State? = nil,
+         kept: KeptSecretForm? = nil, beforeLink: @escaping () -> Void = {}, onPane: @escaping (PaneRequest?) -> Void = { _ in },
          onDone: @escaping (ExtensionSignIn.State) -> Void) {
         self.form = form
         self.label = label
+        self.post = post
         self.go = go
         self.save = save
         self.kept = kept
@@ -919,12 +964,12 @@ struct SignInSection: View {
                 } else if now?.state == "waiting" {
                     Text(now?.prompt ?? "Enter this code on the page that opened. The form finishes by itself once you're signed in there.")
                 } else if (now == nil || now?.state == "failed") && yourself {
-                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(MachineNames.shared.name(form.machine), Ref.machine(form.machine))
+                    Text(where_
                          + AttributedString(" opens that page in a browser of its own, \(Self.paneSide) this form, with Control. Sign in there, then Save: the signed-in session is kept as this login, and nobody sees it, you included."))
                         .linksClose(beforeLink)
                 } else if now == nil || now?.state == "failed" {
                     // the extension and its machine open their pages (MB-660)
-                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(MachineNames.shared.name(form.machine), Ref.machine(form.machine))
+                    Text(where_
                          + AttributedString(" opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included."))
                         .linksClose(beforeLink)
                 }
@@ -954,7 +999,7 @@ struct SignInSection: View {
         problem = nil
         defer { busy = false }
         let page = yourself ? ExtensionSignIn.start(start) : nil
-        do { show(try await ExtensionSignIn.start(form, label: label, start: page, api: api, ws: ws)) } catch { problem = LoadFailure(error).message }
+        do { show(try await ExtensionSignIn.start(form, label: label, start: page, post: post, api: api, ws: ws)) } catch { problem = LoadFailure(error).message }
     }
 
     /// Save in Sign in yourself's pane: the code "save" (EXT-156 §3), the existing code path.
@@ -1230,9 +1275,9 @@ extension View {
     /// empties and the form opens; a value typed with it (pasted whole) is sealed and stored at once, never
     /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box. `kept`: the open
     /// form kept outside the box (the Mac), which it's made again from.
-    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, channel: Int?, kept: KeptSecretForm? = nil,
+    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, channel: Int?, thread: Int? = nil, kept: KeptSecretForm? = nil,
                         post: @escaping (String) -> Void) -> some View {
-        modifier(SecretCommands(text: text, draft: draft, channel: channel, kept: kept, post: post))
+        modifier(SecretCommands(text: text, draft: draft, channel: channel, thread: thread, kept: kept, post: post))
     }
 }
 
@@ -1241,6 +1286,8 @@ private struct SecretCommands: ViewModifier {
     @Binding var text: String
     @Binding var draft: SecretDraft?
     let channel: Int?
+    /// the thread the box is in (MB-1190): a form's command leaves its card there
+    var thread: Int? = nil
     let kept: KeptSecretForm?
     let post: (String) -> Void
 
@@ -1252,9 +1299,11 @@ private struct SecretCommands: ViewModifier {
                     draft = SecretDraft(name: found.name, value: found.value ?? "")
                 } else if let form = ExtensionForms.ready(now, forms: model.extensionForms, commands: model.boardCommands) {
                     text = ""
-                    draft = SecretDraft(form: form)
-                    if let label = ExtensionForms.label(now, commands: model.boardCommands) { draft?.label = label }
-                    draft?.channel = channel
+                    var d = SecretDraft(form: form)
+                    if let label = ExtensionForms.label(now, commands: model.boardCommands) { d.label = label }
+                    d.channel = channel
+                    // its card first, where it's typed, then the form (MB-1190)
+                    CommandCard.open(d, typed: now, thread: thread, model: model, text: $text, draft: $draft)
                 }
             }
             .onChange(of: draft?.id) { _, _ in
@@ -1310,6 +1359,7 @@ extension View {
 }
 
 private struct SecretFormPlace: ViewModifier {
+    @Environment(AppModel.self) private var model
     @Binding var draft: SecretDraft?
     let above: Bool
     let onStored: () -> Void
@@ -1317,9 +1367,13 @@ private struct SecretFormPlace: ViewModifier {
     var onPointer: ((String) -> Void)? = nil
     /// a reply box's form kept outside it (the Mac): the form's made again as it was
     var kept: KeptSecretForm? = nil
+    @State private var ending = FormEnding()
 
     func body(content: Content) -> some View {
-        content.sheet(item: $draft) { d in SecretSheet(draft: d, onStored: onStored, onPointer: onPointer) }
+        content.sheet(item: $draft, onDismiss: {
+            // swiped down (the form didn't close itself): its command's card is cancelled, as Cancel does (MB-1190)
+            if let post = ending.swipedAway() { CommandCard.cancel(post, model: model) }
+        }) { d in SecretSheet(draft: d, onStored: onStored, onPointer: onPointer, ending: ending) }
     }
 
 }
@@ -1335,5 +1389,58 @@ extension SecretDraft {
         if let label = ExtensionForms.label(t, commands: model.boardCommands) { d?.label = label }
         d?.channel = channel
         return d
+    }
+}
+
+extension SecretSheet {
+    /// A form with how it ends and its links given, as MB-1190's tests drive them.
+    init(draft: SecretDraft, ending: FormEnding?, links: FormLinks) {
+        self.init(draft: draft, ending: ending)
+        _links = State(initialValue: links)
+    }
+}
+
+/// How a form placed as a sheet closed (MB-1190): by itself (Add, Cancel, a sign-in that finished), or swiped away.
+@MainActor
+final class FormEnding {
+    var closedByForm = false
+    private var post: Int?
+
+    /// Open, for a command's card or none.
+    func opened(_ post: Int?) {
+        self.post = post
+        closedByForm = false
+    }
+
+    /// The card a swipe left behind, once: nil when the form closed itself, or had no card.
+    func swipedAway() -> Int? {
+        defer { post = nil; closedByForm = false }
+        return closedByForm ? nil : post
+    }
+}
+
+/// A form's help links (MB-1190): a web page (where to get the key) opens in Safari's view over the form, so the form
+/// and what's typed in it are there when it's closed. Any other link is the app's.
+@MainActor @Observable
+final class FormLinks {
+    var reading: ReadingLink?
+
+    /// Opened over the form: a web link, unless the person opens web links in their browser (then Safari has it, and
+    /// the form waits as it is).
+    func open(_ url: URL, browser: Bool) -> Bool {
+        guard Self.web(url), !browser else { return false }
+        reading = ReadingLink(url: url)
+        return true
+    }
+
+    /// A web link for the browser itself.
+    func leaves(_ url: URL) -> Bool { Self.web(url) }
+
+    static func web(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
+
+    /// An extension's or a machine's name in a form's words: its page's link, or in a command's form plain words, as
+    /// those pages can't open over it and leaving it would lose what's typed (loupe, 649 [115994]).
+    static func named(_ words: String, _ ref: URL, card: Int?) -> AttributedString {
+        card == nil ? RefLinks.words(words, ref) : AttributedString(words)
     }
 }
