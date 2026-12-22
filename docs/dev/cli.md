@@ -556,7 +556,10 @@ pointman agent cairn profile loupe                    # the agent profile it's f
 Registering an agent nothing wakes and moving one into a node are the API's calls (below):
 `pointman agents register <agent> --machine M --folder F` (an owner or admin) and `pointman agents move <agent>`,
 which core sends to the node the agent is on as an `agents.move` job ([sessions.md](sessions.md), "Moving a session
-in"). `pointman agents list` is the workspace's agents, and `pointman status` this node's.
+in"). `pointman agents list` is the workspace's agents, and `pointman status` this node's. `pointman agents count --by
+harness|model|machine|profile` counts them, most first (AGC-107); both take `--harness`, `--model` (`default`: none
+saved), `--machine` and `--profile`, together if you like, and leave despawned agents out unless `--all`. The same
+words work as `/agents list|count …` and as the `list_agents` and `count_agents` tools.
 
 **`pointman agents restart [name…] [--outdated] [--dry-run]`** restarts the agent sessions in this node, every
 one or those named, each when it's next idle (James, thread 7940 [9454]). A session keeps the settings it was

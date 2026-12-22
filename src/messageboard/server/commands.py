@@ -149,6 +149,9 @@ def merged(hand: list[dict], typed: dict[str, dict]) -> list[dict]:
 
 
 TYPED = typed_commands()
+# each typed verb's own words, the first sentence of its call's doc: `/agents count`'s in the menu
+VERB_DOCS = {tuple(d["cli"].split(" ", 2)[1:]): d["doc"].split(". ", 1)[0].rstrip(".")
+             for s in doors(descriptors())["services"] for d in s["methods"] if not d.get("from_machine")}
 HAND = {c["name"]: c for c in HAND_WRITTEN}
 COMMANDS: list[dict] = merged(HAND_WRITTEN, TYPED)
 BY_NAME = {c["name"]: c for c in COMMANDS}
@@ -177,6 +180,32 @@ def menu(name: str, args: list[dict]) -> dict:
 
 def _verb(name: str) -> dict:
     return {"name": "verb", "choices": list(BY_NAME[name]["verbs"])}
+
+
+def agents_menu(conn, workspace_id: int) -> dict:
+    """/agents: its verbs, each with its own words, then `count`'s `--by` and the filters `list` and `count` share,
+    each suggesting what the workspace's agents have now, despawned ones' too (AGC-107); the other verbs' words."""
+    from . import agent_registry
+
+    verbs = list(BY_NAME["agents"]["verbs"])
+    filtering = [v for v in ("list", "count") if v in verbs]
+    on = {by: [v for v, _ in agent_registry.counts(conn, workspace_id, by, all=True)] for by in agent_registry.BY}
+    hints = {"harness": "only those on this harness", "model": "only those on this model (default: none saved)",
+             "machine": "only those whose node runs here", "profile": "only those from this agent profile"}
+    return {**menu("agents", [
+        _verb("agents"),
+        {"name": "by", "flag": "--by", "verbs": ["count"], "choices": list(agent_registry.BY),
+         "hint": "what to count them by"},
+        *({"name": by, "flag": f"--{by}", "optional": True, "verbs": filtering, "hint": hint,
+           # a machine or profile they have, not "none"; `default` is a model to ask for
+           "choices": [v for v in on[by] if v != "none"] + (["default"] if by == "model" and "default" not in on[by]
+                                                             else [])}
+          for by, hint in hints.items()),
+        {"name": "all", "flag": "--all", "optional": True, "verbs": filtering, "choices": ["true"],
+         "hint": "despawned agents too"},
+        {"name": "words", "optional": True, "rest": True, "verbs": [v for v in verbs if v not in filtering],
+         "hint": BY_NAME["agents"]["usage"]}]),
+        "verbs": [{"name": v, "summary": VERB_DOCS.get(("agents", v), "")} for v in verbs]}
 
 
 def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> list[dict]:
@@ -230,6 +259,7 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
         menu("themes", [_verb("themes"), {"name": "id", "optional": True, "hint": "new: a-z, 0-9 and -"},
                         {"name": "from", "flag": "--from", "optional": True, "choices": sorted(themes.builtin_ids())}]),
         menu("status", [nodes]),
+        agents_menu(conn, ws),
     ]
     # each typed group: its verbs, then the rest of the line, as its usage says (typed/slash.py reads it)
     return hand + [menu(c["name"], [_verb(c["name"]), {"name": "words", "optional": True, "rest": True,
