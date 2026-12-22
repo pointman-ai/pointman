@@ -193,7 +193,8 @@ def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: 
     body = checked(NewSecret, name=req.secret.name, access=[handle(x.c, ref) for ref in req.access],
                    expires_hours=req.expires_in.ToTimedelta().total_seconds() / 3600 if req.HasField("expires_in")
                    else None, note=req.note, request=req.request.id if req.HasField("request") else None,
-                   channel=req.channel.id if req.HasField("channel") else None)
+                   channel=req.channel.id if req.HasField("channel") else None,
+                   post=req.post.id if req.HasField("post") else None)
     made = v1_sec.make_secret(body, w=x.w, p=x.p, c=x.c)
     version = SecretVersion(id=made.id, secret=refs_pb2.SecretRef(name=made.item),
                             status=SecretVersion.STATUS_READING)

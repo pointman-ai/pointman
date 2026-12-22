@@ -164,7 +164,8 @@ def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, 
         raise Usage(f"/{name} acts in a channel: say which (`channel`; `--channel ch_N` on the CLI)")
     with core_db.transaction(c):
         mid = command(c, p, text, channel_id=where.channel, in_thread=where.in_thread, registry=_registry(request),
-                      workspace_id=w.id, ctx=request.app.state.ctx)
+                      workspace_id=w.id, ctx=request.app.state.ctx,
+                      card=p.kind == "human" and p.token_kind == "app")   # a form verb's card (MB-1190)
     if mid is None:
         raise Usage(f"/{name} takes one of: {', '.join(table.BY_NAME.get(name, {}).get('verbs') or [])}")
     return CommandResult(reply=board.message(c, mid)["body"], post=encode("post", mid))

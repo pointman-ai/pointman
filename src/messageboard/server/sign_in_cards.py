@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from . import db, finishes, sign_ins, text_refs
+from . import db, finishes, form_cards, sign_ins, text_refs
 
 GO = re.compile(r"https://[^/\s?#]+/oauth/go/([0-9a-f]{64})(?:[?#][^\s]*)?")
 JOBS = (sign_ins.START, sign_ins.WAIT, "credential.code", "oauth_code")    # a sign-in's node jobs
@@ -133,6 +133,7 @@ def job_ended(conn, rid: int) -> None:
         touch(conn, o[0] if o else None)
         return
     touch(conn, s["id"])
+    form_cards.sign_in_moved(conn, s)       # its command's card, if it has one, moves with it (MB-1190)
     if s["channel_id"] is not None and s["code_request"] == rid and sign_ins.state(conn, s)["state"] == "done":
         _post_done(conn, s)
 
