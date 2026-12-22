@@ -321,3 +321,22 @@ def test_a_key_typed_on_the_line_never_reaches_the_card(tally):
     # what's understood still works: the label, the machine named last, name=
     for args, line in (("add work studio", "/tally add work"), ("add name=Home", "/tally add home"), ("add", "/tally add")):
         assert ran(got(tally, card_in(tally, ch, args))["post"])["text"] == line, args
+
+
+def test_a_short_key_typed_alone_is_refused_by_the_forms_pattern(env):  # noqa: F811
+    """`/tally add <key>` with a key short enough to pass as a label: a form whose key has its own pattern refuses a
+    label that matches it, without repeating it (shipwright, [116633]); an ordinary label still makes the card."""
+    keyed = ACCOUNTS.replace('item = "tally.{label}"', 'item = "tally.{label}"\nvalue = "tk-[a-z0-9]{6,}"')
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": TALLY + keyed})
+    env["conn"], env["iphone"] = setup(env)
+    installed(env)
+    ch = counts(env)
+    for args in ("add tk-ab12cd34", "add name=tk-ab12cd34", "add tk-ab12cd34 studio"):
+        r = run(env, args, channel={"id": ch})
+        assert r.status_code == 400 and "Put the key in the form" in r.text, (args, r.text)
+        assert "ab12cd34" not in r.text, (args, r.text)
+    assert env["conn"].execute("SELECT COUNT(*) FROM form_cards").fetchone()[0] == 0
+    assert not env["conn"].execute("SELECT id FROM messages WHERE body LIKE '%ab12cd34%' OR meta LIKE '%ab12cd34%'"
+                                   ).fetchall()
+    for args, line in (("add work", "/tally add work"), ("add tk", "/tally add tk")):    # not the key's shape
+        assert ran(got(env, card_in(env, ch, args))["post"])["text"] == line, args

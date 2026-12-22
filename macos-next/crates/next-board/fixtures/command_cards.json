@@ -1,0 +1,533 @@
+{
+  "posts": [
+    {
+      "id": "post_73001",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:11:00Z",
+      "blocks": [
+        {
+          "id": "block_83002",
+          "text": {
+            "markdown": "Adding aurelio to Google Drive (james): in progress."
+          }
+        },
+        {
+          "id": "block_83003",
+          "extensionAnswer": {
+            "extension": {
+              "id": "gdrive"
+            },
+            "name": "Google Drive",
+            "command": "gdrive.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_RUNNING",
+            "label": "aurelio",
+            "form": "account",
+            "text": "/gdrive add aurelio"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73002",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:12:00Z",
+      "blocks": [
+        {
+          "id": "block_83004",
+          "text": {
+            "markdown": "Adding aurelio to Google Drive (james): in progress."
+          }
+        },
+        {
+          "id": "block_83005",
+          "extensionAnswer": {
+            "extension": {
+              "id": "gdrive"
+            },
+            "name": "Google Drive",
+            "command": "gdrive.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_RUNNING",
+            "label": "aurelio",
+            "form": "account",
+            "text": "/gdrive add aurelio",
+            "signIn": {
+              "id": "sgn_9301"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73003",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:13:00Z",
+      "blocks": [
+        {
+          "id": "block_83006",
+          "text": {
+            "markdown": "Google Drive is signed in as aurelio."
+          }
+        },
+        {
+          "id": "block_83007",
+          "extensionAnswer": {
+            "extension": {
+              "id": "gdrive"
+            },
+            "name": "Google Drive",
+            "command": "gdrive.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_DONE",
+            "label": "aurelio",
+            "form": "account",
+            "text": "/gdrive add aurelio",
+            "signIn": {
+              "id": "sgn_9302"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73004",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:14:00Z",
+      "blocks": [
+        {
+          "id": "block_83008",
+          "text": {
+            "markdown": "Rota has work in the vault."
+          }
+        },
+        {
+          "id": "block_83009",
+          "extensionAnswer": {
+            "extension": {
+              "id": "rota"
+            },
+            "name": "Rota",
+            "command": "rota.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_DONE",
+            "label": "work",
+            "form": "account",
+            "text": "/rota add work"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73005",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:15:00Z",
+      "blocks": [
+        {
+          "id": "block_83010",
+          "text": {
+            "markdown": "Adding aurelio to Google Drive didn't work: Google said the sign-in was turned down."
+          }
+        },
+        {
+          "id": "block_83011",
+          "extensionAnswer": {
+            "extension": {
+              "id": "gdrive"
+            },
+            "name": "Google Drive",
+            "command": "gdrive.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_FAILED",
+            "label": "aurelio",
+            "form": "account",
+            "text": "/gdrive add aurelio",
+            "signIn": {
+              "id": "sgn_9303"
+            },
+            "error": "Google said the sign-in was turned down."
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73006",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:16:00Z",
+      "blocks": [
+        {
+          "id": "block_83012",
+          "text": {
+            "markdown": "Adding aurelio to Google Drive (james) was cancelled."
+          }
+        },
+        {
+          "id": "block_83013",
+          "extensionAnswer": {
+            "extension": {
+              "id": "gdrive"
+            },
+            "name": "Google Drive",
+            "command": "gdrive.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_FAILED",
+            "label": "aurelio",
+            "form": "account",
+            "text": "/gdrive add aurelio",
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73007",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:17:00Z",
+      "blocks": [
+        {
+          "id": "block_83014",
+          "text": {
+            "markdown": "Adding aurelio to Google Drive (james) expired."
+          }
+        },
+        {
+          "id": "block_83015",
+          "extensionAnswer": {
+            "extension": {
+              "id": "gdrive"
+            },
+            "name": "Google Drive",
+            "command": "gdrive.add",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_FAILED",
+            "label": "aurelio",
+            "form": "account",
+            "text": "/gdrive add aurelio",
+            "expired": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73008",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:18:00Z",
+      "blocks": [
+        {
+          "id": "block_83016",
+          "text": {
+            "markdown": "Opening the trace of this channel."
+          }
+        },
+        {
+          "id": "block_83017",
+          "extensionAnswer": {
+            "extension": {
+              "id": "trace"
+            },
+            "name": "Trace",
+            "command": "trace.channel",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_RUNNING",
+            "job": {
+              "id": "job_12001"
+            },
+            "text": "/trace channel"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73009",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:19:00Z",
+      "blocks": [
+        {
+          "id": "block_83018",
+          "text": {
+            "markdown": "Opened the trace of this channel."
+          }
+        },
+        {
+          "id": "block_83019",
+          "extensionAnswer": {
+            "extension": {
+              "id": "trace"
+            },
+            "name": "Trace",
+            "command": "trace.channel",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_DONE",
+            "job": {
+              "id": "job_12001"
+            },
+            "text": "/trace channel"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post_73010",
+      "channel": {
+        "id": "ch_30008"
+      },
+      "author": {
+        "id": "mem_1",
+        "name": "mac"
+      },
+      "machine": {
+        "id": "machine_1",
+        "name": "mac-m4"
+      },
+      "createdAt": "2026-12-22T06:20:00Z",
+      "blocks": [
+        {
+          "id": "block_83020",
+          "text": {
+            "markdown": "Trace didn't run."
+          }
+        },
+        {
+          "id": "block_83021",
+          "extensionAnswer": {
+            "extension": {
+              "id": "trace"
+            },
+            "name": "Trace",
+            "command": "trace.channel",
+            "machine": {
+              "id": "machine_1",
+              "name": "mac-m4"
+            },
+            "askedBy": {
+              "id": "mem_2",
+              "name": "james"
+            },
+            "state": "STATE_FAILED",
+            "job": {
+              "id": "job_12001"
+            },
+            "text": "/trace channel",
+            "error": "No machine running Trace answered."
+          }
+        }
+      ]
+    }
+  ],
+  "activity": [],
+  "linked": {
+    "members": [],
+    "signIns": [
+      {
+        "id": "sgn_9301",
+        "service": {
+          "id": "gdrive",
+          "name": "Google Drive"
+        },
+        "serviceName": "Google Drive",
+        "person": {
+          "id": "mem_2",
+          "name": "james"
+        },
+        "machine": {
+          "id": "machine_1",
+          "name": "mac-m4"
+        },
+        "state": "STATE_FINISHING",
+        "expiresAt": "2026-12-22T06:45:00Z"
+      },
+      {
+        "id": "sgn_9302",
+        "service": {
+          "id": "gdrive",
+          "name": "Google Drive"
+        },
+        "serviceName": "Google Drive",
+        "person": {
+          "id": "mem_2",
+          "name": "james"
+        },
+        "machine": {
+          "id": "machine_1",
+          "name": "mac-m4"
+        },
+        "state": "STATE_DONE",
+        "expiresAt": "2026-12-22T06:45:00Z",
+        "account": "aurelio",
+        "doneAt": "2026-12-22T06:13:30Z"
+      },
+      {
+        "id": "sgn_9303",
+        "service": {
+          "id": "gdrive",
+          "name": "Google Drive"
+        },
+        "serviceName": "Google Drive",
+        "person": {
+          "id": "mem_2",
+          "name": "james"
+        },
+        "machine": {
+          "id": "machine_1",
+          "name": "mac-m4"
+        },
+        "state": "STATE_FAILED",
+        "expiresAt": "2026-12-22T06:45:00Z",
+        "error": "Google said the sign-in was turned down."
+      }
+    ]
+  }
+}

@@ -120,7 +120,8 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Layout(l)) => layout_view(l, bx, &key, block_ix),
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
-        Some(Family::ExtensionAnswer(a)) => extension_view(a, p),
+        // MB-1190: a command's card, its state in the sign-in card's row (command_card.rs)
+        Some(Family::ExtensionAnswer(a)) => crate::command_card::view(bx.post, a, ctx, p),
         // an extension's own block: its standard fallback blocks, as the apps draw it where its page doesn't fit
         // (blocks.proto's Custom); none to fall back on, a word for it
         Some(Family::Custom(c)) if !c.fallback.is_empty() => div()
@@ -1618,24 +1619,6 @@ fn machine_chip(name: &str, p: &Palette, key: &str) -> AnyElement {
         .text_color(p.accent)
         .child(icon("desktopcomputer").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.accent))
         .child(div().min_w_0().truncate().mono(TypeStyle::Caption).font_weight(FontWeight::MEDIUM).child(name.to_string()))
-        .into_any_element()
-}
-
-fn extension_view(a: &pb::ExtensionAnswer, p: &Palette) -> AnyElement {
-    let state = format!("{:?}", a.state).trim_start_matches("STATE_").to_lowercase();
-    let machine = a.machine.as_option().map(|m| m.name.clone()).unwrap_or_default();
-    card(p)
-        .max_w(rems(36.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(rems(0.5))
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(rems(0.875)).child(a.name.clone()))
-                .child(small(p, a.command.clone()))
-                .child(pill(state, p.accent)),
-        )
-        .child(small(p, machine))
         .into_any_element()
 }
 

@@ -88,6 +88,9 @@ const MOST: f32 = 16.25;
 /// at most this many lines before the box scrolls
 const LINES: usize = 10;
 
+/// MB-1190: what's said under the box for a form's verb with more than its label, before the line without the rest
+pub const KEY_IN_FORM: &str = "Put the key in the form, not here: ";
+
 /// Where a reply goes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
@@ -148,8 +151,8 @@ pub struct ReplyBox {
     /// it here (VEL-205); core never hears the command
     secret_wanted: Option<(String, Option<String>)>,
     /// EXT-197: a verb whose "/" menu entry has a form (`/browser add spacesheep`), sent: that form and the label typed
-    /// after it, for the window's credential sheet; never posted
-    form_wanted: Option<(next_board::ext_forms::ExtensionForm, Option<String>)>,
+    /// after it, for the window's credential sheet, and its card (MB-1190: the post RunCommand made, in progress)
+    form_wanted: Option<(next_board::ext_forms::ExtensionForm, Option<String>, Option<String>)>,
     /// EXT-197: an extension's command with a machine to choose or a value missing, sent: what the window's picker asks
     /// for; the words stay in the box until its Run sends the whole line (`send_line`)
     pick_wanted: Option<next_board::machine_pick::MachinePick>,
@@ -516,13 +519,23 @@ impl ReplyBox {
         self.picker.text_changed(&text);
         // an edit's words aren't the draft (editing.rs)
         if self.editing.is_none() {
-            self.drafts.save(&text, &self.target.place(), drafts::now());
+            self.keep_draft(&text);
         }
         // "/": the board's commands as they are now (a live board's list comes from core, read again when it's old)
         if text.starts_with('/') {
             self.picker.load_commands(&*self.board.borrow());
         }
         self.refresh_menu(&text, cx);
+    }
+
+    /// The box's words kept as its draft, unless they may hold a key: a form's verb with more than its label after it
+    /// (MB-1190), as `/secrets add NAME value` is never kept (`holds_secret`).
+    fn keep_draft(&mut self, text: &str) {
+        let key = text.trim_start().starts_with('/') && {
+            let b = self.board.borrow();
+            next_board::ext_forms::verb_with_more(text, &b.extension_forms(), &b.commands()).is_some()
+        };
+        self.drafts.save(if key { "" } else { text }, &self.target.place(), drafts::now());
     }
 
     fn refresh_menu(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -552,7 +565,7 @@ impl ReplyBox {
     fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |t, cx| t.set_text(text, cx));
         if self.editing.is_none() {
-            self.drafts.save(text, &self.target.place(), drafts::now());
+            self.keep_draft(text);
         }
         self.refresh_menu(text, cx);
     }
@@ -577,10 +590,11 @@ impl ReplyBox {
         Some((name, value, self.target.thread.clone()))
     }
 
-    /// What a form's verb asked the window for (EXT-197), once: the form, its label, and the thread this box is in.
-    pub fn take_form_wanted(&mut self) -> Option<(next_board::ext_forms::ExtensionForm, Option<String>, String)> {
-        let (form, label) = self.form_wanted.take()?;
-        Some((form, label, self.target.thread.clone()))
+    /// What a form's verb asked the window for (EXT-197), once: the form, its label, the thread this box is in, and its
+    /// card (MB-1190), which the form passes on as it signs in or stores.
+    pub fn take_form_wanted(&mut self) -> Option<(next_board::ext_forms::ExtensionForm, Option<String>, String, Option<String>)> {
+        let (form, label, post) = self.form_wanted.take()?;
+        Some((form, label, self.target.thread.clone(), post))
     }
 
     /// What an extension's command left to ask (EXT-197), once.
@@ -598,6 +612,19 @@ impl ReplyBox {
     pub fn send_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |t, cx| t.set_text(text, cx));
         self.send(cx);
+    }
+
+    /// MB-1190: core's card for a form's verb (`/gdrive add aurelio`), run in this box's channel and thread. None: a core
+    /// from before cards, which turns the verb down as only the app's to open, so the form opens without one.
+    fn form_card(&mut self, text: &str) -> Result<Option<String>, String> {
+        let line = text.trim().trim_start_matches('/');
+        let (command, args) = line.split_once(char::is_whitespace).map(|(c, a)| (c, a.trim())).unwrap_or((line, ""));
+        let ran = self.board.borrow_mut().run_form_command(command, args, &self.target.thread, self.target.in_thread.as_deref());
+        match ran {
+            Ok(post) => Ok(Some(post)),
+            Err(e) if older_core(&e.0) => Ok(None),
+            Err(e) => Err(e.0),
+        }
     }
 
     /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
@@ -625,6 +652,33 @@ impl ReplyBox {
             next_board::ext_forms::verb_form(&text, &b.extension_forms(), &b.commands())
         });
         let form = form.flatten();
+        // MB-1190: a form's verb with more than its label after it (likely the key) is never sent as a message: it stays
+        // here, said back without the rest, and isn't kept as a draft
+        if secret.is_none() && form.is_none() {
+            let more = {
+                let b = self.board.borrow();
+                next_board::ext_forms::verb_with_more(&text, &b.extension_forms(), &b.commands())
+            };
+            if let Some(line) = more {
+                self.error = Some(format!("{KEY_IN_FORM}{line}"));
+                self.drafts.save("", &self.target.place(), drafts::now());
+                cx.notify();
+                return;
+            }
+        }
+        // MB-1190: a form's verb leaves its card where it was typed, in progress, from Return on: core makes it first, and
+        // the form moves it. Refused or offline, nothing opens and the line stays here with why.
+        let form = match form {
+            Some((f, label)) => match self.form_card(&text) {
+                Ok(post) => Some((f, label, post)),
+                Err(why) => {
+                    self.error = Some(why);
+                    cx.notify();
+                    return;
+                }
+            },
+            None => None,
+        };
         if secret.is_some() || form.is_some() {
             self.secret_wanted = secret;
             self.form_wanted = form;
@@ -1488,7 +1542,7 @@ impl Screen for ReplyBox {
     }
 }
 
-pub use drafts::secret_add;
+pub use drafts::{older_core, secret_add};
 
 #[cfg(test)]
 mod tests {
@@ -1559,6 +1613,26 @@ mod tests {
         assert_eq!(text(&w, cx), "");
         assert!(!w.read_with(cx, |r, cx| r.can_send(cx)).unwrap(), "nothing to send now");
         assert_eq!(w.read_with(cx, |r, _| r.drafts.text("thread-ch_30001")).unwrap(), "", "the draft goes with it");
+    }
+
+    /// MB-1190: a form's verb with a key after its label is never kept as a draft, as it's typed nor after Return's
+    /// refusal, and never posted: it stays in the box, said back without the rest.
+    #[gpui::test]
+    fn a_key_on_a_forms_line_is_never_kept_nor_posted(cx: &mut TestAppContext) {
+        let (w, board) = setup(cx);
+        open(&w, cx, Target::thread("ch_30001"));
+        let before = board.borrow().posts("ch_30001").len();
+        let draft = |w: &WindowHandle<ReplyBox>, cx: &mut TestAppContext| w.read_with(cx, |r, _| r.drafts.text("thread-ch_30001")).unwrap();
+        type_text(&w, cx, "/browser add work");
+        assert_eq!(draft(&w, cx), "/browser add work", "a label alone is kept");
+        type_text(&w, cx, " sk-ant-abc123");
+        assert_eq!(draft(&w, cx), "", "with a key after it: not kept as it's typed");
+        press_send(&w, cx);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before, "not posted");
+        assert_eq!(text(&w, cx), "/browser add work sk-ant-abc123", "kept in the box to fix");
+        assert_eq!(w.read_with(cx, |r, _| r.error.clone()).unwrap().as_deref(), Some("Put the key in the form, not here: /browser add work"));
+        type_text(&w, cx, "4");
+        assert_eq!(draft(&w, cx), "", "nor at the next edit");
     }
 
     #[gpui::test]

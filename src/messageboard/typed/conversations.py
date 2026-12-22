@@ -313,7 +313,7 @@ def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
 def CancelCommand(req: cs.CancelCommandRequest, x: Call) -> cs.CancelCommandResponse:
     """A command's card, stopped by whoever ran it (MB-1190): a form verb's (form_cards.py) or a verb's answer still
     running (ext_commands.cancel). One that has ended is answered as it is."""
-    from ..server import ext_commands, form_cards
+    from ..server import ext_commands, form_cards, job_cards
 
     mid = decode("post", req.post.id)
     post = x.c.execute("""SELECT m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
@@ -324,6 +324,8 @@ def CancelCommand(req: cs.CancelCommandRequest, x: Call) -> cs.CancelCommandResp
         with core_db.transaction(x.c):
             if form_cards.row(x.c, mid) is not None:
                 form_cards.cancel(x.c, mid, x.p.member_id)
+            elif job_cards.row(x.c, mid) is not None:
+                job_cards.cancel(x.c, mid, x.p.member_id)
             else:
                 ext_commands.cancel(x.c, mid, x.p.member_id)
     except form_cards.CardError as e:

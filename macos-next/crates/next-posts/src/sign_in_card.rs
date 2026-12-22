@@ -261,6 +261,107 @@ pub enum Tone {
     Done,
     Failed,
     Expired,
+    /// MB-1190: a command given up by whoever ran it, or one nobody finished in time: grey, as nothing went wrong
+    Cancelled,
+    Lapsed,
+}
+
+/// A row's button: its words, the key that presses it on the selected post (MB-1190's X and A), whether h/l ring it,
+/// and what it asks.
+pub struct RowButton {
+    pub words: &'static str,
+    pub key: Option<&'static str>,
+    pub ringed: bool,
+    pub event: PostEvent,
+}
+
+/// One row, as a sign-in's and a command's card draw it (MB-1190 shares it): the initial of `initial_of` in its chip,
+/// `name` beside it, then its state's mark and words in the tone's colour, then its button. Only a failure is red.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn row(ctx: &Rc<PostCtx>, p: &Palette, id: SharedString, initial_of: &str, name: &str, words: String, tone: Tone, button: Option<RowButton>) -> gpui::Div {
+    let colour = match tone {
+        Tone::Done => p.done,
+        Tone::Failed => p.alert,
+        Tone::Expired => p.warm,
+        Tone::Finishing => p.text,
+        Tone::Waiting | Tone::Cancelled | Tone::Lapsed => p.dim,
+    };
+    let mark = match tone {
+        Tone::Failed => Some(("xmark", p.alert)),
+        Tone::Expired => Some(("clock", p.warm)),
+        Tone::Lapsed => Some(("clock", p.dim)),
+        Tone::Cancelled => Some(("minus.circle", p.dim)),
+        Tone::Finishing => Some(("arrow.triangle.2.circlepath", p.accent)),
+        _ => None,
+    };
+    let initial = initial_of.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    // too narrow for its words beside its name (a large zoom, a narrow column), they go on the next line, never squeezed
+    let mut row = div()
+        .border_t_1()
+        .border_color(p.edge)
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(pt(Space::S))
+        .px(pt(Space::M))
+        .py(pt(Space::S))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(pt(22.))
+                .rounded(pt(Radius::CHIP))
+                .border_1()
+                .border_color(p.edge)
+                .bg(p.top)
+                .typed(TypeStyle::Caption, p)
+                .font_weight(FontWeight::BOLD)
+                .child(initial),
+        )
+        .child(div().flex_none().w(pt(110.)).truncate().typed(TypeStyle::Callout, p).font_weight(FontWeight::SEMIBOLD).child(name.to_string()))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(pt(100.))
+                .items_center()
+                .gap(pt(Space::XS))
+                .typed(TypeStyle::Footnote, p)
+                .text_color(colour)
+                .when_some(mark, |d, (m, c)| d.child(icon(m).size(TypeStyle::Caption.size()).color(c)))
+                .child(div().flex_1().min_w_0().child(words)),
+        );
+    if let Some(RowButton { words: w, key, ringed, event: e }) = button {
+        let c2 = ctx.clone();
+        let b = div()
+            .id(id)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::XS))
+            .cursor_pointer()
+            .typed(TypeStyle::Footnote, p)
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(ringed, |d| d.child(ring::mark(ctx, p, false, 0.)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                c2.emit(e.clone(), cx);
+            })
+            .child(w)
+            // its key, as the sign-in pane's bar shows Save's and Cancel's
+            .when_some(key, |d, k| d.child(div().font_weight(FontWeight::NORMAL).text_color(p.dim).child(k)));
+        // Sign in is the card's one blue; Open the page again a link; the rest plain buttons
+        row = row.child(match w {
+            SIGN_IN => b.px(pt(Space::M)).py(pt(5.)).rounded(pt(Radius::CONTROL)).bg(p.accent).text_color(p.ink),
+            OPEN_AGAIN => b.font_weight(FontWeight::NORMAL).text_color(p.dim).underline(),
+            _ => b.px(pt(Space::M)).py(pt(5.)).rounded(pt(Radius::CONTROL)).bg(p.top).border_1().border_color(p.edge),
+        });
+    }
+    row
 }
 
 /// A row's button's item id, for h/l
@@ -312,79 +413,9 @@ pub fn card(post: &Post, activity: Option<&PostActivity>, ctx: &Rc<PostCtx>, p: 
         );
     for r in &card.rows {
         let (words, tone) = card.status(r);
-        let colour = match tone {
-            Tone::Done => p.done,
-            Tone::Failed => p.alert,
-            Tone::Expired => p.warm,
-            Tone::Finishing => p.text,
-            Tone::Waiting => p.dim,
-        };
-        let mark = match tone {
-            Tone::Failed => Some(("xmark", p.alert)),
-            Tone::Expired => Some(("clock", p.warm)),
-            Tone::Finishing => Some(("arrow.triangle.2.circlepath", p.accent)),
-            _ => None,
-        };
-        let initial = r.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-        let mut row = rule(div())
-            .flex()
-            .items_center()
-            .gap(pt(Space::S))
-            .px(pt(Space::M))
-            .py(pt(Space::S))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(pt(22.))
-                    .rounded(pt(Radius::CHIP))
-                    .border_1()
-                    .border_color(p.edge)
-                    .bg(p.top)
-                    .typed(TypeStyle::Caption, p)
-                    .font_weight(FontWeight::BOLD)
-                    .child(initial),
-            )
-            .child(div().flex_none().w(pt(110.)).truncate().typed(TypeStyle::Callout, p).font_weight(FontWeight::SEMIBOLD).child(r.name.clone()))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(pt(Space::XS))
-                    .typed(TypeStyle::Footnote, p)
-                    .text_color(colour)
-                    .when_some(mark, |d, (m, c)| d.child(icon(m).size(TypeStyle::Caption.size()).color(c)))
-                    .child(div().flex_1().min_w_0().child(words)),
-            );
-        if let Some((w, e)) = card.button(r, &board) {
-            let ringed = ring::is_ringed(ctx, &post.id, &item_id(&r.id));
-            let c2 = ctx.clone();
-            let b = div()
-                .id(SharedString::from(format!("{}-{}", post.id, r.id)))
-                .relative()
-                .flex_none()
-                .cursor_pointer()
-                .typed(TypeStyle::Footnote, p)
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(ringed, |d| d.child(ring::mark(ctx, p, false, 0.)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    c2.emit(e.clone(), cx);
-                })
-                .child(w);
-            // Sign in is the card's one blue; Open the page again a link; the rest plain buttons
-            row = row.child(match w {
-                SIGN_IN => b.px(pt(Space::M)).py(pt(5.)).rounded(pt(Radius::CONTROL)).bg(p.accent).text_color(p.ink),
-                OPEN_AGAIN => b.font_weight(FontWeight::NORMAL).text_color(p.dim).underline(),
-                _ => b.px(pt(Space::M)).py(pt(5.)).rounded(pt(Radius::CONTROL)).bg(p.top).border_1().border_color(p.edge),
-            });
-        }
-        col = col.child(row);
+        let button = card.button(r, &board).map(|(w, e)| RowButton { words: w, key: None, ringed: ring::is_ringed(ctx, &post.id, &item_id(&r.id)), event: e });
+        let id = SharedString::from(format!("{}-{}", post.id, r.id));
+        col = col.child(row(ctx, p, id, &r.name, &r.name, words, tone, button));
     }
     if card.folds() {
         let key = card.fold_key();
