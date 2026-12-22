@@ -340,9 +340,9 @@ struct ThreadView: View {
         return AttributedString("in ") + name
     }
 
-    /// its name over it, but on the iPhone, whose bar has it
+    /// its name over it, but on the iPhone and the open Duo's left page, whose bar has it (MB-1187)
     private var showsTitle: Bool {
-        model.columns
+        model.columns && !model.stacksLeft
     }
     /// the key to its root's post, beside its line (the Mac's)
     private var rootKeys: String {
@@ -488,7 +488,7 @@ struct ThreadView: View {
                 guard let jump, jump.channel == channel else { return }
                 if jump.root == root { landing = JumpLanding(post: jump.post, ask: landing.ask + 1) }
                 // to a post in its channel's main stream, on the iPhone: back to the channel it's pushed in on, which goes there
-                if jump.root == nil, !model.columns, onTop { dismiss() }
+                if jump.root == nil, !model.columns || model.stacksLeft, onTop { dismiss() }
             }
         }
         .navigationTitle(title)

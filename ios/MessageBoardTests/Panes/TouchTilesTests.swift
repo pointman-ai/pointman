@@ -243,7 +243,8 @@ final class TouchTilesTests: XCTestCase {
 
     /// iPhone Duo folded closed (MB-1164): the columns become the tabs, and a thread open in the focused pane comes
     /// with its channel, on top of it, so you're still in it; with none open, only the channel.
-    func testFoldingToTheTabsKeepsThePanesThread() {
+    func testFoldingToTheTabsKeepsThePanesThread() throws {
+        try XCTSkipIf(OneRailView.applies, "a phone: the left page is the tab's stack (testTheOpenDuosLeftPageIsThePhonesStack)")
         let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
         model.columns = true
         let t = tiles()
@@ -264,7 +265,8 @@ final class TouchTilesTests: XCTestCase {
 
     /// iPhone Duo unfolded (MB-1164): a thread open on the phone opens beside its channel in its pane, as a link
     /// opens one in the columns, not as a page pushed over the panes.
-    func testUnfoldingOpensThePhonesThreadInItsPaneNotOverThePanes() async {
+    func testUnfoldingOpensThePhonesThreadInItsPaneNotOverThePanes() async throws {
+        try XCTSkipIf(OneRailView.applies, "a phone: the left page is the tab's stack (testTheOpenDuosLeftPageIsThePhonesStack)")
         let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
         model.useColumns(false)
         model.tab = .board
@@ -279,6 +281,42 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(model.detailRoot?.channelID, 649, "its channel in the panes")
         await fulfillment(of: [opened], timeout: 2)
         XCTAssertEqual(PostJumps.shared.latest, asked, "a resize, not a jump: no post marked")
+    }
+
+    /// The open Duo (MB-1187): the left page is the phone's own stack for its list, so a channel and a thread are pushed
+    /// there, never a pane on the right, and folding either way keeps it as it is; what's over the panes comes with it.
+    func testTheOpenDuosLeftPageIsThePhonesStack() throws {
+        try XCTSkipUnless(OneRailView.applies, "the iPhone Duo's")
+        let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
+        let t = tiles()
+        t.connect(model)
+        t.show(channel: 700)                                   // a channel pane open before: it stays a pane
+        model.tab = .board
+        model.useColumns(true)
+        model.sidebarPick = .board
+        let panes = t.tree.leaves.map(\.content)
+
+        model.open(.channel(649))
+        XCTAssertEqual(model.paths[.board], [.channel(649)], "pushed on the left page")
+        XCTAssertNil(model.detailRoot, "not on the right")
+        model.show(PostJump(channel: 649, post: 950, root: 901))
+        XCTAssertEqual(model.paths[.board], [.channel(649), .thread(649, root: 901)], "its thread, over the channel")
+        XCTAssertEqual(t.tree.leaves.map(\.content), panes, "no pane opened or closed")
+        model.paths[.board]?.removeLast()                      // Back
+        XCTAssertEqual(model.paths[.board], [.channel(649)])
+        model.show(.thread(649, root: 901))                    // Reply on a post
+        model.open(.profile("loupe"))
+        XCTAssertEqual(model.detailRoot, .profile("loupe"), "anything else: on the right, as before")
+
+        model.useColumns(false)
+        XCTAssertEqual(model.tab, .board)
+        XCTAssertEqual(model.paths[.board], [.channel(649), .thread(649, root: 901), .profile("loupe")],
+                       "folded: the same stack, what was over the panes on top; their channel stays a pane")
+        model.paths[.board]?.removeLast()
+        model.useColumns(true)
+        XCTAssertEqual(model.paths[.board], [.channel(649), .thread(649, root: 901)], "unfolded: the same again")
+        XCTAssertNil(model.detailRoot)
+        XCTAssertEqual(t.tree.leaves.map(\.content), panes)
     }
 
     /// A fold's place once its thread loads (MB-1180): kept if the reply is there; none if it's gone (deleted in the fold,

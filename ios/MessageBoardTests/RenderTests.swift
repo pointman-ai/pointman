@@ -1640,3 +1640,90 @@ extension RenderTests {
         }
     }
 }
+
+// MB-1187 (James: "The left side on duo should be channel and threads. When thread is open you click back to nav to
+// channels, when clicking on a channel the channel thread opens in the same space on the left"): the open Duo's left
+// page is the phone's stack for its list; a channel and its thread push there, and the system's Back steps out.
+// `DUO_STILLS_DIR` keeps a still of each step (`DUO_LEFT_LOOK`: light, dark or largest; at the largest text the open
+// Duo shows the phone's tabs, whose stack is the same one).
+extension RenderTests {
+    func testTheOpenDuosLeftPageStepsIntoAChannelAndItsThreadAndBack() async throws {
+        let model = try model()
+        let channel = try decode(Channel.self, ["id": 651, "kind": "channel", "title": "duo-left", "created_at": now - 86_400,
+                                                "last_post_at": now, "post_count": 6, "unread": 0, "mentions": 0, "joined": true])
+        model.channels = [channel]
+        let author: [String: Any] = ["id": 3, "handle": "shipwright", "name": "Shipwright", "kind": "agent"]
+        let posts = try (0...5).map { i in
+            var post: [String: Any] = ["id": 1 + i, "channel_id": 651, "author": author, "kind": "message", "meta": [:],
+                                       "deleted": false, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": [],
+                                       "created_at": now - Double(6 - i) * 60]
+            post["body"] = i == 0 ? "Where should the relay go?" : "Reply \(i): the left page keeps the channel under its thread."
+            if i > 0 { post["in_thread"] = 1; post["reply_to"] = 1 }
+            return try decode(Message.self, post)
+        }
+        model.channelCache[651] = ChannelDetail(channel: channel, posts: [posts[0]])
+        model.hold(posts, channel: 651, root: 1)
+        model.tab = .board
+        model.sidebarPick = .board
+        let env = ProcessInfo.processInfo.environment
+        let dir = env["DUO_STILLS_DIR"].map { URL(filePath: $0) }
+        let look = env["DUO_LEFT_LOOK"] ?? "light"
+        let tiles = TouchTiles(defaults: UserDefaults(suiteName: "mb1187-\(UUID())")!)
+        tiles.set(tiles.tree.leaves[0].id, content: .list(.inbox))       // a pane on the right: it stays as it is
+        let panes = tiles.tree.leaves.map(\.content)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let host = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+        host.safeAreaRegions = []
+        host.additionalSafeAreaInsets.bottom = 21                     // the home bar
+        host.traitOverrides.horizontalSizeClass = .regular
+        host.traitOverrides.verticalSizeClass = .regular
+        if look == "largest" { host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
+        window.overrideUserInterfaceStyle = look == "dark" ? .dark : .light
+        window.windowLevel = .alert + 1
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(2500))
+        XCTAssertEqual(model.columns, look != "largest", "the open book; the phone's tabs at the largest text")
+        func still(_ step: String) throws {
+            guard let dir else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(image.pngData()).write(to: dir.appending(path: "left-\(look)-\(step).png"))
+        }
+        // the left page's stack: the navigation controller showing the most
+        func stack() -> UINavigationController? {
+            var all: [UINavigationController] = []
+            func walk(_ vc: UIViewController) {
+                if let n = vc as? UINavigationController { all.append(n) }
+                vc.children.forEach(walk)
+            }
+            walk(host)
+            return all.max { $0.viewControllers.count < $1.viewControllers.count }
+        }
+        try still("1-list")
+        model.open(.channel(651))                                     // a channel's row (RouteLink: AppModel.show)
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(model.paths[.board], [.channel(651)], "the channel, pushed on the left page")
+        XCTAssertNil(model.detailRoot, "not a pane on the right")
+        XCTAssertEqual(stack()?.viewControllers.count, 2)
+        try still("2-channel")
+        model.open(.thread(651, root: 1))                             // its line under the post (ChannelView.openThread)
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(model.paths[.board], [.channel(651), .thread(651, root: 1)], "its thread, over the channel")
+        XCTAssertEqual(stack()?.viewControllers.count, 3)
+        try still("3-thread")
+        stack()?.popViewController(animated: true)                    // the system's Back
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(model.paths[.board], [.channel(651)], "Back: the channel")
+        try still("4-back-channel")
+        stack()?.popViewController(animated: true)
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(model.paths[.board], [], "Back again: the list")
+        try still("5-back-list")
+        XCTAssertEqual(tiles.tree.leaves.map(\.content), panes, "the panes on the right as they were")
+    }
+}

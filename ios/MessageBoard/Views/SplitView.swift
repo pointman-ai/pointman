@@ -26,9 +26,7 @@ struct SplitView: View {
                 .callBarFoot()                        // the call you're in, as you browse (VOICE-16, CallCard.swift)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
-            middle
-                .overlay { BoardSearchView(query: $query) }   // while searching: the results, over the list
-                .searchable(text: $query, prompt: "Search the board")
+            leftPage
                 .navigationSplitViewColumnWidth(min: 300, ideal: Self.listWidth(width: width), max: 460)
         } detail: {
             // the right-hand column is tiles (MB-290): a channel opens in the focused panel (or where it's
@@ -42,7 +40,7 @@ struct SplitView: View {
             .onChange(of: model.detailRoot, initial: true) { _, root in place(root) }
             // a jump (PostJump): its channel's tile, each time, though `detailRoot` is the same as the last one's
             .onChange(of: PostJumps.shared.latest) { _, jump in
-                if let jump { withAnimation(TilesView.spring) { tiles.show(jump: jump) } }
+                if let jump, !model.stacksLeft { withAnimation(TilesView.spring) { tiles.show(jump: jump) } }
             }
             // A terminal shown outside the tiles (a machine's row, an agent's session from its channel or profile, a
             // question's card, the banner's Show, a terminal's link) goes in a terminal tile, as one opened in a tile
@@ -87,6 +85,21 @@ struct SplitView: View {
             if model.detailPath != [route] { model.detailPath = [route] }
         case nil:
             break
+        }
+    }
+
+    /// The middle column; on the open Duo, the phone's stack for its list: a channel and a thread pushed on it (MB-1187)
+    @ViewBuilder private var leftPage: some View {
+        let list = middle
+            .overlay { BoardSearchView(query: $query) }   // while searching: the results, over the list
+            .searchable(text: $query, prompt: "Search the board")
+        if model.stacksLeft {
+            NavigationStack(path: model.binding(for: model.leftTab)) {
+                list.navigationDestination(for: Route.self) { RouteView(route: $0) }
+            }
+            .id(model.leftTab)
+        } else {
+            list
         }
     }
 

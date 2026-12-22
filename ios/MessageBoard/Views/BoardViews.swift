@@ -1031,11 +1031,15 @@ struct ChannelView: View {
     /// Reply to a post: into the reply box, starting with its author's @handle (unless it's yours).
     // MARK: replies (Support/Replies.swift)
 
-    /// A post's thread: a tile beside the channel on the iPad, pushed in on the iPhone. `typing` (Reply, the swipe),
-    /// its reply box ready; opened to read (the line under a root), the keyboard stays down (SideThreads.ready).
+    /// A post's thread: a tile beside the channel on the iPad, pushed in on the iPhone, and on the open Duo's left page
+    /// (MB-1187). `typing` (Reply, the swipe), its reply box ready; opened to read (the line under a root), the keyboard
+    /// stays down (SideThreads.ready).
     private func openThread(_ m: Message, typing: Bool) {
         let ref = ThreadRef(channel: channelId, root: Replies.root(of: m))
-        if model.columns { Threads.open(ref, typing: typing) } else { Threads.ready(ref, typing: typing); threadPushed = ref }
+        if model.stacksLeft {
+            Threads.ready(ref, typing: typing)
+            model.show(.thread(ref.channel, root: ref.root))
+        } else if model.columns { Threads.open(ref, typing: typing) } else { Threads.ready(ref, typing: typing); threadPushed = ref }
     }
 
     /// Quote in channel: the reply box answers the post in the main stream, its quote over the box.
