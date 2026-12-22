@@ -469,6 +469,20 @@ class RunCommandRequest(_message.Message):
     in_thread: _refs_pb2.PostRef
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., command: _Optional[str] = ..., args: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
+class CancelCommandRequest(_message.Message):
+    __slots__ = ("workspace", "post")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+
+class CancelCommandResponse(_message.Message):
+    __slots__ = ("post",)
+    POST_FIELD_NUMBER: _ClassVar[int]
+    post: _refs_pb2.PostRef
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+
 class RunCommandResponse(_message.Message):
     __slots__ = ("reply", "post", "setup")
     class Setup(_message.Message):

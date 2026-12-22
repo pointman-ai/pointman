@@ -1055,6 +1055,19 @@ class ExtensionAnswer(Message):
     asked_on: DeviceRef | None = None
     # The pane its answer opened.
     pane: ExtensionAnswer.Pane | None = None
+    # Given up by whoever ran it (MB-1190): state stays STATE_FAILED, so an app from before this draws it as failed.
+    cancelled: bool | None = None
+    # Nobody finished it in time (MB-1190): core sets it at the sign-in's give-up time, 30 minutes for a form that
+    # never started one. State stays STATE_FAILED, as for `cancelled`.
+    expired: bool | None = None
+    # A form verb's card (MB-1190, `/gdrive add aurelio`): the sign-in it started, once there is one.
+    sign_in: SignInRef | None = None
+    # A form verb's card: the account's label (aurelio), if the form has one.
+    label: str | None = None
+    # A form verb's card: the credential form's id.
+    form: str | None = None
+    # The command as typed (/gdrive add aurelio).
+    text: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -2409,7 +2422,7 @@ View._SPEC = (('review', 'review', 'struct', None, 'opt', 'kind'), ('waterfall',
 View._ONEOFS = {'kind': ('review', 'waterfall', 'traces')}
 Custom._SPEC = (('type', 'type', 'string', None, 'one', None), ('value', 'value', 'any', None, 'opt', None), ('fallback', 'fallback', 'message', Block, 'rep', None))
 ExtensionAnswer.Pane._SPEC = (('open', 'open', 'string', None, 'one', None), ('at', 'at', 'string', None, 'one', None))
-ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionRef, 'opt', None), ('name', 'name', 'string', None, 'one', None), ('command', 'command', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('asked_by', 'askedBy', 'message', MemberRef, 'opt', None), ('state', 'state', 'enum', ExtensionAnswer.State, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('problems', 'problems', 'string', None, 'rep', None), ('job', 'job', 'message', JobRef, 'opt', None), ('tapped', 'tapped', 'string', None, 'opt', None), ('tapped_by', 'tappedBy', 'message', MemberRef, 'opt', None), ('asked_on', 'askedOn', 'message', DeviceRef, 'opt', None), ('pane', 'pane', 'message', ExtensionAnswer.Pane, 'opt', None))
+ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionRef, 'opt', None), ('name', 'name', 'string', None, 'one', None), ('command', 'command', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('asked_by', 'askedBy', 'message', MemberRef, 'opt', None), ('state', 'state', 'enum', ExtensionAnswer.State, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('problems', 'problems', 'string', None, 'rep', None), ('job', 'job', 'message', JobRef, 'opt', None), ('tapped', 'tapped', 'string', None, 'opt', None), ('tapped_by', 'tappedBy', 'message', MemberRef, 'opt', None), ('asked_on', 'askedOn', 'message', DeviceRef, 'opt', None), ('pane', 'pane', 'message', ExtensionAnswer.Pane, 'opt', None), ('cancelled', 'cancelled', 'bool', None, 'opt', None), ('expired', 'expired', 'bool', None, 'opt', None), ('sign_in', 'signIn', 'message', SignInRef, 'opt', None), ('label', 'label', 'string', None, 'opt', None), ('form', 'form', 'string', None, 'opt', None), ('text', 'text', 'string', None, 'opt', None))
 Empty._SPEC = (('title', 'title', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
 Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
 PaneContext._SPEC = (('item', 'item', 'message', ItemRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('file', 'file', 'message', FileRef, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))

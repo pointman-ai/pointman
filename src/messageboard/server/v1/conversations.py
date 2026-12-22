@@ -433,7 +433,7 @@ def refused(c: sqlite3.Connection, post_id: int, why: str) -> None:
 
 
 def command(c: sqlite3.Connection, p, text: str, channel_id: int, in_thread: int | None, *, registry=None,
-            workspace_id: int | None = None, ctx=None) -> int | None:
+            workspace_id: int | None = None, ctx=None, card: bool = False) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
     (spawning.py), `/pin` and `/unpin` (pins.py), a sealed `/secrets add` and `/secrets share` (secret_access.py),
     `/agent` (agent_extensions.py), an extension's verb (ext_commands.py). Each is run where it was posted: the
@@ -441,7 +441,8 @@ def command(c: sqlite3.Connection, p, text: str, channel_id: int, in_thread: int
     The commands the table marks private (/member, /tasks…) and the .proto's verbs (/github get: typed/slash.py) are
     run, not posted (v1/commands.py): one posted is refused. A name core shares with an extension (/github) refuses
     only its typed verbs, so the extension's are posted (/github add). Returns the post it makes, or None for an
-    ordinary post. Inside the caller's transaction."""
+    ordinary post. `card`: run by a person's app (RunCommand), where a form verb posts its card (MB-1190). Inside
+    the caller's transaction."""
     unposted(text)
     if spawning.parse_quietly(text) is not None:
         return spawning.run(c, p.member_id, text, channel_id=channel_id, in_thread=in_thread, ctx=ctx)
@@ -454,7 +455,7 @@ def command(c: sqlite3.Connection, p, text: str, channel_id: int, in_thread: int
                                     workspace_id=workspace_id)
     if workspace_id is not None and ext_commands.parse(text) is not None:          # /rota usage: an extension's own
         return ext_commands.run(c, registry, p, text, channel_id=channel_id, in_thread=in_thread,
-                                workspace_id=workspace_id)
+                                workspace_id=workspace_id, card=card)
     return None
 
 

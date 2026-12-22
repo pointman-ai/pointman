@@ -286,6 +286,7 @@ def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | 
         token = finishes.hold(finishes.ACCOUNT, s["id"], code, extension=s["ext"], label=s["label"] or None,
                               person=board.member(conn, s["member_id"])["handle"])
         text_refs.touch(conn, "sign_in", str(s["id"]))     # finishing, on the posts that name it (MB-1056)
+        _card_touch(conn, s["id"])                          # and on its card (MB-1190)
     return {"extension": s["ext"], "machine": s["machine"], "item": _started(conn, s).get("item"), "token": token,
             "error": why}
 
@@ -306,10 +307,35 @@ def finish(conn, s, code: str, member_id: int) -> tuple[int | None, str | None]:
 
 
 def _end(conn, s, why: str) -> None:
-    """It fails, saying why: its code job, ended before its node saw it."""
+    """It fails, saying why: its code job, ended before its node saw it. Its card says so (MB-1190)."""
+    from . import sign_in_cards
+
     rid = _code_job(conn, s)
     conn.execute("UPDATE requests SET status = 'failed', message = ?, updated_at = ? WHERE id = ?",
                  (why[:300], db.now(), rid))
+    sign_in_cards.job_ended(conn, rid)
+
+
+def cancel(conn, s) -> None:
+    """Stopped by its person (MB-1190: CancelCommand on its card, or Try again starting another), inside the caller's
+    transaction: its open jobs are cancelled, so its node stops and a late store is refused (`store`). One waiting
+    with no job open (for a code, or a redirect) gets its code job cancelled before any node sees it, so a late
+    redirect or finish is refused too. Nothing held for it in memory stays. One that's over is left as it is."""
+    if state(conn, s)["state"] in ("done", "failed"):
+        return
+    t, why = db.now(), "cancelled by its person"
+    conn.execute("""UPDATE requests SET status = 'cancelled', message = ?, updated_at = ?
+                    WHERE id IN (?, ?) AND status IN ('queued', 'running')""",
+                 (why, t, s["start_request"] or 0, s["code_request"] or 0))
+    if s["code_request"] is None and _req(conn, s["start_request"])["status"] == "done":
+        rid = _code_job(conn, s)
+        conn.execute("UPDATE requests SET status = 'cancelled', message = ?, updated_at = ? WHERE id = ?",
+                     (why, t, rid))
+    with _lock:
+        _codes.pop(s["id"], None)
+        for k in [k for k, v in _states.items() if v[0] == s["id"]]:
+            _states.pop(k, None)
+    text_refs.touch(conn, "sign_in", str(s["id"]))
 
 
 def started(conn, request_id: int) -> None:
@@ -346,7 +372,14 @@ def _code_job(conn, s) -> int:
                  s["machine"], s["member_id"], who["handle"], s["workspace_id"])
     conn.execute("UPDATE sign_ins SET code_request = ?, code_at = ? WHERE id = ?", (rid, db.now(), s["id"]))
     text_refs.touch(conn, "sign_in", str(s["id"]))
+    _card_touch(conn, s["id"])
     return rid
+
+
+def _card_touch(conn, sid: int) -> None:
+    from . import form_cards     # (it imports this module)
+
+    form_cards.touch(conn, sid)
 
 
 def take_code(s) -> str | None:

@@ -1479,6 +1479,9 @@ class NewSecret(BaseModel):
                                 description="the channel it was added in: once it's sealed, core says there that "
                                             "it's in the vault (its name, version and who may use it, never the "
                                             "value). A `request` is answered on its own card instead")
+    post: str | None = Field(None, examples=["post_412"],
+                             description="the form command's card it belongs to (MB-1190), run by you: core moves "
+                                         "it once it's sealed; `channel` is then ignored")
 
 
 class SealTarget(BaseModel):
@@ -1517,6 +1520,9 @@ class ExtensionSignInStart(BaseModel):
                                           "the form's Sign-in page row, which the extension opens")
     channel: int | None = Field(None, ge=1, description="with `form`: the channel it was started in, where a post, "
                                                         "as you, names it once it's done (MB-1056)")
+    post: int | None = Field(None, ge=1, description="with `form`: the form command's card it belongs to (MB-1190), "
+                                                     "run by you, which core moves as it goes; `channel` is then "
+                                                     "ignored")
 
 
 class ExtensionSignInOut(BaseModel):

@@ -370,6 +370,9 @@ message CreateSignInRequest {
   optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
   // The channel it was started in (MB-1056): once it's done, a post there, as you, names it.
   optional ChannelRef channel = 7;
+  // The card it belongs to (MB-1190): the form verb's post RunCommand made, run by you, for this extension. Core moves
+  // that card as the sign-in goes; with it, `channel` is ignored and no second post is made.
+  optional PostRef post = 8;
 }
 message CreateSignInResponse {
   SignIn sign_in = 1;

@@ -1419,6 +1419,22 @@ ALTER TABLE sign_ins ADD COLUMN IF NOT EXISTS state_hash text;
 CREATE INDEX IF NOT EXISTS sign_ins_state_hash ON sign_ins(state_hash) WHERE state_hash IS NOT NULL;
 -- a form's sign-in started in a channel (CreateSignIn's channel): once done, a post there names it
 ALTER TABLE sign_ins ADD COLUMN IF NOT EXISTS channel_id bigint;
+-- a form command's card (form_cards.py, MB-1190): whose it is, and the sign-in or typed key's version it follows
+CREATE TABLE IF NOT EXISTS form_cards (
+    post_id bigint PRIMARY KEY,
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL REFERENCES members(id),
+    ext text NOT NULL,
+    form text NOT NULL,
+    label text NOT NULL DEFAULT '',
+    state text NOT NULL DEFAULT 'running',
+    sign_in_id bigint,
+    secret_id bigint,
+    started_at double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS form_cards_sign_in ON form_cards(sign_in_id) WHERE sign_in_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS form_cards_secret ON form_cards(secret_id) WHERE secret_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS form_cards_running ON form_cards(state) WHERE state = 'running';
 
 -- core waking agents (waking.py): what each node says its agents' resident sessions are doing, each
 -- agent's one Claude session (James, thread 1018 [5655]: one agent = one session), how far core has

@@ -534,6 +534,18 @@ def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.Extension
         out.asked_on.id = f"dev_{e['asked_on']}"
     if isinstance(e.get("pane"), dict):
         out.pane.open, out.pane.at = str(e["pane"].get("open") or ""), str(e["pane"].get("at") or "")
+    if e.get("text"):
+        out.text = str(e["text"])
+    if e.get("cancelled"):       # a form card's or a verb's, by whoever ran it (MB-1190): still STATE_FAILED
+        out.cancelled = True
+    if e.get("expired"):
+        out.expired = True
+    if e.get("sign_in"):
+        out.sign_in.id = f"sgn_{e['sign_in']}"
+    if e.get("label"):
+        out.label = str(e["label"])
+    if e.get("form"):
+        out.form = str(e["form"])
     return out
 
 
