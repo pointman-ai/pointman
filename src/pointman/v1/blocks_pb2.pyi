@@ -331,7 +331,7 @@ class Chart(_message.Message):
     def __init__(self, type: _Optional[_Union[Chart.Type, str]] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., data: _Optional[_Union[Chart.Data, _Mapping]] = ..., encoding: _Optional[_Union[Chart.Encoding, _Mapping]] = ..., palette: _Optional[_Union[Chart.Palette, str]] = ..., options: _Optional[_Union[Chart.Options, _Mapping]] = ..., focus: _Optional[_Iterable[str]] = ..., valence: _Optional[_Mapping[str, Chart.Valence]] = ..., annotations: _Optional[_Iterable[_Union[Chart.Annotation, _Mapping]]] = ..., tone: _Optional[_Union[Tone, str]] = ..., link: _Optional[str] = ..., tap: _Optional[bool] = ..., tooltip: _Optional[_Union[Chart.Tooltip, _Mapping]] = ...) -> None: ...
 
 class List(_message.Message):
-    __slots__ = ("style", "items", "limit", "tap", "more")
+    __slots__ = ("style", "items", "limit", "tap", "more", "page")
     class Style(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STYLE_UNSPECIFIED: _ClassVar[List.Style]
@@ -378,12 +378,14 @@ class List(_message.Message):
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     TAP_FIELD_NUMBER: _ClassVar[int]
     MORE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
     style: List.Style
     items: _containers.RepeatedCompositeFieldContainer[List.Item]
     limit: int
     tap: bool
     more: bool
-    def __init__(self, style: _Optional[_Union[List.Style, str]] = ..., items: _Optional[_Iterable[_Union[List.Item, _Mapping]]] = ..., limit: _Optional[int] = ..., tap: _Optional[bool] = ..., more: _Optional[bool] = ...) -> None: ...
+    page: int
+    def __init__(self, style: _Optional[_Union[List.Style, str]] = ..., items: _Optional[_Iterable[_Union[List.Item, _Mapping]]] = ..., limit: _Optional[int] = ..., tap: _Optional[bool] = ..., more: _Optional[bool] = ..., page: _Optional[int] = ...) -> None: ...
 
 class Files(_message.Message):
     __slots__ = ("files",)

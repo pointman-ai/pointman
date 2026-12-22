@@ -87,14 +87,18 @@ class ListPostsResponse(_message.Message):
     def __init__(self, posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class UpdatePostRequest(_message.Message):
-    __slots__ = ("workspace", "post", "blocks")
+    __slots__ = ("workspace", "post", "blocks", "as_extension", "links")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
+    AS_EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     post: _refs_pb2.PostRef
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ...) -> None: ...
+    as_extension: _refs_pb2.ExtensionRef
+    links: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., as_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SearchPostsRequest(_message.Message):
     __slots__ = ("workspace", "query", "limit", "channel")

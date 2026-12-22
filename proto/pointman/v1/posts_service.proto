@@ -52,7 +52,12 @@ service PostService {
   }
 
   // Edit your own post: its blocks, replaced whole. Mentions follow the new words.
-  rpc UpdatePost(UpdatePostRequest) returns (UpdatePostResponse);
+  rpc UpdatePost(UpdatePostRequest) returns (UpdatePostResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    // only an extension's own post, for an extension it runs, with as_extension (EXT-231)
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 
   // Delete a post. Only a person: an agent edits its own posts instead.
   rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
@@ -242,6 +247,13 @@ message UpdatePostRequest {
   PostRef post = 2 [(buf.validate.field).required = true];
   // What it says now, in order, at least one block.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
+  // The extension whose post it is, edited by the node that runs it: only its own robot's post (EXT-231). Only that
+  // node may set it, and a node's token edits only with it.
+  optional ExtensionRef as_extension = 4 [(pointman.v1.set_by) = CALLER_NODE];
+  // Pages outside Pointman it links now, by their https link, replacing its chips; none given: they stay (EXT-231).
+  repeated string links = 5 [
+    (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
+  ];
 }
 
 message SearchPostsRequest {

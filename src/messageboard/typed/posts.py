@@ -150,9 +150,10 @@ def extras(x: Call, req):
     return then
 
 
-def node_post(req: posts_service_pb2.CreatePostRequest, x: Call) -> str | None:
-    """A node posts only for an extension it runs (EXT-83, shipwright 6914 [21151]): that extension's id, else refused.
-    None for anyone else (the routes refuse `as_extension` from them: it's set_by the node)."""
+def node_post(req, x: Call) -> str | None:
+    """A node posts (CreatePost) or edits (UpdatePost, EXT-231) only for an extension it runs (EXT-83, shipwright 6914
+    [21151]): that extension's id, else refused. None for anyone else (the routes refuse `as_extension` from them:
+    it's set_by the node)."""
     if not node_binding.is_node(x.p):
         return None
     if not req.HasField("as_extension"):
