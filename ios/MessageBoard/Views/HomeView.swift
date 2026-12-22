@@ -37,6 +37,7 @@ struct HomeView: View {
 
 /// New channel, New message, New group, Browse channels, and the panes.
 struct HomeAddMenu: View {
+    @Environment(AppModel.self) private var model
     let home: GroupsModel
 
     var body: some View {
@@ -45,11 +46,13 @@ struct HomeAddMenu: View {
             Button { home.asking = .newMessage } label: { Label("New Message", systemImage: "square.and.pencil") }
             Button { home.asking = .newGroup(with: nil) } label: { Label("New Group", systemImage: "folder.badge.plus") }
             Button { home.asking = .browse } label: { Label("Browse Channels", systemImage: "magnifyingglass") }
-            Divider()
-            NewPaneMenu()
+            if !NewPaneMenu.inRail(columns: model.columns) {
+                Divider()
+                NewPaneMenu()
+            }
         } label: { Image(systemName: "plus") }
             .accessibilityIdentifier("board-add")
-            .accessibilityLabel("New channel, message, group or pane")
+            .accessibilityLabel(NewPaneMenu.inRail(columns: model.columns) ? "New channel, message or group" : "New channel, message, group or pane")
     }
 }
 
