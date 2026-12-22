@@ -1,10 +1,10 @@
 //! MB-1190: a command's card, where it was run, from Return on: one post, edited in place as core moves it. A form's verb
 //! (`/gdrive add aurelio`) is titled by the extension and the label, "Google Drive · aurelio"; any other verb by its
-//! extension. Under the title, who ran it and the command as typed; then one row, drawn as the sign-in card draws its
-//! rows (sign_in_card.rs): In progress, Signed in or Added, Failed (the only red), Cancelled or Expired (grey).
-//! Whoever ran it gets Cancel while it runs (X), when it has a job, a form or a sign-in to stop, and, on a form's that
-//! failed or expired, Try again (A), which opens the same form for the same card. h/l ring them too, and ↩ presses the
-//! ringed one.
+//! extension. Under the title, who ran it and the command as typed ("You ran /gdrive add aurelio"); then one row, drawn
+//! as the sign-in card draws its rows (sign_in_card.rs): In progress, Signed in or Added, Failed (the only red),
+//! Cancelled or Expired (grey). Whoever ran it gets Cancel while it runs (X), when it has a job, a form or a sign-in to
+//! stop, and, on a form's that failed or expired, Try again (A), which opens the same form for the same card. h/l ring
+//! them too, and ↩ presses the ringed one.
 //!
 //! Core writes the words for agents and search in the post's text block too; a form's card says the same, so that
 //! block isn't drawn (`hides_words`).
@@ -36,7 +36,7 @@ pub struct Card {
     pub post: String,
     /// "Google Drive · aurelio", or "Trace"
     pub title: String,
-    /// "@james · /gdrive add aurelio"
+    /// "You ran /gdrive add aurelio", "@james-briggs ran /gdrive add aurelio"
     pub meta: String,
     /// the extension's name, for the row's chip
     pub name: String,
@@ -79,7 +79,12 @@ pub fn of(post: &str, a: &pb::ExtensionAnswer, ctx: &PostCtx) -> Card {
         _ => name.clone(),
     };
     let typed = a.text.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| a.command.clone());
-    let meta = [Some(format!("@{who}")).filter(|_| !who.is_empty()), Some(typed).filter(|t| !t.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+    // "You ran /gdrive add aurelio", "@james-briggs ran …", as the iPhone's card says it
+    let meta = match (mine, who.is_empty()) {
+        (true, _) => format!("You ran {typed}"),
+        (false, false) => format!("@{who} ran {typed}"),
+        (false, true) => typed,
+    };
     // its sign-in as core sums it up: whether it waits or is finishing, and the account it signed in as
     let sign_in = a.sign_in.as_option().and_then(|s| ctx.board.borrow().sign_in_summary(&s.id));
     let on = |what: Option<String>| match what {
@@ -90,7 +95,7 @@ pub fn of(post: &str, a: &pb::ExtensionAnswer, ctx: &PostCtx) -> Card {
     };
     let why = a.error.clone().filter(|e| !e.trim().is_empty());
     let (status, under, tone) = match a.state.as_known().unwrap_or(State::STATE_RUNNING) {
-        State::STATE_FAILED if a.cancelled == Some(true) => ("Cancelled", String::new(), Tone::Cancelled),
+        State::STATE_FAILED if a.cancelled == Some(true) => ("Cancelled", if mine { "By you".into() } else { format!("By {who}") }, Tone::Cancelled),
         State::STATE_FAILED if a.expired == Some(true) => ("Expired", "Nobody finished it in time".into(), Tone::Lapsed),
         State::STATE_FAILED => ("Failed", why.unwrap_or_else(|| "It didn't finish.".into()), Tone::Failed),
         State::STATE_DONE if form.is_some() => {
@@ -220,14 +225,14 @@ mod tests {
             ("Signed in", "\u{2713} as aurelio on mac-m4", Tone::Done),
             ("Added", "\u{2713} as work on mac-m4", Tone::Done),
             ("Failed", "Google said the sign-in was turned down.", Tone::Failed),
-            ("Cancelled", "", Tone::Cancelled),
+            ("Cancelled", "By you", Tone::Cancelled),
             ("Expired", "Nobody finished it in time", Tone::Lapsed),
             ("In progress", "Running on mac-m4", Tone::Finishing),
             ("Done", "\u{2713} On mac-m4", Tone::Done),
             ("Failed", "No machine running Trace answered.", Tone::Failed),
         ]);
-        assert_eq!((c[0].title.as_str(), c[0].meta.as_str()), ("Google Drive \u{b7} aurelio", "@james \u{b7} /gdrive add aurelio"));
-        assert_eq!((c[7].title.as_str(), c[7].meta.as_str()), ("Trace", "@james \u{b7} /trace channel"));
+        assert_eq!((c[0].title.as_str(), c[0].meta.as_str()), ("Google Drive \u{b7} aurelio", "You ran /gdrive add aurelio"));
+        assert_eq!((c[7].title.as_str(), c[7].meta.as_str()), ("Trace", "You ran /trace channel"));
     }
 
     /// Only whoever ran it gets Cancel (while it runs) and Try again (a form's, failed or expired), each with its key.
@@ -250,6 +255,8 @@ mod tests {
         let other = cards("ch_30009");
         assert!(other.iter().all(|c| c.button().is_none()));
         assert_eq!(other[0].under, "Waiting for james-briggs");
+        assert_eq!(other[0].meta, "@james-briggs ran /gdrive add aurelio");
+        assert_eq!(other[5].under, "By james-briggs");
     }
 
     /// A form's card draws without its text block; an ordinary verb's answer keeps its words.
