@@ -161,7 +161,9 @@ struct TermCipher {
 
 struct TerminalProblem: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    /// what a step failed with, when `message` names the step
+    var cause: Error?
+    init(_ message: String, cause: Error? = nil) { self.message = message; self.cause = cause }
     var errorDescription: String? { message }
 }
 

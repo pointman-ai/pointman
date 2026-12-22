@@ -286,6 +286,23 @@ struct PaneTile: View {
     @State private var problem: String?
     /// a call's tile this device didn't start or join (CallStore.mayOpen): Join opens it
     @State private var notJoined = false
+    @State private var opening = false
+    /// Try again's taps: each opens again
+    @State private var taps = 0
+
+    private struct Ask: Equatable {
+        let pane: PaneLayout.Spec?
+        let taps: Int
+    }
+
+    /// how long after a connection failure it tries again: the hub's own pause
+    static let retryAfter: Duration = .seconds(15)
+
+    /// Whether a failed open is tried again by itself: the connection's failures, never a refusal. Nor a call: its
+    /// mic would come on whenever the connection did.
+    static func retries(_ error: Error, call: Bool) -> Bool {
+        !call && LoadFailure((error as? TerminalProblem)?.cause ?? error).offline
+    }
 
     private var session: PaneSession? { model.paneHub?.session(panel.id) }
 
@@ -313,7 +330,16 @@ struct PaneTile: View {
                 CallNotJoinedView(join: { Task { await join() } },
                                   close: { withAnimation(.snappy(duration: 0.2)) { tiles.close(panel.id) } })
             } else if let problem {
-                ContentUnavailableView("Couldn't open this pane", systemImage: "exclamationmark.triangle", description: Text(problem))
+                ContentUnavailableView {
+                    Label("Couldn't open this pane", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(problem)
+                } actions: {
+                    Button { taps += 1 } label: { if opening { MarkLoader() } else { Text("Try again") } }
+                        .inkButton()
+                        .disabled(opening)
+                        .accessibilityIdentifier("pane-try-again")
+                }
             } else if let r = panel.content?.pane?.request(), let seen = model.paneHub?.preview(r) {
                 PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {
@@ -321,29 +347,41 @@ struct PaneTile: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: session == nil)
-        .task(id: panel.content?.pane) { await open() }
+        .task(id: Ask(pane: panel.content?.pane, taps: taps)) {
+            // after a connection failure, until it opens: with no pane open the hub leaves its stream down, so
+            // the stream coming back can't be waited for. Away, it waits, and tries as the app comes back.
+            while !Task.isCancelled, await open() {
+                try? await Task.sleep(for: Self.retryAfter)
+                await model.untilBack()
+            }
+        }
     }
 
-    private func open() async {
-        guard CoreTrace(panel.content?.pane) == nil else { return }
+    /// Opens the pane; true when it failed in a way that's tried again by itself.
+    private func open() async -> Bool {
+        guard CoreTrace(panel.content?.pane) == nil else { return false }
         guard let hub = model.paneHub, let r = panel.content?.pane?.request() else {
             problem = "This app doesn't know how to open it."
-            return
+            return false
         }
-        if let s = hub.session(panel.id), s.request == r { return }
+        if let s = hub.session(panel.id), s.request == r { return false }
         if let call = r.call, !model.calls.mayOpen(call) {              // not started or joined here: only Join opens it
             notJoined = true
-            return
+            return false
         }
+        opening = true
+        defer { opening = false }
         do {
             try await hub.open(r, in: panel.id)
             problem = nil
             notJoined = false
+            return false
         } catch is CancellationError {
-            return
+            return false
         } catch {
             notJoined = error is CallNotJoined
             problem = LoadFailure(error).message
+            return Self.retries(error, call: r.call != nil)
         }
     }
 
@@ -358,7 +396,7 @@ struct PaneTile: View {
             return
         }
         notJoined = false
-        await open()
+        _ = await open()
     }
 }
 
