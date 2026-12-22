@@ -764,6 +764,20 @@ fn extension_answer(e: Option<&Value>, by_handle: &HashMap<String, i64>) -> Resu
         let s = |k: &str| p.get(k).filter(|v| truthy(v)).map(py_str).transpose().map(Option::unwrap_or_default);
         out["pane"] = json!({"open": s("open")?, "at": s("at")?});
     }
+    // a form card's or a verb's (form_cards.py, MB-1190): cancelled and expired stay STATE_FAILED
+    for key in ["text", "label", "form"] {
+        if let Some(v) = e.get(key).filter(|v| truthy(v)) {
+            out[key] = py_str(v)?.into();
+        }
+    }
+    for key in ["cancelled", "expired"] {
+        if e.get(key).is_some_and(truthy) {
+            out[key] = true.into();
+        }
+    }
+    if let Some(v) = e.get("sign_in").filter(|v| truthy(v)) {
+        out["signIn"] = json!({"id": format!("sgn_{}", py_str(v)?)});
+    }
     Ok(out)
 }
 

@@ -357,7 +357,7 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     if not machines:
         raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
     if cmd.form and card:      # the app opens its form: the card it follows, In progress (MB-1190)
-        return _form_card(conn, m, cmd, p, rest, machines, text, channel_id=channel_id, in_thread=in_thread,
+        return _form_card(conn, m, cmd, p, rest, machines, channel_id=channel_id, in_thread=in_thread,
                           workspace_id=workspace_id)
     if cmd.form:       # its values are sealed from the app's form, never posted: as a job it only says so (EXT-197)
         cred = next((f for f in m.credentials if f.id == cmd.form), None)
@@ -382,7 +382,7 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     return mid
 
 
-def _form_card(conn, m, cmd, p, rest: list[str], machines: list[str], text: str, *, channel_id: int,
+def _form_card(conn, m, cmd, p, rest: list[str], machines: list[str], *, channel_id: int,
                in_thread: int | None, workspace_id: int) -> int:
     """A form verb run from a person's app (`/gdrive add aurelio [machine]`, MB-1190): its card, from the machine's
     member as other answers are, In progress until the sign-in or key it follows is done (form_cards.py). The label is
@@ -391,13 +391,18 @@ def _form_card(conn, m, cmd, p, rest: list[str], machines: list[str], text: str,
 
     machine = rest.pop() if rest and rest[-1] in machines else \
         machines[0] if len(machines) == 1 else first_online(conn, machines)
-    named = [w.partition("=")[2] for w in rest if w.startswith("name=")]
-    label = (named[0] if named else rest[0] if rest and "=" not in rest[0] else "").strip().lower()
+    at = next((i for i, w in enumerate(rest) if w.startswith("name=")), 0 if rest and "=" not in rest[0] else None)
+    label = "" if at is None else rest[at].removeprefix("name=").strip().lower()
+    # the card is the channel's to see: a word left over may be a key typed on the line, so it's refused, and no
+    # error, post or card repeats it (loupe, [116303])
+    if len(rest) > (at is not None):
+        raise board.BoardError(f"/{m.extension.id} {cmd.slash} takes a label and a machine. Put the key in the form.")
     if label and not sign_ins.LABEL.fullmatch(label):
         raise board.BoardError(f"/{m.extension.id} {cmd.slash}: a label is lowercase letters, digits, . _ -")
     device = _device_of(conn, p)
     ext = {"id": m.extension.id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
-           "asked_by": p.handle, "status": "running", "text": text.strip()[:300], "form": cmd.form,
+           "asked_by": p.handle, "status": "running", "form": cmd.form,
+           "text": " ".join([f"/{m.extension.id} {cmd.slash}", *([label] if label else [])]),  # as understood
            **({"label": label} if label else {}), **({"asked_on": device} if device else {})}
     mid = board.post(conn, channel_id, machine_member(conn, machine) or p.member_id,
                      form_cards.sentence(m.extension.name, label, p.handle, "running"), in_thread=in_thread,
