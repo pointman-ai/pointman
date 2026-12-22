@@ -1435,6 +1435,23 @@ CREATE TABLE IF NOT EXISTS form_cards (
 CREATE INDEX IF NOT EXISTS form_cards_sign_in ON form_cards(sign_in_id) WHERE sign_in_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS form_cards_secret ON form_cards(secret_id) WHERE secret_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS form_cards_running ON form_cards(state) WHERE state = 'running';
+-- /add, /remove, /upgrade and /sign-in's card in a channel (job_cards.py, MB-1190): the jobs it follows (each
+-- job's post_id names it), or its MCP sign-in
+CREATE TABLE IF NOT EXISTS job_cards (
+    post_id bigint PRIMARY KEY,
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL REFERENCES members(id),
+    verb text NOT NULL,
+    name text NOT NULL,
+    extension text,
+    jobs text NOT NULL DEFAULT '[]',
+    state text NOT NULL DEFAULT 'running',
+    cancelling boolean NOT NULL DEFAULT FALSE,
+    sign_in_id bigint,
+    started_at double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS job_cards_sign_in ON job_cards(sign_in_id) WHERE sign_in_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS job_cards_running ON job_cards(state) WHERE state = 'running';
 
 -- core waking agents (waking.py): what each node says its agents' resident sessions are doing, each
 -- agent's one Claude session (James, thread 1018 [5655]: one agent = one session), how far core has

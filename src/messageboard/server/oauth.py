@@ -122,6 +122,10 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
                         used_at = NULL""",
                  (_hash(state), check_extension(extension), names.machine_number(conn, machine, make=True), person_id,
                   started_by, t, t + STATE_SECONDS, workspace_of_machine(conn, machine)))
+    from . import job_cards       # the /sign-in card waiting for it follows it now (MB-1190)
+
+    got = conn.execute("SELECT id FROM oauth_states WHERE state_hash = ?", (_hash(state),)).fetchone()
+    job_cards.registered(conn, got["id"], extension, person_id)
 
 
 def provider_link(url: str | None) -> bool:

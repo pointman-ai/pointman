@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, form_cards, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawn_live, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, form_cards, github_app, github_evidence, github_links, github_mirror, github_watch, idle, job_cards, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawn_live, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1 import secrets as v1_secrets
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
@@ -877,7 +877,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             """Form commands' cards whose sign-in gave up, or that never started one (form_cards.py, MB-1190)."""
             conn = db.connect(db_path)
             try:
-                return form_cards.sweep(conn)
+                return form_cards.sweep(conn) + job_cards.sweep(conn)
             finally:
                 conn.close()
 
@@ -2211,6 +2211,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # pane it opens, if it opens one (a layout saves in its own transaction)
             with db.transaction(conn):
                 opening = ext_commands.on_done(conn, ctx.registry, row, body.status, body.result, body.message)
+                job_cards.job_ended(conn, r["post_id"])     # /add, /remove, /upgrade's card (MB-1190)
             if opening is not None:
                 try:
                     ext_commands.open_answer_pane(conn, opening)

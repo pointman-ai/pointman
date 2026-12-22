@@ -30,9 +30,9 @@ import anyio
 from fastapi import APIRouter, Depends, Request, Response
 
 from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
-                names, secret_access, spawning, terminals, themes as core_themes)
+                job_cards, names, secret_access, spawning, terminals, themes as core_themes)
 from . import extensions, health as v1_health, people, themes as v1_themes
-from .common import ApiError, Workspace, conn, encode, not_found, person, workspace
+from .common import ApiError, Workspace, conn, decode, encode, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
 from .models import (CommandArgOut, CommandOut, CommandResult, CommandRun, ExtensionInstallIn, ExtensionNodesIn,
                      ExtensionSignInStart, HealthFix, HealthFixItem, McpExtensionIn, ThemeIn)
@@ -99,7 +99,9 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
         if name == "secrets":
             return secrets(request, c, w, p, text, where)
         if name in RUN:
-            return CommandResult(reply=RUN[name](Call(request, c, w, p, where), words(text)[1:]))
+            x = Call(request, c, w, p, where)
+            reply = RUN[name](x, words(text)[1:])
+            return CommandResult(reply=reply, post=carded(x, text))
         if name in table.HAND or extension_verbs(request, c, w, name):
             return posted(request, c, w, p, text, where, name)
         if name in table.BY_NAME:                   # a typed group, with none of its verbs
@@ -183,10 +185,12 @@ def from_app(request: Request, p) -> bool:
 
 
 class Call:
-    """What a run command has: the request, the connection, the workspace, who's running it, and where."""
+    """What a run command has: the request, the connection, the workspace, who's running it, and where. `card`: what
+    /add, /remove, /upgrade or /sign-in started, for its card when it's run in a channel (job_cards.py)."""
 
     def __init__(self, request: Request, c: sqlite3.Connection, w: Workspace, p, where: Where | None) -> None:
         self.request, self.c, self.w, self.p, self.where = request, c, w, p, where
+        self.card: dict | None = None
 
     @property
     def ctx(self):
@@ -279,6 +283,23 @@ def person_or_agent(p) -> None:
         person(p)
 
 
+def carded(x: Call, text: str) -> str | None:
+    """The card a command that started jobs leaves where it's run (MB-1190): only in a channel or a thread; anywhere
+    else, its private reply alone."""
+    if x.card is None or x.where is None:
+        return None
+    with core_db.transaction(x.c):
+        mid = job_cards.make(x.c, channel_id=x.where.channel, in_thread=x.where.in_thread, member_id=x.p.member_id,
+                             workspace_id=x.w.id, text=text, **x.card)
+    return encode("post", mid)
+
+
+def follow(x: Call, verb: str, title: str, jobs: list[tuple[str, str, str]], extension: str | None = None) -> None:
+    """What a command started, for its card: each (job, what it does, machine), job as job_N."""
+    x.card = {"verb": verb, "title": title, "extension": extension,
+              "jobs": [*(x.card or {}).get("jobs", []), *((decode("job", j), what, m) for j, what, m in jobs)]}
+
+
 def jobs_line(jobs, doing: str) -> list[str]:
     return [f"- {j.machine}: {doing} ({j.job})" for j in jobs]
 
@@ -323,6 +344,7 @@ def add(x: Call, given: list[str]) -> str:
             + (" on every node, and on any that joins later." if out.scope == ext_scope.ALL
                else f" on {', '.join(out.scope)}.")]
     said += jobs_line(out.jobs, "installing")
+    follow(x, "add", m.extension.name, [(j.job, m.extension.name, j.machine) for j in out.jobs], ext)
     if not out.jobs:
         said.append("No node is there now: each gets it when it connects.")
     for n in out.needs:
@@ -407,6 +429,9 @@ def remove(x: Call, given: list[str]) -> str:
     out = extensions.uninstall_extension(name, ExtensionNodesIn(nodes=nodes_scope(opts)), x.request, x.w, x.p, x.c)
     said = [f"Removing **{name}** from " + ("every node" if "nodes" not in opts else ", ".join(nodes_scope(opts)))
             + ". The catalogue keeps it, so adding it back is quick."]
+    known = ext_commands.manifests(_registry(x.request), x.c, x.w.id).get(name)
+    title = known.extension.name if known is not None else name
+    follow(x, "remove", title, [(j.job, title, j.machine) for j in out.jobs], name)
     return "\n".join(said + jobs_line(out.jobs, "removing"))
 
 
@@ -434,6 +459,7 @@ def upgrade(x: Call, given: list[str]) -> str:
         for name in names:
             out = extensions.install_extension(name, ExtensionInstallIn(nodes=[machine]), x.request, x.w, x.p, x.c)
             said += jobs_line(out.jobs, f"upgrading {name}")
+            follow(x, "upgrade", ", ".join(pos) or "every extension", [(j.job, name, j.machine) for j in out.jobs])
         if pos:
             continue
         health = v1_health.health(x.request, machine, True, x.w, x.p, x.c)
@@ -445,6 +471,7 @@ def upgrade(x: Call, given: list[str]) -> str:
                                         x.request, x.w, x.p, x.c)
             said += [f"- {machine}: updating its node {(part.version or '?')[:7]} → {(part.latest or '?')[:7]} "
                      f"({j.job})" for j in jobs]
+            follow(x, "upgrade", "every extension", [(j.job, "its node", machine) for j in jobs])
         else:
             said.append(f"- {machine}: its node is up to date")
     return lines(said, "No node is there now to upgrade.")
@@ -481,6 +508,10 @@ def sign_in(x: Call, given: list[str]) -> str:
     out = x.wait(extensions.start_sign_in, pos[0], ExtensionSignInStart(nodes=nodes_scope(opts)), x.request, x.w, x.p)
     if out.state == "failed":
         raise Usage(f"{pos[0]}: {out.error}")
+    if out.job:       # an MCP server's, on a node: its card follows it, never with its link (MB-1190)
+        known = ext_commands.manifests(_registry(x.request), x.c, x.w.id).get(pos[0])
+        title = known.extension.name if known is not None else pos[0]
+        follow(x, "sign-in", title, [(out.job, title, "")], pos[0])
     if out.url:
         return f"Open this to sign in to **{pos[0]}** (on any device): {out.url}"
     return f"The link for **{pos[0]}** is still being made ({out.job}): run `/sign-in {pos[0]}` again in a moment."
