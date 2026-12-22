@@ -1048,7 +1048,10 @@ async fn an_extension_edits_its_own_post() {
     assert_eq!(refused(6), "board.update posts text, never a slash command");
     assert!(refused(7).starts_with("board.update: "), "an http link: {}", refused(7));
     let history = core.history.lock().unwrap();
-    let edits: Vec<&Value> = history.iter().filter(|f| f["method"] == "PATCH" && f["path"].as_str().is_some_and(|p| p.starts_with("/v1/workspaces/"))).collect();
+    let edits: Vec<&Value> = history
+        .iter()
+        .filter(|f| f["method"] == "PATCH" && f["path"].as_str().is_some_and(|p| p.starts_with("/v1/workspaces/")))
+        .collect();
     assert_eq!(edits.len(), 3, "{edits:?}");
     let mut blocks = json!([{"text": {"markdown": "Messages from Launch plan: 1"}}]);
     blocks.as_array_mut().unwrap().extend(rows.as_array().unwrap().iter().cloned());
