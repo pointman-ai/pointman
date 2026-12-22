@@ -31,13 +31,18 @@ struct ExtensionAnswer: Codable, Hashable {
     var signInState: String? = nil
     /// done: the account it was stored as
     var account: String? = nil
+    /// the job it runs as (job_N), if it has one: what Cancel stops
+    var job: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, name, command, machine, status, error, problems, cancelled, expired, form, label, text, account
+        case id, name, command, machine, status, error, problems, cancelled, expired, form, label, text, account, job
         case askedBy = "asked_by", tappedBy = "tapped_by", signIn = "sign_in", signInState = "sign_in_state"
     }
 
     var isRunning: Bool { status == "running" }
+    /// Something core can stop (loupe, 649 [116122]): a job, a form, or a sign-in. `/add` and the like leave cards
+    /// with none of them, which can't be cancelled.
+    var cancellable: Bool { isRunning && (job != nil || form != nil || signIn != nil) }
     /// failed, and neither cancelled nor expired
     var failed: Bool { phase == .failed }
     /// "Rota", or its id

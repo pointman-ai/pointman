@@ -18,8 +18,8 @@ final class CommandCardTests: XCTestCase {
 
     /// An ExtensionAnswer block, as core writes a form verb's card.
     static func answer(state: String, cancelled: Bool? = nil, expired: Bool? = nil, signIn: Int? = nil, error: String? = nil,
-                       form: String? = "account", label: String? = "aurelio", ext: String = "gdrive", name: String = "Google Drive")
-        -> [String: Any] {
+                       form: String? = "account", label: String? = "aurelio", ext: String = "gdrive", name: String = "Google Drive",
+                       job: Int? = nil) -> [String: Any] {
         var a: [String: Any] = ["extension": ["id": ext], "name": name, "command": "add",
                                 "machine": ["id": "machine_1", "name": "mac-m4"], "askedBy": Typed.id("mem", 1),
                                 "state": "STATE_\(state.uppercased())", "text": "/gdrive add aurelio"]
@@ -29,6 +29,7 @@ final class CommandCardTests: XCTestCase {
         if let expired { a["expired"] = expired }
         if let signIn { a["signIn"] = Typed.id("sgn", signIn) }
         if let error { a["error"] = error }
+        if let job { a["job"] = Typed.id("job", job) }
         return ["extensionAnswer": a]
     }
 
@@ -112,10 +113,15 @@ final class CommandCardTests: XCTestCase {
     }
 
     func testAnOrdinaryVerbsAnswerGetsTheSameRow() throws {
-        let running = try XCTUnwrap(try Self.message(Self.card(78, "Rota usage", Self.answer(state: "running", form: nil, label: nil))).extensionAnswer)
+        let running = try XCTUnwrap(try Self.message(Self.card(78, "Rota usage", Self.answer(state: "running", form: nil, label: nil, job: 12))).extensionAnswer)
+        XCTAssertEqual(running.job, "job_12")
         XCTAssertEqual(CommandCard.answerRow(running, me: "james", machineName: { _ in "mac-m4" }),
                        .init(word: "In progress", mark: .running, under: "Google Drive on mac-m4", button: .cancel))
         XCTAssertEqual(CommandCard.answerRow(running, me: "sam", machineName: { _ in "mac-m4" }).button, nil)
+        // `/add`, `/remove`, `/upgrade`: a card with no job, form or sign-in, which nothing can stop (loupe, 649 [116122])
+        let add = try XCTUnwrap(try Self.message(Self.card(79, "Adding gdrive", Self.answer(state: "running", form: nil, label: nil))).extensionAnswer)
+        XCTAssertFalse(add.cancellable)
+        XCTAssertEqual(CommandCard.answerRow(add, me: "james", machineName: { _ in "mac-m4" }).button, nil)
         let done = try XCTUnwrap(try Self.message(Self.card(78, "Rota usage", Self.answer(state: "done", form: nil, label: nil))).extensionAnswer)
         XCTAssertEqual(CommandCard.answerRow(done, me: "james"), .init(word: "Done", mark: .done))
         let failed = try XCTUnwrap(try Self.message(Self.card(78, "x", Self.answer(state: "failed", error: "No such sheet.", form: nil, label: nil))).extensionAnswer)
@@ -335,7 +341,7 @@ extension CommandCardTests {
         let root = Typed.post(5, channel: channel, author: 1, text: "Sign Drive in for the deck review.", at: "2026-12-22T06:29:00Z")
         let s = Self.states[state]
         let posts = [root, Self.card(6, s.words, s.answer, thread: 5)]
-        let answer = Self.card(7, "Rota usage, by week.", Self.answer(state: state % 2 == 0 ? "running" : "done", form: nil, label: nil, ext: "rota", name: "Rota"), thread: 5)
+        let answer = Self.card(7, "Rota usage, by week.", Self.answer(state: state % 2 == 0 ? "running" : "done", form: nil, label: nil, ext: "rota", name: "Rota", job: 12), thread: 5)
         let signIns = [Self.signInSummary(5, state: "finishing"), Self.signInSummary(6, state: "done", account: "aurelio@example.com")]
         let linked: [String: Any] = ["members": Self.people, "channels": [Typed.channelSummary(channel, name: "board-eng")], "signIns": signIns]
         let api = API(baseURL: URL(string: Self.board)!, token: "mb_test")

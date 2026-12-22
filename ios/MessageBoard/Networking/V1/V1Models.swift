@@ -358,7 +358,7 @@ enum V1Models {
                         tappedBy: linked.member(x.tappedBy)?.handle,
                         cancelled: x.cancelled, expired: x.expired, form: x.form, label: x.label, text: x.text,
                         signIn: x.signIn?.id, signInState: signIn.flatMap { BoardV1.word($0.state, "STATE_") },
-                        account: signIn?.account)
+                        account: signIn?.account, job: x.job?.id)
     }
 
     /// A decision (an Ask with options): who decides as member numbers, the asker's handle, and the answer.

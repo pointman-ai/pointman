@@ -42,7 +42,7 @@ enum CommandCard {
         case .running:
             let under = a.signInState == "finishing" ? "Finishing"
                 : "Waiting for \(mine ? "you" : a.askedBy.map { "@\($0)" } ?? "someone")"
-            return Row(word: "In progress", mark: .running, under: under, button: mine ? .cancel : nil)
+            return Row(word: "In progress", mark: .running, under: under, button: mine && a.cancellable ? .cancel : nil)
         case .done:
             let who = a.account ?? a.label
             let where_ = a.machine.map(machineName)
@@ -68,7 +68,7 @@ enum CommandCard {
         switch a.phase {
         case .running:
             return Row(word: "In progress", mark: .running, under: a.machine.map { "\(a.title) on \(machineName($0))" } ?? a.title,
-                       button: mine ? .cancel : nil)
+                       button: mine && a.cancellable ? .cancel : nil)
         case .done: return Row(word: "Done", mark: .done)
         case .failed: return Row(word: "Failed", mark: .failed, under: a.error ?? "\(a.title) couldn't answer")
         case .cancelled: return Row(word: "Cancelled", mark: .quiet("minus.circle"))
