@@ -888,6 +888,39 @@ extension BoardV1 {
         }
     }
 
+    /// An extension's form verb typed in a channel or thread (`/gdrive add aurelio`, MB-1190): core posts its card there at
+    /// once, in progress, and answers it; the form passes it on (`post`) when it starts the sign-in or stores the key, and
+    /// core moves the card from then on. A core from before it refuses the verb (`Open /gdrive add in the app…`): nil.
+    func runFormCommand(_ text: String, channel: Int, inThread: Int? = nil, in ws: String) async throws -> Int? {
+        let (command, args) = Self.command(text)
+        let body = Components.Schemas.RunCommandRequest(args: args.isEmpty ? nil : args, channel: .init(channel), command: command,
+                                                        inThread: inThread.map { .init($0) })
+        switch try await client.runCommand(path: .init(workspace_id: ws, command: command), body: .json(body)) {
+        case .ok(let ok):
+            guard let post = try ok.body.json.post?.number else { return nil }
+            return post
+        case .undocumented(let status, let payload):
+            let failure = await Failure(status, payload)
+            if Self.formRefused(failure.message) { return nil }
+            throw failure
+        }
+    }
+
+    /// Core's words before MB-1190 for a form verb run as a command: the app opens the form without a card.
+    static func formRefused(_ words: String) -> Bool {
+        words.contains("in the app to fill in")
+    }
+
+    /// Stops a command you ran, by its card (MB-1190): a form's is Cancelled and its sign-in stopped; one still running
+    /// has its job cancelled. One that's ended already is left as it is.
+    func cancelCommand(post: Int, in ws: String) async throws {
+        let body = Components.Schemas.CancelCommandRequest(post: .init(post))
+        switch try await client.cancelCommand(path: .init(workspace_id: ws), body: .json(body)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// "/secrets allow GH_TOKEN @scene" as its command and the rest: ("secrets", "allow GH_TOKEN @scene").
     static func command(_ text: String) -> (command: String, args: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -928,10 +961,11 @@ extension BoardV1 {
     /// on (thread 10562 [10785]) unless `nodes` names some, and a form's (`form`, its item `label`): core seals the
     /// token to each, and to a node that joins later. Core waits up to 20 s for the link, so call it on
     /// `BoardV1.following(_:)`. `start`: the https page a form's Sign in yourself opens at (EXT-156).
+    /// `post`: the card of the command that opened the form (MB-1190), which core moves as the sign-in goes.
     func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil, start: String? = nil,
-                in ws: String) async throws -> ExtensionSignIn.State {
+                post: Int? = nil, in ws: String) async throws -> ExtensionSignIn.State {
         let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) },
-                                                          start: start)
+                                                          post: post.map { .init($0) }, start: start)
         switch try await client.createSignIn(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)

@@ -639,7 +639,7 @@ struct ThreadView: View {
                     .padding(.horizontal, Space.l)
             }
             Composer(text: $text, pending: $pending, placeholder: "Reply in the thread",
-                     mentions: MentionContext(channel: channel), sending: false,
+                     mentions: MentionContext(channel: channel, thread: root), sending: false,
                      focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: Drafts.place(thread: root),
                             also: Drafts.before(thread: root, in: channel, dm: model.knownChannel(channel)?.isDM == true))

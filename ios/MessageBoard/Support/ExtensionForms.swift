@@ -325,6 +325,26 @@ enum ExtensionForms {
         return slug.isEmpty ? nil : slug
     }
 
+    /// "/rota add work sk-ant-…": a form verb with more than a label after it, likely a key typed where it would be posted
+    /// (loupe, channel 649 [116375]). The box keeps it, never sends it, and says this under it: the label as typed, never
+    /// the rest. Nil for anything else: a form verb with only its label, or its label and a machine that has the form
+    /// (`/rota add work studio`: core takes `label machine`, as the Mac does).
+    static func keyInLine(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = [], nodes: [NodeInfo] = []) -> String? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let m = line.prefixMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")\s+(\S+)/) else { return nil }
+        let ext = String(m.1), verb = String(m.2)
+        let named = formVerb(ext, verb, commands)
+        guard ext != "secrets", ext != "secret", forms.contains(where: { $0.ext == ext }), named != nil || verb == "add" else { return nil }
+        let machine = String(m.4)
+        if m.output.0.endIndex == line.endIndex,
+           nodes.contains(where: { n in
+               n.machine.caseInsensitiveCompare(machine) == .orderedSame && (n.extensions ?? []).contains { e in
+                   e.id == ext && (e.credentials ?? []).contains { named == nil || $0.id == named }
+               }
+           }) { return nil }
+        return "Put the key in the form, not here: /\(ext) \(verb) \(m.3)"
+    }
+
     /// The command as you type it: the box hands over once it names a form (an only one counts) and
     /// a space follows, so nothing after it is posted.
     static func ready(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
@@ -410,9 +430,9 @@ enum ExtensionSignIn {
 
     /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (channel 10562 [10822]).
     /// `start`: the https page Sign in yourself opens at (EXT-156).
-    static func start(_ f: ExtensionForm, label: String, start: String? = nil, api: API, ws: String) async throws -> State {
+    static func start(_ f: ExtensionForm, label: String, start: String? = nil, post: Int? = nil, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) {
-            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, start: start, in: ws)
+            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, start: start, post: post, in: ws)
         }
     }
 

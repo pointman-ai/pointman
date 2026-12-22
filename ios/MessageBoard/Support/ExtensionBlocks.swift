@@ -19,16 +19,44 @@ struct ExtensionAnswer: Codable, Hashable {
     /// blocks core left out, and why (for the extension's author)
     let problems: [JSONValue]?
     let tappedBy: String?
+    /// given up by whoever ran it, or nobody finished it in time (MB-1190): status stays "failed" for apps before them
+    var cancelled: Bool? = nil
+    var expired: Bool? = nil
+    /// a form verb's card (MB-1190, `/gdrive add aurelio`): the form's id, the account's label, the command as typed
+    var form: String? = nil
+    var label: String? = nil
+    var text: String? = nil
+    /// the sign-in it started, once there is one (sgn_N), and how that's going from Linked: waiting | finishing | done | …
+    var signIn: String? = nil
+    var signInState: String? = nil
+    /// done: the account it was stored as
+    var account: String? = nil
+    /// the job it runs as (job_N), if it has one: what Cancel stops
+    var job: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, name, command, machine, status, error, problems
-        case askedBy = "asked_by", tappedBy = "tapped_by"
+        case id, name, command, machine, status, error, problems, cancelled, expired, form, label, text, account, job
+        case askedBy = "asked_by", tappedBy = "tapped_by", signIn = "sign_in", signInState = "sign_in_state"
     }
 
     var isRunning: Bool { status == "running" }
-    var failed: Bool { status == "failed" }
+    /// Something core can stop (loupe, 649 [116122]): a job, a form, or a sign-in. `/add` and the like leave cards
+    /// with none of them, which can't be cancelled.
+    var cancellable: Bool { isRunning && (job != nil || form != nil || signIn != nil) }
+    /// failed, and neither cancelled nor expired
+    var failed: Bool { phase == .failed }
     /// "Rota", or its id
     var title: String { name ?? id.capitalized }
+
+    /// How it stands, as its status row says (MB-1190).
+    enum Phase: String { case running, done, failed, cancelled, expired }
+    var phase: Phase {
+        switch status {
+        case "running": return .running
+        case "done": return .done
+        default: return cancelled == true ? .cancelled : expired == true ? .expired : .failed
+        }
+    }
 }
 
 /// One block of an extension's answer (version 1).
@@ -111,10 +139,19 @@ struct ExtensionPostBody: View {
     @State private var asking: (n: Int, button: PostBlock.Button)?
     @State private var tapping: Int?
     @State private var failure: String?
+    @State private var actions = CommandCardActions()
 
     var body: some View {
+        if let answer = message.extensionAnswer, answer.form != nil {
+            CommandCardView(message: message, answer: answer)      // a form verb's card: it says what the text does (MB-1190)
+        } else {
+            answerBody
+        }
+    }
+
+    private var answerBody: some View {
         let answer = message.extensionAnswer
-        VStack(alignment: .leading, spacing: Space.s) {
+        return VStack(alignment: .leading, spacing: Space.s) {
             if let blocks = message.blocks, !blocks.isEmpty {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                     switch block {
@@ -131,23 +168,12 @@ struct ExtensionPostBody: View {
             } else if !message.body.isEmpty {
                 PostBody(message: message)
             }
-            if let answer, answer.isRunning {
-                HStack(spacing: Space.s) {
-                    MarkLoader().controlSize(.small)
-                    // the extension opens its page, its machine its own (MB-660)
-                    Text(RefLinks.linked("\(answer.title) is answering…" + (answer.machine.map { " on \($0)" } ?? ""),
-                                         [(answer.title, Ref.ext(answer.id))] + (answer.machine.map { [($0, Ref.machine($0))] } ?? [])))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("extension-running")
+            if let answer {
+                // how it's going, as a form's card shows it (MB-1190): In progress until it's done, failed or cancelled
+                CommandStatusRow(row: CommandCard.answerRow(answer, me: model.me?.handle), what: answer.title,
+                                 busy: actions.busy) { _ in Task { await actions.cancel(message.id, model: model) } }
             }
-            if let answer, answer.failed {
-                Label {
-                    Text(RefLinks.linked(answer.error ?? "\(answer.title) couldn't answer", [(answer.title, Ref.ext(answer.id))]))
-                } icon: { Image(systemName: "exclamationmark.triangle.fill") }
-                    .font(.caption).foregroundStyle(Tone.needsYou)
-            }
-            if let failure {
+            if let failure = failure ?? actions.problem {
                 Text(failure).font(.caption).foregroundStyle(Tone.needsYou)
             }
             if let by = answer?.tappedBy, answer?.isRunning == false {

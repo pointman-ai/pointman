@@ -312,20 +312,8 @@ struct SignInCardView: View {
         }
     }
 
-    @ViewBuilder
     private func statusView(_ r: SignInRow, _ state: String, _ status: String) -> some View {
-        Group {
-            switch state {
-            case "done": Label { Text(status) } icon: { Image(systemName: "checkmark") }.foregroundStyle(Tone.done)
-            case "failed": Label { Text(status) } icon: { Image(systemName: "xmark") }.foregroundStyle(Tone.needsYou)
-            case "expired": Label { Text(status) } icon: { Image(systemName: "clock") }.foregroundStyle(Tone.warm)
-            case "finishing": Label { Text(status) } icon: { MarkLoader().controlSize(.small) }.foregroundStyle(.primary)
-            default: Text(status).foregroundStyle(.secondary)
-            }
-        }
-        .font(.subheadline)
-        .labelStyle(.titleAndIcon)
-        .fixedSize(horizontal: false, vertical: true)
+        StateMark(mark: StateMark.mark(signIn: state), text: status)
     }
 
     private func label(_ r: SignInRow, status: String, mine: Bool) -> String {
@@ -399,6 +387,53 @@ struct SignInCardView: View {
             asked.insert(r.id)
         } catch {
             problem = LoadFailure.line("Couldn't ask for a new link", error)
+        }
+    }
+}
+
+/// A row's state as its mark and its words, as the sign-in card's rows show them (MB-1056): shared with commands' cards
+/// (MB-1190), so a state looks the same wherever it's shown. Red is failed's alone; what ended quietly is grey.
+struct StateMark: View {
+    enum Mark: Equatable {
+        /// not started: the words alone
+        case waiting
+        /// the app's spinner
+        case running
+        case done
+        case failed
+        /// a sign-in's link that ran out (MB-1056)
+        case expired
+        /// grey, with its symbol: a command cancelled or expired (MB-1190)
+        case quiet(String)
+    }
+
+    let mark: Mark
+    let text: String
+
+    var body: some View {
+        Group {
+            switch mark {
+            case .done: Label { Text(text) } icon: { Image(systemName: "checkmark") }.foregroundStyle(Tone.done)
+            case .failed: Label { Text(text) } icon: { Image(systemName: "xmark") }.foregroundStyle(Tone.needsYou)
+            case .expired: Label { Text(text) } icon: { Image(systemName: "clock") }.foregroundStyle(Tone.warm)
+            case .running: Label { Text(text) } icon: { MarkLoader().controlSize(.small) }.foregroundStyle(.primary)
+            case .quiet(let symbol): Label { Text(text) } icon: { Image(systemName: symbol) }.foregroundStyle(.secondary)
+            case .waiting: Text(text).foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline)
+        .labelStyle(.titleAndIcon)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A sign-in row's state as its mark.
+    static func mark(signIn state: String) -> Mark {
+        switch state {
+        case "done": return .done
+        case "failed": return .failed
+        case "expired": return .expired
+        case "finishing": return .running
+        default: return .waiting
         }
     }
 }
