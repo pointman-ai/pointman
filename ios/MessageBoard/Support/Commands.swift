@@ -15,6 +15,30 @@ struct CommandSuggestions: View {
     @State private var harnessCards = MarketplaceStore()
     /// how tall the list of commands gets before it scrolls: four and a half rows
     @ScaledMetric(relativeTo: .subheadline) private var listCap: CGFloat = 260
+    /// where the list ends on screen: on a short screen (the iPhone Duo's closed one, 678 pt) four and a half rows above
+    /// the keyboard pushed the whole page past it, its title off the top (MB-1175)
+    @State private var bottom: CGFloat = .infinity
+    /// the reply box under the list, and the gap above it
+    @ScaledMetric(relativeTo: .body) private var boxRoom: CGFloat = 56
+
+    /// The list's height before it scrolls: four and a half rows, less on a screen without room for them above the reply
+    /// box, so `keep` stays on screen above it: a thread's title bar, the header pinned under it and its Also show in
+    /// channel row (about 170 pt on the Duo), or a channel's title bar and a few posts. Its end is where it's drawn, or
+    /// above the keyboard by the reply box's room, whichever is higher: once the page is pushed past the keyboard, where
+    /// it's drawn is too low. Never under about a row and a half.
+    static func cap(_ listCap: CGFloat, bottom: CGFloat, keyboardTop: CGFloat = .infinity, boxRoom: CGFloat = 56,
+                    keep: CGFloat = 180) -> CGFloat {
+        min(listCap, 300, max(88, min(bottom, keyboardTop - boxRoom) - keep))
+    }
+
+    /// the keyboard's top on screen, followed from before the list shows (the keyboard is up by then)
+    private var keyboardTop: CGFloat {
+        #if os(iOS)
+        KeyboardEdge.shared.top
+        #else
+        .infinity
+        #endif
+    }
 
     private var typing: CommandInput.Typing? { CommandInput.typing(text, commands: commands ?? []) }
     /// the workspace's agent profiles, /spawn's rows
@@ -38,7 +62,7 @@ struct CommandSuggestions: View {
                         // above the keyboard every command was taller than the room: the list ran up under the
                         // bars and pushed the reply box below the keyboard (iobugs, channel 7376). As tall as its
                         // rows up to a few, then it scrolls, as @'s list does
-                        UpTo(most: min(listCap, 300)) { ScrollView { rows }.scrollBounceBehavior(.basedOnSize) }
+                        UpTo(most: Self.cap(listCap, bottom: bottom, keyboardTop: keyboardTop, boxRoom: boxRoom)) { ScrollView { rows }.scrollBounceBehavior(.basedOnSize) }
                     }
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityIdentifier("command-suggestions")
@@ -58,6 +82,10 @@ struct CommandSuggestions: View {
                 EmptyView()
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom = $0 }
+        #if os(iOS)
+        .onAppear { _ = KeyboardEdge.shared }     // following the keyboard from before it comes up
+        #endif
         .task(id: text.hasPrefix("/")) {     // on "/" if never loaded or gone stale (machines come and go)
             // what the app has from the last "/", at once; asked again only when "/" is typed, not for
             // each channel opened (it was three requests a click, MB-311)
@@ -646,3 +674,31 @@ struct UpTo: Layout {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
+
+#if os(iOS)
+/// Where the keyboard's top is on screen (`.infinity` before it's first shown), for a list over the reply box that must
+/// stay above it (MB-1175). Made when the first reply box is, so it has the keyboard's frame before a list asks.
+@MainActor @Observable final class KeyboardEdge {
+    static let shared = KeyboardEdge()
+    private(set) var top: CGFloat = .infinity
+    @ObservationIgnored private var watch: NSObjectProtocol?
+
+    private init() {
+        watch = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
+                                                       object: nil, queue: .main) { [weak self] note in
+            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            MainActor.assumeIsolated {
+                guard let frame else { return }
+                // the screen's coordinates, and the list's are its window's: an iPad window needn't start at the top
+                let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                    .flatMap(\.windows).first { $0.isKeyWindow }
+                let origin = window.map { $0.convert(CGPoint.zero, to: $0.screen.coordinateSpace) } ?? .zero
+                self?.top = Self.top(frame, windowAt: origin)
+            }
+        }
+    }
+
+    /// The keyboard's top (its frame on the screen) in a window whose top-left is at `origin` on the screen.
+    nonisolated static func top(_ keyboard: CGRect, windowAt origin: CGPoint) -> CGFloat { keyboard.minY - origin.y }
+}
+#endif
