@@ -38,11 +38,12 @@ def store(monkeypatch):
         CREATE TABLE agents (name TEXT, last_seen REAL, info TEXT);
         INSERT INTO agents VALUES ('mac', 0, '{"hostname":"studio"}');
         CREATE TABLE machine_keys (token_name TEXT, machine_id INTEGER, opens TEXT);
-        CREATE TABLE members (id INTEGER, handle TEXT, kind TEXT, despawned_at REAL);
+        CREATE TABLE members (id INTEGER, handle TEXT, kind TEXT, session_id TEXT, despawned_at REAL);
         CREATE TABLE agent_settings (member_id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, machine_id INTEGER,
                                      folder TEXT, harness TEXT NOT NULL DEFAULT 'claude', model TEXT,
                                      mcp TEXT NOT NULL DEFAULT 'board', resident INTEGER NOT NULL DEFAULT 0,
-                                     limits TEXT, source TEXT NOT NULL, updated_at REAL NOT NULL, updated_by INTEGER);
+                                     profile TEXT, limits TEXT, source TEXT NOT NULL, updated_at REAL NOT NULL,
+                                     updated_by INTEGER);
         CREATE TABLE usage (machine_id INTEGER NOT NULL, session_id TEXT NOT NULL, hour REAL NOT NULL,
                             model TEXT NOT NULL, tool TEXT NOT NULL DEFAULT 'claude', cwd TEXT, input INTEGER NOT NULL DEFAULT 0,
                             output INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
