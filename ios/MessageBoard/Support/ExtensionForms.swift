@@ -327,13 +327,21 @@ enum ExtensionForms {
 
     /// "/rota add work sk-ant-…": a form verb with more than a label after it, likely a key typed where it would be posted
     /// (loupe, channel 649 [116375]). The box keeps it, never sends it, and says this under it: the label as typed, never
-    /// the rest. Nil for anything else, a form verb with only its label included.
-    static func keyInLine(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> String? {
-        guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                .prefixMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")\s+\S/) else { return nil }
+    /// the rest. Nil for anything else: a form verb with only its label, or its label and a machine that has the form
+    /// (`/rota add work studio`: core takes `label machine`, as the Mac does).
+    static func keyInLine(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = [], nodes: [NodeInfo] = []) -> String? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let m = line.prefixMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")\s+(\S+)/) else { return nil }
         let ext = String(m.1), verb = String(m.2)
-        guard ext != "secrets", ext != "secret", forms.contains(where: { $0.ext == ext }),
-              formVerb(ext, verb, commands) != nil || verb == "add" else { return nil }
+        let named = formVerb(ext, verb, commands)
+        guard ext != "secrets", ext != "secret", forms.contains(where: { $0.ext == ext }), named != nil || verb == "add" else { return nil }
+        let machine = String(m.4)
+        if m.output.0.endIndex == line.endIndex,
+           nodes.contains(where: { n in
+               n.machine.caseInsensitiveCompare(machine) == .orderedSame && (n.extensions ?? []).contains { e in
+                   e.id == ext && (e.credentials ?? []).contains { named == nil || $0.id == named }
+               }
+           }) { return nil }
         return "Put the key in the form, not here: /\(ext) \(verb) \(m.3)"
     }
 

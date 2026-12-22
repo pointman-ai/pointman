@@ -812,7 +812,8 @@ struct Composer: View {
     /// A channel's reply goes while its files upload (the outbox sends it once they're in: MB-242).
     /// "/rota add work sk-ant-…": a key typed after a form verb stays in the box, never posted (MB-1190)
     private var keyInLine: String? {
-        text.hasPrefix("/") ? ExtensionForms.keyInLine(text, forms: model.extensionForms, commands: model.boardCommands) : nil
+        text.hasPrefix("/") ? ExtensionForms.keyInLine(text, forms: model.extensionForms, commands: model.boardCommands,
+                                                       nodes: model.nodes ?? []) : nil
     }
     private var canSend: Bool {
         keyInLine == nil && !sending && (sendsWhileUploading || !uploading) && failed == 0

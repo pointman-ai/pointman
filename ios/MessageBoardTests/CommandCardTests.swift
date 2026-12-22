@@ -215,6 +215,36 @@ final class CommandCardTests: XCTestCase {
         XCTAssertNil(ExtensionForms.keyInLine("/gdrive add work sk-x", forms: forms), "no form for it here")
         XCTAssertNil(ExtensionForms.keyInLine("/secrets add NAME value", forms: forms), "/secrets has its own way")
         XCTAssertNil(ExtensionForms.keyInLine("we ran /rota add work sk-x", forms: forms), "only a line that starts with it")
+        // core takes `label machine`: a machine that has the form after the label is run, as on the Mac (cardnext, 649 [116415])
+        let nodes = [NodeInfo(node: "n-studio", machine: "studio", via: "stream", online: true, lastSeen: 0,
+                              extensions: [NodeExtension(id: "rota", credentials: [forms[0].form])]),
+                     NodeInfo(node: "n-air", machine: "air", via: "stream", online: true, lastSeen: 0,
+                              extensions: [NodeExtension(id: "browser")])]
+        XCTAssertNil(ExtensionForms.keyInLine("/rota add work studio", forms: forms, commands: [rota], nodes: nodes))
+        XCTAssertNil(ExtensionForms.keyInLine("/rota add work Studio ", forms: forms, commands: [rota], nodes: nodes))
+        XCTAssertEqual(ExtensionForms.keyInLine("/rota add work air", forms: forms, commands: [rota], nodes: nodes),
+                       "Put the key in the form, not here: /rota add work", "a machine without the form is no machine here")
+        XCTAssertEqual(ExtensionForms.keyInLine("/rota add work studio sk-ant-x", forms: forms, commands: [rota], nodes: nodes),
+                       "Put the key in the form, not here: /rota add work", "a machine and more")
+    }
+
+    /// The box never keeps a key typed after a form verb as a draft, before the refusal or after it (loupe, 649 [116419]).
+    func testAKeyAfterAFormVerbIsNeverKeptAsADraft() {
+        let model = AppModel(api: API(baseURL: URL(string: Self.board)!, token: "mb_test"))
+        let account = CredentialForm(id: "account", title: "Claude account", item: "rota.{label}")
+        model.nodes = [NodeInfo(node: "n-studio", machine: "studio", via: "stream", online: true, lastSeen: 0,
+                                extensions: [NodeExtension(id: "rota", credentials: [account])])]
+        let place = "thread-test-\(UUID().uuidString)"
+        defer { Drafts.save("", place) }
+        Drafts.save(Drafts.keepable("/rota add work", model: model), place)
+        XCTAssertEqual(Drafts.text(place), "/rota add work", "a label alone is kept")
+        Drafts.save(Drafts.keepable("/rota add work sk-ant-api03-x", model: model), place)
+        XCTAssertEqual(Drafts.text(place), "", "the key goes, and the draft kept a moment ago with it")
+        Drafts.save(Drafts.keepable("/rota add work sk-ant-api03-xy", model: model), place)
+        XCTAssertEqual(Drafts.text(place), "", "nor at the next edit after the refusal")
+        XCTAssertEqual(Drafts.keepable("/rota add work studio", model: model), "/rota add work studio", "a machine is kept")
+        XCTAssertEqual(Drafts.keepable("/rota usage last week", model: model), "/rota usage last week")
+        XCTAssertEqual(Drafts.keepable("/rota add work sk-x", model: nil), "/rota add work sk-x", "no model: as before")
     }
 
     // MARK: what the app sends
