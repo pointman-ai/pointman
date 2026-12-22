@@ -819,6 +819,17 @@ struct API {
         try await v1.runCommand(text, channel: channel, inThread: inThread, in: try await ws())
     }
 
+    /// A form verb's card (MB-1190): its post number, or nil from a core that makes none.
+    func runFormCommand(_ text: String, channel: Int, inThread: Int? = nil) async throws -> Int? {
+        try await v1.runFormCommand(text, channel: channel, inThread: inThread, in: try await ws())
+    }
+
+    /// Stops a command you ran, by its card (MB-1190), and answers the card as it is now.
+    func cancelCommand(post: Int) async throws -> Message {
+        try await v1.cancelCommand(post: post, in: try await ws())
+        return try await message(post)
+    }
+
     // MARK: machines
 
     /// Core (its version, storage, the workspace's counts) and the machines' nodes: each Python

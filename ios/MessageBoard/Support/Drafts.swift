@@ -38,6 +38,15 @@ enum Drafts {
         UserDefaults.standard.set(drafts, forKey: key)
     }
 
+    /// What a box may keep of `text`: nothing for a form verb with a key typed after its label (`/rota add work sk-ant-…`,
+    /// which the box refuses to send: MB-1190), before the refusal or after it, as for a secret's value.
+    @MainActor static func keepable(_ text: String, model: AppModel?) -> String {
+        guard text.hasPrefix("/"), let model,
+              ExtensionForms.keyInLine(text, forms: model.extensionForms, commands: model.boardCommands, nodes: model.nodes ?? []) != nil
+        else { return text }
+        return ""
+    }
+
     private static func all() -> [String: [String: Any]] {
         let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: [String: Any]] ?? [:]
         let cutoff = Date.now.timeIntervalSince1970 - keepFor
@@ -75,6 +84,7 @@ private struct KeepsDraftFiles: ViewModifier {
 }
 
 private struct KeepsDraft: ViewModifier {
+    @Environment(AppModel.self) private var model: AppModel?
     @Binding var text: String
     let place: String
     var also: String?
@@ -86,7 +96,8 @@ private struct KeepsDraft: ViewModifier {
                 if kept.isEmpty, let also { kept = Drafts.text(also) }
                 if text.isEmpty, !kept.isEmpty { text = kept }
             }
-            .onChange(of: text) { _, now in
+            .onChange(of: text) { _, typed in
+                let now = Drafts.keepable(typed, model: model)
                 Drafts.save(now, place)
                 if let also { Drafts.save(now, also) }
             }

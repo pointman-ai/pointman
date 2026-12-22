@@ -4320,6 +4320,77 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Stop a command you ran, by its card (MB-1190): a form verb's card is Cancelled and its sign-in's jobs cancelled; an extension verb still running has its job cancelled. Only whoever ran it. One that has ended already is left as it is, and answered.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands:cancel/post(cancelCommand)`.
+    internal func cancelCommand(_ input: Operations.CancelCommand.Input) async throws -> Operations.CancelCommand.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.CancelCommand.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/commands:cancel",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.CancelCommand.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.CancelCommandResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.

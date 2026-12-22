@@ -32,7 +32,7 @@ env:
     WorkflowLinksTests MachinesTests TilesLayoutTests TrustedDevicesTests KeyPickerTests CallShareTests CallCameraTests
     CallCameraShareTests CallCameraRenderTests ChannelArchiveTests ChannelArchiveRenderTests ChannelArchiveLiveTests
     CallStartTests CallStoreTests WorkflowGraphTests WorkflowGraphLiveTests LiveEventsTests LinkTaskTests KeepAwakeTests
-    HomeListTests GroupsModelTests ThreadsAndTabsTests AppSettingsTests PinnedTrustTests PairingTests
+    HomeListTests GroupsModelTests ThreadsAndTabsTests AppSettingsTests PinnedTrustTests PairingTests CommandCardTests
 
 concurrency:
   group: app-tests-${{ github.event_name == 'push' && github.ref || inputs.sha }}

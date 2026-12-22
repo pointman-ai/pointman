@@ -350,10 +350,15 @@ enum V1Models {
 
     /// An extension's answer (MB-276), as its card draws it: which command, who asked, how it's going.
     static func extensionAnswer(_ x: Components.Schemas.ExtensionAnswer, linked: Linked) -> ExtensionAnswer {
-        ExtensionAnswer(id: x._extension?.id ?? "", name: x.name, command: x.command, machine: MachineNames.shared.key(x.machine),
+        // a form verb's sign-in, from the moment the form passes the card (MB-1190): Waiting or Finishing, and its account
+        let signIn = x.signIn?.id.flatMap { id in (linked.refs?.signIns ?? []).first { $0.id == id } }
+        return ExtensionAnswer(id: x._extension?.id ?? "", name: x.name, command: x.command, machine: MachineNames.shared.key(x.machine),
                         askedBy: linked.member(x.askedBy)?.handle, status: BoardV1.word(x.state, "STATE_") ?? "running",
                         error: x.error, problems: x.problems.map { $0.map(JSONValue.string) },
-                        tappedBy: linked.member(x.tappedBy)?.handle)
+                        tappedBy: linked.member(x.tappedBy)?.handle,
+                        cancelled: x.cancelled, expired: x.expired, form: x.form, label: x.label, text: x.text,
+                        signIn: x.signIn?.id, signInState: signIn.flatMap { BoardV1.word($0.state, "STATE_") },
+                        account: signIn?.account, job: x.job?.id)
     }
 
     /// A decision (an Ask with options): who decides as member numbers, the asker's handle, and the answer.

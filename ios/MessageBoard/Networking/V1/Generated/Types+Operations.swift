@@ -8361,6 +8361,143 @@ internal enum Operations {
             }
         }
     }
+    /// Stop a command you ran, by its card (MB-1190): a form verb's card is Cancelled and its sign-in's jobs cancelled; an extension verb still running has its job cancelled. Only whoever ran it. One that has ended already is left as it is, and answered.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands:cancel/post(cancelCommand)`.
+    internal enum CancelCommand {
+        internal static let id: Swift.String = "cancelCommand"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.CancelCommand.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CancelCommand.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CancelCommand.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.CancelCommand.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.CancelCommandRequest)
+            }
+            internal var body: Operations.CancelCommand.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.CancelCommand.Input.Path,
+                headers: Operations.CancelCommand.Input.Headers = .init(),
+                body: Operations.CancelCommand.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/commands:cancel/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.CancelCommandResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.CancelCommandResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.CancelCommand.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.CancelCommand.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// CancelCommandResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands:cancel/post(cancelCommand)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.CancelCommand.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.CancelCommand.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.
