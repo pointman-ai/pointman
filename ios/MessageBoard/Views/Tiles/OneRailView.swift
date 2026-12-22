@@ -215,6 +215,7 @@ private struct OneRail: View {
                     .padding(.top, OneRailView.statusClear)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
+            add
             foot
                 .padding(.bottom, 10)
         }
@@ -225,6 +226,22 @@ private struct OneRail: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Panes")
         .accessibilityIdentifier("one-rail-bar")
+    }
+
+    /// New pane (MB-1188): the left page's + had it. Its key, New Panel's (⌘D), heads the menu.
+    private var add: some View {
+        Menu {
+            Section(Keys.shared.menuKey("panels.new").map { "New Pane  \($0.symbol)" } ?? "New Pane") { NewPaneItems() }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 20))
+                .foregroundStyle(.secondary)
+                .frame(width: OneRailView.icon, height: OneRailView.icon)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New pane")
+        .accessibilityIdentifier("rail-new-pane")
     }
 
     /// One pane or two: it shows what it switches to.

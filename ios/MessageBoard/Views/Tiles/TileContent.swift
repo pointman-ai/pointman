@@ -241,23 +241,31 @@ struct TileChooser: View {
     }
 }
 
-/// "New pane" in the "+" menu, beside New channel (James, channel 7235 [7239]): what the chooser has, a channel
-/// only where the list beside it can fill one (the iPad's tiles).
+/// "New pane" in the "+" menu, beside New channel (James, channel 7235 [7239]). Not on the open iPhone Duo, whose
+/// rail has its own + (MB-1188; James: "The new pane button needs to be moved into the right side bar").
 struct NewPaneMenu: View {
-    @Environment(TouchTiles.self) private var tiles
-
     var body: some View {
-        Menu {
-            ForEach(TileChooser.contents.filter { $0.kind != .channel || !tiles.stacked }, id: \.self) { content in
-                Button { open(content) } label: { Label(content.label, systemImage: content.symbol) }
-            }
-            ForEach(ExtensionPanes.menu) { pick in
-                Button { open(PanelContent(kind: .pane, pane: pick.spec)) } label: { Label(pick.title, systemImage: PanelKind.pane.symbol) }
-            }
-        } label: {
+        Menu { NewPaneItems() } label: {
             Label("New pane", systemImage: "rectangle.stack.badge.plus")
         }
         .accessibilityIdentifier("new-pane")
+    }
+
+    /// whether the left page's + leaves the panes to the rail's
+    static func inRail(columns: Bool) -> Bool { columns && OneRailView.applies }
+}
+
+/// What a new pane can be: what the chooser has, a channel only where the list beside it can fill one (the iPad's tiles).
+struct NewPaneItems: View {
+    @Environment(TouchTiles.self) private var tiles
+
+    var body: some View {
+        ForEach(TileChooser.contents.filter { $0.kind != .channel || !tiles.stacked }, id: \.self) { content in
+            Button { open(content) } label: { Label(content.label, systemImage: content.symbol) }
+        }
+        ForEach(ExtensionPanes.menu) { pick in
+            Button { open(PanelContent(kind: .pane, pane: pick.spec)) } label: { Label(pick.title, systemImage: PanelKind.pane.symbol) }
+        }
     }
 
     private func open(_ content: PanelContent) {
