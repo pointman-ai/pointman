@@ -29,6 +29,16 @@ pub(crate) fn read_again<'a>(shared: &Shared, activity: impl IntoIterator<Item =
     }
 }
 
+/// MB-1190: a command's card that names its sign-in (`ExtensionAnswer.sign_in`), read again for whether it waits or is
+/// finishing: core's GetPost links it.
+pub(crate) fn read_card_again(shared: &Shared, post: Option<&pb::Post>) {
+    use pb::__buffa::oneof::block::Family;
+    let Some(post) = post else { return };
+    if post.blocks.iter().any(|b| matches!(&b.family, Some(Family::ExtensionAnswer(a)) if a.sign_in.is_set())) {
+        shared.want(Want::SignIns(post.id.clone()));
+    }
+}
+
 /// GetPost for a post's sign-ins (Want::SignIns).
 pub(crate) fn read(shared: &Shared, client: &Client, post: &str) -> Result<(), String> {
     let got: pb::GetPostResponse = call(client, "GetPost", json!({"post": {"id": post}}))?;

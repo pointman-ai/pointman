@@ -90,6 +90,11 @@ impl Root {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.want_form(form, Some(thread), cx));
                 }
+                // MB-1190: a command's card's Cancel or Try again (secret_form.rs)
+                next_posts::ctx::PostEvent::Command { post, act } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.command_act(&post, act, Some(thread), cx));
+                }
                 // MB-1056: a sign-in card's Ask for a new link (writes.rs)
                 next_posts::ctx::PostEvent::AskNewLink { post, text } => {
                     let thread = side_thread.clone();

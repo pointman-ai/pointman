@@ -63,10 +63,19 @@ pub enum PostEvent {
     OpenCall { call: String },
     /// MB-1056: a sign-in card's Ask for a new link: `text` replied in `post`'s thread, @mentioning the agent that asked
     AskNewLink { post: String, text: String },
+    /// MB-1190: a command's card's Cancel or Try again (command_card.rs)
+    Command { post: String, act: CommandAct },
     /// VEL-145: a run's Stop above the reply box (status.rs): StopRun on that run, in that thread
     StopRun { thread: String, run: String },
     /// VEL-145: a run row's terminal button (status.rs): that agent's session, in a terminal panel
     OpenSession { handle: String },
+}
+
+/// MB-1190: what a command's card's button asks: CancelCommand on it, or its form again for the same card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandAct {
+    Cancel,
+    TryAgain { ext: String, form: String, label: Option<String>, machine: String },
 }
 
 /// dd-chips (VEL-102): what a press on a secret's chip asks.

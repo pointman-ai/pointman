@@ -690,6 +690,20 @@ impl Root {
         cx.notify();
     }
 
+    /// Esc, Cancel or Close: the sheet goes, and a command's form given up (MB-1190) cancels its card. A form that's
+    /// done (Done), or one that goes because the app went to the background, leaves its card as it is.
+    pub fn dismiss_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let card = self.sheet.as_ref().filter(|s| s.kind == Kind::Credential && s.saved.is_none()).and_then(|s| s.secret.as_ref()?.post.clone());
+        if let Some(post) = card {
+            // a sign-in under way goes with it, so a late answer doesn't bring the form back
+            self.signing = None;
+            if let Err(why) = self.board.borrow_mut().cancel_command(&post) {
+                self.status = why;
+            }
+        }
+        self.close_sheet(window, cx);
+    }
+
     /// The keys to field `at`.
     pub(super) fn sheet_field(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.sheet.as_mut() else { return };
@@ -877,7 +891,7 @@ impl Root {
             }
         }
         match ks.key.as_str() {
-            "escape" if plain => self.close_sheet(window, cx),
+            "escape" if plain => self.dismiss_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
             "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent | Kind::Machine) => self.sheet_go(window, cx),
@@ -912,7 +926,7 @@ impl Root {
         let Some(d) = self.sheet.as_mut().and_then(|s| s.deferred.take()) else { return };
         match d {
             Deferred::Go => self.sheet_go(window, cx),
-            Deferred::Cancel => self.close_sheet(window, cx),
+            Deferred::Cancel => self.dismiss_sheet(window, cx),
             Deferred::Attach => self.sheet_choose(cx),
             Deferred::Open(handle) => {
                 if let Some(s) = self.sheet.as_mut() {
@@ -1535,7 +1549,7 @@ impl Root {
             .items_center()
             .gap(pt(Space::S))
             .child(caption(hint.into()).flex_1())
-            .when_some(cancel, |d, cancel| d.child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx)))))
+            .when_some(cancel, |d, cancel| d.child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.dismiss_sheet(window, cx)))))
             .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, true, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
         let sheet = sheet_card(&p)
             .w(match s.kind {
