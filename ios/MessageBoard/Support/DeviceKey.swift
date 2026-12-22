@@ -275,20 +275,26 @@ enum DeviceRegistration {
     /// which is how it finds this device's panes, so a new sign-in posts it again and core moves the device
     /// onto the new token (panedev, channel 7235 [7416]). One registered before it sent its kind posts once
     /// more with it, the same key being the same device. Quietly does nothing where there's no key to be
-    /// had, or on a core without the route.
-    static func ensure(_ api: API) async {
+    /// had, or on a core without the route; any other failure is logged and given back, for Settings to say.
+    @discardableResult
+    static func ensure(_ api: API, v1: BoardV1? = nil) async -> LoadFailure? {
         let before = UserDefaults.standard.string(forKey: registeredKey)
-        guard DeviceKey.available, let key = try? DeviceKey.key() else { return }
+        guard DeviceKey.available, let key = try? DeviceKey.key() else { return nil }
         let mark = "\(DeviceKey.fingerprint(of: key.publicKeyX963)) \(signIn(api.token)) \(kind)"
-        guard before != mark else { return }
+        guard before != mark else { return nil }
         do {
-            let made = try await BoardV1(api).addDevice(name: name, key: key.publicKeyX963.base64EncodedString(), kind: kind)
+            let made = try await (v1 ?? BoardV1(api)).addDevice(name: name, key: key.publicKeyX963.base64EncodedString(), kind: kind)
             UserDefaults.standard.set("\(made.fingerprint) \(signIn(api.token)) \(kind)", forKey: registeredKey)
             if let old = before?.split(separator: " ").first.map(String.init), old != made.fingerprint {
                 await remove(old, api: api)
             }
+            return nil
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            return nil                                       // a core before MB-272: tried again next launch
         } catch {
-            // a core before MB-272 answers 404: tried again next launch
+            let failure = LoadFailure(error)
+            DeviceNetwork.log.error("DEVICES not registered: \(failure.message, privacy: .public)")
+            return failure
         }
     }
 
@@ -335,6 +341,8 @@ struct ThisDeviceSection: View {
     @State private var fingerprint: String?
     @State private var problem: String?
     @State private var registered = DeviceRegistration.registered
+    /// why core didn't take its key
+    @State private var refused: LoadFailure?
 
     var body: some View {
         if model.canOpenTerminals && DeviceKey.available {
@@ -347,6 +355,11 @@ struct ThisDeviceSection: View {
                     .settingStop(SettingsItem.thisDevice.id)
                     .accessibilityIdentifier("device-fingerprint")
                     LabeledContent("On the board", value: !registered ? "Not yet" : net.this.map { net.stateLine($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Registered")
+                    if !registered, let refused {
+                        Label("Couldn't register this device: \(refused.message)", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Tone.needsYou)
+                            .accessibilityIdentifier("device-not-registered")
+                    }
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
                 } else {
@@ -376,7 +389,7 @@ struct ThisDeviceSection: View {
             problem = LoadFailure(error).message
         }
         if let api = model.api, !registered {
-            await DeviceRegistration.ensure(api)
+            refused = await DeviceRegistration.ensure(api)
             registered = DeviceRegistration.registered
         }
         await model.refreshDevices()

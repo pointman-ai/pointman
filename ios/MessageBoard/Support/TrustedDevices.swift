@@ -284,7 +284,7 @@ extension BoardV1 {
     /// Tells core a device's public key (X9.63, base64) and kind (`mobile`, `desktop`): the device, waiting until one
     /// that's in lets it in. The same key again is the same device, moved onto this sign-in.
     func addDevice(name: String, key: String, kind: String) async throws -> MyDevice {
-        let device = Components.Schemas.Device(key: key, kind: BoardV1.enumValue(kind, "KIND_"), name: name)
+        let device = Components.Schemas.Device(key: key, kind: BoardV1.enumValue(kind, "KIND_"), label: name)
         switch try await client.createDevice(body: .json(.init(device: device))) {
         case .created(let created):
             guard let made = try created.body.json.device else { throw Failure.answer("device") }
