@@ -216,3 +216,7 @@ def touch(conn, kind: str, target: str) -> None:
     so they're `post.edited` and the apps refetch them, never their `edited_at` (it isn't an edit)."""
     conn.execute("""UPDATE messages SET updated_at = ? WHERE deleted = 0 AND id IN (SELECT owner_id FROM text_refs
                     WHERE owner = 'post' AND kind = ? AND target = ?)""", (db.now(), kind, target))
+    if kind == "sign_in" and target.isdigit():
+        from . import job_cards       # a /sign-in's card that follows it moves too (MB-1190)
+
+        job_cards.sign_in_moved(conn, int(target))

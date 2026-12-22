@@ -1512,6 +1512,8 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
         return None         # the loop guard's notice: every follower it woke counted, and was held in turn
     if "despawned" in (db.loads(row["meta"], {}) or {}):
         return None         # a despawn's quiet line in its card's thread (spawning.despawn, MB-1152): for people
+    if "command_card" in (db.loads(row["meta"], {}) or {}):
+        return None         # /add, /remove, /upgrade or /sign-in's card (job_cards.py, MB-1190): for people
     if why == "thread" and handle and busy_thread(conn, row["in_thread"]):
         return None         # a busy thread: its replies wake only whom they name or answer (`mention`, `reply`)
     if why == "channel" and conn.execute("SELECT 1 FROM mentions WHERE message_id = ? LIMIT 1", (row["id"],)).fetchone():
