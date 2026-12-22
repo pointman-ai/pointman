@@ -27,6 +27,8 @@ pub struct SecretDraft {
     pub note: Option<String>,
     pub request: Option<String>,
     pub thread: Option<String>,
+    /// MB-1190: the command's card it was typed for (`/rota add work`): core moves that card, and posts nothing else
+    pub post: Option<String>,
     pub access: Vec<String>,
     pub person: String,
 }
@@ -41,6 +43,7 @@ impl std::fmt::Debug for SecretDraft {
             .field("note", &self.note)
             .field("request", &self.request)
             .field("thread", &self.thread)
+            .field("post", &self.post)
             .field("access", &self.access)
             .field("person", &self.person)
             .finish()
@@ -94,6 +97,9 @@ impl FixtureBoard {
         let mut act = format!("StoreSecret {}", d.name);
         if let Some(p) = &d.request {
             act.push_str(&format!(" for {p}"));
+        }
+        if let Some(p) = &d.post {
+            act.push_str(&format!(" card {p}"));
         }
         if !d.access.is_empty() {
             act.push_str(&format!(" access {}", d.access.join(",")));

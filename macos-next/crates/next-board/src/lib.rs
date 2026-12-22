@@ -184,6 +184,7 @@ pub fn fixture() -> SharedBoard {
     let terminals = TerminalsLook::from_env(std::env::var("POINTMAN_NEXT_TERMINALS").ok().as_deref());
     let b = FixtureBoard::new().with_mode(mode).with_terminals(terminals);
     let b = if std::env::var("POINTMAN_NEXT_SIGN_INS").is_ok_and(|v| v == "1") { b.with_sign_ins() } else { b };
+    let b = if std::env::var("POINTMAN_NEXT_COMMAND_CARDS").is_ok_and(|v| v == "1") { b.with_command_cards() } else { b };
     let b = match std::env::var("POINTMAN_NEXT_SPAWNS").ok().and_then(|v| v.parse().ok()) {
         Some(n) => b.with_spawns(n),
         None => b,
@@ -1003,6 +1004,17 @@ pub trait Board {
     /// its answer, for you only (it can hold a new token: shown once). A private one (/token, /member) never posts.
     fn run_command(&mut self, command: &str, _args: &str, _thread: Option<&str>) -> Result<String, SendError> {
         Err(SendError(format!("/{command} can't run on this board yet")))
+    }
+    /// MB-1190: a verb that opens its extension's form (`/gdrive add aurelio`), run where it was typed (`channel`, and
+    /// `in_thread`'s thread when there): core's card for it, in progress, by its post id, which the form passes on as it
+    /// signs in or stores. Err: refused or offline, and the line stays in the box.
+    fn run_form_command(&mut self, command: &str, _args: &str, _channel: &str, _in_thread: Option<&str>) -> Result<String, SendError> {
+        Err(SendError(format!("/{command} can't run on this board yet")))
+    }
+    /// MB-1190: a command's card's Cancel, or its form closed (CancelCommand): only whoever ran it; one that has ended
+    /// already stays as it is.
+    fn cancel_command(&mut self, _post: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
     /// marks a channel read (Next's own name for it: VEL-186): its own posts, not the replies in its threads
     fn read(&mut self, thread: &str);
@@ -2091,7 +2103,8 @@ pub trait Board {
     }
     /// EXT-197: sign in to one of an extension's forms on its machine (CreateSignIn with `form` and `label`; `start`: Sign
     /// in yourself's page): where it gets to comes as `form_sign_in`
-    fn start_form_sign_in(&mut self, _ext: &str, _machine: &str, _form: &str, _label: &str, _start: Option<&str>) -> Result<(), String> {
+    /// MB-1190: `post`, the command's card it was opened for, which core moves as the sign-in goes
+    fn start_form_sign_in(&mut self, _ext: &str, _machine: &str, _form: &str, _label: &str, _start: Option<&str>, _post: Option<&str>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
     /// That sign-in read again (GetSignIn), while it isn't finished
@@ -2316,6 +2329,10 @@ pub struct FixtureBoard {
     uploads: Vec<(String, Attachment, Vec<u8>)>,
     /// the commands run (`run_command`): (its name, the rest of its line, its thread)
     pub runs: Vec<(String, String, Option<String>)>,
+    /// MB-1190: the cards cancelled (`cancel_command`), by post
+    pub cancelled: Vec<String>,
+    /// MB-1190: `run_form_command`'s next answer is this refusal
+    pub refuse_command: Option<String>,
     /// your `app.links.open`
     pub links_open: LinksOpen,
     /// your `app.today.sections`
@@ -2522,6 +2539,19 @@ fn sign_ins_for_another() -> String {
         .replace("post_710", "post_711").replace("block_810", "block_811").replace("sgn_91", "sgn_92").replace("ch_30005", "ch_30006")
 }
 
+const COMMAND_CARDS: &str = include_str!("../fixtures/command_cards.json");
+
+/// MB-1190: the same cards, run by james-briggs: what someone else's command looks like to you (no Cancel, no Try again)
+fn command_cards_for_another() -> String {
+    let mut v: serde_json::Value = serde_json::from_str(COMMAND_CARDS).expect("command_cards.json is JSON");
+    for b in v["posts"].as_array_mut().into_iter().flatten().flat_map(|p| p["blocks"].as_array_mut().into_iter().flatten()) {
+        if b.get("extensionAnswer").is_some() {
+            b["extensionAnswer"]["askedBy"] = json!({"id": "mem_3", "name": "james-briggs"});
+        }
+    }
+    v.to_string().replace("post_73", "post_74").replace("block_83", "block_93").replace("ch_30008", "ch_30009")
+}
+
 /// Their links still open: those not ended expire 15 minutes from now
 fn sign_ins_now(text: &str) -> ListPostsResponse {
     let mut r = response_of(text);
@@ -2568,6 +2598,24 @@ impl FixtureBoard {
             let got = sign_ins_now(&text);
             self.channels.push(from(json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "group": {"id": "grp_5"}, "joined": true,
                 "createdBy": {"id": "mem_2", "name": "james"}, "postCount": got.posts.len(), "lastPostAt": "2026-12-03T02:25:00Z"})));
+            if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_5") {
+                g.channels.push(from(json!({"id": id})));
+            }
+            self.posts.push((id.to_string(), std::sync::Arc::new(got.posts.clone())));
+            self.context.push((id.to_string(), got));
+        }
+        self
+    }
+
+    /// MB-1190: two channels more, "Commands" (ch_30008: james's) and "Commands for James B" (ch_30009: the same, run by
+    /// james-briggs), a command's card in each state: a form open, finishing, signed in, a key added, failed, cancelled,
+    /// expired, then an ordinary verb running, done and failed. Not in the fixture unless asked for
+    /// (POINTMAN_NEXT_COMMAND_CARDS=1 for stills), so other tests' counts stay as they are.
+    pub fn with_command_cards(mut self) -> FixtureBoard {
+        for (id, name, text) in [("ch_30008", "Commands", COMMAND_CARDS.to_string()), ("ch_30009", "Commands for James B", command_cards_for_another())] {
+            let got = response_of(&text);
+            self.channels.push(from(json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "group": {"id": "grp_5"}, "joined": true,
+                "createdBy": {"id": "mem_2", "name": "james"}, "postCount": got.posts.len(), "lastPostAt": "2026-12-22T06:20:00Z"})));
             if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_5") {
                 g.channels.push(from(json!({"id": id})));
             }
@@ -2821,7 +2869,7 @@ impl FixtureBoard {
             .collect();
         let context = vec![("ch_28818".to_string(), response_of(PLANNING)), ("ch_17421".to_string(), response_of(UPDATES)),
             ("ch_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), ext_config: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0, inbox_left: vec![], inbox_read: vec![],
+        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], cancelled: vec![], refuse_command: None, links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), ext_config: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0, inbox_left: vec![], inbox_read: vec![],
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -3089,6 +3137,21 @@ impl FixtureBoard {
             std::sync::Arc::make_mut(posts).push(post);
             self.changes += 1;
         }
+    }
+
+    /// MB-1190: a command's card changed in place, wherever it is (a channel's stream, a side thread, or both)
+    fn put_card(&mut self, post: Post) {
+        for (_, list) in self.posts.iter_mut() {
+            if let Some(ix) = list.iter().position(|p| p.id == post.id) {
+                std::sync::Arc::make_mut(list)[ix] = post.clone();
+            }
+        }
+        for (_, _, list) in self.sides.iter_mut() {
+            if let Some(ix) = list.iter().position(|p| p.id == post.id) {
+                list[ix] = post.clone();
+            }
+        }
+        self.changes += 1;
     }
 
     /// A side thread's reply, kept with its side thread (oldest first).
@@ -3888,6 +3951,40 @@ impl Board for FixtureBoard {
             _ => format!("/{command} ran."),
         };
         Ok(reply)
+    }
+
+    /// MB-1190: the card core makes, in progress, as the post it answers; `refuse_command` turns it down once.
+    fn run_form_command(&mut self, command: &str, args: &str, channel: &str, in_thread: Option<&str>) -> Result<String, SendError> {
+        self.runs.push((command.to_string(), args.to_string(), Some(in_thread.unwrap_or(channel).to_string())));
+        if let Some(why) = self.refuse_command.take() {
+            return Err(SendError(why));
+        }
+        let name = self.extensions().into_iter().find(|e| e.id == command).map(|e| e.name).filter(|n| !n.is_empty()).unwrap_or_else(|| command.to_string());
+        let line = format!("/{command} {args}");
+        let (form, label) = ext_forms::verb_form(&line, &self.extension_forms(), &self.commands()).map(|(f, l)| (f.form.id, l.unwrap_or_default())).unwrap_or_default();
+        let out = Outgoing { text: format!("Adding {label} to {name} (james): in progress."), in_thread: in_thread.map(str::to_string), ..Default::default() };
+        let mut post = self.send(channel, out).map_err(|e| SendError(e.0))?;
+        post.blocks.push(from(json!({"id": format!("{}-answer", post.id), "extensionAnswer": {"extension": {"id": command}, "name": name,
+            "command": format!("{command}.{}", args.split_whitespace().next().unwrap_or_default()), "machine": {"id": "machine_1", "name": "mac-m4"},
+            "askedBy": {"id": "mem_2", "name": "james"}, "state": "STATE_RUNNING", "label": label, "form": form, "text": line}})));
+        self.put_card(post.clone());
+        Ok(post.id)
+    }
+
+    /// MB-1190: the card Cancelled, unless it has ended; kept in `cancelled`.
+    fn cancel_command(&mut self, post: &str) -> Result<(), String> {
+        self.cancelled.push(post.to_string());
+        let Some((_, mut p)) = self.find_post(post) else { return Err(format!("no post {post}")) };
+        for b in p.blocks.iter_mut() {
+            if let Some(pb::__buffa::oneof::block::Family::ExtensionAnswer(a)) = b.family.as_mut() {
+                if a.state == pb::extension_answer::State::STATE_RUNNING {
+                    a.state = pb::extension_answer::State::STATE_FAILED.into();
+                    a.cancelled = Some(true);
+                }
+            }
+        }
+        self.put_card(p);
+        Ok(())
     }
 
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
@@ -4935,9 +5032,9 @@ impl Board for FixtureBoard {
         self.agents.sign_in.clone()
     }
 
-    fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
+    fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>, post: Option<&str>) -> Result<(), String> {
         self.changes += 1;
-        self.agents.start_form_sign_in(ext, machine, form, label, start)
+        self.agents.start_form_sign_in(ext, machine, form, label, start, post)
     }
 
     fn answer_form_sign_in(&mut self, id: &str, code: &str) -> Result<(), String> {

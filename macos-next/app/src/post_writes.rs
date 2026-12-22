@@ -70,10 +70,17 @@ impl Root {
         {
             return true;
         }
-        if ks.modifiers.number_of_modifiers() != 0 || !matches!(ks.key.as_str(), "a" | "n") {
+        if ks.modifiers.number_of_modifiers() != 0 || !matches!(ks.key.as_str(), "a" | "n" | "x") {
             return false;
         }
         let Some((thread, post)) = self.selected_post(cx) else { return false };
+        // MB-1190: a command's card's X (Cancel) and A (Try again), for whoever ran it
+        if let Some(v) = self.keyed_view()
+            && let Some(next_posts::ctx::PostEvent::Command { post, act }) = v.read(cx).command_key(&ks.key)
+        {
+            self.command_act(&post, act, Some(thread), cx);
+            return true;
+        }
         if !self.find(&thread, &post).is_some_and(|p| next_board::posts::open_permission(&p).is_some()) {
             return false;
         }

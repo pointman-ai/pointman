@@ -39,6 +39,7 @@ pub mod secret;
 pub mod secret_ask;
 pub mod select;
 // MB-1056: a post's sign-ins, the Checklist card
+pub mod command_card;
 pub mod sign_in_card;
 pub mod status;
 pub mod table;

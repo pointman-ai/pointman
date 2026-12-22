@@ -82,8 +82,11 @@ fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
     if let Some(p) = &d.request {
         ask["request"] = json!({"id": p});
     }
-    if let Some(t) = &d.thread {
-        ask["channel"] = json!({"id": t});
+    // MB-1190: a command's card moves instead of a second post, so the channel goes with it
+    match (&d.post, &d.thread) {
+        (Some(p), _) => ask["post"] = json!({"id": p}),
+        (None, Some(t)) => ask["channel"] = json!({"id": t}),
+        (None, None) => {}
     }
     let made: Value = crate::call(client, "CreateSecretVersion", ask)?;
     let v = &made["secretVersion"];

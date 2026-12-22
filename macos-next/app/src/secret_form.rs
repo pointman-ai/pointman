@@ -13,6 +13,7 @@ use std::time::Duration;
 use gpui::{AppContext, Context, Entity, Focusable, WeakEntity, Window};
 use next_board::agents_writes::{self as aw, FormSignIn, SAVE, start_page};
 use next_board::ext_forms::{ExtensionForm, OpenRows};
+use next_board::vault::SecretDraft;
 use next_ui::text_input::TextInput;
 
 use super::Root;
@@ -34,6 +35,9 @@ pub struct Asked {
     pub yourself: bool,
     /// VEL-231: who else may use it, picked from the @ list
     pub who: next_reply::access::Access,
+    /// MB-1190: the command's card it was opened for (`/gdrive add aurelio`'s): passed on as it signs in or stores, and
+    /// cancelled when the form is given up
+    pub post: Option<String>,
 }
 
 /// EXT-197: Sign in yourself under way (EXT-156): the form and label it signs in, the thread it came from, and whether
@@ -248,7 +252,7 @@ impl Root {
         let started = if !f.form.label_ok(&label) {
             Err(if label.is_empty() { "It needs a label, like work.".to_string() } else { f.form.label_rule().into() })
         } else {
-            self.board.borrow_mut().start_form_sign_in(&f.ext, &f.machine, &f.form.id, &label, start.as_deref())
+            self.board.borrow_mut().start_form_sign_in(&f.ext, &f.machine, &f.form.id, &label, start.as_deref(), a.post.as_deref())
         };
         match started {
             Ok(()) => {
@@ -529,6 +533,31 @@ impl Root {
         cx.notify();
     }
 
+    /// MB-1190: a command's card's Cancel (CancelCommand: core moves it), or Try again: the same form, with the same
+    /// label, for the same card, which moves back to In progress once it signs in or stores again.
+    pub(crate) fn command_act(&mut self, post: &str, act: next_posts::ctx::CommandAct, thread: Option<String>, cx: &mut Context<Self>) {
+        use next_posts::ctx::CommandAct;
+        match act {
+            CommandAct::Cancel => {
+                if let Err(why) = self.board.borrow_mut().cancel_command(post) {
+                    self.status = why;
+                }
+            }
+            CommandAct::TryAgain { ext, form, label, machine } => {
+                let forms = self.board.borrow().extension_forms();
+                let found = forms.iter().find(|f| f.ext == ext && f.form.id == form && f.machine == machine).or_else(|| forms.iter().find(|f| f.ext == ext && f.form.id == form));
+                match found.cloned() {
+                    Some(f) => {
+                        let thread = thread.or_else(|| self.current_thread());
+                        self.secret_wanted = Some(Asked { name: f.form.item.clone(), thread, form: Some(f), label, post: Some(post.to_string()), ..Default::default() });
+                    }
+                    None => self.status = format!("No machine has {}'s form now, so it can't open here.", self.ext_name(&ext)),
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// The sheet over the window, the keys in its value (in its label while it has none).
     pub(crate) fn open_secret_form(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
         // (its fields are the form's: without one there's nothing to fill in)
@@ -596,6 +625,11 @@ impl Root {
                 s.at = at;
             }
             s.secret = Some(asked);
+        }
+        // MB-1190: what it opened with, so Esc can tell whether anything's been typed since
+        let opened = self.sheet_hash(cx);
+        if let Some(s) = self.sheet.as_mut() {
+            s.opened_with = Some(opened);
         }
         cx.notify();
     }
@@ -707,7 +741,7 @@ impl Root {
             None => f.draft(&label, v.get(value_ix).map(String::as_str).unwrap_or_default(), access, a.thread.clone()),
         };
         let draft = match draft {
-            Ok(d) => d,
+            Ok(d) => SecretDraft { post: a.post.clone(), ..d },
             Err(why) => {
                 if let Some(s) = self.sheet.as_mut() {
                     s.error = Some(why);
@@ -765,9 +799,9 @@ impl Root {
             }
         }
         // EXT-197: a form's verb (`/browser add spacesheep`): its extension's form, the label typed after it filled in
-        if let Some((form, label, thread)) = boxes.iter().find_map(|b| b.update(cx, |r, _| r.take_form_wanted())) {
+        if let Some((form, label, thread, post)) = boxes.iter().find_map(|b| b.update(cx, |r, _| r.take_form_wanted())) {
             let thread = Some(thread).filter(|t| !t.is_empty()).or_else(|| self.current_thread());
-            self.open_secret_form(Asked { name: form.form.item.clone(), thread, form: Some(form), label, ..Default::default() }, window, cx);
+            self.open_secret_form(Asked { name: form.form.item.clone(), thread, form: Some(form), label, post, ..Default::default() }, window, cx);
         }
         if let Some(a) = self.secret_wanted.take() {
             self.open_secret_form(a, window, cx);
@@ -902,6 +936,129 @@ mod tests {
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "the sheet goes");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Stored rota.work v1 in the vault");
         assert!(root.read_with(cx, |r, _| r.credential_for.is_none()), "the pane that asked was told");
+    }
+
+    /// MB-1190: `text` sent from the first thread's reply box, as Return there would (lib.rs's `slash_at_launch`): the
+    /// thread it went to.
+    fn send_from_box(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) -> String {
+        let thread = root.update_in(cx, |r, window, cx| {
+            assert!(crate::slash_at_launch(r, text, window, cx), "{text}");
+            r.current_thread().expect("a thread")
+        });
+        draw(cx);
+        thread
+    }
+
+    /// The command's card in `thread`: its post and its answer, as the fixture has it now.
+    fn card_of(fixture: &Fixture, thread: &str, post: &str) -> next_board::pb::ExtensionAnswer {
+        let posts = next_board::Board::posts(&*fixture.borrow(), thread);
+        let p = posts.iter().find(|p| p.id == post).expect("the card's post");
+        next_posts::command_card::answer_of(p).expect("its answer").clone()
+    }
+
+    /// MB-1190: Return on a form's verb runs it on core first, in the thread it was typed in: its card shows there, in
+    /// progress, the form opens for that card, and Esc gives it up (twice, with something typed): the card is cancelled.
+    #[gpui::test]
+    fn a_forms_verb_leaves_its_card_and_esc_cancels_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let thread = send_from_box(&root, cx, "/browser add spacesheep");
+        assert_eq!(fixture.borrow().runs.last().cloned(), Some(("browser".to_string(), "add spacesheep".to_string(), Some(thread.clone()))));
+        let post = root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).and_then(|a| a.post.clone())).expect("the form has its card");
+        let a = card_of(&fixture, &thread, &post);
+        assert_eq!((a.state.as_known(), a.label.as_deref(), a.form.as_deref(), a.text.as_deref()),
+                   (Some(next_board::pb::extension_answer::State::STATE_RUNNING), Some("spacesheep"), Some("login"), Some("/browser add spacesheep")));
+        // something typed: the first Esc keeps it and says a second discards it; typing puts the hint back
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        let hint = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, cx| (r.sheet.is_some(), r.discard_armed(cx)));
+        assert_eq!(hint(&root, cx), (true, true), "kept, Esc again to discard");
+        cx.simulate_input("y");
+        draw(cx);
+        assert_eq!(hint(&root, cx), (true, false), "typing: the hint goes back");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(fixture.borrow().cancelled.is_empty(), "nothing cancelled yet");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
+        assert_eq!(fixture.borrow().cancelled, [post.clone()], "Esc again: CancelCommand on its card");
+        assert_eq!(card_of(&fixture, &thread, &post).cancelled, Some(true));
+    }
+
+    /// MB-1190: with nothing typed since it opened, one Esc closes a command's form and cancels its card.
+    #[gpui::test]
+    fn one_esc_closes_an_untouched_forms_card(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        send_from_box(&root, cx, "/browser add spacesheep");
+        let post = root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).and_then(|a| a.post.clone())).expect("its card");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
+        assert_eq!(fixture.borrow().cancelled, [post]);
+    }
+
+    /// MB-1190: refused (or offline) before there's a card: no form, and the line stays in the box with why.
+    #[gpui::test]
+    fn a_refused_forms_verb_keeps_its_line(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        fixture.borrow_mut().refuse_command = Some("You're offline.".into());
+        send_from_box(&root, cx, "/browser add spacesheep");
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "no form without its card");
+        let (text, error) = root.read_with(cx, |r, cx| (r.reply.read(cx).text(cx), r.reply.read(cx).error().map(str::to_string)));
+        assert_eq!((text.as_str(), error.as_deref()), ("/browser add spacesheep", Some("You're offline.")));
+        assert!(fixture.borrow().cancelled.is_empty());
+    }
+
+    /// MB-1190: a form's verb with more than its label after it (the key, likely) is never posted nor run: it stays in
+    /// the box, which says it back without the rest.
+    #[gpui::test]
+    fn a_key_typed_on_a_forms_line_stays_in_the_box(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let before = fixture.borrow().runs.len();
+        let thread = send_from_box(&root, cx, "/browser add work sk-ant-abc123");
+        let posts = next_board::Board::posts(&*fixture.borrow(), &thread);
+        assert!(!posts.iter().any(|p| next_board::post_text(p).contains("sk-ant")), "never posted");
+        assert_eq!(fixture.borrow().runs.len(), before, "nor run");
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
+        let (text, error) = root.read_with(cx, |r, cx| (r.reply.read(cx).text(cx), r.reply.read(cx).error().map(str::to_string)));
+        assert_eq!(text, "/browser add work sk-ant-abc123", "kept in the box to fix");
+        assert_eq!(error.as_deref(), Some("Put the key in the form, not here: /browser add work"));
+    }
+
+    /// MB-1190: an older core turns the verb down as only the app's to open: the form opens as before, with no card.
+    #[gpui::test]
+    fn an_older_core_still_opens_the_form(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        fixture.borrow_mut().refuse_command = Some("Open /browser add in the app to fill in its Test login".into());
+        send_from_box(&root, cx, "/browser add spacesheep");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).map(|a| a.post.clone())), Some(None));
+    }
+
+    /// MB-1190: Try again on a form's card opens the same form for the same card, and the key typed there is stored
+    /// for it (CreateSecretVersion's `post`); Done after it doesn't cancel anything.
+    #[gpui::test]
+    fn try_again_opens_the_form_for_the_same_card(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let act = next_posts::ctx::CommandAct::TryAgain { ext: "rota".into(), form: "account".into(), label: Some("work".into()), machine: "mac-m4".into() };
+        root.update(cx, |r, cx| r.command_act("post_73004", act, None, cx));
+        draw(cx);
+        let asked = root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).map(|a| (a.post.clone(), a.label.clone())));
+        assert_eq!(asked, Some((Some("post_73004".to_string()), Some("work".to_string()))));
+        // the label's filled in: the keys are in the value
+        cx.simulate_input("sk-ant-abc123");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("StoreSecret rota.work card post_73004"));
+        assert!(fixture.borrow().cancelled.is_empty(), "stored, not cancelled");
+    }
+
+    /// MB-1190: a card's Cancel is CancelCommand on its post.
+    #[gpui::test]
+    fn a_cards_cancel_goes_to_core(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        root.update(cx, |r, cx| r.command_act("post_73001", next_posts::ctx::CommandAct::Cancel, None, cx));
+        assert_eq!(fixture.borrow().cancelled, ["post_73001".to_string()]);
     }
 
     /// gdrive's account form: it signs in by itself, and isn't open.

@@ -377,6 +377,25 @@ pub fn form_verb(commands: &[Command], ext: &str, verb: &str) -> Option<String> 
     cmd.verbs.iter().find(|v| v.name == verb)?.form.clone().filter(|f| !f.is_empty())
 }
 
+/// MB-1190: a form's verb with more than its label after it (`/rota add work sk-ant-…`): what's left is likely the key,
+/// which never goes out as a message. The line to say instead, the label as typed and nothing after it
+/// ("/rota add work"); None for any other line, and for a label then a machine that has the form.
+pub fn verb_with_more(text: &str, forms: &[ExtensionForm], commands: &[Command]) -> Option<String> {
+    let rest = text.trim().strip_prefix('/')?;
+    let (ext, rest) = rest.split_once(char::is_whitespace).map(|(e, r)| (e, r.trim_start()))?;
+    let (verb, rest) = rest.split_once(char::is_whitespace).map(|(v, w)| (v, w.trim()))?;
+    form_verb(commands, ext, verb)?;
+    // the label: one word, or a run in quotes
+    let label = match rest.strip_prefix('"').and_then(|r| r.find('"')) {
+        Some(end) => &rest[..end + 2],
+        None => rest.split_whitespace().next()?,
+    };
+    let after = rest[label.len()..].trim();
+    // a machine that has the form after the label is core's to take, not a key
+    let machine = forms.iter().any(|f| f.ext == ext && f.machine == after);
+    (!after.is_empty() && !machine).then(|| format!("/{ext} {verb} {label}"))
+}
+
 /// `/browser add spacesheep` (EXT-197, Swift's `parse` and `label`): the form a verb opens, as core's "/" menu says, and
 /// the word after it as its label, lowercased into a vault name's part (`"Atlas [Grokbot]"` in quotes is
 /// atlas-grokbot). None: it isn't a form's verb, or no machine has that form, and it's posted.
@@ -388,13 +407,18 @@ pub fn verb_form(text: &str, forms: &[ExtensionForm], commands: &[Command]) -> O
     if !name_ok(ext) || !name_ok(verb) || ext == "secrets" || ext == "secret" {
         return None;
     }
+    // MB-1190: a machine that has the form may follow the label (`/rota add work studio`, as core takes it)
+    let (word, machine) = match word.rsplit_once(char::is_whitespace) {
+        Some((l, m)) if !l.trim().is_empty() && forms.iter().any(|f| f.ext == ext && f.machine == m) => (l.trim(), Some(m)),
+        _ => (word, None),
+    };
     // one word after it, or one in quotes: anything more is posted
     let quoted = word.len() > 2 && word.starts_with('"') && word.ends_with('"') && !word[1..word.len() - 1].contains('"');
     if !word.is_empty() && !quoted && !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return None;
     }
     let id = form_verb(commands, ext, verb)?;
-    let form = forms.iter().find(|f| f.ext == ext && f.form.id == id)?.clone();
+    let form = forms.iter().find(|f| f.ext == ext && f.form.id == id && machine.is_none_or(|m| f.machine == m))?.clone();
     let mut slug = String::new();
     for c in word.to_lowercase().chars().filter(|c| !"[]()\"".contains(*c)) {
         if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
@@ -529,6 +553,32 @@ mod tests {
         assert_eq!(got("/secrets add x"), None, "not an extension's: /secrets add has its own form");
         assert_eq!(verb_form("/browser add x", &forms[..2], &cmds), None, "no machine has the form");
         assert_eq!(form_verb(&cmds, "browser", "add").as_deref(), Some("login"));
+    }
+
+    /// MB-1190: a form's verb with more than its label after it is the line to refuse, said back without the rest.
+    #[test]
+    fn a_verb_with_more_than_its_label_is_said_back_without_it() {
+        let (forms, cmds) = (fixture(), menu());
+        let more = |t: &str| verb_with_more(t, &forms, &cmds);
+        assert_eq!(more("/browser add work sk-ant-abc123").as_deref(), Some("/browser add work"));
+        assert_eq!(more(r#"/browser add "Atlas Grokbot" sk-ant-abc"#).as_deref(), Some(r#"/browser add "Atlas Grokbot""#));
+        assert_eq!(more("/browser add work"), None, "its label alone opens the form");
+        let machine = forms.iter().find(|f| f.ext == "browser").map(|f| f.machine.clone()).unwrap();
+        assert_eq!(more(&format!("/browser add work {machine}")), None, "a machine with the form after the label is core's");
+        assert_eq!(more("/browser add"), None);
+        assert_eq!(more("/browser run open now"), None, "a verb without a form");
+        assert_eq!(more("/secrets add X y"), None, "/secrets add has its own form");
+    }
+
+    /// MB-1190: a machine that has the form may follow the label, and picks that machine's form.
+    #[test]
+    fn a_machine_after_the_label_picks_its_form() {
+        let (forms, cmds) = (fixture(), menu());
+        let browser: Vec<&ExtensionForm> = forms.iter().filter(|f| f.ext == "browser").collect();
+        let last = browser.last().unwrap();
+        let got = verb_form(&format!("/browser add work {}", last.machine), &forms, &cmds).map(|(f, l)| (f.machine, l));
+        assert_eq!(got, Some((last.machine.clone(), Some("work".into()))));
+        assert_eq!(verb_form("/browser add work nowhere", &forms, &cmds), None, "not a machine with the form: posted, as before");
     }
 
     fn typed(rows: &OpenRows, t: &[(&str, &str)]) -> OpenRows {

@@ -101,6 +101,8 @@ pub const A_SHEET_NOTE: u64 = 68_004;
 /// core's refusal
 pub const A_SHEET_ERROR: u64 = 68_005;
 pub const A_SHEET_CANCEL: u64 = 68_006;
+/// MB-1190: a command's form's hint after one Esc with something typed
+pub const DISCARD_HINT: &str = "Esc again to discard what you typed";
 /// Post, Create
 pub const A_SHEET_GO: u64 = 68_007;
 /// New DM's Robots heading
@@ -257,6 +259,10 @@ pub struct Sheet {
     pub saved: Option<String>,
     /// a timer draws the chips again while one goes up
     pub watching: bool,
+    /// MB-1190: a command's form: what its fields held as it opened, and what they held at the first Esc, as hashes
+    /// (never the values): Esc with something typed asks for a second Esc before it's discarded
+    pub opened_with: Option<u64>,
+    pub discard_at: Option<u64>,
 }
 
 /// One of New Thread's files: a chip.
@@ -385,7 +391,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None, pick: None, aside: false, saved: None });
+        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None, pick: None, aside: false, saved: None, opened_with: None, discard_at: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -690,6 +696,41 @@ impl Root {
         cx.notify();
     }
 
+    /// MB-1190: the sheet's fields as one hash, to tell whether anything's been typed since (never kept as values)
+    pub(crate) fn sheet_hash(&self, cx: &gpui::App) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.sheet_values(cx).hash(&mut h);
+        h.finish()
+    }
+
+    /// MB-1190: a command's form with something typed, already Esc'd once with just that typed: the next Esc discards it.
+    pub(crate) fn discard_armed(&self, cx: &gpui::App) -> bool {
+        self.sheet.as_ref().and_then(|s| s.discard_at).is_some_and(|at| at == self.sheet_hash(cx))
+    }
+
+    /// Esc, Cancel or Close: the sheet goes, and a command's form given up (MB-1190) cancels its card. A form that's
+    /// done (Done), or one that goes because the app went to the background, leaves its card as it is. A command's form
+    /// with something typed stays at the first Esc, its hint saying a second discards it; typing puts it back.
+    pub fn dismiss_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let card = self.sheet.as_ref().filter(|s| s.kind == Kind::Credential && s.saved.is_none()).and_then(|s| s.secret.as_ref()?.post.clone());
+        if card.is_some() && !self.discard_armed(cx) {
+            let now = self.sheet_hash(cx);
+            if let Some(s) = self.sheet.as_mut().filter(|s| s.opened_with.is_some_and(|o| o != now)) {
+                s.discard_at = Some(now);
+                return cx.notify();
+            }
+        }
+        if let Some(post) = card {
+            // a sign-in under way goes with it, so a late answer doesn't bring the form back
+            self.signing = None;
+            if let Err(why) = self.board.borrow_mut().cancel_command(&post) {
+                self.status = why;
+            }
+        }
+        self.close_sheet(window, cx);
+    }
+
     /// The keys to field `at`.
     pub(super) fn sheet_field(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.sheet.as_mut() else { return };
@@ -877,7 +918,7 @@ impl Root {
             }
         }
         match ks.key.as_str() {
-            "escape" if plain => self.close_sheet(window, cx),
+            "escape" if plain => self.dismiss_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
             "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent | Kind::Machine) => self.sheet_go(window, cx),
@@ -912,7 +953,7 @@ impl Root {
         let Some(d) = self.sheet.as_mut().and_then(|s| s.deferred.take()) else { return };
         match d {
             Deferred::Go => self.sheet_go(window, cx),
-            Deferred::Cancel => self.close_sheet(window, cx),
+            Deferred::Cancel => self.dismiss_sheet(window, cx),
             Deferred::Attach => self.sheet_choose(cx),
             Deferred::Open(handle) => {
                 if let Some(s) = self.sheet.as_mut() {
@@ -1527,6 +1568,8 @@ impl Root {
             // a new key asked about: Return trusts it, as the button says
             Kind::SignIn if s.sign_in.as_ref().is_some_and(|i| i.new_key.is_some()) => "\u{2318}V paste \u{b7} \u{21B5} trust \u{b7} esc later",
             Kind::SignIn => "\u{2318}V paste \u{b7} \u{21B5} sign in \u{b7} esc later",
+            // MB-1190: a command's form Esc'd once with something typed
+            Kind::Credential if self.discard_armed(cx) => DISCARD_HINT,
             _ => "",
         };
         let cancel = self.sheet_cancel_label();
@@ -1535,7 +1578,7 @@ impl Root {
             .items_center()
             .gap(pt(Space::S))
             .child(caption(hint.into()).flex_1())
-            .when_some(cancel, |d, cancel| d.child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx)))))
+            .when_some(cancel, |d, cancel| d.child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.dismiss_sheet(window, cx)))))
             .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, true, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
         let sheet = sheet_card(&p)
             .w(match s.kind {
