@@ -626,6 +626,11 @@ impl Root {
             }
             s.secret = Some(asked);
         }
+        // MB-1190: what it opened with, so Esc can tell whether anything's been typed since
+        let opened = self.sheet_hash(cx);
+        if let Some(s) = self.sheet.as_mut() {
+            s.opened_with = Some(opened);
+        }
         cx.notify();
     }
 
@@ -952,7 +957,7 @@ mod tests {
     }
 
     /// MB-1190: Return on a form's verb runs it on core first, in the thread it was typed in: its card shows there, in
-    /// progress, the form opens for that card, and Esc gives it up: the card is cancelled.
+    /// progress, the form opens for that card, and Esc gives it up (twice, with something typed): the card is cancelled.
     #[gpui::test]
     fn a_forms_verb_leaves_its_card_and_esc_cancels_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
@@ -962,11 +967,35 @@ mod tests {
         let a = card_of(&fixture, &thread, &post);
         assert_eq!((a.state.as_known(), a.label.as_deref(), a.form.as_deref(), a.text.as_deref()),
                    (Some(next_board::pb::extension_answer::State::STATE_RUNNING), Some("spacesheep"), Some("login"), Some("/browser add spacesheep")));
+        // something typed: the first Esc keeps it and says a second discards it; typing puts the hint back
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        let hint = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, cx| (r.sheet.is_some(), r.discard_armed(cx)));
+        assert_eq!(hint(&root, cx), (true, true), "kept, Esc again to discard");
+        cx.simulate_input("y");
+        draw(cx);
+        assert_eq!(hint(&root, cx), (true, false), "typing: the hint goes back");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(fixture.borrow().cancelled.is_empty(), "nothing cancelled yet");
         cx.simulate_keystrokes("escape");
         draw(cx);
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
-        assert_eq!(fixture.borrow().cancelled, [post.clone()], "Esc: CancelCommand on its card");
+        assert_eq!(fixture.borrow().cancelled, [post.clone()], "Esc again: CancelCommand on its card");
         assert_eq!(card_of(&fixture, &thread, &post).cancelled, Some(true));
+    }
+
+    /// MB-1190: with nothing typed since it opened, one Esc closes a command's form and cancels its card.
+    #[gpui::test]
+    fn one_esc_closes_an_untouched_forms_card(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        send_from_box(&root, cx, "/browser add spacesheep");
+        let post = root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).and_then(|a| a.post.clone())).expect("its card");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
+        assert_eq!(fixture.borrow().cancelled, [post]);
     }
 
     /// MB-1190: refused (or offline) before there's a card: no form, and the line stays in the box with why.

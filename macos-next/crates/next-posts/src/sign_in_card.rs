@@ -295,10 +295,12 @@ pub(crate) fn row(ctx: &Rc<PostCtx>, p: &Palette, id: SharedString, initial_of: 
         _ => None,
     };
     let initial = initial_of.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    // too narrow for its words beside its name (a large zoom, a narrow column), they go on the next line, never squeezed
     let mut row = div()
         .border_t_1()
         .border_color(p.edge)
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(pt(Space::S))
         .px(pt(Space::M))
@@ -323,7 +325,7 @@ pub(crate) fn row(ctx: &Rc<PostCtx>, p: &Palette, id: SharedString, initial_of: 
             div()
                 .flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(pt(100.))
                 .items_center()
                 .gap(pt(Space::XS))
                 .typed(TypeStyle::Footnote, p)

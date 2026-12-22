@@ -2,8 +2,9 @@
 //! (`/gdrive add aurelio`) is titled by the extension and the label, "Google Drive · aurelio"; any other verb by its
 //! extension. Under the title, who ran it and the command as typed; then one row, drawn as the sign-in card draws its
 //! rows (sign_in_card.rs): In progress, Signed in or Added, Failed (the only red), Cancelled or Expired (grey).
-//! Whoever ran it gets Cancel while it runs (X) and, on a form's that failed or expired, Try again (A), which opens the
-//! same form for the same card. h/l ring them too, and ↩ presses the ringed one.
+//! Whoever ran it gets Cancel while it runs (X), when it has a job, a form or a sign-in to stop, and, on a form's that
+//! failed or expired, Try again (A), which opens the same form for the same card. h/l ring them too, and ↩ presses the
+//! ringed one.
 //!
 //! Core writes the words for agents and search in the post's text block too; a form's card says the same, so that
 //! block isn't drawn (`hides_words`).
@@ -48,6 +49,8 @@ pub struct Card {
     pub mine: bool,
     /// a form's verb's card: what Try again opens
     pub form: Option<CommandAct>,
+    /// it has something to stop: a job, a form or a sign-in (`/add`, `/remove` and `/upgrade` have none, and can't be)
+    pub cancellable: bool,
 }
 
 /// The ExtensionAnswer in `post`, if it has one.
@@ -99,24 +102,26 @@ pub fn of(post: &str, a: &pb::ExtensionAnswer, ctx: &PostCtx) -> Card {
         _ if form.is_some() => ("In progress", if mine { "Waiting for you".into() } else { format!("Waiting for {who}") }, Tone::Finishing),
         _ => ("In progress", if machine.is_empty() { "Running".into() } else { format!("Running on {machine}") }, Tone::Finishing),
     };
+    let cancellable = a.job.is_set() || form.is_some() || a.sign_in.is_set();
     let form = form.map(|form| CommandAct::TryAgain {
         ext: a.extension.as_option().map(|e| e.id.clone()).unwrap_or_default(),
         form,
         label: label.clone(),
         machine: machine.clone(),
     });
-    Card { post: post.to_string(), title, meta, name, status, under: under.trim().to_string(), tone, mine, form }
+    Card { post: post.to_string(), title, meta, name, status, under: under.trim().to_string(), tone, mine, form, cancellable }
 }
 
 impl Card {
-    /// Its button, only for whoever ran it: Cancel while it runs, Try again on a form's that failed or expired.
+    /// Its button, only for whoever ran it: Cancel while it runs and has something to stop (a job, a form or a sign-in),
+    /// Try again on a form's that failed or expired.
     pub fn button(&self) -> Option<(&'static str, &'static str, &'static str, PostEvent)> {
         if !self.mine {
             return None;
         }
         let post = self.post.clone();
         match self.tone {
-            Tone::Finishing | Tone::Waiting => Some((CANCEL, CANCEL_KEY, CANCEL_ID, PostEvent::Command { post, act: CommandAct::Cancel })),
+            Tone::Finishing | Tone::Waiting if self.cancellable => Some((CANCEL, CANCEL_KEY, CANCEL_ID, PostEvent::Command { post, act: CommandAct::Cancel })),
             Tone::Failed | Tone::Lapsed => {
                 let act = self.form.clone()?;
                 Some((TRY_AGAIN, TRY_AGAIN_KEY, TRY_AGAIN_ID, PostEvent::Command { post, act }))
@@ -234,6 +239,13 @@ mod tests {
         let Some((_, key, _, PostEvent::Command { post, act: CommandAct::TryAgain { ext, form, label, machine } })) = c[4].button() else { panic!() };
         assert_eq!((key, post.as_str(), ext.as_str(), form.as_str(), label.as_deref(), machine.as_str()), ("a", "post_73005", "gdrive", "account", Some("aurelio"), "mac-m4"));
         let Some((_, "x", _, PostEvent::Command { act: CommandAct::Cancel, .. })) = c[0].button() else { panic!() };
+
+        // `/add` running has no job, form or sign-in of its own: nothing to cancel
+        let b = board();
+        let ctx = PostCtx::new(b.clone(), "ch_30008");
+        let mut a = answer_of(&b.borrow().posts("ch_30008")[7]).unwrap().clone();
+        a.job = Default::default();
+        assert!(of("post_73008", &a, &ctx).button().is_none());
 
         let other = cards("ch_30009");
         assert!(other.iter().all(|c| c.button().is_none()));
