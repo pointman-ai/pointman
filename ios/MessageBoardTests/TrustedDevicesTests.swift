@@ -258,6 +258,37 @@ final class TrustedDevicesTests: XCTestCase {
         }
     }
 
+    /// CreateDevice takes the device's name as its `label` (its `name` is core's own): sent as `name`, core answered
+    /// 422 and no new iPhone could register (MB-1194).
+    func testANewDeviceSendsItsLabel() async throws {
+        CoreRoutes.start { _, _ in (201, #"{"device": {"id": "dev_3", "label": "James's iPhone", "name": "iphone", "key": "k", "state": "STATE_JOINED"}}"#) }
+        let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: CoreRoutes.transport)
+        _ = try await v1.addDevice(name: "James's iPhone", key: "k", kind: "mobile")
+        XCTAssertEqual(CoreRoutes.asked.withLock { $0 }.map(\.body), [.object(["device": .object([
+            "label": .string("James's iPhone"), "key": .string("k"), "kind": .string("KIND_MOBILE")])])])
+    }
+
+    /// A registration core refuses says why and stays undone, to be tried again; a core without the route stays quiet.
+    func testARefusedRegistrationSaysWhy() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("on a device this would make the app's real key")
+        #else
+        try XCTSkipUnless(DeviceKey.available, "no key can be had here")
+        let kept = UserDefaults.standard.string(forKey: DeviceRegistration.registeredKey)
+        defer { UserDefaults.standard.set(kept, forKey: DeviceRegistration.registeredKey) }
+        UserDefaults.standard.removeObject(forKey: DeviceRegistration.registeredKey)
+        let base = URL(string: "https://core.test")!, api = API(baseURL: base, token: "tok")
+        let v1 = BoardV1(base: base, token: "tok", transport: CoreRoutes.transport)
+        CoreRoutes.start { _, _ in (422, #"{"error": {"code": "invalid_request", "message": "name: String should have at least 1 character"}}"#) }
+        let refused = await DeviceRegistration.ensure(api, v1: v1)
+        XCTAssertEqual(refused?.message, "Name: string should have at least 1 character")
+        XCTAssertFalse(DeviceRegistration.registered)
+        CoreRoutes.start { _, _ in (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#) }
+        let old = await DeviceRegistration.ensure(api, v1: v1)
+        XCTAssertNil(old)
+        #endif
+    }
+
     /// A leave takes out everything a device let in, all the way down: Remove says which, this device too.
     func testWhatLeavesWithIt() {
         var phone = Self.phone
