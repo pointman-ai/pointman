@@ -1223,7 +1223,7 @@
     },
     {
       "name": "posts",
-      "usage": "/posts create <blocks>... [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post> · /posts link <post> (--task <task name> | --task-id <task id>) [flags] · /posts unlink <post> (--task <task name> | --task-id <task id>)",
+      "usage": "/posts create <blocks>... [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> [flags] · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post> · /posts link <post> (--task <task name> | --task-id <task id>) [flags] · /posts unlink <post> (--task <task name> | --task-id <task id>)",
       "summary": "posts: create, list, get, update, delete, search, pin, unpin, link, unlink",
       "verbs": [
         "create",

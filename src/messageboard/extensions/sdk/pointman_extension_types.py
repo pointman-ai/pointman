@@ -714,6 +714,9 @@ class List(Message):
     limit: int | None = None
     tap: bool = False
     more: bool = False
+    # with limit: "Show more" opens pages of this many, with Previous and Next, as a spawn roster does (EXT-231);
+    # unset: "Show all N" as before
+    page: int | None = None
 
 
 @dataclass(kw_only=True)
@@ -2307,6 +2310,25 @@ class BoardPostResponse(Message):
 
 
 @dataclass(kw_only=True)
+class BoardUpdateRequest(Message):
+
+    # The post: one its own robot wrote (board.post's answer).
+    post: PostRef | None = None
+    # Not a slash command: its words, first.
+    text: str = ""
+    # Drawn under the text, replacing what was there.
+    blocks: list[Block] = _field(default_factory=list)
+    # The pages it links, replacing its chips; none given: they stay.
+    links: list[str] = _field(default_factory=list)
+
+
+@dataclass(kw_only=True)
+class BoardUpdateResponse(Message):
+
+    post: PostRef | None = None
+
+
+@dataclass(kw_only=True)
 class CoreCallRequest(Message):
 
     # GET unless it says.
@@ -2364,7 +2386,7 @@ Chart.Encoding._SPEC = (('x', 'x', 'message', Chart.Channel, 'opt', None), ('y',
 Chart.Options._SPEC = (('stacked', 'stacked', 'bool', None, 'one', None), ('normalized', 'normalized', 'bool', None, 'one', None), ('grouped', 'grouped', 'bool', None, 'one', None), ('legend', 'legend', 'bool', None, 'one', None), ('sorted_by', 'sortedBy', 'string', None, 'opt', None), ('descending', 'descending', 'bool', None, 'one', None), ('max', 'max', 'double', None, 'opt', None), ('ring', 'ring', 'bool', None, 'one', None), ('fill', 'fill', 'double', None, 'opt', None))
 Chart._SPEC = (('type', 'type', 'enum', Chart.Type, 'one', None), ('title', 'title', 'string', None, 'one', None), ('description', 'description', 'string', None, 'opt', None), ('data', 'data', 'message', Chart.Data, 'opt', None), ('encoding', 'encoding', 'message', Chart.Encoding, 'opt', None), ('palette', 'palette', 'enum', Chart.Palette, 'one', None), ('options', 'options', 'message', Chart.Options, 'opt', None), ('focus', 'focus', 'string', None, 'rep', None), ('valence', 'valence', 'enum', Chart.Valence, 'map', None), ('annotations', 'annotations', 'message', Chart.Annotation, 'rep', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('link', 'link', 'string', None, 'opt', None), ('tap', 'tap', 'bool', None, 'one', None), ('tooltip', 'tooltip', 'message', Chart.Tooltip, 'opt', None))
 List.Item._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('subtitle', 'subtitle', 'string', None, 'opt', None), ('markdown', 'markdown', 'string', None, 'opt', None), ('who', 'who', 'message', MemberRef, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('link', 'link', 'string', None, 'opt', None), ('badge', 'badge', 'string', None, 'opt', None), ('icon', 'icon', 'string', None, 'opt', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('context', 'context', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('swipe', 'swipe', 'message', Input.Actions.Button, 'rep', None))
-List._SPEC = (('style', 'style', 'enum', List.Style, 'one', None), ('items', 'items', 'message', List.Item, 'rep', None), ('limit', 'limit', 'int32', None, 'opt', None), ('tap', 'tap', 'bool', None, 'one', None), ('more', 'more', 'bool', None, 'one', None))
+List._SPEC = (('style', 'style', 'enum', List.Style, 'one', None), ('items', 'items', 'message', List.Item, 'rep', None), ('limit', 'limit', 'int32', None, 'opt', None), ('tap', 'tap', 'bool', None, 'one', None), ('more', 'more', 'bool', None, 'one', None), ('page', 'page', 'int32', None, 'opt', None))
 Files.FileRef._SPEC = (('file', 'file', 'message', FileRef, 'opt', None), ('version', 'version', 'message', FileVersionRef, 'opt', None), ('alt', 'alt', 'string', None, 'opt', None), ('width', 'width', 'double', None, 'opt', None), ('height', 'height', 'double', None, 'opt', None))
 Files._SPEC = (('files', 'files', 'message', Files.FileRef, 'rep', None),)
 Code.Source._SPEC = (('text', 'text', 'string', None, 'one', None), ('language', 'language', 'string', None, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('first_line', 'firstLine', 'int32', None, 'opt', None), ('from_line', 'fromLine', 'int32', None, 'opt', None), ('to_line', 'toLine', 'int32', None, 'opt', None))
@@ -2529,6 +2551,8 @@ AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMa
 AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
 BoardPostRequest._SPEC = (('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None), ('in_thread', 'inThread', 'message', PostRef, 'opt', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostRef, 'opt', None),)
+BoardUpdateRequest._SPEC = (('post', 'post', 'message', PostRef, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('links', 'links', 'string', None, 'rep', None))
+BoardUpdateResponse._SPEC = (('post', 'post', 'message', PostRef, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))
 
@@ -2599,6 +2623,7 @@ METHODS: dict[str, Method] = {
     'files.get': Method('files.get', 'FilesGet', 'node', FilesGetRequest, FilesGetResponse),
     'agents.sessions': Method('agents.sessions', 'AgentsSessions', 'node', AgentsSessionsRequest, AgentsSessionsResponse),
     'board.post': Method('board.post', 'BoardPost', 'node', BoardPostRequest, BoardPostResponse),
+    'board.update': Method('board.update', 'BoardUpdate', 'node', BoardUpdateRequest, BoardUpdateResponse),
     'core.call': Method('core.call', 'CoreCall', 'node', CoreCallRequest, CoreCallResponse),
     'oauth.load': Method('oauth.load', 'OauthLoad', 'node', OauthLoadRequest, OauthLoadResponse),
     'oauth.save': Method('oauth.save', 'OauthSave', 'node', OauthSaveRequest, OauthSaveResponse),

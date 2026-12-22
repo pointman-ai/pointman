@@ -308,6 +308,10 @@ pub async fn update_post(call: Call, given: Value) -> Result<Value, ApiError> {
     if blocks.is_empty() {
         return Err(ApiError::to_python("no blocks (protovalidate's 422)"));
     }
+    // a node's edit for an extension (Python's, or its 403 for anyone else), and links replaced (EXT-231)
+    if req.as_extension.is_set() || !req.links.is_empty() {
+        return Err(ApiError::to_python("an extension's edit, or its links replaced (EXT-231)"));
+    }
     let response = "pointman.v1.UpdatePostResponse";
     change::<pointman_types::pb::UpdatePostResponse>(call, &req.workspace, post, Edit::Whole(blocks), response).await
 }

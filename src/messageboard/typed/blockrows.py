@@ -276,11 +276,12 @@ def read(c, mids) -> dict[int, list[blocks_pb2.Block]]:
 # ---------------------------------------------------------------- changing a post's blocks
 
 
-def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
-    """A post of yours to change, and its blocks as GetPost shows them (its drawn ones filled in)."""
+def current(x: Call, post: str, author: int | None = None) -> tuple[int, list[blocks_pb2.Block]]:
+    """A post of yours (or of `author`'s, an extension's robot its node edits for, EXT-231) to change, and its blocks
+    as GetPost shows them (its drawn ones filled in)."""
     q = v1_conv.get_post(post, w=x.w, p=x.p, c=x.c, x=x.ctx).post
     mid = convert.number(q.id)
-    if q.author.id != f"mem_{x.p.member_id}":
+    if q.author.id != f"mem_{author or x.p.member_id}":
         raise ApiError(403, "forbidden", "you can only change your own posts")
     rows = read(x.c, [mid]).get(mid, [])
     by_handle = convert.members_by_handle(x.c, record_handles([q]))
@@ -299,17 +300,21 @@ def files_block(attached) -> blocks_pb2.Block:
     return B.Block(files=B.Files(files=refs))
 
 
-def change(x: Call, post: str, edit) -> None:
+def change(x: Call, post: str, edit, author: int | None = None, then=None) -> int:
     """One change to a post of yours: its blocks read, changed by `edit(blocks) -> blocks` and saved, in one write
     transaction. Those run one at a time (db.transaction's writer lock), so two changes at once can't lose either
-    (cairn, 5918 [19877])."""
+    (cairn, 5918 [19877]). `author`: the post's author when that isn't the caller (an extension's robot, EXT-231);
+    `then(post id)`: more written in the same transaction. The post's id."""
     with core_db.transaction(x.c):
-        mid, blocks = current(x, post)
+        mid, blocks = current(x, post, author)
         was = [B.Block.FromString(b.SerializeToString()) for b in blocks]
-        save(x, mid, edit(blocks), was)
+        save(x, mid, edit(blocks), was, author)
+        if then is not None:
+            then(mid)
+    return mid
 
 
-def save(x: Call, mid: int, blocks, was=()) -> None:
+def save(x: Call, mid: int, blocks, was=(), author: int | None = None) -> None:
     """A post's blocks, changed, inside change()'s transaction: checked as a new post's are, its words through
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
     rewritten. The drawn blocks it `was` stay as they were (keep_drawn). A card's post with no words of its own keeps
@@ -320,7 +325,7 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
     if redrawn(was, blocks):
         x.c.execute("UPDATE messages SET updated_at = ? WHERE id = ?", (core_db.now(), mid))
     elif text or not any(kind in CARD_WORDS for kind in kept.values()):
-        board.edit(x.c, mid, x.p.member_id, text, blocks=True)
+        board.edit(x.c, mid, author or x.p.member_id, text, blocks=True)
     board.reattach(x.c, mid, attachments)
     write(x.c, mid, blocks)
 
