@@ -691,7 +691,7 @@ def _newest_tag(repo: str, owner: str) -> str | None:
 
 # gemini stays out until its harness runs through the ACP host (AGC-35): core refuses it now (AGC-21), so a catalogue
 # that offered it would offer a harness that can't start
-DEFAULTS = "blender,claude,codex,dailies,opendesign,resolve,spacesheep,walkthrough"
+DEFAULTS = "blender,claude,codex,dailies,desktop,opendesign,resolve,spacesheep,walkthrough"
 DEFAULTS_OWNER = "pointman-ai"
 
 

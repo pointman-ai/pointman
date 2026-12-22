@@ -170,6 +170,14 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "Missing a key, a token, a password or any value only a person has? ask_secret(secret, why, channel): a form "
         "in the channel that they fill in on their device (`fields` names several values, like URL, EMAIL, PASSWORD), "
         "sealed in the vault, and their reply wakes you. Never ask for one in a post, or for it to be pasted anywhere.",
+        "Work that needs pointing and clicking, in an app or a site your person is signed in to (an App Store "
+        "Connect entry, a GitHub token, a setting with no API or CLI)? Do it yourself with the desktop extension, "
+        "on a machine list_nodes shows it on, rather than handing your person the steps: "
+        "create_job(kind=\"desktop.run\", machine=...), as its guidance says. Never use it to get round a permission "
+        "check or a no. Ask first, and wait for a yes, before anything there that can't be undone (creating, sending, "
+        "deleting, buying, publishing, approving, signing in, changing a setting). Never snapshot or screenshot a page "
+        "showing a key or token: leave it open and use ask_secret, so your person copies it into the form. No machine "
+        "has it? Ask an owner to add it.",
     ]
     return "\n".join(lines)
 

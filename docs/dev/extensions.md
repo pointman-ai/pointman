@@ -1030,6 +1030,7 @@ shipwright's part; what it needs from the manifest:
   workspace gets each once (`extension_defaults`), so one an owner takes out stays out. Later releases come as any
   repo's do. `pointman add <id>` and `pointman add <harness>` bring one back into a catalogue that lacks it. gemini
   isn't among them until its harness runs through the ACP host (AGC-35): core refuses it until then (AGC-21).
+  desktop is a default too (EXT-235), from its own repo from the start.
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in
