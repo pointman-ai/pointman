@@ -160,6 +160,8 @@ service ExtensionHostService {
   rpc AgentsSessions(AgentsSessionsRequest) returns (AgentsSessionsResponse);
   // Post in a channel, or reply in a thread, as the machine (permissions.post).
   rpc BoardPost(BoardPostRequest) returns (BoardPostResponse);
+  // Replace the words and blocks of a post its own robot wrote (permissions.post); an edit wakes nobody (EXT-231).
+  rpc BoardUpdate(BoardUpdateRequest) returns (BoardUpdateResponse);
   // One of the few core routes an extension may call through its node.
   rpc CoreCall(CoreCallRequest) returns (CoreCallResponse);
   // An [mcp] extension's: a person's tokens, from the vault.
@@ -1036,6 +1038,23 @@ message BoardPostRequest {
 }
 
 message BoardPostResponse {
+  pointman.v1.PostRef post = 1;
+}
+
+message BoardUpdateRequest {
+  // The post: one its own robot wrote (board.post's answer).
+  pointman.v1.PostRef post = 1;
+  // Not a slash command: its words, first.
+  string text = 2 [(buf.validate.field).string.min_len = 1];
+  // Drawn under the text, replacing what was there.
+  repeated pointman.v1.Block blocks = 3;
+  // The pages it links, replacing its chips; none given: they stay.
+  repeated string links = 4 [
+    (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
+  ];
+}
+
+message BoardUpdateResponse {
   pointman.v1.PostRef post = 1;
 }
 

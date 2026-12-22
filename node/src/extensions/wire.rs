@@ -81,6 +81,7 @@ requests! {
     FilesGetRequest => "files.get", FilesGetResponse;
     AgentsSessionsRequest => "agents.sessions", AgentsSessionsResponse;
     BoardPostRequest => "board.post", BoardPostResponse;
+    BoardUpdateRequest => "board.update", BoardUpdateResponse;
     CoreCallRequest => "core.call", CoreCallResponse;
     OauthLoadRequest => "oauth.load", OauthLoadResponse;
     OauthSaveRequest => "oauth.save", OauthSaveResponse;
@@ -153,6 +154,7 @@ pub enum Call {
     FilesGet(FilesGetRequest),
     AgentsSessions(AgentsSessionsRequest),
     BoardPost(BoardPostRequest),
+    BoardUpdate(BoardUpdateRequest),
     CoreCall(CoreCallRequest),
     OauthLoad(OauthLoadRequest),
     OauthSave(OauthSaveRequest),
@@ -176,6 +178,7 @@ pub enum Reply {
     FilesGet(FilesGetResponse),
     AgentsSessions(AgentsSessionsResponse),
     BoardPost(BoardPostResponse),
+    BoardUpdate(BoardUpdateResponse),
     CoreCall(CoreCallResponse),
     OauthLoad(OauthLoadResponse),
     OauthSave(OauthSaveResponse),
@@ -200,6 +203,7 @@ impl Reply {
             Reply::FilesGet(r) => serde_json::to_value(r),
             Reply::AgentsSessions(r) => serde_json::to_value(r),
             Reply::BoardPost(r) => serde_json::to_value(r),
+            Reply::BoardUpdate(r) => serde_json::to_value(r),
             Reply::CoreCall(r) => serde_json::to_value(r),
             Reply::OauthLoad(r) => serde_json::to_value(r),
             Reply::OauthSave(r) => serde_json::to_value(r),
@@ -258,6 +262,7 @@ pub fn call(method: &str, params: Value) -> Result<Option<Call>, String> {
         "files.get" => Call::FilesGet(read(method, params)?),
         "agents.sessions" => Call::AgentsSessions(read(method, params)?),
         "board.post" => Call::BoardPost(read(method, params)?),
+        "board.update" => Call::BoardUpdate(read(method, params)?),
         "core.call" => Call::CoreCall(read(method, params)?),
         "oauth.load" => Call::OauthLoad(read(method, params)?),
         "oauth.save" => Call::OauthSave(read(method, params)?),
@@ -284,6 +289,7 @@ impl Call {
             Call::FilesGet(_) => "files.get",
             Call::AgentsSessions(_) => "agents.sessions",
             Call::BoardPost(_) => "board.post",
+            Call::BoardUpdate(_) => "board.update",
             Call::CoreCall(_) => "core.call",
             Call::OauthLoad(_) => "oauth.load",
             Call::OauthSave(_) => "oauth.save",
@@ -566,6 +572,10 @@ mod tests {
                 same::<BoardPostRequest>(&r("params"), params);
                 same::<BoardPostResponse>(&r("result"), result.expect("an answer"));
             }
+            "board.update" => {
+                same::<BoardUpdateRequest>(&r("params"), params);
+                same::<BoardUpdateResponse>(&r("result"), result.expect("an answer"));
+            }
             "core.call" => {
                 same::<CoreCallRequest>(&r("params"), params);
                 same::<CoreCallResponse>(&r("result"), result.expect("an answer"));
@@ -625,7 +635,7 @@ mod tests {
         }
         let known: BTreeSet<String> = REQUESTS.iter().chain(NOTIFICATIONS).map(|m| m.to_string()).collect();
         assert_eq!(seen, known, "one fixture for each method");
-        assert_eq!(known.len(), 64);
+        assert_eq!(known.len(), 65);
     }
 
     #[test]
