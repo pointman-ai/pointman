@@ -142,6 +142,68 @@ def test_a_job_that_ended_before_its_card_is_caught_by_the_clock(gh):  # noqa: F
     assert card(c, james, post)[0] == "Added Rota on studio."
 
 
+def _age(data, post: str, seconds: float) -> int:
+    """The card made `seconds` earlier, then core's clock: how many cards it ended."""
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            conn.execute("UPDATE job_cards SET started_at = started_at - ? WHERE post_id = ?", (seconds, int(post[5:])))
+        return job_cards.sweep(conn)
+    finally:
+        conn.close()
+
+
+def _status(data, job: int) -> str:
+    conn = db.connect(data / "board.db")
+    try:
+        return conn.execute("SELECT status FROM requests WHERE id = ?", (job,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_a_card_whose_job_no_machine_takes_expires_after_a_day_and_the_job_waits(gh):  # noqa: F811
+    """MB-1193 (loupe, thread 649 [116930]): a machine that's off for good leaves its job queued forever, so the card
+    expires 24 h after it was made, saying so, and the job stays queued for when the machine is back."""
+    c, james, nodes, ch = setup(gh)
+    post = slash(c, james, "/add rota --nodes studio,nixos", channel={"id": ch}).json()["post"]["id"]
+    studio, nixos = jobs(nodes["data"], post)
+    end(c, nodes, studio)
+    assert _age(nodes["data"], post, job_cards.UNTAKEN - 60) == 0                    # not yet: it may still come
+    assert card(c, james, post)[1]["state"] == "STATE_RUNNING"
+    assert _age(nodes["data"], post, 120) == 1
+    said, a = card(c, james, post)
+    assert (a["state"], a["expired"]) == ("STATE_FAILED", True)
+    assert said == ("Adding Rota expired: nixos hasn't picked it up in 24 h. It will still run when nixos is back. "
+                    "Added Rota on studio.")
+    assert _status(nodes["data"], nixos) == "queued"
+
+
+def test_a_job_a_machine_has_taken_never_expires_its_card(gh):  # noqa: F811
+    c, james, nodes, ch = setup(gh)
+    post = slash(c, james, "/add rota --nodes studio", channel={"id": ch}).json()["post"]["id"]
+    (job,) = jobs(nodes["data"], post)
+    r = c.patch(f"/api/requests/{job}", json={"status": "running"}, headers=nodes["studio"])
+    assert r.status_code == 200, r.text
+    assert _age(nodes["data"], post, 2 * job_cards.UNTAKEN) == 0
+    assert card(c, james, post)[1]["state"] == "STATE_RUNNING"
+
+
+def test_an_expired_cards_job_that_runs_late_moves_it_to_what_happened(gh):  # noqa: F811
+    """The machine comes back and does the job: the same card goes from Expired to Added, and a card of the same
+    command run again meanwhile, which reuses the queued job rather than queueing a second, says so too."""
+    c, james, nodes, ch = setup(gh)
+    post = slash(c, james, "/add rota --nodes studio", channel={"id": ch}).json()["post"]["id"]
+    (job,) = jobs(nodes["data"], post)
+    assert _age(nodes["data"], post, job_cards.UNTAKEN + 60) == 1
+    assert card(c, james, post)[1]["expired"] is True
+    again = slash(c, james, "/add rota --nodes studio", channel={"id": ch}).json()["post"]["id"]
+    assert jobs(nodes["data"], again) == [job]                                       # the same job, not a second
+    end(c, nodes, job)
+    for p in (post, again):
+        said, a = card(c, james, p)
+        assert (said, a["state"], a.get("expired", False)) == ("Added Rota on studio.", "STATE_DONE", False)
+
+
 def test_sign_in_leaves_a_card_without_its_link(node):  # noqa: F811
     c, up = node["c"], node["up"]
     app = app_token(node["data"], "james", "iPhone")
