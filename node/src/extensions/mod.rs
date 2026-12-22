@@ -94,7 +94,7 @@ pub struct AgentTool {
 }
 use wire::{
     agents_join_request, AgentRunRequest, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest,
-    BoardPostResponse, Call, CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest,
+    BoardPostResponse, BoardUpdateRequest, BoardUpdateResponse, Call, CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest,
     CredentialsWaitRequest, FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse,
     FilesPublishResponse, FilesPutRequest, FilesPutResponse, NotesChangedRequest, OauthSharedClientResponse,
     OauthTokenRequest, OauthTokenResponse, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse,
@@ -2380,6 +2380,29 @@ impl Extensions {
             .ok_or_else(|| format!("core didn't take the post: {}", said(status, &posted)))
     }
 
+    /// `board.update`: a post of the extension's own robot, its words and blocks replaced (EXT-231): UpdatePost with
+    /// `as_extension`, which core takes from the node running that extension only, and refuses for any post its robot
+    /// didn't write. Its words first, then its blocks, as `post_as` posts them; links given replace its chips. An edit
+    /// wakes nobody: core wakes on a new post's mentions, never on an edit's.
+    async fn update_as(&self, ext: &str, post: i64, r: &BoardUpdateRequest) -> Result<i64, String> {
+        let said = |status: u16, body: &Value| {
+            let why = body["error"]["message"].as_str().or(body["detail"].as_str());
+            why.map_or_else(|| format!("core answered {status}"), str::to_string)
+        };
+        let ws = self.workspace().await?;
+        let mut blocks = vec![json!({"text": {"markdown": r.text}})];
+        blocks.extend(r.blocks.iter().map(|b| serde_json::to_value(b).expect("encodes")));
+        let mut edit = json!({"blocks": blocks, "asExtension": {"id": ext}});
+        if !r.links.is_empty() {
+            edit["links"] = json!(r.links);
+        }
+        let path = format!("/v1/workspaces/{ws}/posts/post_{post}");
+        let (status, edited) = self.core("PATCH", &path, Map::new(), Some(edit)).await?;
+        let id = edited["post"]["id"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
+        id.filter(|_| (200..300).contains(&status))
+            .ok_or_else(|| format!("core didn't take the edit: {}", said(status, &edited)))
+    }
+
     /// The workspace the node's posts go in: its token's first (MeService.GetMe), asked once.
     async fn workspace(&self) -> Result<String, String> {
         if let Some(ws) = self.workspace.lock().unwrap().clone() {
@@ -3439,6 +3462,27 @@ impl NodeMethods for Extensions {
                     self.keep_own_post(id, message);
                     info!("extension {id} posted [{message}] in channel {channel}");
                     Ok(Reply::BoardPost(BoardPostResponse { post: wire::post_id(message).into(), ..Default::default() }))
+                }
+                Call::BoardUpdate(r) => {
+                    if !manifest.permissions.post {
+                        let why = format!("{id} may not post on the board: its permissions have no post = true");
+                        return Err(why.into());
+                    }
+                    let post = r.post.as_option().and_then(wire::post_number);
+                    let post = post.ok_or("board.update needs the post to edit (post_<number>)")?;
+                    if r.text.trim().is_empty() {
+                        return Err("board.update needs the text to post".into());
+                    }
+                    if r.text.trim_start().starts_with('/') {
+                        return Err("board.update posts text, never a slash command".into());
+                    }
+                    if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
+                        return Err(format!("board.update: a link is https, at most 2,048 characters: {bad}").into());
+                    }
+                    // as the robot board.post posts as: core refuses a post that isn't its own (EXT-231)
+                    let message = self.update_as(id, post, &r).await?;
+                    info!("extension {id} edited [{message}] (asked for [{post}])");
+                    Ok(Reply::BoardUpdate(BoardUpdateResponse { post: wire::post_id(message).into(), ..Default::default() }))
                 }
                 Call::CoreCall(r) => {
                     let m = if r.method.is_empty() { "GET".to_string() } else { r.method.to_uppercase() };

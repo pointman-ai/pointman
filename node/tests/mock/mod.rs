@@ -1028,6 +1028,15 @@ fn answer(
         }
         return Some((Duration::ZERO, 201, json!({"post": post})));
     }
+    // an edit of an extension's post by its own robot (UpdatePost with as_extension, EXT-231): any post but post_4402,
+    // someone else's
+    if let Some(id) = path.strip_prefix("/v1/workspaces/ws_1/posts/").filter(|_| method == "PATCH") {
+        if id == "post_4402" {
+            let refused = json!({"error": {"code": "forbidden", "message": "you can only change your own posts"}});
+            return Some((Duration::ZERO, 403, refused));
+        }
+        return Some((Duration::ZERO, 200, json!({"post": {"id": id, "channel": {"id": "ch_5"}}})));
+    }
     // a post (GetPost): in ch_5, any id but post_404, which there isn't
     if let Some(id) = path.strip_prefix("/v1/workspaces/ws_1/posts/").filter(|_| method == "GET") {
         if id == "post_404" {
