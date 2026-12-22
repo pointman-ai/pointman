@@ -3076,15 +3076,20 @@ mod tests {
     fn a_paged_list_shows_three_then_pages_of_ten_as_a_roster(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         const KEY: &str = "post_73000-b1";
-        let open = |cx: &mut TestAppContext, width: f32, page: Option<usize>| {
+        fn open(cx: &mut TestAppContext, width: f32, page: Option<usize>) -> (gpui::Entity<ThreadView>, &mut gpui::VisualTestContext) {
             let board: next_board::SharedBoard = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_page_messages(24)));
-            let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30008", cx));
-            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
-            view.update(cx, |v, cx| v.turn_pager(KEY, page, cx));
+            // turned before its first frame, so no other look is ever drawn in it
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                let mut v = ThreadView::new(board, "ch_30008", cx);
+                v.turn_pager(KEY, page, cx);
+                v
+            });
+            // tall enough for a page of 10 at the narrow width, whose rows wrap: the foot under the window isn't painted
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(2400.)));
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear());
             (view, cx)
-        };
+        }
         let at = |cx: &mut gpui::VisualTestContext, what: String| cx.debug_bounds(Box::leak(what.into_boxed_str()));
         let rows = |cx: &mut gpui::VisualTestContext| (0..24).filter(|i| at(cx, format!("list-row {KEY}-{i}")).is_some()).collect::<Vec<_>>();
         let has = |cx: &mut gpui::VisualTestContext, what: &str| at(cx, format!("pager-{what} {KEY}")).is_some();
@@ -3098,7 +3103,8 @@ mod tests {
             for (page, want) in [(0, 0..10), (1, 10..20), (2, 20..24)] {
                 let (_, w) = open(cx, width, Some(page));
                 assert_eq!(rows(w), want.collect::<Vec<_>>(), "page {}, at {width}", page + 1);
-                assert!(has(w, "previous") && has(w, "next") && has(w, "fewer") && !has(w, "more"), "its controls, page {}, at {width}", page + 1);
+                let got = ["more", "previous", "next", "fewer"].map(|c| has(w, c));
+                assert_eq!(got, [false, true, true, true], "its controls (more, previous, next, fewer), page {}, at {width}", page + 1);
                 let fewer = at(w, format!("pager-fewer {KEY}")).unwrap();
                 assert!(fewer.right() <= gpui::px(width), "Show fewer inside the window at {width}: {fewer:?}");
             }
