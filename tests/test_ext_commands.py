@@ -13,6 +13,7 @@ from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
 from tests.fake_waker import channel
+from tests.test_server import make_token
 from tests.test_v1 import app_token, ok
 
 WS = "/v1/workspaces/ws_1"
@@ -546,8 +547,8 @@ def test_a_harness_add_opens_a_terminal_on_its_machine_running_its_sign_in(tally
         {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
     assert r.status_code < 300, r.text
     e = next(x for x in commands(c, james) if x["name"] == "aider")
-    assert e["verbs"] == [{"name": "add", "summary": "Sign Aider in on a machine, in a terminal there", "machines": "one"}]
-    assert e["usage"] == "/aider <add> …" and e["args"] == [{"name": "verb", "choices": ["add"]}]
+    assert e["verbs"][0] == {"name": "add", "summary": "Sign Aider in on a machine, in a terminal there", "machines": "one"}
+    assert e["usage"] == "/aider <add|migrate> …" and e["args"][0] == {"name": "verb", "choices": ["add", "migrate"]}
     ch = counts(tally)
     conn = db.connect(tally["data"] / "board.db")
     member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
@@ -598,6 +599,52 @@ def test_a_harness_add_by_device_code_posts_its_link_and_code_then_signed_in(tal
     assert words(got(tally, p["id"])["post"]) == "Aider is signed in on studio"
 
 
+def test_a_harness_migrate_moves_its_agents_on_one_model_to_another(tally):
+    """AGC-106: `/aider migrate <old> <new>` sets every Aider agent here whose model is exactly <old> to <new>, as an
+    edit of its settings (core's now: a spawn report doesn't put <old> back), lists each without waking it, and says
+    the line that undoes it. Owners and admins only; two different models."""
+    from messageboard.server import agent_registry
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": AIDER})
+    r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "aider")
+    assert e["verbs"][1] == {"name": "migrate", "summary": "Move every Aider agent on one model to another",
+                             "machines": "any", "required": ["old", "new"]}
+    assert [a["name"] for a in e["args"]] == ["verb", "old", "new"]
+    make_token(tally["data"], "drift", "member", "agent")
+    conn = db.connect(tally["data"] / "board.db")
+
+    def models() -> dict:
+        return dict(conn.execute("SELECT m.handle, s.model || ' ' || s.source FROM agent_settings s "
+                                 "JOIN members m ON m.id = s.member_id ORDER BY m.handle").fetchall())
+    with db.transaction(conn):
+        for handle, harness, model in (("scene", "aider", "a-1"), ("editor", "aider", "a-1"),
+                                       ("drift", "aider", "a-10"), ("mac", "claude", "a-1")):
+            conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, folder, harness, model, source,
+                            updated_at) SELECT id, 1, '/w', ?, ?, 'node', ? FROM members WHERE handle = ?""",
+                         (harness, model, db.now(), handle))
+    ch = counts(tally)
+    p = ok(say(tally, ch, "/aider migrate a-1 a-2"), 201)["post"]
+    assert words(p) == ("Moved 2 Aider agents to `a-2`:\n- @\u2060editor: a-1 → a-2\n- @\u2060scene: a-1 → a-2\n\n"
+                        "Undo: `/aider migrate a-2 a-1`")
+    assert models() == {"drift": "a-10 node", "editor": "a-2 core", "mac": "a-1 node", "scene": "a-2 core"}
+    with db.transaction(conn):     # its node's spawn report after: core's edit stands
+        agent_registry.from_spawn(conn, conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0],
+                                  "studio", "/w", "aider", "a-1")
+    assert models()["scene"] == "a-2 core"
+    assert conn.execute("SELECT count(*) FROM audit WHERE action = 'agent.settings'").fetchone()[0] == 2
+    assert words(ok(say(tally, ch, "/aider migrate a-1 a-2"), 201)["post"]) == \
+        "No Aider agent here is on `a-1`: nothing changed."
+    usage = "/aider migrate <old model> <new model>: two different models"
+    assert didnt_run(tally, say(tally, ch, "/aider migrate a-1")) == usage
+    assert didnt_run(tally, say(tally, ch, "/aider migrate a-2 a-2")) == usage
+    assert didnt_run(tally, say(tally, ch, "/aider migrate a-2 a-1", tally["scene"])) == \
+        "only a workspace's owners and admins change agents' models"
+    assert models()["editor"] == "a-2 core"
+    conn.close()
+
+
 AIDER_VERSION = """
 [[commands]]
 kind = "aider.version"
@@ -617,7 +664,7 @@ def test_a_harness_command_runs_its_program_on_its_machine(tally):
         {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
     assert r.status_code < 300, r.text
     e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "aider")
-    assert [v["name"] for v in e["verbs"]] == ["add", "version"]
+    assert [v["name"] for v in e["verbs"]] == ["add", "version", "migrate"]
     p = ok(say(tally, counts(tally), "/aider version"), 201)["post"]
     assert words(p) == "Aider is working on `/aider version` (asked by james)."
     job = claim_and_finish(tally, "harness.command", status="done", result={"text": "aider 0.86.1"})

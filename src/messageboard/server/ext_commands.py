@@ -40,7 +40,7 @@ import shlex
 from jsonschema import Draft202012Validator
 
 from ..typed import jobparams
-from . import board, charts, db, extension_releases, names
+from . import agent_extensions, agent_registry, audit, board, charts, db, extension_releases, names
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
@@ -52,6 +52,7 @@ COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
 # (extension_releases.NODE_HALVES)
 CORE_VERBS = {"github": ("get",)}
 SIGN_IN = "add"     # a harness's sign-in, beside its own verbs (AGC-65): `/antigravity add`
+MIGRATE = "migrate"  # every harness's: its agents on one model moved to another (AGC-106): `/claude migrate <old> <new>`
 HARNESS_COMMAND = "harness.command"     # a harness's own command (`args`): its program run by the node (AGC-99)
 TRACE = "trace"     # core's own `/trace` once the Trace extension is on no machine (MB-1007): `_trace`
 TRACE_USAGE = "/trace [channel [ch_N]] · /trace live"
@@ -186,10 +187,12 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
         how = "by a link and code here" if signs_in(m) and m.harness.sign_in.device else "in a terminal there"
         sign_in = [{"name": SIGN_IN, "summary": f"Sign {m.extension.name} in on a machine, {how}",
                     "machines": "one", "required": []}] if signs_in(m) else []
-        machines = machines_with(conn, workspace_id, ext_id) if verbs or sign_in else []
+        migrate = [{"name": MIGRATE, "summary": f"Move every {m.extension.name} agent on one model to another",
+                    "machines": "any", "required": ["old", "new"]}] if m.harness is not None else []
+        machines = machines_with(conn, workspace_id, ext_id) if verbs or sign_in or migrate else []
         if not machines:
             continue
-        names_ = [*(v["name"] for v in sign_in), *(c.slash for c in verbs)]
+        names_ = [*(v["name"] for v in sign_in), *(c.slash for c in verbs), *(v["name"] for v in migrate)]
         args: list[dict] = [{"name": "verb", "choices": names_}]
         params: dict[str, dict] = {}
         for c in verbs:
@@ -211,7 +214,8 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                 a = params.setdefault("name", {"name": "name", "optional": True, "verbs": []})
                 a["verbs"].append(c.slash)
                 a.setdefault("hint", "a label for another one (work), sealed as <item>.work")
-        args += params.values()
+        args += [*params.values(), *({"name": n, "verbs": [MIGRATE], "hint": h} for n, h in (
+            ("old", "the model they're on now"), ("new", "the model to move them to")) if migrate)]
         if len(machines) > 1:
             args.append({"name": "machine", "optional": True, "choices": machines,
                          "hint": f"where it runs (it's on {', '.join(machines)})"})
@@ -219,7 +223,8 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
                     "verbs": [*sign_in, *({"name": c.slash, "summary": c.summary or c.title, "machines": c.machines,
                                            "required": list(c.params.get("required") or []),
-                                           **({"form": c.form} if c.form else {})} for c in verbs)], "args": args})
+                                           **({"form": c.form} if c.form else {})} for c in verbs), *migrate],
+                    "args": args})
     return out
 
 
@@ -336,6 +341,8 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     m = manifests(registry, conn, workspace_id).get(ext_id)
     if signs_in(m) and words[:1] == [SIGN_IN]:
         return _sign_in(conn, m, p, words[1:], channel_id=channel_id, in_thread=in_thread, workspace_id=workspace_id)
+    if m is not None and m.harness is not None and words[:1] == [MIGRATE]:
+        return _migrate(conn, m, p, words[1:], channel_id=channel_id, in_thread=in_thread, workspace_id=workspace_id)
     verbs = [c.slash for c in m.commands if c.slash] if m is not None else []
     core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github get beside the extension's add
     if not verbs:
@@ -416,6 +423,38 @@ def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
     return board.post(conn, channel_id, machine_member(conn, machine) or p.member_id,
                       f"Signing {name} in on {machine}: a terminal there opens beside this channel, running `{line}`.",
                       in_thread=in_thread, meta=meta, machine=machine)
+
+
+def _migrate(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
+    """`/claude migrate <old> <new>` (AGC-106): every agent here on this harness whose saved model is exactly <old>
+    set to <new>, each as an edit of its settings (agent_registry.edit, audited as PATCH …/agents/{handle} is), which
+    makes them core's, so a node's spawn report never puts <old> back. Owners and admins, as for any agent's
+    settings. A profile's model is its package's (extension.toml), changed by releasing it, not here. The answer lists
+    each agent moved (no mention: it wakes no one), then the line that undoes it."""
+    ext_id, usage = m.extension.id, f"/{m.extension.id} {MIGRATE} <old model> <new model>"
+    if len(words) != 2 or words[0] == words[1]:
+        raise board.BoardError(f"{usage}: two different models")
+    old, new = words
+    try:
+        agent_extensions.may(conn, p, workspace_id)
+        agent_registry.check({"model": new})
+    except PermissionError:
+        raise board.BoardError("only a workspace's owners and admins change agents' models") from None
+    except agent_registry.Invalid as e:
+        raise board.BoardError(f"{usage}: {e}") from None
+    moved = []
+    for r in conn.execute("""SELECT m.id, m.handle FROM members m JOIN agent_settings s ON s.member_id = m.id
+                             JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+                             WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND s.harness = ?
+                             AND s.model = ? ORDER BY m.handle""", (workspace_id, ext_id, old)).fetchall():
+        before, after = agent_registry.edit(conn, r["id"], workspace_id, p.member_id, {"model": new})
+        audit.by(conn, p, "agent.settings", f"mem_{r['id']}", {"handle": r["handle"], "before": before,
+                                                               "after": after}, workspace_id)
+        moved.append(f"- @\u2060{r['handle']}: {old} → {new}")
+    said = "\n".join([f"Moved {len(moved)} {m.extension.name} agent{'s' * (len(moved) != 1)} to `{new}`:", *moved,
+                      "", f"Undo: `/{ext_id} {MIGRATE} {new} {old}`"]) if moved else \
+        f"No {m.extension.name} agent here is on `{old}`: nothing changed."
+    return board.post(conn, channel_id, p.member_id, said, in_thread=in_thread)
 
 
 def _trace(conn, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
