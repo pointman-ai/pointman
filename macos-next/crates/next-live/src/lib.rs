@@ -2601,13 +2601,20 @@ impl Board for LiveBoard {
         post.ok_or_else(|| next_board::SendError(FORM_CARD_MISSING.into()))
     }
 
-    /// MB-1190: CancelCommand on a command's card; core moves it (and says no to anyone but whoever ran it).
+    /// MB-1190: CancelCommand on a command's card, on the writer, so the form closes at once; core moves the card (and
+    /// says no to anyone but whoever ran it), and a refusal's line waits for the app (`take_refused`).
     fn cancel_command(&mut self, post: &str) -> Result<(), String> {
         if let Some(why) = self.withheld("cancelling a command", None) {
             return Err(why);
         }
-        let done: Result<Value, String> = call(&self.client, "CancelCommand", json!({"post": {"id": post}}));
-        done.map(|_| ())
+        writes::send(&self.shared, &self.client, writes::Job {
+            method: "CancelCommand",
+            req: json!({"post": {"id": post}}),
+            late: None,
+            back: Box::new(|_, e| Some(format!("Couldn't cancel it: {}", writes::words(e)))),
+            took: Box::new(|_, _| {}),
+        });
+        Ok(())
     }
 
     /// Zeroes its counts here at once, and tells core. Needs you keeps it (VEL-160), and so does the Inbox (VEL-197).
