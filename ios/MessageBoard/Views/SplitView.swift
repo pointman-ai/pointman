@@ -126,11 +126,13 @@ struct BoardSidebar: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
-                    Divider()
-                    NewPaneMenu()
+                    if !NewPaneMenu.inRail(columns: true) {
+                        Divider()
+                        NewPaneMenu()
+                    }
                 } label: { Image(systemName: "plus") }
                 .accessibilityIdentifier("board-add")
-                .accessibilityLabel("New message or pane")
+                .accessibilityLabel(NewPaneMenu.inRail(columns: true) ? "New message" : "New message or pane")
             }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
         }

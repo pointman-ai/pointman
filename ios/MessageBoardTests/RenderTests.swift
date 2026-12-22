@@ -1640,3 +1640,128 @@ extension RenderTests {
         }
     }
 }
+
+// MB-1188 (James: "The new pane button needs to be moved into the right side bar"): on iPhone Duo's open screen (951 ×
+// 669, regular both ways) the rail's foot has a + above the one/two key, and the left page's + has no panes. The
+// groups end above the +, thirteen panes too. `DUO_STILLS_DIR` keeps a still of each (`DUO_PLUS_LOOK`: light or dark).
+extension RenderTests {
+    func testTheOpenDuosRailHasTheNewPaneButtonAndTheLeftPlusNone() async throws {
+        let model = try model()
+        model.channels = try ["UI/UX", "pointman-duo", "Releases"].enumerated().map { i, t in
+            try decode(Channel.self, ["id": 649 + i, "kind": "channel", "title": t, "created_at": now - 86_400,
+                                      "last_post_at": now - Double(i) * 600, "post_count": 10, "unread": 0, "mentions": 0, "joined": true])
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let env = ProcessInfo.processInfo.environment
+        let dir = env["DUO_STILLS_DIR"].map { URL(filePath: $0) }
+        let look = env["DUO_PLUS_LOOK"] ?? "light"
+        let kinds = TileChooser.contents.filter { $0.kind != .channel }
+        defer { UserDefaults.standard.removeObject(forKey: RailState.key) }
+        // SwiftUI makes its accessibility elements only while something reads them: automation on, as in LinkTests
+        typealias SetFlag = @convention(c) (Int32) -> Void
+        typealias GetFlag = @convention(c) () -> Int32
+        let ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let setAutomation = dlsym(ax, "_AXSSetAutomationEnabled").map { unsafeBitCast($0, to: SetFlag.self) }
+        let was = dlsym(ax, "_AXSAutomationEnabled").map { unsafeBitCast($0, to: GetFlag.self)() } ?? 0
+        setAutomation?(1)
+        defer { setAutomation?(was) }
+        func identifier(_ o: NSObject) -> String? {
+            (o as? UIAccessibilityIdentification)?.accessibilityIdentifier
+                ?? (o.responds(to: NSSelectorFromString("accessibilityIdentifier")) ? o.value(forKey: "accessibilityIdentifier") as? String : nil)
+        }
+        func element(_ id: String, in object: NSObject, depth: Int = 0) -> [NSObject] {
+            guard depth < 80 else { return [] }
+            var found = identifier(object) == id ? [object] : []
+            var children = (object.accessibilityElements as? [NSObject]) ?? []
+            let n = object.accessibilityElementCount()
+            if children.isEmpty, n != NSNotFound, n > 0 { children = (0..<n).compactMap { object.accessibilityElement(at: $0) as? NSObject } }
+            if let view = object as? UIView { children += view.subviews.filter { v in !children.contains { $0 === v } } }
+            for c in children { found += element(id, in: c, depth: depth + 1) }
+            return found
+        }
+        for name in ["one", "two", "thirteen-one", "thirteen-two", "menu", "left-menu"] {
+            let tiles = TouchTiles(defaults: UserDefaults(suiteName: "mb1188-\(UUID())")!)
+            tiles.show(channel: 649)
+            let more = name.hasPrefix("thirteen") ? 12 : name == "one" ? 0 : 1
+            for i in 0..<more { tiles.newPane(kinds[i % kinds.count]) }
+            let ids = tiles.tree.leaves.map(\.id)
+            var rail = RailState()
+            rail.reconcile(ids)
+            for id in ids.suffix(2) { rail.show(id) }
+            if name == "one" || name == "thirteen-one" { rail.toggle(focused: ids.last) }
+            tiles.focus(ids.last!)
+            rail.save(.standard)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+            let host = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            host.additionalSafeAreaInsets.bottom = 21                     // the home bar
+            host.traitOverrides.horizontalSizeClass = .regular
+            host.traitOverrides.verticalSizeClass = .regular
+            window.overrideUserInterfaceStyle = look == "dark" ? .dark : .light
+            window.windowLevel = .alert + 1
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(500))
+            model.sidebarPick = .board                                // the left page: the Board, with its +
+            try await Task.sleep(for: .milliseconds(2000))
+            func still(_ suffix: String = "") throws {
+                guard let dir else { return }
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    for w in scene.windows.filter({ !$0.isHidden && $0.windowLevel >= window.windowLevel })
+                        .sorted(by: { $0.windowLevel < $1.windowLevel }) {
+                        w.drawHierarchy(in: w.frame, afterScreenUpdates: true)
+                    }
+                }
+                try XCTUnwrap(image.pngData()).write(to: dir.appending(path: "plus-\(look)-\(name)\(suffix).png"))
+            }
+            if name != "menu" && name != "left-menu" { try still() }
+
+            XCTAssertTrue(model.columns, "\(name): the open screen's columns")
+            let plus = try XCTUnwrap(element("rail-new-pane", in: window).first, "\(name): the rail's +")
+            let foot = try XCTUnwrap(element("one-rail-foot", in: window).first, "\(name): the one/two key")
+            XCTAssertEqual(plus.accessibilityLabel, "New pane")
+            XCTAssertGreaterThanOrEqual(plus.accessibilityFrame.minX, 951 - OneRailView.width, "\(name): the + is in the rail")
+            XCTAssertLessThanOrEqual(plus.accessibilityFrame.maxY, foot.accessibilityFrame.minY + 1, "\(name): the + is above the key")
+            XCTAssertEqual(plus.accessibilityFrame.midX, foot.accessibilityFrame.midX, accuracy: 1, "\(name): in line with the key")
+            // the groups scroll above it: no icon under the +
+            func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
+            let groups = all(window).compactMap { $0 as? UIScrollView }.filter { $0.convert($0.bounds, to: nil).minX >= 951 - OneRailView.width - 1 }
+            XCTAssertFalse(groups.isEmpty, "\(name): the rail's groups")
+            for g in groups {
+                XCTAssertLessThanOrEqual(g.convert(g.bounds, to: nil).maxY, plus.accessibilityFrame.minY + 1, "\(name): a group ends above the +")
+            }
+            let icons = (1...ids.count).filter { !element("rail-icon-\($0)", in: window).isEmpty }
+            XCTAssertEqual(icons.count, ids.count, "\(name): an icon for each pane")
+            // the left page's +: New message, no panes
+            let adds = element("board-add", in: window)
+            XCTAssertFalse(adds.isEmpty, "\(name): the left page's +")
+            for add in adds { XCTAssertFalse(add.accessibilityLabel?.contains("pane") ?? true, "\(name): \(add.accessibilityLabel ?? "")") }
+            XCTAssertTrue(element("new-pane", in: window).isEmpty, "\(name): no New pane menu on the left")
+
+            if name == "menu" || name == "left-menu" {
+                let opener = try XCTUnwrap(name == "menu" ? plus : adds.first)
+                opener.accessibilityActivate()
+                try await Task.sleep(for: .milliseconds(1500))
+                try still()
+                // what the open menu offers, by label, in every window over the app
+                func labels(_ o: NSObject, depth: Int = 0) -> [String] {
+                    guard depth < 80 else { return [] }
+                    var kids = (o.accessibilityElements as? [NSObject]) ?? []
+                    let n = o.accessibilityElementCount()
+                    if kids.isEmpty, n != NSNotFound, n > 0 { kids = (0..<n).compactMap { o.accessibilityElement(at: $0) as? NSObject } }
+                    if let v = o as? UIView { kids += v.subviews.filter { v in !kids.contains { $0 === v } } }
+                    return [o.accessibilityLabel ?? ""] + kids.flatMap { labels($0, depth: depth + 1) }
+                }
+                let offered = Set(scene.windows.filter { !$0.isHidden }.flatMap { labels($0) })
+                if name == "menu" {                     // the panes, but no channel: channels open on the left (MB-1187)
+                    XCTAssertTrue(offered.contains("Terminal"), "the rail's menu is open: \(offered.sorted())")
+                    XCTAssertFalse(offered.contains("Channel"), "the rail's menu has no Channel")
+                } else {
+                    XCTAssertTrue(offered.contains("New Message"), "the left menu is open: \(offered.sorted())")
+                    XCTAssertTrue(offered.isDisjoint(with: ["Terminal", "Traces", "Workflows"]), "the left menu has no panes: \(offered.sorted())")
+                }
+            }
+        }
+    }
+}
