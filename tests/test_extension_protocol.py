@@ -13,11 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "proto/fixtures/extension"
 
 
-def test_the_64_methods_by_who_answers_and_whether_they_are():
+def test_the_65_methods_by_who_answers_and_whether_they_are():
     def count(answers, notes):
         return sum(m.answers == answers and (m.result is None) == notes for m in METHODS.values())
     assert (count("extension", False), count("extension", True), count("node", True), count("node", False)) == \
-        (20, 11, 15, 18)
+        (20, 11, 15, 19)
     assert "settings.changed" not in METHODS and "pane.patch" not in METHODS
 
 

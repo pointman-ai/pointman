@@ -279,9 +279,9 @@ def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F8
     seen = []
     real = blockrows.current
 
-    def watched(x, post):
+    def watched(x, post, author=None):
         seen.append(x.c._tx is not None)
-        return real(x, post)
+        return real(x, post, author)
 
     monkeypatch.setattr(blockrows, "current", watched)
     ok(c.post(f"{NEXT}/posts/{post['id']}/blocks", headers=scene, json={"block": words("More")}), 201)
