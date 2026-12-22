@@ -15,7 +15,12 @@ jobs end. Run anywhere else (the CLI with no channel), each keeps today's privat
   members post in, from whoever ran it. Its meta's `command_card` keeps it from waking anyone (board.wake_item): a DM,
   a thread followed and a channel alike.
 - **Moved** in the transaction that ends each job (app.py's job update), and by core's clock (`sweep`), which catches
-  a job that ended before its card named it and a sign-in that ran out of time."""
+  a job that ended before its card named it and a sign-in that ran out of time.
+- **Expired** (MB-1193; loupe, thread 649 [116930]): `/add`, `/remove` or `/upgrade` whose jobs no machine has taken
+  UNTAKEN after the card, while every one left is still queued (one a machine has taken never expires it). The queue
+  never drops a job, and a cancelled install would still count as sent (ext_scope.missing), so the job stays queued:
+  the machine does it when it's back, and that late end moves the card from Expired to what happened, as do the ends
+  of a job a later card (the same command run again, which reuses a queued install) follows too."""
 
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ from .form_cards import UNSTARTED
 VERBS = {"add": ("Adding", "Added", "on"), "remove": ("Removing", "Removed", "from"),
          "upgrade": ("Upgrading", "Upgraded", "on")}
 ENDED = ("done", "failed", "cancelled")
+UNTAKEN = 24 * 3600     # a card whose jobs no machine has taken expires after a day: a laptop shut overnight isn't one
 
 
 def make(conn, *, channel_id: int, in_thread: int | None, member_id: int, workspace_id: int, verb: str,
@@ -64,10 +70,17 @@ def row(conn, post_id: int):
     return conn.execute("SELECT * FROM job_cards WHERE post_id = ?", (post_id,)).fetchone()
 
 
-def job_ended(conn, post_id: int) -> None:
-    """One of a card's jobs ended (inside that transaction)."""
+def job_ended(conn, post_id: int, job_id: int | None = None) -> None:
+    """One of a card's jobs ended (inside that transaction): its card (the job's post), and any other still waiting on
+    it, an expired one included (the same command run again names the queued job it reuses as its own)."""
     if row(conn, post_id) is not None:
         check(conn, post_id)
+    if job_id is None:
+        return
+    for c in conn.execute("""SELECT post_id, jobs FROM job_cards WHERE state IN ('running', 'expired')
+                             AND verb <> 'sign-in' AND post_id <> ?""", (post_id,)).fetchall():
+        if any(j[0] == job_id for j in db.loads(c["jobs"], []) or []):
+            check(conn, c["post_id"])
 
 
 def registered(conn, sign_in_id: int, extension: str, person_id: int) -> None:
@@ -129,7 +142,7 @@ def sweep(conn) -> int:
 def check(conn, post_id: int) -> None:
     """The card as its jobs (or sign-in) are now: ended once every one has."""
     c = row(conn, post_id)
-    if c is None or c["state"] != "running":
+    if c is None or c["state"] not in ("running", "expired") or (c["state"] == "expired" and c["verb"] == "sign-in"):
         return
     if c["verb"] == "sign-in":
         _sign_in(conn, c)
@@ -138,12 +151,16 @@ def check(conn, post_id: int) -> None:
     got = {r["id"]: r for r in conn.execute(
         f"SELECT id, status, message FROM requests WHERE id IN ({','.join('?' * len(jobs)) or 'NULL'})",
         [j[0] for j in jobs]).fetchall()}
-    if any(got.get(j[0]) is None or got[j[0]]["status"] not in ENDED for j in jobs):
-        return
     verbs = VERBS[c["verb"]]
-    worked = [(what, m) for rid, what, m in jobs if got[rid]["status"] == "done"]
+    worked = [(what, m) for rid, what, m in jobs if rid in got and got[rid]["status"] == "done"]
     failed = [(what, m, got[rid]["message"] or got[rid]["status"]) for rid, what, m in jobs
-              if got[rid]["status"] in ("failed", "cancelled")]
+              if rid in got and got[rid]["status"] in ("failed", "cancelled")]
+    if any(got.get(j[0]) is None or got[j[0]]["status"] not in ENDED for j in jobs):
+        untaken = [m for rid, _, m in jobs if rid in got and got[rid]["status"] == "queued"]
+        if (c["state"] == "running" and db.now() - c["started_at"] > UNTAKEN and untaken
+                and all(got.get(rid) is not None and got[rid]["status"] in (*ENDED, "queued") for rid, _, _ in jobs)):
+            _expire(conn, c, verbs, sorted(set(untaken)), worked, failed)
+        return
     if failed:
         state = "failed"
         body = f"{verbs[0]} {c['name']} didn't work " + "; ".join(
@@ -155,6 +172,18 @@ def check(conn, post_id: int) -> None:
     else:
         state, body = "done", f"{verbs[1]} {_listed(worked, verbs[2])}."
     _end(conn, c, state, body, why=failed[0][2] if failed else None)
+
+
+def _expire(conn, c, verbs, untaken: list[str], worked, failed) -> None:
+    """No machine has taken its jobs in UNTAKEN: Expired, saying which, and that they still run (loupe, [116930])."""
+    who, one = _and(untaken), len(untaken) == 1
+    body = (f"{verbs[0]} {c['name']} expired: {who} {'hasn' if one else 'haven'}'t picked it up in {UNTAKEN // 3600} h. "
+            f"It will still run when {who if one else 'they'} {'is' if one else 'are'} back.")
+    if worked:
+        body += f" {verbs[1]} {_listed(worked, verbs[2])}."
+    if failed:
+        body += f" Didn't work {verbs[2]} " + "; ".join(f"{m}: {_sentence(why).rstrip('.')}" for _, m, why in failed) + "."
+    _end(conn, c, "expired", body)
 
 
 def _sign_in(conn, c) -> None:

@@ -2211,7 +2211,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # pane it opens, if it opens one (a layout saves in its own transaction)
             with db.transaction(conn):
                 opening = ext_commands.on_done(conn, ctx.registry, row, body.status, body.result, body.message)
-                job_cards.job_ended(conn, r["post_id"])     # /add, /remove, /upgrade's card (MB-1190)
+                job_cards.job_ended(conn, r["post_id"], rid)    # /add, /remove, /upgrade's card (MB-1190)
             if opening is not None:
                 try:
                     ext_commands.open_answer_pane(conn, opening)
