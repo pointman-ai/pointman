@@ -236,6 +236,42 @@ def harnesses(conn, workspace_id: int) -> dict[str, str]:
             sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.harness is not None}
 
 
+# what ListAgents and CountAgents filter by and count by (AGC-107): an agent with no model saved is on its harness's own,
+# "default"; one with no machine or profile is "none"
+BY = {"harness": "coalesce(s.harness, 'claude')", "model": "coalesce(nullif(s.model, ''), 'default')",
+      "machine": "coalesce((SELECT name FROM machines WHERE id = s.machine_id), 'none')",
+      "profile": "coalesce(nullif(s.profile, ''), 'none')"}
+DEFAULT_MODEL = "default"
+
+
+def filtered(workspace_id: int, *, harness: str | None = None, model: str | None = None, machine: str | None = None,
+             profile: str | None = None, all: bool = False) -> tuple[str, list]:
+    """SQL for a WHERE over members `m` and agent_settings `s` (LEFT JOINed), and its args: the workspace's agents in
+    the registry with these settings, each given one exact (model `default`: none saved), despawned ones only with
+    `all` (James, 84733 [115823]: /agents count and list, AGC-107)."""
+    where = ["m.kind = 'agent'", IN_REGISTRY, "m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)"]
+    args: list = [workspace_id]
+    if not all:
+        where.append("m.despawned_at IS NULL")
+    for name, value in (("harness", harness), ("machine", machine), ("profile", profile)):
+        if value is not None:
+            where.append(f"{BY[name]} = ?")
+            args.append(value)
+    if model is not None:
+        where.append(f"{BY['model']} = ?" if model == DEFAULT_MODEL else "s.model = ?")
+        args.append(model)
+    return " AND ".join(where), args
+
+
+def counts(conn, workspace_id: int, by: str, **filters) -> list[tuple[str, int]]:
+    """How many of the workspace's agents (`filtered`) have each value of `by` (harness, model, machine or profile),
+    most first, then by value: CountAgents, and `/<harness> migrate` alone."""
+    where, args = filtered(workspace_id, **filters)
+    return [(r[0], r[1]) for r in conn.execute(
+        f"""SELECT {BY[by]}, count(*) FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+            WHERE {where} GROUP BY 1 ORDER BY 2 DESC, 1""", args)]
+
+
 def member_harness_columns(alias: str = "m") -> str:
     """An agent or session's harness, read with its member row (never for people or robots)."""
     return (f"CASE WHEN {alias}.kind = 'agent' THEN COALESCE(cs.harness, cps.harness, "

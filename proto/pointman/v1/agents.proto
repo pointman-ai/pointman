@@ -64,6 +64,8 @@ message Agent {
   optional google.protobuf.Timestamp updated_at = 21 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who last changed its settings; unset when they were imported.
   optional MemberRef updated_by = 22 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When it was despawned: only ListAgents' `all` lists such an agent.
+  optional google.protobuf.Timestamp despawned_at = 24 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Tools {
     TOOLS_UNSPECIFIED = 0;

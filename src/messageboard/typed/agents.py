@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from pointman.v1 import agents_pb2, agents_service_pb2 as svc, refs_pb2, people_pb2
 
+from ..server import agent_registry
 from ..server.v1 import agents as v1_agents
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import AgentChanges, AgentMove, AgentRegistration
@@ -152,12 +153,33 @@ def agent_pb(c, a, ids: dict[str, str] | None = None) -> agents_pb2.Agent:
     return out
 
 
+def filters(req) -> dict:
+    """ListAgents' and CountAgents' filters, as agent_registry.filtered takes them (AGC-107)."""
+    return {"harness": req.harness.id if req.HasField("harness") else None,
+            "model": req.model if req.HasField("model") else None,
+            "machine": req.machine.name if req.HasField("machine") else None,
+            "profile": req.profile.id if req.HasField("profile") else None, "all": req.all}
+
+
 def ListAgents(req: svc.ListAgentsRequest, x: Call) -> svc.ListAgentsResponse:
-    got, nxt = page(v1_agents.list_agents(w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.handle)
+    got, nxt = page(v1_agents.agent_rows(x.c, x.w.id, **filters(req)), req.page, key=lambda r: r["handle"])
     # who last changed each, in one statement for the page, not one an agent (VEL-9: 30 of its 48)
-    ids = member_ids(x.c, [a.updated_by for a in got if a.updated_by])
-    agents = [agent_pb(x.c, a, ids) for a in got]
+    ids = member_ids(x.c, [r["editor"] for r in got if r["editor"]])
+    agents = []
+    for r in got:
+        agents.append(agent_pb(x.c, v1_agents.agent_out(r), ids))
+        put(agents[-1], "despawned_at", stamp(r["despawned_at"]))
     return paged(svc.ListAgentsResponse(agents=agents, linked=linked(x, *agents)), nxt)
+
+
+BY = {svc.CountAgentsRequest.AGENT_FIELD_HARNESS: "harness", svc.CountAgentsRequest.AGENT_FIELD_MODEL: "model",
+      svc.CountAgentsRequest.AGENT_FIELD_MACHINE: "machine", svc.CountAgentsRequest.AGENT_FIELD_PROFILE: "profile"}
+
+
+def CountAgents(req: svc.CountAgentsRequest, x: Call) -> svc.CountAgentsResponse:
+    got = agent_registry.counts(x.c, x.w.id, BY[req.by], **filters(req))
+    return svc.CountAgentsResponse(counts=[svc.AgentCount(value=v, agents=n) for v, n in got],
+                                   total=sum(n for _, n in got))
 
 
 def GetAgent(req: svc.GetAgentRequest, x: Call) -> svc.GetAgentResponse:
@@ -404,7 +426,7 @@ def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableRe
 
 
 IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
-    ("AgentService", (ListAgents, GetAgent, UpdateAgent, RegisterAgent, MoveAgent, GetAgentSession,
+    ("AgentService", (ListAgents, CountAgents, GetAgent, UpdateAgent, RegisterAgent, MoveAgent, GetAgentSession,
                       ListUnregisteredAgents)),
     ("RunService", (ListRuns, GetRun, StopRun, ListRunActivity)),
     ("AtWorkService", (ListAtWork, GetAtWork)),

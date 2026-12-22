@@ -2,6 +2,7 @@
 // its handle. Changing, registering, moving and stopping are a person's, through an app.
 //
 //   ListAgents              GET   /v1/workspaces/{workspace}/agents
+//   CountAgents             POST  /v1/workspaces/{workspace}/agents:count
 //   GetAgent                GET   /v1/workspaces/{workspace}/agents/{agent}
 //   UpdateAgent             PATCH /v1/workspaces/{workspace}/agents/{agent}
 //   RegisterAgent           POST  /v1/workspaces/{workspace}/agents/{agent}:register
@@ -31,6 +32,13 @@ import "pointman/v1/signed.proto";
 service AgentService {
   // The workspace's agents and their settings, by handle.
   rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // How many of the workspace's agents there are by harness, model, machine or profile, most first, with the
+  // same filters as ListAgents.
+  rpc CountAgents(CountAgentsRequest) returns (CountAgentsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
@@ -118,11 +126,57 @@ service AvailableService {
 message ListAgentsRequest {
   WorkspaceRef workspace = 1;
   PageRequest page = 2;
+  // Only those on this harness (claude, codex).
+  optional ExtensionRef harness = 3;
+  // Only those on this model; default: those with none saved, on their harness's own.
+  optional string model = 4 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/#-]{1,100}$"];
+  // Only those whose node runs on this machine.
+  optional MachineRef machine = 5;
+  // Only those from this agent profile.
+  optional ExtensionRef profile = 6;
+  // Despawned agents too, each with when it was.
+  bool all = 7;
 }
 message ListAgentsResponse {
   repeated Agent agents = 1;
   Linked linked = 2;
   PageInfo page = 3;
+}
+
+message CountAgentsRequest {
+  WorkspaceRef workspace = 1;
+  // What to count them by.
+  AgentField by = 2 [(buf.validate.field).required = true, (buf.validate.field).enum = {defined_only: true}];
+  // Only those on this harness (claude, codex).
+  optional ExtensionRef harness = 3;
+  // Only those on this model; default: those with none saved, on their harness's own.
+  optional string model = 4 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/#-]{1,100}$"];
+  // Only those whose node runs on this machine.
+  optional MachineRef machine = 5;
+  // Only those from this agent profile.
+  optional ExtensionRef profile = 6;
+  // Despawned agents too.
+  bool all = 7;
+
+  // An agent's setting to count by.
+  enum AgentField {
+    AGENT_FIELD_UNSPECIFIED = 0;
+    AGENT_FIELD_HARNESS = 1;  // its harness
+    AGENT_FIELD_MODEL = 2;    // its model; default when none is saved
+    AGENT_FIELD_MACHINE = 3;  // the machine its node runs on; none when it has none
+    AGENT_FIELD_PROFILE = 4;  // the agent profile it's from; none when it isn't from one
+  }
+}
+message CountAgentsResponse {
+  // Each value with how many agents have it, most first.
+  repeated AgentCount counts = 1;
+  // How many agents there are in all.
+  int32 total = 2;
+}
+// One value of the setting counted by, and how many agents have it.
+message AgentCount {
+  string value = 1;
+  int32 agents = 2;
 }
 
 message GetAgentRequest {

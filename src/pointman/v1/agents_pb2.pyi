@@ -17,7 +17,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Agent(_message.Message):
-    __slots__ = ("id", "handle", "name", "description", "machine", "folder", "harness", "model", "tools", "resident", "limits", "behaviors", "mcp_servers", "permissions", "profile", "notes", "voice", "voice_speed", "source", "wakes", "updated_at", "updated_by")
+    __slots__ = ("id", "handle", "name", "description", "machine", "folder", "harness", "model", "tools", "resident", "limits", "behaviors", "mcp_servers", "permissions", "profile", "notes", "voice", "voice_speed", "source", "wakes", "updated_at", "updated_by", "despawned_at")
     class Tools(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         TOOLS_UNSPECIFIED: _ClassVar[Agent.Tools]
@@ -65,6 +65,7 @@ class Agent(_message.Message):
     WAKES_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     UPDATED_BY_FIELD_NUMBER: _ClassVar[int]
+    DESPAWNED_AT_FIELD_NUMBER: _ClassVar[int]
     id: str
     handle: str
     name: str
@@ -87,7 +88,8 @@ class Agent(_message.Message):
     wakes: bool
     updated_at: _timestamp_pb2.Timestamp
     updated_by: _refs_pb2.MemberRef
-    def __init__(self, id: _Optional[str] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., tools: _Optional[_Union[Agent.Tools, str]] = ..., resident: _Optional[bool] = ..., limits: _Optional[_Union[Agent.Limits, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ..., source: _Optional[_Union[Agent.Source, str]] = ..., wakes: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    despawned_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., tools: _Optional[_Union[Agent.Tools, str]] = ..., resident: _Optional[bool] = ..., limits: _Optional[_Union[Agent.Limits, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ..., source: _Optional[_Union[Agent.Source, str]] = ..., wakes: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., despawned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class UnregisteredAgent(_message.Message):
     __slots__ = ("id", "handle", "session", "open", "machine", "folder", "last_post_at", "renamed_at")

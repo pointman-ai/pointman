@@ -1,21 +1,38 @@
 //! AgentService's ListAgents (agents_service.proto) as Python's core answers it: typed/agents.py `ListAgents` over
 //! server/v1/agents.py `list_agents` (the registry's agents, not their sessions unless one is registered, by handle).
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::error::ApiError;
 use crate::linked::{duration_nanos, linked};
-use crate::machines::page;
-use crate::workspace::{invalid, rules};
+use crate::machines::{machine_name, machine_rules, page};
+use crate::workspace::{invalid, pattern, rules};
 use crate::{stamp, Call};
 
-/// v1/agents.py AGENT_SELECT and `list_agents`' rows (agent_registry.IN_REGISTRY).
+/// v1/agents.py AGENT_SELECT and `agent_rows`' rows (agent_registry.IN_REGISTRY), with agent_registry.py `filtered`'s
+/// filters (AGC-107): $2 harness, $3 model (`default`: none saved), $4 machine, $5 profile, each NULL for any, and $6
+/// despawned ones too.
 const AGENTS: &str = "SELECT m.id, m.handle, m.name, m.description, m.wake, \
      (SELECT name FROM machines WHERE id = s.machine_id), s.folder, s.harness, s.model, s.mcp, s.resident, s.limits, \
      s.behaviors, s.mcp_servers, s.permissions, s.profile, s.notes, s.voice, s.voice_speed, s.source, s.updated_at, \
-     e.id FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id LEFT JOIN members e ON e.id = s.updated_by \
-     WHERE m.kind = 'agent' AND (m.session_id IS NULL OR s.folder IS NOT NULL) AND m.despawned_at IS NULL \
-     AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = $1) ORDER BY m.handle";
+     e.id, m.despawned_at FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id \
+     LEFT JOIN members e ON e.id = s.updated_by \
+     WHERE m.kind = 'agent' AND (m.session_id IS NULL OR s.folder IS NOT NULL) \
+     AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = $1) \
+     AND ($2::text IS NULL OR coalesce(s.harness, 'claude') = $2) \
+     AND ($3::text IS NULL OR (CASE WHEN $3 = 'default' THEN coalesce(nullif(s.model, ''), 'default') \
+                                    ELSE s.model END) = $3) \
+     AND ($4::text IS NULL OR coalesce((SELECT name FROM machines WHERE id = s.machine_id), 'none') = $4) \
+     AND ($5::text IS NULL OR coalesce(nullif(s.profile, ''), 'none') = $5) \
+     AND ($6 OR m.despawned_at IS NULL) ORDER BY m.handle";
+
+/// ListAgentsRequest's `model`'s rule (agents.proto's Agent.model).
+static MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._:\[\]/#-]{1,100}$").unwrap());
+/// refs.proto's ExtensionRef id.
+static EXTENSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
 
 /// A JSON list column as agent_registry.py `behaviors` reads it.
 fn list(text: Option<String>) -> Vec<Value> {
@@ -58,6 +75,9 @@ fn agent_out(r: &tokio_postgres::Row) -> Value {
     if let Some(by) = r.get::<_, Option<i64>>(21) {
         a["updatedBy"] = json!({"id": format!("mem_{by}")});
     }
+    if let Some(t) = r.get::<_, Option<f64>>(22) {
+        a["despawnedAt"] = stamp(t).into();
+    }
     // agent_registry.limits: those within their tops, not a bool
     let limits: serde_json::Map<String, Value> =
         r.get::<_, Option<String>>(11).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -80,12 +100,28 @@ fn agent_out(r: &tokio_postgres::Row) -> Value {
 
 /// ListAgents: the workspace's agents and their settings, by handle.
 pub async fn list_agents(call: Call, given: Value) -> Result<Value, ApiError> {
+    let has = |k: &str| given.get(k).is_some();
+    let (harness_set, machine_set, profile_set) = (has("harness"), has("machine"), has("profile"));
     let req: pointman_types::pb::ListAgentsRequest = call.parse(given)?;
     let mut found = vec![];
     rules(&mut found, "workspace", &req.workspace);
+    if machine_set {
+        machine_rules(&mut found, "machine", Some(&req.machine));
+    }
+    let harness = harness_set.then(|| req.harness.id.clone());
+    let profile = profile_set.then(|| req.profile.id.clone());
+    for (at, id) in [("harness.id", &harness), ("profile.id", &profile)] {
+        if let Some(id) = id {
+            pattern(&mut found, at, id, &EXTENSION);
+        }
+    }
+    if let Some(m) = &req.model {
+        pattern(&mut found, "model", m, &MODEL);
+    }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let rows = call.db.query(AGENTS, &[&w.id]).await?;
+    let machine = if machine_set { Some(machine_name(&call, "machine", &req.machine).await?) } else { None };
+    let rows = call.db.query(AGENTS, &[&w.id, &harness, &req.model, &machine, &profile, &req.all]).await?;
     let (rows, next) = page(rows, &req.page, |r| r.get(1))?;
     let agents: Vec<Value> = rows.iter().map(agent_out).collect();
     let held: Vec<(&Value, &str)> = agents.iter().map(|a| (a, "pointman.v1.Agent")).collect();

@@ -169,10 +169,11 @@
     },
     {
       "name": "agents",
-      "usage": "/agents list [flags] · /agents get <agent> [flags] · /agents update <agent> [flags] · /agents register <agent> --folder <text> (--machine <machine name> | --machine-id <machine id>) [flags] · /agents move <agent> [flags]",
-      "summary": "agents: list, get, update, register, move",
+      "usage": "/agents list [flags] · /agents count --by <one of harness, model, machine, profile> [flags] · /agents get <agent> [flags] · /agents update <agent> [flags] · /agents register <agent> --folder <text> (--machine <machine name> | --machine-id <machine id>) [flags] · /agents move <agent> [flags]",
+      "summary": "agents: list, count, get, update, register, move",
       "verbs": [
         "list",
+        "count",
         "get",
         "update",
         "register",
