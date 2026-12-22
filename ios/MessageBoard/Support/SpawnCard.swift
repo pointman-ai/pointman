@@ -268,14 +268,15 @@ enum SpawnRoster {
         [info.handle, info.look.text, replies(n)].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// The rows shown: folded, the first 3; unfolded, page `p` of 10
-    static func shown(_ count: Int, open: Bool, page p: Int) -> Range<Int> {
+    /// The rows shown: folded, the first 3; unfolded, page `p` (from 0) of 10. A List block with `page` (EXT-231) pages
+    /// its own way: folded to its `limit`, pages of its `page`.
+    static func shown(_ count: Int, open: Bool, page p: Int, folded: Int = folded, size: Int = page) -> Range<Int> {
         guard open else { return 0..<min(count, folded) }
-        let start = min(max(0, p), pages(count) - 1) * page
-        return start..<min(count, start + page)
+        let start = min(max(0, p), pages(count, size: size) - 1) * size
+        return start..<min(count, start + size)
     }
 
-    static func pages(_ count: Int) -> Int { max(1, (count + page - 1) / page) }
+    static func pages(_ count: Int, size: Int = page) -> Int { max(1, (count + size - 1) / size) }
 
     /// "1–10 of 24"
     static func range(_ r: Range<Int>, of count: Int) -> String { "\(r.lowerBound + 1)–\(r.upperBound) of \(count)" }
@@ -307,17 +308,32 @@ struct SpawnRosterView: View {
                 }
             }
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-            if posts.count > SpawnRoster.folded { foot(shown) }
+            RosterPager(count: posts.count, open: $open, page: $page)
         }
         .frame(maxWidth: 560, alignment: .leading)
         .accessibilityIdentifier("spawn-roster")
         .onAppear { if let startPage { open = true; page = startPage } }
     }
+}
+
+/// Under a roster, or a List block with `page` (EXT-231): folded, "Show 21 more"; unfolded, "‹ Previous 10",
+/// "1–10 of 24", "Next 10 ›" and "Show fewer". Nothing when every row shows folded. The one pager both draw.
+struct RosterPager: View {
+    let count: Int
+    var folded = SpawnRoster.folded
+    var size = SpawnRoster.page
+    @Binding var open: Bool
+    /// from 0
+    @Binding var page: Int
+
+    var body: some View {
+        if count > folded { foot(SpawnRoster.shown(count, open: open, page: page, folded: folded, size: size)) }
+    }
 
     /// "Show 21 more"; unfolded, the pages and "Show fewer"
     @ViewBuilder private func foot(_ shown: Range<Int>) -> some View {
         if !open {
-            button("Show \(posts.count - SpawnRoster.folded) more") { open = true; page = 0 }
+            button("Show \(count - folded) more") { open = true; page = 0 }
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.m) { pager(shown); Spacer(minLength: 0); fewer }
@@ -327,7 +343,7 @@ struct SpawnRosterView: View {
     }
 
     @ViewBuilder private func pager(_ shown: Range<Int>) -> some View {
-        if posts.count > SpawnRoster.page {
+        if count > size {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.m) { pagerParts(shown) }
                 VStack(alignment: .leading, spacing: 0) { pagerParts(shown) }
@@ -336,9 +352,9 @@ struct SpawnRosterView: View {
     }
 
     @ViewBuilder private func pagerParts(_ shown: Range<Int>) -> some View {
-        button("‹ Previous 10") { page -= 1 }.disabled(page == 0)
-        Text(SpawnRoster.range(shown, of: posts.count)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-        button("Next 10 ›") { page += 1 }.disabled(page >= SpawnRoster.pages(posts.count) - 1)
+        button("‹ Previous \(size)") { page -= 1 }.disabled(page == 0)
+        Text(SpawnRoster.range(shown, of: count)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+        button("Next \(size) ›") { page += 1 }.disabled(page >= SpawnRoster.pages(count, size: size) - 1)
     }
 
     private var fewer: some View { button("Show fewer") { open = false; page = 0 } }
@@ -350,7 +366,7 @@ struct SpawnRosterView: View {
 }
 
 extension EnvironmentValues {
-    /// renders only: rosters open unfolded at this page
+    /// renders only: rosters, and List blocks with `page`, open unfolded at this page
     @Entry var spawnRosterPage: Int? = nil
 }
 
