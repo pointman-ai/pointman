@@ -297,7 +297,8 @@ final class LinkTests: XCTestCase {
 
     /// The iPad: a jump to a post in the channel its tile shows lands every time. A link to a post in it; the same link
     /// again after scrolling away (it did nothing, its post unchanged); a post further back than the loaded page (loaded
-    /// back to); a post in a thread (its thread opens beside the channel inside its tile); a gone one, which says so.
+    /// back to); a post in a thread (its thread opens beside the channel inside its tile; on a phone, whose columns are the
+    /// open Duo, on its left page: MB-1187); a gone one, which says so. CI runs it on an iPhone; an iPad run checks the tile.
     func testAJumpInTheTilesLandsEveryTime() async throws {
         let model = try JumpBoard.model()
         model.columns = true
@@ -354,8 +355,15 @@ final class LinkTests: XCTestCase {
 
         model.openLink(.channel(5000, focus: 5400))
         let thread = ThreadRef(channel: 5000, root: 5290)
-        for _ in 0..<20 where tiles.threads.thread(in: tiles.focused) != thread { try await Task.sleep(for: .milliseconds(250)) }
-        XCTAssertEqual(tiles.threads.thread(in: tiles.focused), thread, "a post in a thread opens its thread in the channel's tile")
+        if model.stacksLeft {        // a phone's columns are the open Duo, whose threads open on its left page (MB-1187)
+            let pushed = Route.thread(5000, root: 5290)
+            for _ in 0..<20 where model.paths[model.leftTab]?.last != pushed { try await Task.sleep(for: .milliseconds(250)) }
+            XCTAssertEqual(model.paths[model.leftTab]?.last, pushed, "a post in a thread opens its thread on the open Duo's left page")
+            XCTAssertNil(tiles.threads.thread(in: tiles.focused), "not in the channel's pane on the right")
+        } else {
+            for _ in 0..<20 where tiles.threads.thread(in: tiles.focused) != thread { try await Task.sleep(for: .milliseconds(250)) }
+            XCTAssertEqual(tiles.threads.thread(in: tiles.focused), thread, "a post in a thread opens its thread in the channel's tile")
+        }
         XCTAssertEqual(tiles.count, 1, "beside the channel, inside its tile (James, channel 649 [18017])")
 
         model.notice = nil
