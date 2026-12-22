@@ -8,14 +8,18 @@ jobs end. Run anywhere else (the CLI with no channel), each keeps today's privat
 - **Its words** say what happened, machine by machine: "Added Linear on mac-m4.", "Removed …", "Upgraded …". Failed if
   any job failed, naming which failed (and why) and which worked. No new fields: the card is an ExtensionAnswer, state
   and words. `/sign-in`'s link never goes on it: it stays in the private reply.
-- **Cancel** (CancelCommand, only whoever ran it) stops only the jobs that haven't started. One already running
-  finishes, and the card then says Cancelled and which machines have it.
+- **Cancel** (CancelCommand, only whoever ran it) is `/sign-in`'s alone, which waits on a person: its link goes dead
+  and its start, if it hasn't started, is cancelled. `/add`, `/remove` and `/upgrade` save where an extension should
+  be before their jobs run, so stopping a job wouldn't stop the change: they can't be cancelled (loupe, [116120]).
+- **From the machine's member**, as other answers are (or @board, with no machine); in a DM, which only its two
+  members post in, from whoever ran it. Its meta's `command_card` keeps it from waking anyone (board.wake_item): a DM,
+  a thread followed and a channel alike.
 - **Moved** in the transaction that ends each job (app.py's job update), and by core's clock (`sweep`), which catches
   a job that ended before its card named it and a sign-in that ran out of time."""
 
 from __future__ import annotations
 
-from . import board, db
+from . import board, db, names
 
 VERBS = {"add": ("Adding", "Added", "on"), "remove": ("Removing", "Removed", "from"),
          "upgrade": ("Upgrading", "Upgraded", "on")}
@@ -26,11 +30,19 @@ def make(conn, *, channel_id: int, in_thread: int | None, member_id: int, worksp
          title: str, text: str, jobs: list[tuple[int, str, str]], extension: str | None = None) -> int:
     """The card for a command run in a channel (inside the caller's transaction): `jobs` (job number, what it does,
     machine) it follows, `title` what it's about (Linear), `extension` its id when it's one extension's."""
+    from .ext_commands import machine_member
+    from .thread_status import board_member
+
     who = board.member(conn, member_id)["handle"]
+    machine = conn.execute(f"{names.JOBS} WHERE id = ?", (jobs[0][0],)).fetchone()["machine"] if jobs else None
     meta = {"extension": {"id": extension or "", "name": title, "command": verb, "asked_by": who,
-                          "status": "running", "text": text.strip()[:300]}}
-    mid = board.post(conn, channel_id, member_id, f"{VERBS.get(verb, ('Signing in to',))[0]} {title} ({who}): "
-                     "in progress.", in_thread=in_thread, meta=meta)
+                          "status": "running", "text": text.strip()[:300], **({"machine": machine} if machine else {})},
+            "command_card": True}
+    author = (machine_member(conn, machine) if machine else None) or board_member(conn)
+    if not board.may_post_in(conn, board.channel(conn, channel_id), author):
+        author = member_id      # a DM is its two members' alone: the card's meta keeps it from waking the other
+    mid = board.post(conn, channel_id, author, f"{VERBS.get(verb, ('Signing in to',))[0]} {title} ({who}): "
+                     "in progress.", in_thread=in_thread, meta=meta, machine=machine)
     conn.execute("""INSERT INTO job_cards (post_id, workspace_id, member_id, verb, name, extension, jobs, started_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                  (mid, workspace_id, member_id, verb, title, extension, db.dumps([list(j) for j in jobs]), db.now()))
@@ -42,6 +54,7 @@ def make(conn, *, channel_id: int, in_thread: int | None, member_id: int, worksp
                               ORDER BY o.created_at DESC LIMIT 1""", (jobs[0][0], extension, member_id)).fetchone()
         if got is not None:
             conn.execute("UPDATE job_cards SET sign_in_id = ? WHERE post_id = ?", (got["id"], mid))
+            _show_sign_in(conn, mid, got["id"])
     check(conn, mid)       # (a job may have ended already)
     return mid
 
@@ -59,11 +72,21 @@ def job_ended(conn, post_id: int) -> None:
 def registered(conn, sign_in_id: int, extension: str, person_id: int) -> None:
     """An MCP sign-in's node registered its state (oauth.register, inside its transaction): the newest `/sign-in`
     card of that person's for that extension that has none yet follows it."""
-    conn.execute("""UPDATE job_cards SET sign_in_id = ? WHERE post_id = (
-                        SELECT post_id FROM job_cards WHERE verb = 'sign-in' AND extension = ? AND member_id = ?
-                        AND sign_in_id IS NULL AND state = 'running' ORDER BY started_at DESC LIMIT 1)""",
-                 (sign_in_id, extension, person_id))
-    sign_in_moved(conn, sign_in_id)
+    got = conn.execute("""UPDATE job_cards SET sign_in_id = ? WHERE post_id = (
+                              SELECT post_id FROM job_cards WHERE verb = 'sign-in' AND extension = ? AND member_id = ?
+                              AND sign_in_id IS NULL AND state = 'running' ORDER BY started_at DESC LIMIT 1)
+                          RETURNING post_id""", (sign_in_id, extension, person_id)).fetchone()
+    if got is not None:
+        _show_sign_in(conn, got["post_id"], sign_in_id)
+        sign_in_moved(conn, sign_in_id)
+
+
+def _show_sign_in(conn, post_id: int, sign_in_id: int) -> None:
+    """The card says its sign-in as soon as there is one: the apps show its state, and Cancel, from it."""
+    m = conn.execute("SELECT meta FROM messages WHERE id = ?", (post_id,)).fetchone()
+    meta = db.loads(m["meta"], {}) or {}
+    meta.setdefault("extension", {})["sign_in"] = sign_in_id
+    conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), post_id))
 
 
 def sign_in_moved(conn, sign_in_id: int) -> None:
@@ -75,19 +98,18 @@ def sign_in_moved(conn, sign_in_id: int) -> None:
 
 
 def cancel(conn, post_id: int, member_id: int) -> bool:
-    """CancelCommand on a card (inside the caller's transaction): only whoever ran it. Its jobs that haven't started
-    are cancelled, and a sign-in not back yet is over; one already running finishes, and the card says Cancelled once
-    it has. Whether it changed."""
+    """CancelCommand on a card (inside the caller's transaction): a `/sign-in`'s, only whoever ran it. Its link goes
+    dead, so a browser coming back is refused, and its start is cancelled if it hasn't started; the card says Cancelled
+    once its start has ended. Whether it changed. `/add`, `/remove` and `/upgrade` can't be cancelled (BoardError)."""
     c = row(conn, post_id)
+    if c["verb"] != "sign-in":
+        raise board.BoardError(f"/{c['verb']} can't be cancelled: where an extension goes is saved before its jobs run")
     if c["member_id"] != member_id:
         raise PermissionError("only whoever ran a command cancels it")
     if c["state"] != "running" or c["cancelling"]:
         return False
     conn.execute("""UPDATE requests SET status = 'cancelled', message = 'cancelled by whoever ran it', updated_at = ?
                     WHERE post_id = ? AND status = 'queued'""", (db.now(), post_id))
-    if c["sign_in_id"] is not None:          # its link goes dead: a browser coming back is refused
-        conn.execute("""UPDATE oauth_states SET used_at = ?, error = 'cancelled by whoever ran it'
-                        WHERE id = ? AND used_at IS NULL""", (db.now(), c["sign_in_id"]))
     conn.execute("UPDATE job_cards SET cancelling = TRUE WHERE post_id = ?", (post_id,))
     check(conn, post_id)
     return True
@@ -116,23 +138,19 @@ def check(conn, post_id: int) -> None:
         f"SELECT id, status, message FROM requests WHERE id IN ({','.join('?' * len(jobs)) or 'NULL'})",
         [j[0] for j in jobs]).fetchall()}
     if any(got.get(j[0]) is None or got[j[0]]["status"] not in ENDED for j in jobs):
-        if c["cancelling"]:
-            conn.execute("UPDATE messages SET updated_at = ? WHERE id = ?", (db.now(), post_id))
         return
     verbs = VERBS[c["verb"]]
     worked = [(what, m) for rid, what, m in jobs if got[rid]["status"] == "done"]
-    failed = [(what, m, got[rid]["message"] or "it failed") for rid, what, m in jobs if got[rid]["status"] == "failed"]
-    if c["cancelling"]:
-        state = "cancelled"
-        body = f"{verbs[0]} {c['name']} was cancelled. " + (
-            f"{verbs[1]} {_listed(worked, verbs[2])} before it was." if worked else "Nothing was changed.")
-    elif failed:
+    failed = [(what, m, got[rid]["message"] or got[rid]["status"]) for rid, what, m in jobs
+              if got[rid]["status"] in ("failed", "cancelled")]
+    if failed:
         state = "failed"
         body = f"{verbs[0]} {c['name']} didn't work " + "; ".join(
             f"{verbs[2]} {m}{'' if what == c['name'] else f' ({what})'}: {_sentence(why)}" for what, m, why in failed)
         body = body.rstrip(".") + "." + (f" {verbs[1]} {_listed(worked, verbs[2])}." if worked else "")
     elif not jobs:
-        state, body = "done", f"{verbs[0]} {c['name']}: no node is there now, so each gets it when it connects."
+        state, body = "done", f"{verbs[0]} {c['name']}: no node is there now, so each " + (
+            "drops it" if c["verb"] == "remove" else "gets it") + " when it connects."
     else:
         state, body = "done", f"{verbs[1]} {_listed(worked, verbs[2])}."
     _end(conn, c, state, body, why=failed[0][2] if failed else None)
@@ -141,15 +159,19 @@ def check(conn, post_id: int) -> None:
 def _sign_in(conn, c) -> None:
     from .sign_in_cards import load
 
+    jobs = db.loads(c["jobs"], []) or []
+    start = conn.execute("SELECT status, message FROM requests WHERE id = ?", (jobs[0][0],)).fetchone() if jobs else None
+    if c["cancelling"]:
+        if c["sign_in_id"] is not None:      # its link goes dead: a browser coming back is refused
+            conn.execute("""UPDATE oauth_states SET used_at = ?, error = 'cancelled by whoever ran it'
+                            WHERE id = ? AND used_at IS NULL""", (db.now(), c["sign_in_id"]))
+        if c["sign_in_id"] is not None or start is None or start["status"] in ENDED:
+            _end(conn, c, "cancelled", f"Signing in to {c['name']} was cancelled.")
+        return
     if c["sign_in_id"] is None:
-        jobs = db.loads(c["jobs"], []) or []
-        start = conn.execute("SELECT status, message FROM requests WHERE id = ?",
-                             (jobs[0][0],)).fetchone() if jobs else None
         if start is not None and start["status"] in ("failed", "cancelled"):
-            _end(conn, c, "cancelled" if c["cancelling"] else "failed",
-                 f"Signing in to {c['name']} " + ("was cancelled." if c["cancelling"] else
-                                                  f"didn't work: {_sentence(start['message'] or 'it failed')}"),
-                 why=start["message"])
+            _end(conn, c, "failed", f"Signing in to {c['name']} didn't work: "
+                 f"{_sentence(start['message'] or 'it failed')}", why=start["message"])
         return
     s = load(conn, c["workspace_id"], [c["sign_in_id"]]).get(str(c["sign_in_id"]))
     if s is None or s["state"] in ("waiting", "finishing"):
@@ -157,8 +179,6 @@ def _sign_in(conn, c) -> None:
         return
     if s["state"] == "done":
         _end(conn, c, "done", f"Signed in to {c['name']}.")
-    elif c["cancelling"]:
-        _end(conn, c, "cancelled", f"Signing in to {c['name']} was cancelled.")
     elif s["state"] == "expired":
         _end(conn, c, "expired", f"Signing in to {c['name']} expired.")
     else:

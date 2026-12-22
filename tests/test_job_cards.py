@@ -4,7 +4,7 @@
 from urllib.parse import urlparse
 
 from messageboard.server import db, job_cards
-from tests.fake_waker import channel
+from tests.fake_waker import channel, on_node, pending
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import gh  # noqa: F401  (gh is a fixture)
 from tests.test_node_adds_extensions import node_token
@@ -87,26 +87,31 @@ def test_failed_on_one_machine_names_which_failed_and_which_worked(gh):  # noqa:
     assert said == "Adding Rota didn't work on nixos: No space left on the disk. Added Rota on studio."
 
 
-def test_cancel_stops_what_hasnt_started_and_says_who_has_it(gh):  # noqa: F811
+def test_add_cant_be_cancelled_and_its_card_wakes_nobody(gh):  # noqa: F811
+    """Where an extension goes is saved before its jobs run, so a cancel wouldn't stop the change (loupe, [116120]).
+    The card is the machine's, never the person's: in a DM with an agent it wakes nobody."""
     c, james, nodes, ch = setup(gh)
-    post = slash(c, james, "/add rota --nodes studio,nixos", channel={"id": ch}).json()["post"]["id"]
-    studio, nixos = jobs(nodes["data"], post)
-    assert c.patch(f"/api/requests/{studio}", json={"status": "running"}, headers=nodes["studio"]).status_code == 200
+    on_node(nodes["data"], "editor", "studio")                              # an agent core wakes
+    dm = c.post("/api/dms", json={"handle": "editor"}, headers=gh["env"]["james"]).json()["id"]
 
-    make_token(nodes["data"], "ana", "member", "human")
-    ana = app_token(nodes["data"], "ana", "ana-iphone")
-    assert c.post(f"{WS}/commands:cancel", json={"post": {"id": post}}, headers=ana).status_code == 403
-    assert c.post(f"{WS}/commands:cancel", json={"post": {"id": post}}, headers=james).status_code == 200
-    conn = db.connect(nodes["data"] / "board.db")
-    assert conn.execute("SELECT status FROM requests WHERE id = ?", (nixos,)).fetchone()[0] == "cancelled"
-    assert conn.execute("SELECT status FROM requests WHERE id = ?", (studio,)).fetchone()[0] == "running"
-    conn.close()
-    assert card(c, james, post)[1]["state"] == "STATE_RUNNING"               # studio's install finishes first
-    end(c, nodes, studio)
-    said, a = card(c, james, post)
-    assert (a["state"], a["cancelled"]) == ("STATE_FAILED", True)
-    assert said == "Adding Rota was cancelled. Added Rota on studio before it was."
-
+    def wakes() -> list:
+        return [i["id"] for i in pending(nodes["data"]).get("editor", [])]
+    r = slash(c, james, "/add rota --nodes studio", channel={"id": f"ch_{dm}"})
+    assert r.status_code == 200, r.text
+    post = r.json()["post"]["id"]
+    assert wakes() == []                                                    # the card woke nobody
+    assert c.post(f"{WS}/commands:cancel", json={"post": {"id": post}}, headers=james).status_code == 400
+    (job,) = jobs(nodes["data"], post)
+    end(c, nodes, job)
+    assert card(c, james, post)[0] == "Added Rota on studio."
+    assert wakes() == []
+    c.post(f"/api/channels/{dm}/messages", json={"body": "cut the intro"}, headers=gh["env"]["james"])
+    assert len(wakes()) == 1                                                # as James's own words there do
+    # in a channel, the card is the machine's, not James's
+    post = slash(c, james, "/add rota --nodes studio", channel={"id": ch}).json()["post"]["id"]
+    p = ok(c.get(f"{WS}/posts/{post}", headers=james))
+    author = next(m for m in p["linked"]["members"] if m["id"] == p["post"]["author"]["id"])
+    assert author["handle"] != "james", author
 
 def test_remove_and_upgrade_leave_cards_too(gh):  # noqa: F811
     c, james, nodes, ch = setup(gh)
@@ -121,7 +126,7 @@ def test_remove_and_upgrade_leave_cards_too(gh):  # noqa: F811
     post = slash(c, james, "/upgrade rota --nodes studio", channel={"id": ch}).json()["post"]["id"]
     (job,) = jobs(nodes["data"], post)
     end(c, nodes, job)
-    assert card(c, james, post)[0] == "Upgraded rota on studio."
+    assert card(c, james, post)[0] == "Upgraded Rota on studio."
 
 
 def test_a_job_that_ended_before_its_card_is_caught_by_the_clock(gh):  # noqa: F811
@@ -149,7 +154,29 @@ def test_sign_in_leaves_a_card_without_its_link(node):  # noqa: F811
     got = ok(c.get(f"{WS}/posts/{post}", headers=app))
     said, a = card(c, app, post)
     assert a["state"] == "STATE_RUNNING" and said.startswith("Signing in to ")
+    assert a["signIn"]["id"].startswith("sgn_")                    # at once: the apps show Cancel from it
     assert urlparse(url).path.rsplit("/", 1)[1] not in str(got["post"])           # the link stays in the reply
     assert follow_sign_in(up, c, url, app)["state"] == "STATE_DONE"
     said, a = card(c, app, post)
     assert a["state"] == "STATE_DONE" and said.startswith("Signed in to ") and a["signIn"]["id"].startswith("sgn_")
+
+
+def test_a_sign_in_cancelled_from_its_card_stores_nothing(node):  # noqa: F811
+    c = node["c"]
+    app = app_token(node["data"], "james", "iPhone")
+    ch = f"ch_{channel(node['data'], 'Sheep', 'james', 'hi')}"
+    r = slash(c, app, "/sign-in sheep --nodes studio", channel={"id": ch})
+    url, post = r.json()["reply"].split(": ", 1)[1], r.json()["post"]["id"]
+    assert c.post(f"{WS}/commands:cancel", json={"post": {"id": post}}, headers=app).status_code == 200
+    said, a = card(c, app, post)
+    assert (a["state"], a["cancelled"]) == ("STATE_FAILED", True) and said.endswith("was cancelled.")
+    # its link is dead now: a browser coming back is refused, and nothing waits to be stored
+    conn = db.connect(node["data"] / "board.db")
+    try:
+        got = conn.execute("SELECT used_at, error FROM oauth_states WHERE id = ?",
+                           (int(a["signIn"]["id"][4:]),)).fetchone()
+    finally:
+        conn.close()
+    assert got["used_at"] is not None and got["error"] == "cancelled by whoever ran it"
+    assert "finish-sign-in#" not in c.get(urlparse(url).path, follow_redirects=False).headers.get("location", "")
+    assert card(c, app, post)[1]["cancelled"] is True

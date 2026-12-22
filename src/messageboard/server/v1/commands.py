@@ -300,6 +300,12 @@ def follow(x: Call, verb: str, title: str, jobs: list[tuple[str, str, str]], ext
               "jobs": [*(x.card or {}).get("jobs", []), *((decode("job", j), what, m) for j, what, m in jobs)]}
 
 
+def shown(x: Call, ext: str) -> str:
+    """An extension's name as people know it (Rota), else its id."""
+    known = ext_commands.manifests(_registry(x.request), x.c, x.w.id).get(ext)
+    return known.extension.name if known is not None else ext
+
+
 def jobs_line(jobs, doing: str) -> list[str]:
     return [f"- {j.machine}: {doing} ({j.job})" for j in jobs]
 
@@ -429,8 +435,7 @@ def remove(x: Call, given: list[str]) -> str:
     out = extensions.uninstall_extension(name, ExtensionNodesIn(nodes=nodes_scope(opts)), x.request, x.w, x.p, x.c)
     said = [f"Removing **{name}** from " + ("every node" if "nodes" not in opts else ", ".join(nodes_scope(opts)))
             + ". The catalogue keeps it, so adding it back is quick."]
-    known = ext_commands.manifests(_registry(x.request), x.c, x.w.id).get(name)
-    title = known.extension.name if known is not None else name
+    title = shown(x, name)
     follow(x, "remove", title, [(j.job, title, j.machine) for j in out.jobs], name)
     return "\n".join(said + jobs_line(out.jobs, "removing"))
 
@@ -459,7 +464,8 @@ def upgrade(x: Call, given: list[str]) -> str:
         for name in names:
             out = extensions.install_extension(name, ExtensionInstallIn(nodes=[machine]), x.request, x.w, x.p, x.c)
             said += jobs_line(out.jobs, f"upgrading {name}")
-            follow(x, "upgrade", ", ".join(pos) or "every extension", [(j.job, name, j.machine) for j in out.jobs])
+            follow(x, "upgrade", ", ".join(shown(x, n) for n in pos) or "every extension",
+                   [(j.job, shown(x, name), j.machine) for j in out.jobs])
         if pos:
             continue
         health = v1_health.health(x.request, machine, True, x.w, x.p, x.c)
@@ -509,8 +515,7 @@ def sign_in(x: Call, given: list[str]) -> str:
     if out.state == "failed":
         raise Usage(f"{pos[0]}: {out.error}")
     if out.job:       # an MCP server's, on a node: its card follows it, never with its link (MB-1190)
-        known = ext_commands.manifests(_registry(x.request), x.c, x.w.id).get(pos[0])
-        title = known.extension.name if known is not None else pos[0]
+        title = shown(x, pos[0])
         follow(x, "sign-in", title, [(out.job, title, "")], pos[0])
     if out.url:
         return f"Open this to sign in to **{pos[0]}** (on any device): {out.url}"
