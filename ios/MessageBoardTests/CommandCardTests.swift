@@ -508,6 +508,27 @@ extension CommandCardTests {
             try await shoot("james-\(Self.states[i].name)", in: dir) { try screen(1, i) }
             try await shoot("james-largest-\(Self.states[i].name)", in: dir, largest: true) { try card(1, i, largest: true) }
         }
+        // a key typed after a form verb: the box keeps it and says so under it (loupe, 649 [116636])
+        func keyInBox(largest: Bool) throws -> AnyView {
+            let model = try self.model(me: 1, state: 6, ordinary: false)
+            let form = CredentialForm(id: "account", title: "Claude account", item: "rota.{label}")
+            model.nodes = [NodeInfo(node: "n-m4", machine: "mac-m4", via: "stream", online: true, lastSeen: 0,
+                                    extensions: [NodeExtension(id: "rota", credentials: [form])])]
+            model.boardCommands = [BoardCommand(name: "rota", usage: "/rota <add> …", summary: "Rota", args: [], extensionID: "rota",
+                                                verbs: [.init(name: "add", summary: "Add an account", form: "account")])]
+            let m = try Self.message(Self.card(6, Self.states[6].words, Self.states[6].answer, thread: 5), signIns: [])
+            return AnyView(NavigationStack {
+                ScrollView { ExtensionPostBody(message: m).padding(16).frame(maxWidth: .infinity, alignment: .leading) }
+                    .defaultScrollAnchor(.bottom)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        Composer(text: .constant("/rota add work sk-ant-api03-EXAMPLE"), pending: .constant([]),
+                                 placeholder: "Reply in the thread", sending: false) {}
+                    }
+                    .navigationTitle("Thread").navigationBarTitleDisplayMode(.inline)
+            }.environment(model).lookScheme().dynamicTypeSize(largest ? .accessibility5 : .large))
+        }
+        try await shoot("james-key-in-box", in: dir) { try keyInBox(largest: false) }
+        try await shoot("james-largest-key-in-box", in: dir, largest: true) { try keyInBox(largest: true) }
         for i in [0, 3] { try await shoot("other-\(Self.states[i].name)", in: dir) { try screen(3, i) } }
         try await shoot("duo-open-\(Self.states[0].name)", in: dir, duo: true) { try screen(1, 0, ordinary: false) }
         try await shoot("duo-open-\(Self.states[3].name)", in: dir, duo: true) { try screen(1, 3, ordinary: false) }
