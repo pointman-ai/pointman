@@ -160,6 +160,21 @@ systemctl --user daemon-reload
 systemctl --user enable "$UNIT"
 systemctl --user restart "$UNIT"
 echo "running $UNIT: $BIN, taking $KINDS; log: journalctl --user -u $UNIT -f"
-if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
-    echo "note: lingering is off, so it stops when you log out (NixOS: users.users.$USER.linger = true)" >&2
+# lingering, so the node runs on after your last session ends (MB-1189): turned on here, never with sudo
+linger() { [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" = yes ]; }
+if ! linger; then
+    if [ -e /etc/NIXOS ]; then
+        fix="set users.users.$USER.linger = true; in this machine's NixOS configuration, then sudo nixos-rebuild switch"
+    else
+        fix="run sudo loginctl enable-linger $USER once"
+    fi
+    why=$(loginctl --no-ask-password enable-linger "$USER" 2>&1 | head -n 1)
+    [ -n "$why" ] || why="it's still off"
+    if linger; then
+        keep=""
+        [ -e /etc/NIXOS ] && keep="; declare users.users.$USER.linger = true; so a rebuild keeps it"
+        echo "lingering is on now (loginctl enable-linger): the node runs on after you log out$keep"
+    else
+        echo "lingering is off, so the node stops when you log out, and loginctl couldn't turn it on ($why): $fix" >&2
+    fi
 fi

@@ -340,7 +340,7 @@ enum TodayInputs {
     static func needsRingDown(_ page: TodayPage) -> TodayPage {
         guard let r = page.sections.firstIndex(where: { $0.id == "rings" }), let blocks = page.sections[r].blocks else { return page }
         let left: [String]? = page.sections.first { $0.id == "needs_you" }?.blocks.flatMap { blocks in
-            if case .list(let items, _, _, _, _)? = PaneBlocks.decode(blocks).blocks.first?.kind { return items.compactMap(\.badge) }
+            if case .list(let items, _, _, _, _, _)? = PaneBlocks.decode(blocks).blocks.first?.kind { return items.compactMap(\.badge) }
             return nil
         }
         var page = page

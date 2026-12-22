@@ -262,9 +262,9 @@ struct PostComponents: Hashable {
             kind = .stack(children: children.map(inPost), axis: axis, gap: gap)
         case .table(let columns, let rows, _):
             kind = .table(columns: columns, rows: rows, tap: false)
-        case .list(let items, _, _, let limit, let style):
+        case .list(let items, _, _, let limit, let style, let page):
             kind = .list(items: items.map { var item = $0; item.swipe = []; return item }, tap: false, more: false,
-                         limit: limit ?? (items.count > listLimit ? listLimit : nil), style: style)
+                         limit: limit ?? (items.count > listLimit ? listLimit : nil), style: style, page: limit == nil ? nil : page)
         case .tabs, .checklist, .actions, .form, .credential, .waterfall, .traces:
             kind = .empty(title: "Can't show this in a post", note: "“\(block.type)” blocks work in panes.")
         default:
