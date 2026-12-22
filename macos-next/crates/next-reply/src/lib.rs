@@ -88,6 +88,9 @@ const MOST: f32 = 16.25;
 /// at most this many lines before the box scrolls
 const LINES: usize = 10;
 
+/// MB-1190: what's said under the box for a form's verb with more than its label, before the line without the rest
+pub const KEY_IN_FORM: &str = "Put the key in the form, not here: ";
+
 /// Where a reply goes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
@@ -639,6 +642,20 @@ impl ReplyBox {
             next_board::ext_forms::verb_form(&text, &b.extension_forms(), &b.commands())
         });
         let form = form.flatten();
+        // MB-1190: a form's verb with more than its label after it (likely the key) is never sent as a message: it stays
+        // here, said back without the rest, and isn't kept as a draft
+        if secret.is_none() && form.is_none() {
+            let more = {
+                let b = self.board.borrow();
+                next_board::ext_forms::verb_with_more(&text, &b.extension_forms(), &b.commands())
+            };
+            if let Some(line) = more {
+                self.error = Some(format!("{KEY_IN_FORM}{line}"));
+                self.drafts.save("", &self.target.place(), drafts::now());
+                cx.notify();
+                return;
+            }
+        }
         // MB-1190: a form's verb leaves its card where it was typed, in progress, from Return on: core makes it first, and
         // the form moves it. Refused or offline, nothing opens and the line stays here with why.
         let form = match form {

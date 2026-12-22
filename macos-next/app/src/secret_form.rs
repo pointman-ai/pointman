@@ -1010,6 +1010,22 @@ mod tests {
         assert!(fixture.borrow().cancelled.is_empty());
     }
 
+    /// MB-1190: a form's verb with more than its label after it (the key, likely) is never posted nor run: it stays in
+    /// the box, which says it back without the rest.
+    #[gpui::test]
+    fn a_key_typed_on_a_forms_line_stays_in_the_box(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let before = fixture.borrow().runs.len();
+        let thread = send_from_box(&root, cx, "/browser add work sk-ant-abc123");
+        let posts = next_board::Board::posts(&*fixture.borrow(), &thread);
+        assert!(!posts.iter().any(|p| next_board::post_text(p).contains("sk-ant")), "never posted");
+        assert_eq!(fixture.borrow().runs.len(), before, "nor run");
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
+        let (text, error) = root.read_with(cx, |r, cx| (r.reply.read(cx).text(cx), r.reply.read(cx).error().map(str::to_string)));
+        assert_eq!(text, "/browser add work sk-ant-abc123", "kept in the box to fix");
+        assert_eq!(error.as_deref(), Some("Put the key in the form, not here: /browser add work"));
+    }
+
     /// MB-1190: an older core turns the verb down as only the app's to open: the form opens as before, with no card.
     #[gpui::test]
     fn an_older_core_still_opens_the_form(cx: &mut TestAppContext) {
