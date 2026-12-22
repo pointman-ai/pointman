@@ -304,3 +304,20 @@ def test_the_cli_keeps_the_form_error(tally):
     r = tally["client"].post(f"{WS}/commands/tally:run", json={"args": "add work", "channel": {"id": ch}},
                              headers={**tally["iphone"], "User-Agent": "pointman-client/0.9.3"})
     assert r.status_code == 200, r.text
+
+
+def test_a_key_typed_on_the_line_never_reaches_the_card(tally):
+    """`/tally add work <key>`: the card is the channel's to see, so a word left over is refused without repeating it,
+    and the card's line is what was understood, never what was typed (loupe, [116303])."""
+    ch = counts(tally)
+    key = "sk-ant-api03-Zq9" + "x" * 40
+    for args in (f"add work {key}", f"add work {key} studio", f"add name=work {key}", f"add {key}"):
+        r = run(tally, args, channel={"id": ch})
+        assert r.status_code == 400, (args, r.text)
+        assert key[:12] not in r.text, (args, r.text)
+    assert tally["conn"].execute("SELECT COUNT(*) FROM form_cards").fetchone()[0] == 0
+    assert not tally["conn"].execute("SELECT id FROM messages WHERE body LIKE ? OR meta LIKE ?",
+                                     (f"%{key[:12]}%", f"%{key[:12]}%")).fetchall()
+    # what's understood still works: the label, the machine named last, name=
+    for args, line in (("add work studio", "/tally add work"), ("add name=Home", "/tally add home"), ("add", "/tally add")):
+        assert ran(got(tally, card_in(tally, ch, args))["post"])["text"] == line, args
