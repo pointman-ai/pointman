@@ -148,10 +148,10 @@ def store_seals(secret: str, body: Seals, w: Workspace = Depends(workspace), p=D
         raise not_found("secret")
     if s["status"] != "reading":
         raise ApiError(409, "conflict", "it's sealed already")
-    if not form_cards.sealable(c, sid):
-        raise ApiError(409, "conflict", "its command was cancelled or ran out of time: nothing was stored")
     try:
         with core_db.transaction(c):
+            if not form_cards.sealable(c, sid):     # (under the writer lock, so a cancel can't land in between)
+                raise ApiError(409, "conflict", "its command was cancelled or ran out of time: nothing was stored")
             vault.ready(c, sid, {x.machine: x.sealed for x in body.seals}, {"kind": "value", "name": s["item"]})
             form_cards.sealed(c, sid)        # its command's card: Added (MB-1190)
             vault.log(c, "stored", secret=vault.get(c, sid), member_id=p.member_id, machine=vault.APP,

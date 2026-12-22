@@ -21,7 +21,7 @@ The card's state is its meta's `status` (running, done, failed: what apps from b
 
 from __future__ import annotations
 
-from . import board, db, sign_ins
+from . import board, db, sign_ins, vault
 
 UNSTARTED = 1800        # a card whose form never started anything expires after 30 minutes
 ENDED = ("done", "failed", "cancelled", "expired")
@@ -84,8 +84,9 @@ def started_sign_in(conn, post_id: int, sign_in_id: int) -> None:
     if c["sign_in_id"] is not None and c["sign_in_id"] != sign_in_id:
         if (old := sign_ins.row(conn, c["sign_in_id"])) is not None:
             sign_ins.cancel(conn, old)
-    conn.execute("""UPDATE form_cards SET sign_in_id = ?, secret_id = NULL, state = 'running', started_at = ?
-                    WHERE post_id = ?""", (sign_in_id, db.now(), post_id))
+    s = sign_ins.row(conn, sign_in_id)
+    conn.execute("""UPDATE form_cards SET sign_in_id = ?, secret_id = NULL, state = 'running', started_at = ?,
+                    label = ? WHERE post_id = ?""", (sign_in_id, db.now(), s["label"] or "", post_id))
     _move(conn, post_id, "running")
 
 
@@ -94,9 +95,23 @@ def started_key(conn, post_id: int, secret_id: int) -> None:
     c = row(conn, post_id)
     if c["sign_in_id"] is not None and (old := sign_ins.row(conn, c["sign_in_id"])) is not None:
         sign_ins.cancel(conn, old)
-    conn.execute("""UPDATE form_cards SET secret_id = ?, sign_in_id = NULL, state = 'running', started_at = ?
-                    WHERE post_id = ?""", (secret_id, db.now(), post_id))
+    item = vault.get(conn, secret_id)["item"]
+    conn.execute("""UPDATE form_cards SET secret_id = ?, sign_in_id = NULL, state = 'running', started_at = ?,
+                    label = ? WHERE post_id = ?""", (secret_id, db.now(), label_of(conn, c, item or ""), post_id))
     _move(conn, post_id, "running")
+
+
+def label_of(conn, c, item: str) -> str:
+    """The label a typed key's item says, as its form names items (MB-1190): rota.{label}'s rota.work, or a fixed
+    grok.key's grok.key.work; the card's own when the form doesn't say."""
+    from .extension_releases import catalogue
+
+    e = catalogue(conn, workspace_id=c["workspace_id"]).get(c["ext"])
+    cred = next((f for f in e.manifest.credentials if f.id == c["form"]), None) if e is not None else None
+    if cred is None or not cred.matches(item):
+        return c["label"]
+    prefix = cred.item[: -len("{label}")] if cred.labelled else f"{cred.item}."
+    return item[len(prefix):].lower() if item.startswith(prefix) else ""
 
 
 def sealable(conn, secret_id: int) -> bool:
@@ -202,6 +217,9 @@ def _move(conn, post_id: int, state: str, why: str | None = None) -> None:
         ext["sign_in"] = c["sign_in_id"]
         if (s := sign_ins.row(conn, c["sign_in_id"])) is not None:
             ext["machine"] = s["machine"]       # the form's machine, where it signs in
+    ext.pop("label", None)
+    if c["label"]:
+        ext["label"] = c["label"]           # the form's, once it's filled in
     ext["status"] = {"running": "running", "done": "done"}.get(state, "failed")
     if state == "failed":
         ext["error"] = why or "It didn't work."

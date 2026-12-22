@@ -165,10 +165,18 @@ def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, 
     with core_db.transaction(c):
         mid = command(c, p, text, channel_id=where.channel, in_thread=where.in_thread, registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx,
-                      card=p.kind == "human" and p.token_kind == "app")   # a form verb's card (MB-1190)
+                      card=from_app(request, p))       # a form verb's card (MB-1190)
     if mid is None:
         raise Usage(f"/{name} takes one of: {', '.join(table.BY_NAME.get(name, {}).get('verbs') or [])}")
     return CommandResult(reply=board.message(c, mid)["body"], post=encode("post", mid))
+
+
+def from_app(request: Request, p) -> bool:
+    """Whether a person runs it from an app, where a form verb's card can be finished (MB-1190): a person's token is
+    kind app from the CLI too, so the CLI's client is told by its User-Agent (`pointman/<version>`, node/src/cli/api.rs),
+    and keeps the error that says to open the form in the app."""
+    cli = re.fullmatch(r"pointman/\d+\.\d+\.\d+.*", request.headers.get("user-agent", ""))
+    return p.kind == "human" and p.token_kind == "app" and cli is None
 
 
 # ---------------------------------------------------------------- reading a command's words

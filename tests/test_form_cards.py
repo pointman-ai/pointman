@@ -266,3 +266,41 @@ def test_cancel_stops_a_verb_still_running(tally):
     a = ran(got(tally, post)["post"])
     assert (a["state"], a["cancelled"]) == ("STATE_FAILED", True)
     assert "Bumped" not in json.dumps(got(tally, post))
+
+
+def test_the_label_typed_in_the_form_reaches_the_card(tally):
+    c, mac = tally["client"], tally["mac"]
+    ch = counts(tally)
+    post = card_in(tally, ch, "add")                                       # no label typed after the verb
+    assert "label" not in ran(got(tally, post)["post"])
+    sid = start(c, tally["iphone"], "tally", ["studio"], form="account", label="aurelio",
+                post={"id": post}).json()["signIn"]["id"]
+    assert ran(got(tally, post)["post"])["label"] == "aurelio"
+    assert words(got(tally, post)["post"]) == "Adding aurelio to Tally (james): in progress."
+    finish(c, mac, claim(c, mac, "credential.sign_in"), {"url": "https://tally.example/x", "item": "tally.aurelio"})
+    answer(c, tally["iphone"], sid, "c0de")
+    finish(c, mac, claim(c, mac, "credential.code"), {"item": "tally.aurelio", "version": 1})
+    assert words(got(tally, post)["post"]) == "Tally is signed in as aurelio."
+
+    # a typed key: the label its item names
+    key = card_in(tally, ch, "add")
+    version = c.post(f"{WS}/secrets/tally.home/versions", headers=tally["iphone"],
+                     json={"post": {"id": key}}).json()["secretVersion"]["id"]
+    assert ran(got(tally, key)["post"])["label"] == "home"
+    assert c.post(f"{WS}/secrets/tally.home/versions/{version}:seal", headers=tally["iphone"],
+                  json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}).status_code == 200
+    assert words(got(tally, key)["post"]) == "Added home to Tally."
+
+
+def test_the_cli_keeps_the_form_error(tally):
+    """A person's CLI token is kind app as the apps' are: its client says so by its User-Agent, and a card it could
+    never finish isn't made."""
+    ch = counts(tally)
+    r = tally["client"].post(f"{WS}/commands/tally:run", json={"args": "add work", "channel": {"id": ch}},
+                             headers={**tally["iphone"], "User-Agent": "pointman/0.9.3"})
+    assert r.status_code == 400 and "in the app" in r.text, r.text
+    assert tally["conn"].execute("SELECT COUNT(*) FROM form_cards").fetchone()[0] == 0
+    # Next's client (pointman-client/…) is an app
+    r = tally["client"].post(f"{WS}/commands/tally:run", json={"args": "add work", "channel": {"id": ch}},
+                             headers={**tally["iphone"], "User-Agent": "pointman-client/0.9.3"})
+    assert r.status_code == 200, r.text
