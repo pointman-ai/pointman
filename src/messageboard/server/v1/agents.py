@@ -441,7 +441,7 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
 
 AGENT_SELECT = f"""SELECT m.id, m.handle, m.name, m.description, m.wake, {names.machine_named('s.machine_id')}, s.folder, s.harness, s.model, s.mcp,
                          s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.profile, s.notes,
-                         s.voice, s.voice_speed, s.source, s.updated_at, e.handle AS editor
+                         s.voice, s.voice_speed, s.source, s.updated_at, e.handle AS editor, m.despawned_at
                   FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
                   LEFT JOIN members e ON e.id = s.updated_by"""
 
@@ -479,10 +479,13 @@ def agent_row(c: sqlite3.Connection, w: Workspace, handle: str, *, sessions_too:
 @router.get("/workspaces/{ws}/agents", response_model=list[AgentOut], tags=["agents"])
 def list_agents(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """The workspace's agents (not their sessions, unless one is registered) and their settings, by handle."""
-    rows = c.execute(AGENT_SELECT + f""" WHERE m.kind = 'agent' AND {agent_registry.IN_REGISTRY} AND m.despawned_at IS NULL
-                                        AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
-                                        ORDER BY m.handle""", (w.id,)).fetchall()
-    return [agent_out(r) for r in rows]
+    return [agent_out(r) for r in agent_rows(c, w.id)]
+
+
+def agent_rows(c: sqlite3.Connection, workspace_id: int, **filters) -> list[sqlite3.Row]:
+    """The workspace's agents with these settings (agent_registry.filtered: ListAgents' filters), by handle."""
+    where, args = agent_registry.filtered(workspace_id, **filters)
+    return c.execute(AGENT_SELECT + f" WHERE {where} ORDER BY m.handle", args).fetchall()
 
 
 @router.get("/workspaces/{ws}/agents/unregistered", response_model=list[UnregisteredAgentOut], tags=["agents"])
