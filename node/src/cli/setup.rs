@@ -861,13 +861,8 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
             "running {RUST_UNIT}: {}, taking {kinds}; log: journalctl --user -u {RUST_UNIT} -f",
             bin.display()
         )?;
-        let linger = m.run(&strings(&[&"loginctl", &"show-user", &p.uid.to_string(), &"-p", &"Linger", &"--value"]));
-        if !linger.is_ok_and(|r| r.ok && r.stdout.trim() == "yes") {
-            let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
-            writeln!(
-                out,
-                "note: lingering is off, so it stops when you log out (NixOS: users.users.{user}.linger = true)"
-            )?;
+        if let Some(said) = linger(p, m, crate::health::linger::nixos()) {
+            writeln!(out, "{said}")?;
         }
         return Ok(());
     }
@@ -878,6 +873,42 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     load_job(p, m, &plist, RUST_LABEL)?;
     writeln!(out, "running {RUST_LABEL}: {}, taking {kinds}; log: {}", bin.display(), node_log(p).display())?;
     Ok(())
+}
+
+/// systemd's lingering for this user, turned on when it's off (MB-1189), so the node runs on after their last
+/// session ends (21 Dec: the out-of-memory killer ended nixos's, and its node was down four hours): `loginctl
+/// enable-linger`, never sudo, and never a password prompt. What happened, in a line; None when it was on already.
+/// Refused (polkit wants an admin), it says what the person must do; NixOS declares it in its configuration.
+pub fn linger(p: &Places, m: &mut dyn Machine, nixos: bool) -> Option<String> {
+    use crate::health::linger::{fix, is_on};
+    let uid = p.uid.to_string();
+    let read = |m: &mut dyn Machine| {
+        m.run(&strings(&[&"loginctl", &"show-user", &uid, &"-p", &"Linger", &"--value"]))
+            .is_ok_and(|r| r.ok && is_on(&r.stdout))
+    };
+    if read(m) {
+        return None;
+    }
+    let user = std::env::var("USER").unwrap_or_else(|_| uid.clone());
+    let why = match m.run(&strings(&[&"loginctl", &"--no-ask-password", &"enable-linger", &uid])) {
+        Ok(r) if r.ok && read(m) => {
+            let keep = if nixos {
+                format!("; declare users.users.{user}.linger = true; so a rebuild keeps it")
+            } else {
+                String::new()
+            };
+            return Some(format!(
+                "lingering is on now (loginctl enable-linger): the node runs on after you log out{keep}"
+            ));
+        }
+        Ok(r) if r.ok => "it's still off".to_string(),
+        Ok(r) => r.stderr.lines().next().unwrap_or("refused").trim().to_string(),
+        Err(e) => e.to_string(),
+    };
+    Some(format!(
+        "lingering is off, so the node stops when you log out, and loginctl couldn't turn it on ({why}): {}",
+        fix(&user, nixos)
+    ))
 }
 
 /// launchd's job `label` from `plist`, in place of the one running (which stops first).
@@ -2161,6 +2192,81 @@ mod tests {
         }
     }
 
+    /// A machine whose loginctl turns lingering on when asked: `show-user` says yes after `enable-linger`.
+    #[derive(Default)]
+    struct Lingers(Fake);
+
+    impl Machine for Lingers {
+        fn run(&mut self, argv: &[String]) -> std::io::Result<Ran> {
+            let r = self.0.run(argv)?;
+            if r.ok && argv.iter().any(|a| a == "enable-linger") {
+                self.0.said.insert(0, ("loginctl show-user".into(), "yes\n".into()));
+            }
+            Ok(r)
+        }
+        fn tty(&self) -> bool {
+            self.0.tty()
+        }
+        fn ask(&mut self, prompt: &str) -> Option<String> {
+            self.0.ask(prompt)
+        }
+        fn sleep(&mut self, d: Duration) {
+            self.0.sleep(d)
+        }
+    }
+
+    /// MB-1189: lingering on is left alone; off, it's turned on with loginctl (never sudo, never a password
+    /// prompt) and read again; refused or still off, it says what the person must do, on NixOS in its configuration.
+    #[test]
+    fn service_install_turns_lingering_on() {
+        let p = places(&scratch("linger"), false);
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let show = s(&["loginctl", "show-user", "501", "-p", "Linger", "--value"]);
+        let enable = s(&["loginctl", "--no-ask-password", "enable-linger", "501"]);
+        let user = std::env::var("USER").unwrap_or_else(|_| "501".into());
+
+        // on already: read, and nothing said
+        let mut m = Fake { said: vec![("loginctl show-user".into(), "yes\n".into())], ..Default::default() };
+        assert_eq!(linger(&p, &mut m, false), None);
+        assert_eq!(m.ran, [show.clone()]);
+
+        // off, then turned on
+        let mut m = Lingers(Fake { said: vec![("loginctl show-user".into(), "no\n".into())], ..Default::default() });
+        assert_eq!(
+            linger(&p, &mut m, false).unwrap(),
+            "lingering is on now (loginctl enable-linger): the node runs on after you log out"
+        );
+        assert_eq!(m.0.ran, [show.clone(), enable.clone(), show.clone()]);
+        // on NixOS, also how to keep it
+        let mut m = Lingers(Fake { said: vec![("loginctl show-user".into(), "no\n".into())], ..Default::default() });
+        assert!(linger(&p, &mut m, true)
+            .unwrap()
+            .ends_with(&format!("; declare users.users.{user}.linger = true; so a rebuild keeps it")));
+
+        // refused by polkit: why, and what to do
+        let fail = vec![("loginctl --no-ask-password".into(), "Could not enable linger: Access denied\n".into())];
+        let mut m = Fake { fail, ..Default::default() };
+        assert_eq!(
+            linger(&p, &mut m, false).unwrap(),
+            format!(
+                "lingering is off, so the node stops when you log out, and loginctl couldn't turn it on (Could not \
+                 enable linger: Access denied): run sudo loginctl enable-linger {user} once"
+            )
+        );
+        assert_eq!(m.ran, [show.clone(), enable.clone()]);
+        // it said yes, but it's still off (NixOS, where it's declared)
+        let mut m = Fake::default();
+        assert_eq!(
+            linger(&p, &mut m, true).unwrap(),
+            format!(
+                "lingering is off, so the node stops when you log out, and loginctl couldn't turn it on (it's still \
+                 off): set users.users.{user}.linger = true; in this machine's NixOS configuration, then sudo \
+                 nixos-rebuild switch"
+            )
+        );
+        assert_eq!(m.ran, [show.clone(), enable, show]);
+    }
+
     fn places(home: &Path, mac: bool) -> Places {
         Places {
             home: home.to_path_buf(),
@@ -2579,14 +2685,20 @@ mod tests {
             super::super::sudo_pointman("machine key")
         )));
 
-        // again, as `node service install`, and with lingering off, a note
-        let mut m = Fake::default();
+        // again, as `node service install`, with lingering off: turned on, and said
+        let mut m = Lingers::default();
         let mut out = Vec::new();
         service("install", &p, &mut m, &mut out).unwrap();
-        assert_eq!(m.ran.len(), 4);
-        let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
+        assert_eq!(m.0.ran.len(), 6);
+        // (on NixOS, where the tests may run, the line says how to keep it too)
+        let user = std::env::var("USER").unwrap_or_else(|_| "501".into());
+        let keep = if crate::health::linger::nixos() {
+            format!("; declare users.users.{user}.linger = true; so a rebuild keeps it")
+        } else {
+            String::new()
+        };
         assert!(text(out).ends_with(&format!(
-            "-f\nnote: lingering is off, so it stops when you log out (NixOS: users.users.{user}.linger = true)\n"
+            "-f\nlingering is on now (loginctl enable-linger): the node runs on after you log out{keep}\n"
         )));
         // systemd that can't be reached says so
         let fail = vec![("systemctl --user".into(), "Failed to connect to bus: No medium found\n".into())];
