@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.5"    # [harness.sign_in] device: /<harness> add by a device code in the channel (AGC-104)
+version = "0.6.6"    # board.update: an extension edits its own robot's post (EXT-231)
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.91"

@@ -918,11 +918,13 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
-    let asks = json!([["agents.sessions", {}], post(ch(5), "@scene hi")]);
+    let edit = json!(["board.update", {"post": {"id": "post_4401"}, "text": "Messages: 2"}]);
+    let asks = json!([["agents.sessions", {}], post(ch(5), "@scene hi"), edit]);
     let answers = posts_job(&mut core, &ctl, &node, 530, json!({"post": false, "asks": asks, "calls": []})).await;
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
     assert_eq!(refused(0), "demo may not list this node's agents: its permissions have no agents = true", "{answers}");
     assert_eq!(refused(1), "demo may not post on the board: its permissions have no post = true", "{answers}");
+    assert_eq!(refused(2), "demo may not post on the board: its permissions have no post = true", "{answers}");
     assert!(posted_in_core(&core).is_empty(), "core isn't asked");
     assert!(!dir.path("state/extension-posts/demo.json").exists());
 
@@ -1001,6 +1003,63 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
     assert_eq!(answers[14]["result"]["status"], 200, "{answers}");
     assert_eq!(answers[14]["result"]["body"]["id"], 4401, "{answers}");
+}
+
+/// EXT-231: an extension whose permissions say `post` edits a post it made (`board.update`): UpdatePost with
+/// as_extension, its words then its blocks, links given replacing its chips; core refuses anyone else's post. No post,
+/// empty text, a slash command or an http link is refused before core is asked.
+#[tokio::test]
+async fn an_extension_edits_its_own_post() {
+    let dir = Scratch::new("edit");
+    setup(&dir);
+    let manifest = dir.path("ext/demo/0.2.0/extension.toml");
+    let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\"]\npost = true");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(&manifest, with).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+
+    let rows = json!([{"name": "messages", "list": {"style": "STYLE_ROWS", "limit": 3, "page": 10, "items": [
+        {"id": "m1", "title": "Can the hero be wider?", "who": {"id": "mem_100"}}]}}]);
+    let page = "https://spacesheep.dev/space/971ae1ce";
+    let edit = |post: &str, text: &str| json!(["board.update", {"post": {"id": post}, "text": text}]);
+    let asks = json!([
+        ["board.update", {"post": {"id": "post_4401"}, "text": "Messages from Launch plan: 1", "blocks": rows,
+                          "links": [page]}],
+        edit("post_4401", "Messages from Launch plan: 2"),
+        edit("post_4402", "someone else's"),
+        edit("4401", "x"),
+        ["board.update", {"text": "no post"}],
+        edit("post_4401", "  "),
+        edit("post_4401", " /spawn x claude"),
+        ["board.update", {"post": {"id": "post_4401"}, "text": "x", "links": ["http://example.com"]}],
+    ]);
+    let answers = posts_job(&mut core, &ctl, &node, 545, json!({"post": false, "asks": asks, "calls": []})).await;
+    assert_eq!(answers[0]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
+    assert_eq!(answers[1]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
+    let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
+    assert_eq!(refused(2), "core didn't take the edit: you can only change your own posts");
+    assert_eq!(refused(3), "board.update needs the post to edit (post_<number>)");
+    assert_eq!(refused(4), "board.update needs the post to edit (post_<number>)");
+    assert_eq!(refused(5), "board.update needs the text to post");
+    assert_eq!(refused(6), "board.update posts text, never a slash command");
+    assert!(refused(7).starts_with("board.update: "), "an http link: {}", refused(7));
+    let history = core.history.lock().unwrap();
+    let edits: Vec<&Value> = history.iter().filter(|f| f["method"] == "PATCH" && f["path"].as_str().is_some_and(|p| p.starts_with("/v1/workspaces/"))).collect();
+    assert_eq!(edits.len(), 3, "{edits:?}");
+    let mut blocks = json!([{"text": {"markdown": "Messages from Launch plan: 1"}}]);
+    blocks.as_array_mut().unwrap().extend(rows.as_array().unwrap().iter().cloned());
+    assert_eq!(edits[0]["path"], "/v1/workspaces/ws_1/posts/post_4401");
+    assert_eq!(edits[0]["body"], json!({"blocks": blocks, "asExtension": {"id": "demo"}, "links": [page]}));
+    assert_eq!(
+        edits[1]["body"],
+        json!({"blocks": [{"text": {"markdown": "Messages from Launch plan: 2"}}], "asExtension": {"id": "demo"}}),
+        "no links: its chips stay"
+    );
+    assert_eq!(edits[2]["path"], "/v1/workspaces/ws_1/posts/post_4402");
 }
 
 /// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,
