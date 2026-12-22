@@ -73,4 +73,36 @@ final class TilesLayoutTests: XCTestCase {
         XCTAssertEqual(SplitView.listWidth(width: 887), 443.5)
         XCTAssertEqual(SplitView.listWidth(width: 1194), SplitView.list)
     }
+
+    /// A connection failure before the open names its step, and the tile still tries again
+    func testAStepsConnectionFailureNamesTheStepAndIsTriedAgain() async throws {
+        do {
+            _ = try await AppModel.step("Couldn't get mac-m4's key") { () async throws -> String? in throw URLError(.timedOut) }
+            XCTFail("went on")
+        } catch let e as TerminalProblem {
+            XCTAssertEqual(LoadFailure(e).message, "Couldn't get mac-m4's key: The board isn't answering.")
+            XCTAssertTrue(PaneTile.retries(e, call: false))
+        }
+    }
+
+    /// A refusal in a step keeps its own words, and isn't tried again
+    func testAStepsRefusalKeepsItsWords() async throws {
+        do {
+            _ = try await AppModel.step("Couldn't get mac-m4's key") { () async throws -> String? in throw TerminalProblem("Not approved yet.") }
+            XCTFail("went on")
+        } catch let e as TerminalProblem {
+            XCTAssertEqual(e.message, "Not approved yet.")
+            XCTAssertFalse(PaneTile.retries(e, call: false))
+        }
+    }
+
+    /// A failed tile tries again by itself for the connection only, no faster than the hub, and never for a call
+    func testATileTriesAgainOnlyForTheConnection() {
+        for code in LoadFailure.connection.keys { XCTAssertTrue(PaneTile.retries(URLError(code), call: false), "\(code)") }
+        XCTAssertFalse(PaneTile.retries(URLError(.timedOut), call: true), "its mic would come on by itself")
+        XCTAssertFalse(PaneTile.retries(URLError(.badServerResponse), call: false))
+        XCTAssertFalse(PaneTile.retries(APIError.http(404, "No node runs screen now."), call: false))
+        XCTAssertFalse(PaneTile.retries(StreamRefused(message: "Update the app."), call: false))
+        XCTAssertGreaterThanOrEqual(PaneTile.retryAfter, .seconds(15))
+    }
 }

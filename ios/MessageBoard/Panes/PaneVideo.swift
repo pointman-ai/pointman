@@ -611,7 +611,7 @@ extension AppModel {
         }
         func learned() async throws -> PaneFormat? {
             do { ExtensionPanes.learn(from: try await list()) } catch is CancellationError { throw CancellationError() } catch {
-                throw TerminalProblem("Couldn't tell whether it's a video pane: \(LoadFailure(error).message)")
+                throw TerminalProblem(LoadFailure.line("Couldn't tell whether it's a video pane", error), cause: error)
             }
             return ExtensionPanes.format(r.ext, r.open)
         }
@@ -630,6 +630,13 @@ extension AppModel {
         }
     }
 
+    /// A step before the open: a connection failure says which step it was; a refusal keeps its own words.
+    static func step<T>(_ failed: String, _ run: () async throws -> T) async throws -> T {
+        do { return try await run() } catch where LoadFailure(error).offline {
+            throw TerminalProblem(LoadFailure.line(failed, error), cause: error)
+        }
+    }
+
     /// A video pane (docs/dev/video.md, "Opening one"): its machine (the one asked for, else the one that runs
     /// the extension), a fresh 32-byte key sealed to that machine's confirmed key as a terminal's is with kind
     /// `video`, and the open signed by this device with `open_id`. The key goes on with the answer, to its session.
@@ -638,7 +645,9 @@ extension AppModel {
     func openDirectPane(_ r: PaneRequest, api: API, kind: PaneFormat) async throws -> PaneOpened {
         let what = kind == .call ? "a call" : "video"
         let v1 = BoardV1(api)
-        guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
+        guard let ws = try await Self.step("Couldn't find the workspace", { try await workspaceID(v1) }) else {
+            throw TerminalProblem("Couldn't find the workspace.")
+        }
         IrohPaths.registering(v1, ws: ws)                      // away from home: our relays, as this device
         guard let machine = r.machine ?? ExtensionPanes.machine(for: r.ext) else {
             throw TerminalProblem(r.call == nil ? "No machine runs the \(r.ext) extension now." : "Core didn't say which machine has the call.")
@@ -646,8 +655,9 @@ extension AppModel {
         guard DeviceKey.available else {
             throw TerminalProblem("This device has no key of its own to sign with, so it can't open \(what).")
         }
-        guard let machineKey = try await sealingKey(machine, v1: v1, ws: ws) else {
-            throw TerminalProblem("Not opened: \(MachineNames.shared.name(machine))'s key wasn't confirmed on this device.")
+        let name = MachineNames.shared.name(machine)
+        guard let machineKey = try await Self.step("Couldn't get \(name)'s key", { try await sealingKey(machine, v1: v1, ws: ws) }) else {
+            throw TerminalProblem("Not opened: \(name)'s key wasn't confirmed on this device.")
         }
         let cipher = TermCipher()
         let sealed = try cipher.sealed(to: machineKey, machine: machine, kind: kind.rawValue)
