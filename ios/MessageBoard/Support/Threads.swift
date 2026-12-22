@@ -270,6 +270,7 @@ struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let channel: Int
     let root: Int
     /// open inside its channel's panel (SideSplitView): its buttons to a panel of its own and closed; nil, a panel's own
@@ -583,8 +584,10 @@ struct ThreadView: View {
         Button {
             Task { await toggleFollow() }
         } label: {
+            // its bell alone at the accessibility sizes, where the word wrapped a letter a line (MB-1179)
             Label(on == true ? "Following" : "Follow", systemImage: on == true ? "bell.fill" : "bell")
-                .font(.footnote.weight(.semibold))
+                .labelStyle(FollowLabelStyle(iconOnly: typeSize.isAccessibilitySize))
+                .font(.footnote.weight(.semibold)).lineLimit(1)
         }
         .buttonStyle(.bordered).controlSize(.small)
         .disabled(on == nil)
@@ -870,4 +873,14 @@ struct ThreadView: View {
         }
     }
 
+}
+
+/// Follow's bell and word, or the bell alone (its word still read out)
+struct FollowLabelStyle: LabelStyle {
+    let iconOnly: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if iconOnly { Label(configuration).labelStyle(.iconOnly) } else { Label(configuration).labelStyle(.titleAndIcon) }
+        }
+    }
 }

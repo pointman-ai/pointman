@@ -1505,6 +1505,39 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertLessThanOrEqual(box.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the reply box is above the keyboard")
         let bar = app.navigationBars.firstMatch
         XCTAssertGreaterThanOrEqual(list.frame.minY, bar.frame.maxY - 1, "the list starts below the bar")
+        // a short screen (the iPhone Duo closed, 678 pt): the list fits the room, so the page isn't pushed up and its bar
+        // stays on screen (MB-1175)
+        XCTAssertGreaterThanOrEqual(bar.frame.minY, app.windows.firstMatch.frame.minY - 1, "the bar stays on screen")
+        box.typeText(XCUIKeyboardKey.delete.rawValue)
+    }
+
+    /// "/" in a thread's reply box on a short screen (the iPhone Duo closed, 678 pt): the list, the Also show in channel
+    /// row and the box were taller than the room above the keyboard, so the whole page was pushed up and its title bar
+    /// went off the top (MB-1175). The list now fits what's left under the bar and the thread's header.
+    func testCommandsInAThreadKeepItsBarOnScreen() throws {
+        guard let root = env["DAILIES_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_THREAD (a root post in DAILIES_CHANNEL)") }
+        let channel = env["DAILIES_CHANNEL"] ?? "1"
+        let app = try launch(["-DailiesChannel", channel])
+        app.open(URL(string: "pointman://channel/\(channel)?thread=\(root)")!)
+        // the thread's reply box: the one you can reach (its channel's is behind it), found by place, not its words,
+        // which a draft left by an earlier run hides
+        let composers = app.descendants(matching: .any).matching(identifier: "composer")
+        XCTAssertTrue(composers.firstMatch.waitForExistence(timeout: 15), "a reply box")
+        sleep(1)                // the thread's pushed over its channel
+        let box = try XCTUnwrap(composers.allElementsBoundByIndex.last { $0.isHittable }, "the thread's reply box")
+        typeAfresh(box, "/")
+        let list = app.descendants(matching: .any)["command-suggestions"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "commands-in-a-thread")
+        // the thread's title: in a navigation bar, or on the iPhone Duo's closed screen a title of its own above the thread
+        let bar = app.navigationBars.firstMatch
+        let title = bar.exists ? bar : app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Thread'")).firstMatch
+        XCTAssertTrue(title.exists, "the thread's title")
+        XCTAssertGreaterThanOrEqual(title.frame.minY, app.windows.firstMatch.frame.minY - 1, "the title stays on screen")
+        XCTAssertGreaterThanOrEqual(list.frame.minY, title.frame.maxY - 1, "the list starts below the title")
+        XCTAssertTrue(box.isHittable, "the reply box can be reached")
+        XCTAssertLessThanOrEqual(box.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the reply box is above the keyboard")
         box.typeText(XCUIKeyboardKey.delete.rawValue)
     }
 
@@ -1518,6 +1551,30 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Account & devices"].waitForExistence(timeout: 10), "Settings › Account is open")
         shot(app, "settings-account")
         XCTAssertEqual(app.state, .runningForeground, "the app is still running")
+    }
+
+    /// At the largest text size the thread's Follow and a task's kind and ref stay on one line
+    func testFollowAndATasksRefStayOnOneLineAtTheLargestTextSize() throws {
+        guard let root = env["DAILIES_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_THREAD (a root post in DAILIES_CHANNEL)") }
+        let channel = env["DAILIES_CHANNEL"] ?? "1"
+        let app = try launch(["-DailiesChannel", channel, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        app.open(URL(string: "pointman://channel/\(channel)?thread=\(root)")!)
+        let follow = app.buttons["side-follow"].firstMatch
+        XCTAssertTrue(follow.waitForExistence(timeout: 15), "the thread's Follow")
+        sleep(1)
+        shot(app, "follow-at-ax")
+        XCTAssertLessThan(follow.frame.height, 90, "Follow is one line high, not a letter a line")
+
+        let ref = env["TASK_REF"] ?? "DW-1"
+        app.open(URL(string: "pointman://item/\(ref)")!)
+        let refs = app.staticTexts.matching(NSPredicate(format: "label == %@", ref))
+        XCTAssertTrue(refs.firstMatch.waitForExistence(timeout: 15), "the task's ref")
+        sleep(1)
+        shot(app, "task-ref-at-ax")
+        // the header's, under the title bar's (which says it too)
+        let refText = try XCTUnwrap(refs.allElementsBoundByIndex.max { $0.frame.minY < $1.frame.minY })
+        XCTAssertLessThan(refText.frame.height, 90, "the ref is one line high")
+        XCTAssertGreaterThan(refText.frame.width, refText.frame.height, "the ref runs across, not down")
     }
 
     func testPostActions() throws {
