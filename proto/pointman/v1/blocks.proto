@@ -543,6 +543,19 @@ message ExtensionAnswer {
   optional DeviceRef asked_on = 12;
   // The pane its answer opened.
   optional Pane pane = 13;
+  // Given up by whoever ran it (MB-1190): state stays STATE_FAILED, so an app from before this draws it as failed.
+  optional bool cancelled = 14;
+  // Nobody finished it in time (MB-1190): core sets it at the sign-in's give-up time, 30 minutes for a form that
+  // never started one. State stays STATE_FAILED, as for `cancelled`.
+  optional bool expired = 15;
+  // A form verb's card (MB-1190, `/gdrive add aurelio`): the sign-in it started, once there is one.
+  optional SignInRef sign_in = 16;
+  // A form verb's card: the account's label (aurelio), if the form has one.
+  optional string label = 17;
+  // A form verb's card: the credential form's id.
+  optional string form = 18;
+  // The command as typed (/gdrive add aurelio).
+  optional string text = 19;
 
   enum State {
     STATE_UNSPECIFIED = 0;
