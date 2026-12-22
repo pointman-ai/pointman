@@ -107,3 +107,81 @@ final class SpawnRosterRenderTests: XCTestCase {
         try await snapshot(threadRoot(Self.spawns(1)[0]), model: model, dir: dir, name: "thread-root", window: scene)
     }
 }
+
+
+/// A post's List block with `limit: 3, page: 10` (EXT-231): a Spacesheep page's messages as one table, drawn with the
+/// spawn roster's pager. Folded (3 rows and Show 21 more), page 1 and page 2, Light and Dark, and the largest text.
+/// With LIST_RENDER_DIR (TEST_RUNNER_LIST_RENDER_DIR) set, each goes there as iphone-list-<scene>-<look>.png.
+@MainActor
+final class ListPagerRenderTests: XCTestCase {
+    private static let sheep = Member(id: 3, handle: "spacesheep", name: "Spacesheep", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+    private static let agents = ["sstios", "sstnext", "sstcore", "patchbay"]
+    private static let words = ["Can the table fold to three rows?", "Make the header say how many", "Show more should open pages of ten",
+                                "Previous and Next under the rows", "Use the roster's own spacing", "Fix the typo in the second section",
+                                "Add a still of page two", "Which machine runs the render?"]
+    private static let t0 = Date().timeIntervalSince1970
+
+    /// 24 messages, newest first, as the extension writes them (SPEC §3)
+    private static func post() -> Message {
+        let items: [JSONValue] = (0..<24).map { i in
+            .object(["id": .string("msg_\(24 - i)"), "title": .string("\(words[i % words.count]) (\(24 - i))"),
+                     "subtitle": .string(i % 3 == 0 ? "Comment on the page" : "Session tab"),
+                     "avatar": .string(agents[i % agents.count]),
+                     "at": .string(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: t0 - Double(i) * 140))),
+                     "link": .string("pointman://channel/649?post=\(5000 - i)")])
+        }
+        let list: JSONValue = .object(["type": .string("list"), "id": .string("messages"), "limit": .number(3), "page": .number(10),
+                                       "items": .array(items)])
+        var m = Message(id: 900, channelId: 649, author: sheep, body: "Messages from EXT-231 plan: 24", kind: "message", meta: [:],
+                        createdAt: t0 - 3400, editedAt: nil, deleted: false, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        m.components = PostComponents(.array([list]))
+        return m
+    }
+
+    private func channel(page: Int?) -> some View {
+        NavigationStack {
+            ScrollView {
+                MessageRow(message: Self.post(), showHeader: true, inChannel: true)
+            }
+            .defaultScrollAnchor(page == nil ? .top : .bottom)   // a page's last rows and its pager
+            .navigationTitle("# spacesheep").navigationBarTitleDisplayMode(.inline)
+            .background { SkyBackground() }
+        }
+        .environment(\.spawnRosterPage, page)
+    }
+
+    private func snapshot<V: View>(_ view: V, model: AppModel, dir: URL, name: String, window scene: UIWindowScene) async throws {
+        let looks: [(String, UIUserInterfaceStyle, DynamicTypeSize)] =
+            [("light", .light, .large), ("dark", .dark, .large), ("light-largest", .light, .accessibility5)]
+        for (look, style, size) in looks {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: view.environment(model).lookScheme().dynamicTypeSize(size))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(1.2))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("iphone-list-\(name)-\(look).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    func testRenderPagedList() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["LIST_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("LIST_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = AppModel(api: API(baseURL: URL(string: "https://list.test")!, token: "mb_renders"))
+        model.members = [Self.sheep] + Self.agents.enumerated().map {
+            Member(id: 10 + $0.offset, handle: $0.element, name: $0.element, kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        }
+        try await snapshot(channel(page: nil), model: model, dir: dir, name: "folded", window: scene)
+        try await snapshot(channel(page: 0), model: model, dir: dir, name: "page1", window: scene)
+        try await snapshot(channel(page: 1), model: model, dir: dir, name: "page2", window: scene)
+    }
+}

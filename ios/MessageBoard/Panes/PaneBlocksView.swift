@@ -224,9 +224,9 @@ struct PaneBlockView: View {
         case .table(let columns, let rows, let tap):
             PostTable(table: MarkdownTable(header: columns.map(\.title), align: columns.map(\.cellAlign), rows: rows.map(\.cells)),
                       tap: tap ? { send(.tap(block: block.id, value: .string(rows[$0].id))) } : nil, scrolls: inPost)
-        case .list(let items, let tap, let more, let limit, let style):
+        case .list(let items, let tap, let more, let limit, let style, let page):
             switch style {
-            case .rows: PaneList(id: block.id, items: items, tap: tap, more: more, limit: limit)
+            case .rows: PaneList(id: block.id, items: items, tap: tap, more: more, limit: limit, page: page)
             case .cards: PaneCardList(id: block.id, items: items, tap: tap, limit: limit)       // Today's Waiting on you
             case .lines: PaneLines(id: block.id, items: items, tap: tap, limit: limit)       // Today's Done today
             }
@@ -528,23 +528,40 @@ private struct PaneMeter: View {
 
 /// Rows: an icon or a face, a title and subtitle, a badge (or how long ago). A tap opens a row's `link`,
 /// else with `tap` sends `tap`; what a row offers (`swipe`) is in its context menu, and its first is a
-/// swipe on iOS. With `limit`, the first so many and "Show all N"; with `more`, reaching the end sends
-/// `scroll_end`, once for each length the list has.
+/// swipe on iOS. With `limit`, the first so many and "Show all N"; with `limit` and `page` too, the spawn roster's
+/// pager instead (EXT-231): "Show N more", then pages of `page` with Previous and Next; with `more`, reaching the end
+/// sends `scroll_end`, once for each length the list has.
 private struct PaneList: View {
     let id: String
     let items: [PaneBlock.Item]
     let tap: Bool
     let more: Bool
     var limit: Int? = nil
+    var page: Int? = nil
     @Environment(\.paneSend) private var send
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var enabled
     /// how many items there were when it last asked for more
     @State private var askedAt: Int?
     @State private var all = false
+    /// paged (`page`): unfolded, and which page, from 0
+    @State private var open = false
+    @State private var at = 0
+    /// a render's: a paged list opens unfolded at this page
+    @Environment(\.spawnRosterPage) private var startPage
+
+    /// `limit` and `page`, when it pages as a roster does (never with `more`, which loads as it scrolls)
+    private var paged: (folded: Int, size: Int)? {
+        guard let limit, let page, !more else { return nil }
+        return (limit, page)
+    }
 
     var body: some View {
-        let shown = all || more ? items : Array(items.prefix(limit ?? items.count))
+        let shown = if let paged {
+            Array(items[SpawnRoster.shown(items.count, open: open, page: at, folded: paged.folded, size: paged.size)])
+        } else {
+            all || more ? items : Array(items.prefix(limit ?? items.count))
+        }
         VStack(alignment: .leading, spacing: Space.s) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(shown) { item in
@@ -583,8 +600,13 @@ private struct PaneList: View {
                 }
             }
             .modifier(PaneCard())
-            if let limit, !more, items.count > limit { ShowAll(count: items.count, all: $all) }
+            if let paged {
+                RosterPager(count: items.count, folded: paged.folded, size: paged.size, open: $open, page: $at)
+            } else if let limit, !more, items.count > limit {
+                ShowAll(count: items.count, all: $all)
+            }
         }
+        .onAppear { if paged != nil, let startPage { open = true; at = startPage } }
     }
 
     private func open(_ item: PaneBlock.Item) {

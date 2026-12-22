@@ -99,7 +99,7 @@ final class TodayStoreTests: XCTestCase {
         await store.load(model)
         store.send("needs_you", .swipe(block: "needs_you", item: "post_1", action: "done"), model)
         let shown = try XCTUnwrap(store.shown)
-        guard case .list(let items, _, _, _, _)? = PaneBlocks.decode(shown.sections[1].blocks!).blocks.first?.kind else { return XCTFail() }
+        guard case .list(let items, _, _, _, _, _)? = PaneBlocks.decode(shown.sections[1].blocks!).blocks.first?.kind else { return XCTFail() }
         XCTAssertEqual(items.map(\.id), ["post_2"])
         guard case .stack(let children, _, _)? = PaneBlocks.decode(shown.sections[0].blocks!).blocks.first?.kind,
               case .ring(let ring)? = children.first?.kind else { return XCTFail("rings") }
@@ -128,7 +128,7 @@ final class TodayStoreTests: XCTestCase {
         func shown() throws -> (cards: Int, ring: String) {
             let page = try XCTUnwrap(store.shown)
             let blocks = { (id: String) in PaneBlocks.decode(page.sections.first { $0.id == id }?.blocks ?? .array([])).blocks.first?.kind }
-            guard case .list(let items, _, _, _, _)? = blocks("needs_you") else { return (0, "no list") }
+            guard case .list(let items, _, _, _, _, _)? = blocks("needs_you") else { return (0, "no list") }
             guard case .stack(let children, _, _)? = blocks("rings"), case .ring(let ring)? = children.first?.kind else { return (items.count, "no ring") }
             return (items.count, ring.value)
         }
@@ -226,7 +226,7 @@ final class TodayStoreTests: XCTestCase {
         let next = TodayInputs.newDay(page, today: "2026-10-12")
         XCTAssertEqual(next.day, "2026-10-12")
         XCTAssertEqual(todos(next).map(\.text), ["Open"])
-        guard case .list(let done, _, _, _, _)? = PaneBlocks.decode(next.sections[3].blocks!).blocks.first?.kind else { return XCTFail() }
+        guard case .list(let done, _, _, _, _, _)? = PaneBlocks.decode(next.sections[3].blocks!).blocks.first?.kind else { return XCTFail() }
         XCTAssertEqual(done, [])
         guard case .stack(let rings, _, _)? = PaneBlocks.decode(next.sections[0].blocks!).blocks.first?.kind,
               case .ring(let working) = rings[1].kind, case .ring(let machines) = rings[2].kind else { return XCTFail() }
