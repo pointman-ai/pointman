@@ -602,8 +602,8 @@ def test_a_harness_add_by_device_code_posts_its_link_and_code_then_signed_in(tal
 def test_a_harness_migrate_moves_its_agents_on_one_model_to_another(tally):
     """AGC-106: `/aider migrate <old> <new>` sets every Aider agent here whose model is exactly <old> to <new>, as an
     edit of its settings (core's now: a spawn report doesn't put <old> back), lists each without waking it, and says
-    the line that undoes it. Owners and admins only; two different models."""
-    from messageboard.server import agent_registry
+    the line that undoes it. Anyone here may, an agent too; two different models."""
+    from messageboard.server import agent_registry, spawning
     put_in_catalogue(tally["data"] / "board.db", {"extension.toml": AIDER})
     r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
         {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
@@ -624,7 +624,13 @@ def test_a_harness_migrate_moves_its_agents_on_one_model_to_another(tally):
             conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, folder, harness, model, source,
                             updated_at) SELECT id, 1, '/w', ?, ?, 'node', ? FROM members WHERE handle = ?""",
                          (harness, model, db.now(), handle))
+    # its inputs suggest models (James, 84733 [115410]): <old> what its agents are on, most first; <new> /spawn's
+    e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "aider")
+    assert [a.get("choices", []) for a in e["args"][1:3]] == [["a-1", "a-10"], spawning.models(conn)["aider"]]
     ch = counts(tally)
+    # alone, it counts them by model (James, 84733 [115414])
+    assert words(ok(say(tally, ch, "/aider migrate"), 201)["post"]) == (
+        "Aider agents here by model:\n- `a-1`: 2\n- `a-10`: 1\n\nMove them: `/aider migrate <old model> <new model>`")
     p = ok(say(tally, ch, "/aider migrate a-1 a-2"), 201)["post"]
     assert words(p) == ("Moved 2 Aider agents to `a-2`:\n- @\u2060editor: a-1 → a-2\n- @\u2060scene: a-1 → a-2\n\n"
                         "Undo: `/aider migrate a-2 a-1`")
@@ -639,9 +645,10 @@ def test_a_harness_migrate_moves_its_agents_on_one_model_to_another(tally):
     usage = "/aider migrate <old model> <new model>: two different models"
     assert didnt_run(tally, say(tally, ch, "/aider migrate a-1")) == usage
     assert didnt_run(tally, say(tally, ch, "/aider migrate a-2 a-2")) == usage
-    assert didnt_run(tally, say(tally, ch, "/aider migrate a-2 a-1", tally["scene"])) == \
-        "only a workspace's owners and admins change agents' models"
-    assert models()["editor"] == "a-2 core"
+    # an agent moves them back (James, 84733 [115403]): no owner needed
+    assert words(ok(say(tally, ch, "/aider migrate a-2 a-1", tally["scene"]), 201)["post"]).startswith(
+        "Moved 2 Aider agents to `a-1`:")
+    assert models()["editor"] == "a-1 core"
     conn.close()
 
 

@@ -41,7 +41,7 @@ import shlex
 from jsonschema import Draft202012Validator
 
 from ..typed import jobparams
-from . import agent_extensions, agent_registry, audit, board, charts, db, extension_releases, names
+from . import agent_registry, audit, board, charts, db, extension_releases, names, spawning
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
@@ -215,8 +215,10 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                 a = params.setdefault("name", {"name": "name", "optional": True, "verbs": []})
                 a["verbs"].append(c.slash)
                 a.setdefault("hint", "a label for another one (work), sealed as <item>.work")
-        args += [*params.values(), *({"name": n, "verbs": [MIGRATE], "hint": h} for n, h in (
-            ("old", "the model they're on now"), ("new", "the model to move them to")) if migrate)]
+        args += [*params.values(), *({"name": n, "verbs": [MIGRATE], "hint": h, "choices": c} for n, h, c in (
+            ("old", "the model they're on now", [model for model, _ in _on(conn, workspace_id, ext_id) if model]),
+            ("new", "the model to move them to", spawning.models(conn, workspace_id=workspace_id).get(ext_id, [])))
+            if migrate)]
         if len(machines) > 1:
             args.append({"name": "machine", "optional": True, "choices": machines,
                          "hint": f"where it runs (it's on {', '.join(machines)})"})
@@ -459,21 +461,34 @@ def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
                       in_thread=in_thread, meta=meta, machine=machine)
 
 
+def _on(conn, workspace_id: int, harness: str) -> list[tuple[str, int]]:
+    """The models this harness's agents here are saved on, with how many, most first ('' = none saved: the harness's
+    default): what `migrate <old>` can match, and what `migrate` alone lists (James, 84733 [115410], [115414])."""
+    return [(r[0], r[1]) for r in conn.execute(
+        """SELECT coalesce(s.model, ''), count(*) FROM agent_settings s JOIN members m ON m.id = s.member_id
+           JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+           WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND s.harness = ?
+           GROUP BY 1 ORDER BY 2 DESC, 1""", (workspace_id, harness))]
+
+
 def _migrate(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
     """`/claude migrate <old> <new>` (AGC-106): every agent here on this harness whose saved model is exactly <old>
     set to <new>, each as an edit of its settings (agent_registry.edit, audited as PATCH …/agents/{handle} is), which
-    makes them core's, so a node's spawn report never puts <old> back. Owners and admins, as for any agent's
-    settings. A profile's model is its package's (extension.toml), changed by releasing it, not here. The answer lists
+    makes them core's, so a node's spawn report never puts <old> back. Anyone here may, agents too (James, 84733
+    [115403]). A profile's model is its package's (extension.toml), changed by releasing it, not here. The answer lists
     each agent moved (no mention: it wakes no one), then the line that undoes it."""
     ext_id, usage = m.extension.id, f"/{m.extension.id} {MIGRATE} <old model> <new model>"
+    if not words:    # alone: how many of its agents are on each model, to pick <old> from (James, 84733 [115414])
+        on = _on(conn, workspace_id, ext_id)
+        said = "\n".join([f"{m.extension.name} agents here by model:",
+                          *(f"- `{model}`: {n}" if model else f"- none saved (its default): {n}" for model, n in on),
+                          "", f"Move them: `{usage}`"]) if on else f"No {m.extension.name} agents here."
+        return board.post(conn, channel_id, p.member_id, said, in_thread=in_thread)
     if len(words) != 2 or words[0] == words[1]:
         raise board.BoardError(f"{usage}: two different models")
     old, new = words
     try:
-        agent_extensions.may(conn, p, workspace_id)
         agent_registry.check({"model": new})
-    except PermissionError:
-        raise board.BoardError("only a workspace's owners and admins change agents' models") from None
     except agent_registry.Invalid as e:
         raise board.BoardError(f"{usage}: {e}") from None
     moved = []

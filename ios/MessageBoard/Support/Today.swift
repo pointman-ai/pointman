@@ -393,7 +393,7 @@ struct TodayContent: View {
         blocks.allSatisfy { b in
             switch b.kind {
             case .empty: true
-            case .list(let items, _, _, _, _): items.isEmpty
+            case .list(let items, _, _, _, _, _): items.isEmpty
             case .checklist(let c): c.items.isEmpty
             default: false
             }
@@ -414,7 +414,7 @@ struct TodaySectionView: View {
 
     var body: some View {
         let list = blocks.count == 1 ? blocks.first.flatMap { b -> (count: Int, limit: Int?, style: PaneBlock.ListStyle)? in
-            if case .list(let items, _, _, let limit, let style) = b.kind { return (items.count, limit, style) }
+            if case .list(let items, _, _, let limit, let style, _) = b.kind { return (items.count, limit, style) }
             return nil
         } : nil
         // Waiting on you's cards sit Space.m apart, Done today's lines Space.s, each below its headline the same

@@ -189,6 +189,20 @@ final class PaneBlocksTests: XCTestCase {
         ])
     }
 
+    /// A list's `page` (EXT-231): 1 to 100, kept; out of range, the block is left out and says why.
+    func testAListsPageIsOneToAHundred() {
+        let (blocks, problems) = decode("""
+        [{"type": "list", "id": "ok", "limit": 3, "page": 10, "items": [{"id": "a", "title": "A"}]},
+         {"type": "list", "id": "none", "items": [{"id": "a", "title": "A"}]},
+         {"type": "list", "id": "zero", "limit": 3, "page": 0, "items": []},
+         {"type": "list", "id": "big", "limit": 3, "page": 101, "items": []}]
+        """)
+        XCTAssertEqual(blocks.map(\.id), ["ok", "none"])
+        guard case .list(_, _, _, 3, .rows, 10)? = blocks.first?.kind else { return XCTFail("paged") }
+        guard case .list(_, _, _, nil, .rows, nil)? = blocks.last?.kind else { return XCTFail("no page") }
+        XCTAssertEqual(problems, ["zero (list): page must be from 1 to 100", "big (list): page must be from 1 to 100"])
+    }
+
     func testABadChildIsLeftOutItsParentKept() {
         let (blocks, problems) = decode("""
         [{"type": "tabs", "id": "tabs", "tabs": [{"id": "a", "title": "A", "children": [
@@ -375,7 +389,7 @@ final class PostComponentsTests: XCTestCase {
         XCTAssertEqual(columns.count, 7)
         XCTAssertEqual(rows.map(\.id), ["a", "b"])
         XCTAssertFalse(tap, "nobody answers a tapped row")
-        guard case .list(let items, let listTap, let more, let limit, _)? = byID["l"]?.kind else { return XCTFail("list") }
+        guard case .list(let items, let listTap, let more, let limit, _, _)? = byID["l"]?.kind else { return XCTFail("list") }
         XCTAssertEqual(items.count, 12)
         XCTAssertFalse(listTap)
         XCTAssertFalse(more, "nobody sends more rows: no spinner at the end")
@@ -398,11 +412,25 @@ final class PostComponentsTests: XCTestCase {
              {"name": "f", "input": {"form": {"fields": [{"id": "n", "kind": "KIND_TEXT"}]}}}]
             """), by: "blockpost", "Blockpost")
         let blocks = try XCTUnwrap(m.components?.blocks)
-        guard case .list(_, _, _, let short, _) = blocks[0].kind, case .list(_, _, _, let mine, _) = blocks[1].kind else { return XCTFail("lists") }
+        guard case .list(_, _, _, let short, _, _) = blocks[0].kind, case .list(_, _, _, let mine, _, _) = blocks[1].kind else { return XCTFail("lists") }
         XCTAssertNil(short)
         XCTAssertEqual(mine, 3)
         XCTAssertEqual(blocks[2].kind, .empty(title: "Can't show this in a post", note: "“actions” blocks work in panes."))
         XCTAssertEqual(blocks[3].kind, .empty(title: "Can't show this in a post", note: "“form” blocks work in panes."))
+    }
+
+    /// A typed post's List with `limit` and `page` (EXT-231) keeps both, to page as a spawn roster does; `page` with no
+    /// `limit` has nothing to page from, so the post folds it as any long list (Show all).
+    func testAPostsListKeepsItsPage() throws {
+        let items = (1...24).map { #"{"id": "m\#($0)", "title": "Message \#($0)"}"# }.joined(separator: ", ")
+        let m = try typed(try PostFixture.typedPost(903, by: "spacesheep", "Messages from Plan: 24", minute: 42, blocks: """
+            [{"name": "paged", "list": {"style": "STYLE_ROWS", "items": [\(items)], "limit": 3, "page": 10}},
+             {"name": "nolimit", "list": {"style": "STYLE_ROWS", "items": [\(items)], "page": 10}}]
+            """), by: "spacesheep", "Spacesheep")
+        let blocks = try XCTUnwrap(m.components?.blocks)
+        guard case .list(let paged, _, _, 3, .rows, 10) = blocks[0].kind else { return XCTFail("paged: \(blocks[0].kind)") }
+        XCTAssertEqual(paged.count, 24)
+        guard case .list(_, _, _, PostComponents.listLimit, .rows, nil) = blocks[1].kind else { return XCTFail("no limit: \(blocks[1].kind)") }
     }
 
     /// A typed post with nothing past its words has none.

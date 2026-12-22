@@ -155,6 +155,26 @@ final class SpawnCardTests: XCTestCase {
         XCTAssertEqual(SpawnRoster.range(20..<24, of: 24), "21–24 of 24")
     }
 
+    /// A List block with `limit` and `page` (EXT-231) pages with the roster's maths, folded to its own `limit` and in
+    /// pages of its own `page`: limit 3 and page 10 is the roster's own.
+    func testAListPagesWithItsOwnLimitAndPage() {
+        for n in [0, 1, 3, 4, 10, 11, 24, 100] {
+            for p in 0..<12 {
+                XCTAssertEqual(SpawnRoster.shown(n, open: p % 2 == 0, page: p / 2, folded: 3, size: 10),
+                               SpawnRoster.shown(n, open: p % 2 == 0, page: p / 2), "\(n) rows, page \(p / 2)")
+            }
+        }
+        XCTAssertEqual(SpawnRoster.shown(24, open: false, page: 0, folded: 5, size: 7), 0..<5)
+        XCTAssertEqual(SpawnRoster.shown(24, open: true, page: 0, folded: 5, size: 7), 0..<7)
+        XCTAssertEqual(SpawnRoster.shown(24, open: true, page: 3, folded: 5, size: 7), 21..<24)
+        XCTAssertEqual(SpawnRoster.shown(24, open: true, page: -1, folded: 5, size: 7), 0..<7, "before the start: the first page")
+        XCTAssertEqual(SpawnRoster.shown(0, open: true, page: 2, folded: 3, size: 10), 0..<0, "nothing: no rows, no crash")
+        XCTAssertEqual(SpawnRoster.pages(24, size: 7), 4)
+        XCTAssertEqual(SpawnRoster.pages(21, size: 7), 3)
+        XCTAssertEqual(SpawnRoster.pages(0, size: 7), 1)
+        XCTAssertEqual(SpawnRoster.pages(100, size: 100), 1)
+    }
+
     func testVoiceOverReadsTheAgentItsStateAndReplies() throws {
         let info = try XCTUnwrap(spawn(1, "gtmcontent", at: 0).spawn)
         XCTAssertEqual(SpawnRoster.spoken(info, replies: 4), "gtmcontent, Working, 4 replies")

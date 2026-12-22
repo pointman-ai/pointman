@@ -50,7 +50,8 @@ enum TypedBlocks {
         } else if let l = b.list {
             let style = BoardV1.word(l.style, "STYLE_")
             put("list", ["style": style == nil || style == "rows" ? nil : .string(style!),
-                         "limit": l.limit.map { .number(Double($0)) }, "tap": l.tap == true ? .bool(true) : nil,
+                         "limit": l.limit.map { .number(Double($0)) },
+                         "page": l.page.map { .number(Double($0)) }, "tap": l.tap == true ? .bool(true) : nil,
                          "more": l.more == true ? .bool(true) : nil, "items": .array((l.items ?? []).map { item($0, linked) })])
         } else if let i = b.input {
             input(i, put)
