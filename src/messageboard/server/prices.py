@@ -20,6 +20,8 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
     "mythos-5-1": (10, 12.50, 0.25, 50),
     "fable-5": (10, 12.50, 1.00, 50),
     "mythos-5": (10, 12.50, 1.00, 50),
+    # 5.6: cache reads are 5% of input (Anthropic's models page)
+    "opus-5-6": (4, 5.00, 0.20, 20),
     "opus-5-5": (4, 5.00, 0.20, 20),
     "opus-5": (5, 6.25, 0.50, 25),
     "opus-4-8": (5, 6.25, 0.50, 25),
@@ -28,7 +30,8 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
     "opus-4-5": (5, 6.25, 0.50, 25),
     "opus-4-1": (15, 18.75, 1.50, 75),
     "opus-4": (15, 18.75, 1.50, 75),
-    "sonnet-5-5": (2, 2.50, 0.20, 10),
+    "sonnet-5-6": (2, 2.50, 0.10, 10),
+    "sonnet-5-5": (2, 2.50, 0.10, 10),
     "sonnet-5": (2, 2.50, 0.20, 10),
     "sonnet-4-6": (3, 3.75, 0.30, 15),
     "sonnet-4-5": (3, 3.75, 0.30, 15),

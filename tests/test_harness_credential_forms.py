@@ -85,7 +85,8 @@ def test_harness_health_enables_form_commands_and_vault_following(store):
     assert ext_vault.machines_for_item(c, "codex.key") == {"studio"}
     (command,) = ext_commands.listing(None, c, 1)
     assert command["verbs"] == [{"name": "add", "summary": "Add API key", "machines": "one", "required": [],
-                                 "form": "key"}]
+                                 "form": "key"}, {"name": "migrate", "summary": "Move every Codex CLI agent on one "
+                                 "model to another", "machines": "any", "required": ["old", "new"]}]
     assert ext_commands.machines_with(c, 2, "codex") == []
     with pytest.raises(board.BoardError, match="in the app"):
         ext_commands.run(c, None, None, "/codex add", channel_id=1, workspace_id=1)
@@ -196,7 +197,7 @@ def test_every_form_verb_takes_a_label_in_the_menu(store):
     c, _ = store
     health(c, "harness/codex")
     (command,) = ext_commands.listing(None, c, 1)
-    assert [a["name"] for a in command["args"]] == ["verb", "name"]
+    assert [a["name"] for a in command["args"]] == ["verb", "name", "old", "new"]
     assert command["args"][1]["optional"] and command["args"][1]["verbs"] == ["add"]
     rota = manifest.Credential(id="account", title="Claude account", item="rota.{label}")
     assert rota.matches("rota.work") and rota.matches("rota.my_key") and not rota.matches("rota.")

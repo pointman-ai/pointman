@@ -36,6 +36,10 @@ An extension with a form signs in through it (`[[credentials]]`); a harness thro
 `pointman <harness> add`, as its `[harness.sign_in] args` say, or by a device code posted in the channel where its
 `device` says (Codex: AGC-104).
 
+**Every harness has `/<harness> migrate <old> <new>`** (AGC-106), core's: every agent on it whose saved model is
+exactly `<old>` gets `<new>`, as an edit of its settings by an owner or admin, and the answer ends with the line that
+undoes it. A profile's `model` is its package's: release the profile to change it.
+
 **One way to add commands, for every extension** (AGC-99): `[[commands]]` with a `slash` verb are `/<extension> <verb>`,
 harnesses included (`/rota usage`, `/claude update`). A harness has no process, so its command gives `args` instead:
 core sends a `harness.command` job and the machine's node runs the harness's own program with them, its output the answer.
