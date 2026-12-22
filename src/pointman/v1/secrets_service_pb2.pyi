@@ -131,7 +131,7 @@ class AskSecretResponse(_message.Message):
     def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., stored: _Optional[bool] = ...) -> None: ...
 
 class CreateSecretVersionRequest(_message.Message):
-    __slots__ = ("workspace", "secret", "access", "expires_in", "note", "request", "channel")
+    __slots__ = ("workspace", "secret", "access", "expires_in", "note", "request", "channel", "post")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     ACCESS_FIELD_NUMBER: _ClassVar[int]
@@ -139,6 +139,7 @@ class CreateSecretVersionRequest(_message.Message):
     NOTE_FIELD_NUMBER: _ClassVar[int]
     REQUEST_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     secret: _refs_pb2.SecretRef
     access: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
@@ -146,7 +147,8 @@ class CreateSecretVersionRequest(_message.Message):
     note: str
     request: _refs_pb2.PostRef
     channel: _refs_pb2.ChannelRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., request: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
+    post: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., request: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class CreateSecretVersionResponse(_message.Message):
     __slots__ = ("secret_version", "seal_to")

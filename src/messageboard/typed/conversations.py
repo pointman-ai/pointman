@@ -9,7 +9,7 @@ from pointman.v1 import posts_service_pb2 as ps
 
 from ..server import board, db as core_db, github_watch, robots
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
-from ..server.v1.common import ApiError, decode, not_found
+from ..server.v1.common import CODES, ApiError, decode, encode, not_found
 from ..server.v1.models import (Answer, ChannelChanges, ChannelMove, ChannelOut, CommandRun, GroupChanges, NewChannel,
                                 NewDM, NewGroup, Settle)
 from . import blockrows, convert
@@ -310,6 +310,31 @@ def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
     return out
 
 
+def CancelCommand(req: cs.CancelCommandRequest, x: Call) -> cs.CancelCommandResponse:
+    """A command's card, stopped by whoever ran it (MB-1190): a form verb's (form_cards.py) or a verb's answer still
+    running (ext_commands.cancel). One that has ended is answered as it is."""
+    from ..server import ext_commands, form_cards
+
+    mid = decode("post", req.post.id)
+    post = x.c.execute("""SELECT m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
+                          WHERE m.id = ? AND m.deleted = 0 AND ch.workspace_id = ?""", (mid, x.w.id)).fetchone()
+    if post is None or not board.can_see(x.c, board.channel(x.c, post["channel_id"]), x.p.member_id):
+        raise not_found("post")
+    try:
+        with core_db.transaction(x.c):
+            if form_cards.row(x.c, mid) is not None:
+                form_cards.cancel(x.c, mid, x.p.member_id)
+            else:
+                ext_commands.cancel(x.c, mid, x.p.member_id)
+    except form_cards.CardError as e:
+        raise ApiError(e.status, CODES.get(e.status, "invalid_request"), str(e)) from None
+    except PermissionError as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return cs.CancelCommandResponse(post=refs_pb2.PostRef(id=encode("post", mid)))
+
+
 # ---------------------------------------------------------------- a channel's watches of PRs' CI
 
 
@@ -460,6 +485,7 @@ IMPLS = {
     "ChannelFileService.ListChannelFiles": ListChannelFiles,
     "CommandService.ListCommands": ListCommands,
     "CommandService.RunCommand": RunCommand,
+    "CommandService.CancelCommand": CancelCommand,
     "GithubWatchService.CreateGithubWatch": CreateGithubWatch,
     "GithubWatchService.ListGithubWatches": ListGithubWatches,
     "GithubWatchService.DeleteGithubWatch": DeleteGithubWatch,

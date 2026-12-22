@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawn_live, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, form_cards, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawn_live, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1 import secrets as v1_secrets
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
@@ -873,6 +873,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         log.exception("%s mirror failed", name)
                 await changes.wait(seen, 60)
 
+        def form_cards_sweep() -> int:
+            """Form commands' cards whose sign-in gave up, or that never started one (form_cards.py, MB-1190)."""
+            conn = db.connect(db_path)
+            try:
+                return form_cards.sweep(conn)
+            finally:
+                conn.close()
+
         async def clock():
             """Channels' status (thread_status.py, MB-101/102): a channel.status event when one changes, and
             a reminder from @board once an agent's promised time has passed. Every 30 s, as quiet runs and
@@ -890,6 +898,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         await asyncio.to_thread(pending)     # the MCP directory's change left for later
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
                     log.exception("channel status failed")
+                try:
+                    if n := await asyncio.to_thread(form_cards_sweep):
+                        log.info("clock: %d command card(s) expired or caught up", n)
+                except Exception:  # noqa: BLE001
+                    log.exception("command cards' sweep failed")
                 try:
                     if n := await asyncio.to_thread(auto_ready):
                         log.info("auto mode: %d task(s) announced as their cooldown or start came", n)

@@ -37,6 +37,7 @@ fn ref_kind(full: &str) -> Option<&'static str> {
         "NeedRecordRef" => "need_record",
         "TerminalRef" => "terminal",
         "SecretRef" => "secret",
+        "SignInRef" => "sign_in",
         _ => return None,
     })
 }
@@ -94,7 +95,7 @@ impl Found {
     }
     /// The card kinds this core can't make as Python does, that these messages need (none: it can answer).
     pub fn python_only(&self) -> Option<&'static str> {
-        ["pane", "need_record", "terminal"]
+        ["pane", "need_record", "terminal", "sign_in"]
             .into_iter()
             .find(|k| !self.wanted(k).is_empty())
             .or_else(|| self.names.get("extension").is_some_and(|e| e.contains("github")).then_some("extension github"))
@@ -783,5 +784,14 @@ mod tests {
         assert_eq!(found.wanted("channel"), ["ch_9"]);
         assert_eq!(found.wanted("job"), ["job_4"]); // job_5 is held whole
         assert_eq!(found.python_only(), None);
+    }
+
+    #[test]
+    fn a_command_card_naming_its_sign_in_is_pythons() {
+        let answer = json!({"extension": {"id": "linear"}, "state": "STATE_RUNNING", "signIn": {"id": "sgn_4"}});
+        let mut found = Found::default();
+        walk(&answer, pointman_types::pool().message_index("pointman.v1.ExtensionAnswer").unwrap(), &mut found);
+        assert_eq!(found.wanted("sign_in"), ["sgn_4"]);
+        assert_eq!(found.python_only(), Some("sign_in"));
     }
 }

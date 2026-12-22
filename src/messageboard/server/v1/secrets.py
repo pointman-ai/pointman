@@ -24,12 +24,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (approvals, audit, board, devices, ext_commands, ext_vault, extension_releases, finishes, names,
-                node_binding, oauth, person_config, secret_access, secret_requests, sessions, sign_in_cards, sign_ins,
-                terminals, vault)
+from .. import (approvals, audit, board, devices, ext_commands, ext_vault, extension_releases, finishes, form_cards,
+                names, node_binding, oauth, person_config, secret_access, secret_requests, sessions, sign_in_cards,
+                sign_ins, terminals, vault)
 from .. import db as core_db
 from ..names import JOBS
-from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .common import CODES, ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, channel_row
 from .health import node
 from .models import (NewSecret, NodeHarnessSignIn, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
@@ -103,8 +103,16 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
             secret_requests.check(c, request, body.name)
         except board.BoardError as e:
             raise ApiError(400, "invalid_request", str(e)) from None
+    card = decode("post", body.post) if body.post else None
+    if card is not None:      # its command's card (MB-1190): Added once it's sealed, and no announcement post
+        if request:
+            raise ApiError(400, "invalid_request", "post: a form command's card, or `request`: not both")
+        try:
+            form_cards.claim(c, w.id, p.member_id, card, body.name.split(".", 1)[0])
+        except form_cards.CardError as e:
+            raise ApiError(e.status, CODES.get(e.status, "invalid_request"), str(e)) from None
     # where it was added (James, thread 649 [2978]): announced there once it's sealed, as an agent's share is
-    ch = channel_row(c, w, p, body.channel) if body.channel and not request else None
+    ch = channel_row(c, w, p, body.channel) if body.channel and not request and card is None else None
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines, or "
                                         "`pointman machine approve`) so there's somewhere to seal it")
@@ -117,6 +125,8 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
             c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (w.id, body.name))
             if request:     # the agent's request it answers (MB-67): an app's version has no announcement post
                 c.execute("UPDATE secrets SET message_id = ? WHERE id = ?", (request, sid))
+            if card is not None:
+                form_cards.started_key(c, card, sid)
             audit.by(c, p, "secret.store", body.name, {"via": "app", "version": vault.get(c, sid)["version"]}, w.id)
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
@@ -140,7 +150,10 @@ def store_seals(secret: str, body: Seals, w: Workspace = Depends(workspace), p=D
         raise ApiError(409, "conflict", "it's sealed already")
     try:
         with core_db.transaction(c):
+            if not form_cards.sealable(c, sid):     # (under the writer lock, so a cancel can't land in between)
+                raise ApiError(409, "conflict", "its command was cancelled or ran out of time: nothing was stored")
             vault.ready(c, sid, {x.machine: x.sealed for x in body.seals}, {"kind": "value", "name": s["item"]})
+            form_cards.sealed(c, sid)        # its command's card: Added (MB-1190)
             vault.log(c, "stored", secret=vault.get(c, sid), member_id=p.member_id, machine=vault.APP,
                       detail="sealed in an app")
             secret_requests.answered(c, vault.get(c, sid), p.member_id)       # an agent's request, if it was one

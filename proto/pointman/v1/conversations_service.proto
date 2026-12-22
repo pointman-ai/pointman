@@ -151,6 +151,10 @@ service CommandService {
   // needs `channel`, and posts there, in the thread when it's run in one; the rest answer only you. Each needs the
   // role its own call does.
   rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
+  // Stop a command you ran, by its card (MB-1190): a form verb's card is Cancelled and its sign-in's jobs cancelled;
+  // an extension verb still running has its job cancelled. Only whoever ran it. One that has ended already is left as
+  // it is, and answered.
+  rpc CancelCommand(CancelCommandRequest) returns (CancelCommandResponse);
 }
 
 message ListChannelsRequest {
@@ -470,10 +474,20 @@ message RunCommandRequest {
   // Run in a thread: its first post. One that posts answers there.
   optional PostRef in_thread = 6;
 }
+message CancelCommandRequest {
+  WorkspaceRef workspace = 1;
+  // The command's card: the post RunCommand answered.
+  PostRef post = 2 [(buf.validate.field).required = true];
+}
+message CancelCommandResponse {
+  // The card, as it is now.
+  PostRef post = 1;
+}
 message RunCommandResponse {
   // For whoever ran it only: it can hold a new token or a pairing link, so show it once.
   string reply = 1 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
-  // The post it made, if it did.
+  // The post it made, if it did. A form verb run from a person's app in a channel (MB-1190, /gdrive add aurelio): its
+  // card, in progress, which the app passes to CreateSignIn or CreateSecretVersion as `post`.
   optional PostRef post = 2;
   // A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
   optional Setup setup = 3;

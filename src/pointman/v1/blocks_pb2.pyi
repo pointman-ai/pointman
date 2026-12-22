@@ -785,7 +785,7 @@ class Custom(_message.Message):
     def __init__(self, type: _Optional[str] = ..., value: _Optional[_Union[_any_pb2.Any, _Mapping]] = ..., fallback: _Optional[_Iterable[_Union[Block, _Mapping]]] = ...) -> None: ...
 
 class ExtensionAnswer(_message.Message):
-    __slots__ = ("extension", "name", "command", "machine", "asked_by", "state", "error", "problems", "job", "tapped", "tapped_by", "asked_on", "pane")
+    __slots__ = ("extension", "name", "command", "machine", "asked_by", "state", "error", "problems", "job", "tapped", "tapped_by", "asked_on", "pane", "cancelled", "expired", "sign_in", "label", "form", "text")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[ExtensionAnswer.State]
@@ -816,6 +816,12 @@ class ExtensionAnswer(_message.Message):
     TAPPED_BY_FIELD_NUMBER: _ClassVar[int]
     ASKED_ON_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
+    CANCELLED_FIELD_NUMBER: _ClassVar[int]
+    EXPIRED_FIELD_NUMBER: _ClassVar[int]
+    SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    FORM_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
     extension: _refs_pb2.ExtensionRef
     name: str
     command: str
@@ -829,7 +835,13 @@ class ExtensionAnswer(_message.Message):
     tapped_by: _refs_pb2.MemberRef
     asked_on: _refs_pb2.DeviceRef
     pane: ExtensionAnswer.Pane
-    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., name: _Optional[str] = ..., command: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[ExtensionAnswer.State, str]] = ..., error: _Optional[str] = ..., problems: _Optional[_Iterable[str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., tapped: _Optional[str] = ..., tapped_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., asked_on: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., pane: _Optional[_Union[ExtensionAnswer.Pane, _Mapping]] = ...) -> None: ...
+    cancelled: bool
+    expired: bool
+    sign_in: _refs_pb2.SignInRef
+    label: str
+    form: str
+    text: str
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., name: _Optional[str] = ..., command: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[ExtensionAnswer.State, str]] = ..., error: _Optional[str] = ..., problems: _Optional[_Iterable[str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., tapped: _Optional[str] = ..., tapped_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., asked_on: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., pane: _Optional[_Union[ExtensionAnswer.Pane, _Mapping]] = ..., cancelled: _Optional[bool] = ..., expired: _Optional[bool] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., label: _Optional[str] = ..., form: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class Empty(_message.Message):
     __slots__ = ("title", "note")

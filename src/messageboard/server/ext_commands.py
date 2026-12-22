@@ -16,8 +16,9 @@ community extensions plug into the apps, all of it in the extension; the shape a
   that doesn't check is left out, and the post says why, so an extension's author sees it.
 - **Forms:** a command with `form` (rota's `/rota add`) opens that [[credentials]] form in the apps, which
   seal what's typed there into the vault; its verb in the menu says which (`form`), and takes a `name`, the
-  label (`/grok add work` seals grok.key.work, EXT-115). Posted anyway (an agent, an older app), it starts no
-  job: the answer says to open it in the app (EXT-197).
+  label (`/grok add work` seals grok.key.work, EXT-115). Run from a person's app (RunCommand), it posts its card, which
+  core moves as the form's sign-in or key goes (form_cards.py, MB-1190). Posted anyway, or run by an agent, it starts
+  no job: the answer says to open it in the app (EXT-197).
 - **Which machine:** each verb in the menu says whether it needs one named when the extension is on several
   (`machines`: one or any) and the params it can't run without (`required`), so the apps ask for what's missing
   (EXT-197). From an agent or the CLI, the error ends with the line to run.
@@ -330,10 +331,10 @@ def _device_of(conn, p) -> int | None:
 
 
 def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None = None,
-        workspace_id: int) -> int | None:
+        workspace_id: int, card: bool = False) -> int | None:
     """A post that's an extension's slash command runs it: returns the answer's post, in the channel (in_thread: a
     reply in that post's thread), or None when the text isn't one (an ordinary post). Inside the caller's
-    transaction."""
+    transaction. `card`: run from a person's app (RunCommand), where a form verb posts its card (MB-1190)."""
     parsed = parse(text)
     if parsed is None:
         return None
@@ -357,6 +358,9 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     machines = machines_with(conn, workspace_id, ext_id)
     if not machines:
         raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
+    if cmd.form and card:      # the app opens its form: the card it follows, In progress (MB-1190)
+        return _form_card(conn, m, cmd, p, rest, machines, channel_id=channel_id, in_thread=in_thread,
+                          workspace_id=workspace_id)
     if cmd.form:       # its values are sealed from the app's form, never posted: as a job it only says so (EXT-197)
         cred = next((f for f in m.credentials if f.id == cmd.form), None)
         raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in its {cred.title if cred else cmd.form}"
@@ -377,6 +381,36 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
                      f"(asked by {p.handle}).", in_thread=in_thread, meta=meta, machine=machine)
     meta["extension"]["job"] = _request(conn, kind, params, p, machine, workspace_id, mid)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    return mid
+
+
+def _form_card(conn, m, cmd, p, rest: list[str], machines: list[str], *, channel_id: int,
+               in_thread: int | None, workspace_id: int) -> int:
+    """A form verb run from a person's app (`/gdrive add aurelio [machine]`, MB-1190): its card, from the machine's
+    member as other answers are, In progress until the sign-in or key it follows is done (form_cards.py). The label is
+    `name=` or the first word left; the machine, one named last, or the one it's on, or the first online."""
+    from . import form_cards, sign_ins
+
+    machine = rest.pop() if rest and rest[-1] in machines else \
+        machines[0] if len(machines) == 1 else first_online(conn, machines)
+    at = next((i for i, w in enumerate(rest) if w.startswith("name=")), 0 if rest and "=" not in rest[0] else None)
+    label = "" if at is None else rest[at].removeprefix("name=").strip().lower()
+    # the card is the channel's to see: a word left over may be a key typed on the line, so it's refused, and no
+    # error, post or card repeats it (loupe, [116303])
+    if len(rest) > (at is not None):
+        raise board.BoardError(f"/{m.extension.id} {cmd.slash} takes a label and a machine. Put the key in the form.")
+    if label and not sign_ins.LABEL.fullmatch(label):
+        raise board.BoardError(f"/{m.extension.id} {cmd.slash}: a label is lowercase letters, digits, . _ -")
+    device = _device_of(conn, p)
+    ext = {"id": m.extension.id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
+           "asked_by": p.handle, "status": "running", "form": cmd.form,
+           "text": " ".join([f"/{m.extension.id} {cmd.slash}", *([label] if label else [])]),  # as understood
+           **({"label": label} if label else {}), **({"asked_on": device} if device else {})}
+    mid = board.post(conn, channel_id, machine_member(conn, machine) or p.member_id,
+                     form_cards.sentence(m.extension.name, label, p.handle, "running"), in_thread=in_thread,
+                     meta={"extension": ext}, machine=machine)
+    form_cards.make(conn, post_id=mid, workspace_id=workspace_id, member_id=p.member_id, ext=m.extension.id,
+                    form=cmd.form, label=label)
     return mid
 
 
@@ -602,6 +636,33 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
     if shown is not None:   # its rows: its words where its blocks don't say them, its blocks, how it's going
         blockrows.rewrite(conn, row["id"], blockrows.displayed(conn, shown))
     return opening
+
+
+def cancel(conn, post_id: int, member_id: int) -> bool:
+    """CancelCommand on a verb's answer still running (MB-1190), inside the caller's transaction: only whoever ran it
+    (its job's). Its job is cancelled, so its node stops and a late answer is dropped (a cancelled job stays so), and
+    the post says Cancelled: failed, as apps from before this draw it, with `cancelled`. One that has ended is left as
+    it is. Whether it changed."""
+    from ..typed import blockrows   # (it imports conversations, which imports this module)
+
+    row = conn.execute("SELECT meta FROM messages WHERE id = ? AND deleted = 0", (post_id,)).fetchone()
+    ext = (db.loads(row["meta"], {}) or {}).get("extension") if row is not None else None
+    if not isinstance(ext, dict) or not ext.get("job"):
+        raise board.BoardError("post: a command's card")
+    job = conn.execute("SELECT member_id, status FROM requests WHERE id = ?", (ext["job"],)).fetchone()
+    if job is None or job["member_id"] != member_id:
+        raise PermissionError("only whoever ran a command cancels it")
+    if ext.get("status") != "running" or job["status"] not in ("queued", "running"):
+        return False
+    conn.execute("""UPDATE requests SET status = 'cancelled', message = 'cancelled by whoever ran it', updated_at = ?
+                    WHERE id = ?""", (db.now(), ext["job"]))
+    ext.update(status="failed", cancelled=True, error="Cancelled.")
+    words = f"`{ext['text']}`" if ext.get("text") else f"`/{ext.get('id')} …`"
+    conn.execute("UPDATE messages SET meta = ?, body = ?, updated_at = ? WHERE id = ?",
+                 (db.dumps({**db.loads(row["meta"], {}), "extension": ext}),
+                  f"{ext.get('name')}: {words} was cancelled.", db.now(), post_id))
+    blockrows.rewrite(conn, post_id, [])
+    return True
 
 
 def said(conn, request, message: str) -> None:

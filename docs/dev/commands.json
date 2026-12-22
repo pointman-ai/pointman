@@ -517,11 +517,12 @@
     },
     {
       "name": "commands",
-      "usage": "/commands list · /commands run <command> [flags]",
-      "summary": "commands: list, run",
+      "usage": "/commands list · /commands run <command> [flags] · /commands cancel --post <post id>",
+      "summary": "commands: list, run, cancel",
       "verbs": [
         "list",
-        "run"
+        "run",
+        "cancel"
       ],
       "channel": false,
       "typed": true
