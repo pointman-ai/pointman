@@ -837,6 +837,28 @@ impl ThreadView {
         &self.posts
     }
 
+    /// EXT-231: folds a pager (a spawn roster's, or a List block's with `limit` and `page`) or turns it to `page` (from 0),
+    /// as its buttons do. `key` is the roster's first post's id, or the List block's "<post>-b<n>". For tests and the
+    /// demo's stills.
+    pub fn turn_pager(&mut self, key: &str, page: Option<usize>, cx: &mut Context<Self>) {
+        {
+            let mut s = self.ctx.state.borrow_mut();
+            match page {
+                Some(n) => {
+                    s.expanded.insert(roster::open_key(key));
+                    s.roster_page.insert(key.to_string(), n);
+                }
+                None => {
+                    s.expanded.remove(&roster::open_key(key));
+                }
+            }
+        }
+        if let Some(ix) = self.posts.iter().position(|p| key == p.id || key.starts_with(&format!("{}-b", p.id))) {
+            self.list.splice(ix..ix + 1, 1);
+        }
+        cx.notify();
+    }
+
     // ---- h and l: the selected post's items (ring.rs)
 
     /// The selected post's items, as h/l ring them: its face where its row draws one.
@@ -3044,6 +3066,61 @@ mod tests {
             assert!(v.roster_label(head + 14, palette(cx)).is_some_and(|l| l.starts_with("gtmlaunch, ")), "VoiceOver: its row");
             assert!(v.roster_label(head, palette(cx)).is_some_and(|l| l.starts_with("gtm spawned 24 agents: gtmcontent, Idle")));
         });
+    }
+
+    /// EXT-231: a List block with `limit: 3, page: 10` draws as a spawn roster does: 3 rows and "Show 21 more", then
+    /// pages of 10 with Previous and Next, and "Show fewer" folds it back; at a narrow width and a wide one. Each look is
+    /// drawn in a window of its own: gpui's test frames keep every element's bounds once drawn, so only a fresh window
+    /// says what's no longer there.
+    #[gpui::test]
+    fn a_paged_list_shows_three_then_pages_of_ten_as_a_roster(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        const KEY: &str = "post_73000-b1";
+        let open = |cx: &mut TestAppContext, width: f32, page: Option<usize>| {
+            let board: next_board::SharedBoard = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_page_messages(24)));
+            let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30008", cx));
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+            view.update(cx, |v, cx| v.turn_pager(KEY, page, cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            (view, cx)
+        };
+        let at = |cx: &mut gpui::VisualTestContext, what: String| cx.debug_bounds(Box::leak(what.into_boxed_str()));
+        let rows = |cx: &mut gpui::VisualTestContext| (0..24).filter(|i| at(cx, format!("list-row {KEY}-{i}")).is_some()).collect::<Vec<_>>();
+        let has = |cx: &mut gpui::VisualTestContext, what: &str| at(cx, format!("pager-{what} {KEY}")).is_some();
+        for width in [380., 1100.] {
+            // what each look draws
+            let (_, w) = open(cx, width, None);
+            assert_eq!(rows(w), vec![0, 1, 2], "folded: the first 3, at {width}");
+            assert!(has(w, "more") && !has(w, "next") && !has(w, "fewer"), "Show 21 more alone, at {width}");
+            let more = at(w, format!("pager-more {KEY}")).unwrap();
+            assert!(more.right() <= gpui::px(width), "inside the window at {width}: {more:?}");
+            for (page, want) in [(0, 0..10), (1, 10..20), (2, 20..24)] {
+                let (_, w) = open(cx, width, Some(page));
+                assert_eq!(rows(w), want.collect::<Vec<_>>(), "page {}, at {width}", page + 1);
+                assert!(has(w, "previous") && has(w, "next") && has(w, "fewer") && !has(w, "more"), "its controls, page {}, at {width}", page + 1);
+                let fewer = at(w, format!("pager-fewer {KEY}")).unwrap();
+                assert!(fewer.right() <= gpui::px(width), "Show fewer inside the window at {width}: {fewer:?}");
+            }
+            // and the buttons turn it, where they're drawn
+            let (view, w) = open(cx, width, None);
+            let state = |w: &mut gpui::VisualTestContext| {
+                view.read_with(w, |v, _| {
+                    let s = v.ctx.state.borrow();
+                    (s.expanded.contains(&roster::open_key(KEY)), s.roster_page.get(KEY).copied().unwrap_or(0))
+                })
+            };
+            let click = |what: &str, w: &mut gpui::VisualTestContext| {
+                let b = at(w, format!("pager-{what} {KEY}")).unwrap_or_else(|| panic!("{what} is drawn at {width}"));
+                w.simulate_click(b.center(), gpui::Modifiers::none());
+                w.run_until_parked();
+                w.update(|window, cx| window.draw(cx).clear());
+            };
+            for (what, want) in [("more", (true, 0)), ("next", (true, 1)), ("next", (true, 2)), ("next", (true, 2)), ("previous", (true, 1)), ("fewer", (false, 1))] {
+                click(what, w);
+                assert_eq!(state(w), want, "after {what}, at {width}");
+            }
+        }
     }
 
     /// MB-1153: a link to a spawn whose row is hidden (folded, or on another page) lands on its row: the roster

@@ -188,6 +188,10 @@ pub fn fixture() -> SharedBoard {
         Some(n) => b.with_spawns(n),
         None => b,
     };
+    let b = match std::env::var("POINTMAN_NEXT_PAGE_MESSAGES").ok().and_then(|v| v.parse().ok()) {
+        Some(n) => b.with_page_messages(n),
+        None => b,
+    };
     std::rc::Rc::new(std::cell::RefCell::new(b))
 }
 
@@ -2611,6 +2615,46 @@ impl FixtureBoard {
         let got: ListPostsResponse = from(json!({"posts": posts, "activity": activity}));
         self.channels.push(from(json!({"id": id, "kind": "KIND_CHANNEL", "name": "spacesheep-gtm", "group": {"id": "grp_5"}, "joined": true,
             "createdBy": {"id": "mem_2", "name": "james"}, "postCount": got.posts.len(), "lastPostAt": "2026-12-21T02:06:00Z"})));
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_5") {
+            g.channels.push(from(json!({"id": id})));
+        }
+        self.posts.push((id.to_string(), std::sync::Arc::new(got.posts.clone())));
+        self.context.push((id.to_string(), got));
+        self
+    }
+
+    /// EXT-231: a channel more, "spacesheep-pages" (ch_30008): Spacesheep's one post for a page's messages, a List of
+    /// `n` rows (newest first) with `limit: 3, page: 10`, drawn as a spawn roster is: 3 rows, then pages of 10. Not in
+    /// the fixture unless asked for (POINTMAN_NEXT_PAGE_MESSAGES=24 for stills), so other tests' counts stay as they are.
+    pub fn with_page_messages(mut self, n: usize) -> FixtureBoard {
+        const WORDS: [&str; 6] = [
+            "Can the pricing table show yearly next to monthly?",
+            "The chart on slide 3 has last quarter's numbers",
+            "Make the hero shorter: two lines at most",
+            "Typo in the second paragraph: \"recieve\"",
+            "Add the launch date under the title",
+            "Link the FAQ from the footer, please",
+        ];
+        const WHO: [&str; 3] = ["gtmcontent", "gtmlistings", "gtmevents"];
+        let id = "ch_30008";
+        let items: Vec<Value> = (0..n)
+            .map(|i| {
+                // newest first: row 1 is the last message
+                let k = n - 1 - i;
+                json!({"id": format!("msg_{}", 500 + k), "who": {"id": format!("mem_{}", 23000 + k % 3), "name": WHO[k % 3]},
+                    "title": format!("{} ({})", WORDS[k % WORDS.len()], k + 1),
+                    "subtitle": if k % 2 == 0 { "Session tab" } else { "Comment on the page" },
+                    "at": format!("2026-12-22T04:{:02}:00Z", k % 60),
+                    "link": format!("pointman://channel/{id}?post=post_{}", 73001 + k)})
+            })
+            .collect();
+        let posts = vec![json!({"id": "post_73000", "channel": {"id": id}, "author": {"id": "mem_22500", "name": "spacesheep"},
+            "createdAt": "2026-12-22T04:00:00Z", "blocks": [
+                {"id": "block_83000", "text": {"markdown": format!("Messages from GTM plan: {n}")}},
+                {"id": "block_83001", "list": {"style": "STYLE_ROWS", "limit": 3, "page": 10, "items": items}}]})];
+        let got: ListPostsResponse = from(json!({"posts": posts}));
+        self.channels.push(from(json!({"id": id, "kind": "KIND_CHANNEL", "name": "spacesheep-pages", "group": {"id": "grp_5"}, "joined": true,
+            "createdBy": {"id": "mem_2", "name": "james"}, "postCount": got.posts.len(), "lastPostAt": "2026-12-22T04:00:00Z"})));
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_5") {
             g.channels.push(from(json!({"id": id})));
         }

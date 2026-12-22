@@ -235,11 +235,18 @@ pub fn thread_root(s: &Spawn, post: &str, ctx: &std::rc::Rc<PostCtx>, index: usi
 
 /// The rows shown, and the page: folded, the first 3; unfolded, page `page` of 10
 pub fn shown(n: usize, open: bool, page: usize) -> std::ops::Range<usize> {
+    shown_in(n, open, page, FEW, PAGE)
+}
+
+/// `shown` with its own sizes: folded, the first `few`; unfolded, page `page` of `per` (a List block's `limit` and
+/// `page`, EXT-231)
+pub fn shown_in(n: usize, open: bool, page: usize, few: usize, per: usize) -> std::ops::Range<usize> {
+    let per = per.max(1);
     if !open {
-        return 0..n.min(FEW);
+        return 0..n.min(few);
     }
-    let page = page.min(n.saturating_sub(1) / PAGE);
-    page * PAGE..((page + 1) * PAGE).min(n)
+    let page = page.min(n.saturating_sub(1) / per);
+    page * per..((page + 1) * per).min(n)
 }
 
 /// The keys `UiState` keeps a roster's fold and page under
@@ -278,7 +285,7 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
     let head = shared.clone().map(|w| {
         div().px(pt(Space::L)).py(pt(Space::S)).bg(alpha(p.text, 0.04)).typed(TypeStyle::Footnote, p).text_color(p.dim).child(w)
     });
-    let rows = range.clone().map(|i| {
+    let rows = range.map(|i| {
         let row = &r.rows[i];
         let agent = row.spawn.agent.as_option();
         let handle = agent.map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
@@ -342,55 +349,7 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
             )
             .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post.clone()), cx))
     });
-    let button = |id: &str, words: String, on: bool, act: Box<dyn Fn(&mut crate::ctx::UiState)>| {
-        let (c2, id) = (ctx.clone(), SharedString::from(format!("{}-{id}", r.key)));
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .min_h(pt(Parts::HOVER_TARGET))
-            .px(pt(Space::S))
-            .when(on, |d| d.text_color(p.accent).font_weight(FontWeight::SEMIBOLD).cursor_pointer())
-            .when(!on, |d| d.text_color(p.dim))
-            .child(words)
-            .when(on, move |d| {
-                d.on_click(move |_, _, cx| {
-                    act(&mut c2.state.borrow_mut());
-                    (c2.refresh)(index, cx);
-                })
-            })
-    };
-    let (key, last) = (r.key.clone(), n.saturating_sub(1) / PAGE);
-    let page = page.min(last);
-    let foot = (n > FEW).then(|| {
-        let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
-        let foot = div().flex().flex_wrap().items_center().gap_x(pt(Space::M)).px(pt(Space::S)).py(pt(Space::XS)).border_t_1().border_color(p.edge).typed(TypeStyle::Callout, p);
-        if !open {
-            return foot.child(button(
-                "more",
-                format!("Show {} more", n - FEW),
-                true,
-                Box::new(move |s| {
-                    s.expanded.insert(open_key(&k1));
-                    s.roster_page.insert(k1.clone(), 0);
-                }),
-            ));
-        }
-        let pages = if n > PAGE { format!("{}–{} of {n}", range.start + 1, range.end) } else { format!("All {n}") };
-        foot.child(div().px(pt(Space::S)).text_color(p.dim).child(pages))
-            .when(n > PAGE, |d| {
-                d.child(button("previous", "‹ Previous 10".into(), page > 0, Box::new(move |s| {
-                    s.roster_page.insert(k2.clone(), page.saturating_sub(1));
-                })))
-                .child(button("next", "Next 10 ›".into(), page < last, Box::new(move |s| {
-                    s.roster_page.insert(k3.clone(), (page + 1).min(last));
-                })))
-            })
-            .child(div().flex_1())
-            .child(button("fewer", "Show fewer".into(), true, Box::new(move |s| {
-                s.expanded.remove(&open_key(&k4));
-            })))
-    });
+    let foot = pager(&r.key, n, FEW, PAGE, ctx, index, p);
     div()
         .debug_selector(|| format!("roster {}", r.key))
         .mt(pt(Space::XS))
@@ -406,6 +365,76 @@ pub fn view(r: &Roster, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette, s
         .children(rows.enumerate().map(|(k, row)| row.when(k == 0 && shared.is_none(), |d| d.border_t_0())))
         .children(foot)
         .into_any_element()
+}
+
+/// The foot under rows that fold: "Show N more" while folded; unfolded, "11–20 of 24", "‹ Previous 10", "Next 10 ›"
+/// and "Show fewer". Its fold and page live in `UiState` under `key` (`open_key`, `roster_page`). None: `n` fits in
+/// `few`. A roster's (3, then pages of 10) and a List block's with `limit` and `page` (EXT-231) are this one.
+pub fn pager(key: &str, n: usize, few: usize, per: usize, ctx: &std::rc::Rc<PostCtx>, index: usize, p: &Palette) -> Option<AnyElement> {
+    if n <= few {
+        return None;
+    }
+    let per = per.max(1);
+    let (open, page) = {
+        let s = ctx.state.borrow();
+        (s.expanded.contains(&open_key(key)), s.roster_page.get(key).copied().unwrap_or(0))
+    };
+    let range = shown_in(n, open, page, few, per);
+    let button = |id: &str, words: String, on: bool, act: Box<dyn Fn(&mut crate::ctx::UiState)>| {
+        let what = format!("pager-{id} {key}");
+        let (c2, id) = (ctx.clone(), SharedString::from(format!("{key}-{id}")));
+        div()
+            .id(id)
+            .debug_selector(move || what)
+            .flex()
+            .items_center()
+            .min_h(pt(Parts::HOVER_TARGET))
+            .px(pt(Space::S))
+            .when(on, |d| d.text_color(p.accent).font_weight(FontWeight::SEMIBOLD).cursor_pointer())
+            .when(!on, |d| d.text_color(p.dim))
+            .child(words)
+            .when(on, move |d| {
+                d.on_click(move |_, _, cx| {
+                    act(&mut c2.state.borrow_mut());
+                    (c2.refresh)(index, cx);
+                })
+            })
+    };
+    let (key, last) = (key.to_string(), n.saturating_sub(1) / per);
+    let page = page.min(last);
+    let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
+    let foot = div().flex().flex_wrap().items_center().gap_x(pt(Space::M)).px(pt(Space::S)).py(pt(Space::XS)).border_t_1().border_color(p.edge).typed(TypeStyle::Callout, p);
+    if !open {
+        return Some(
+            foot.child(button(
+                "more",
+                format!("Show {} more", n - few),
+                true,
+                Box::new(move |s| {
+                    s.expanded.insert(open_key(&k1));
+                    s.roster_page.insert(k1.clone(), 0);
+                }),
+            ))
+            .into_any_element(),
+        );
+    }
+    let pages = if n > per { format!("{}–{} of {n}", range.start + 1, range.end) } else { format!("All {n}") };
+    Some(
+        foot.child(div().px(pt(Space::S)).text_color(p.dim).child(pages))
+            .when(n > per, |d| {
+                d.child(button("previous", format!("‹ Previous {per}"), page > 0, Box::new(move |s| {
+                    s.roster_page.insert(k2.clone(), page.saturating_sub(1));
+                })))
+                .child(button("next", format!("Next {per} ›"), page < last, Box::new(move |s| {
+                    s.roster_page.insert(k3.clone(), (page + 1).min(last));
+                })))
+            })
+            .child(div().flex_1())
+            .child(button("fewer", "Show fewer".into(), true, Box::new(move |s| {
+                s.expanded.remove(&open_key(&k4));
+            })))
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
@@ -466,6 +495,22 @@ mod tests {
         assert_eq!(shown(24, true, 2), 20..24);
         assert_eq!(shown(24, true, 9), 20..24, "past the last page: the last");
         assert_eq!(shown(6, true, 0), 0..6);
+    }
+
+    /// EXT-231: a List block's `limit` and `page` through the same maths
+    #[test]
+    fn its_own_sizes_fold_then_page() {
+        assert_eq!(shown_in(24, false, 0, 3, 10), 0..3);
+        assert_eq!(shown_in(24, true, 0, 3, 10), 0..10);
+        assert_eq!(shown_in(24, true, 1, 3, 10), 10..20);
+        assert_eq!(shown_in(24, true, 2, 3, 10), 20..24);
+        assert_eq!(shown_in(24, true, 7, 3, 10), 20..24, "past the last page: the last");
+        assert_eq!(shown_in(20, true, 2, 3, 10), 10..20, "exactly two pages: no empty third");
+        assert_eq!(shown_in(2, false, 0, 3, 10), 0..2, "fewer than the limit");
+        assert_eq!(shown_in(0, true, 0, 3, 10), 0..0);
+        assert_eq!(shown_in(12, true, 1, 5, 4), 4..8, "other sizes");
+        assert_eq!(shown_in(5, true, 2, 3, 0), 2..3, "a page of 0 is a page of 1");
+        assert_eq!(shown(24, true, 1), shown_in(24, true, 1, FEW, PAGE), "the roster's is the same");
     }
 
     #[test]
