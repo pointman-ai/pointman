@@ -1095,6 +1095,24 @@ class BoardPostResponse(_message.Message):
     post: _refs_pb2.PostRef
     def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
+class BoardUpdateRequest(_message.Message):
+    __slots__ = ("post", "text", "blocks", "links")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    BLOCKS_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
+    post: _refs_pb2.PostRef
+    text: str
+    blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
+    links: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class BoardUpdateResponse(_message.Message):
+    __slots__ = ("post",)
+    POST_FIELD_NUMBER: _ClassVar[int]
+    post: _refs_pb2.PostRef
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+
 class CoreCallRequest(_message.Message):
     __slots__ = ("method", "path", "query", "body", "gzip")
     METHOD_FIELD_NUMBER: _ClassVar[int]

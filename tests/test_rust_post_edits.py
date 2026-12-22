@@ -126,6 +126,9 @@ def test_what_rust_leaves_to_python_on_both_cores(env):  # noqa: F811
         (james, "PATCH", f"{chart}/blocks/{chart_ids[0]}", {"block": {"text": {"markdown": "the table"}}}, 200),
         (james, "PATCH", mid, {"blocks": [{"id": other_ids[0], "text": {"markdown": "stolen"}}]}, 422),
         (james, "POST", f"{mid}/blocks", {"block": {"id": ids[0], "text": {"markdown": "x"}}}, 422),
+        # its links replaced, and a node's field set by a person (EXT-231)
+        (james, "PATCH", other, {"blocks": [{"text": {"markdown": "see"}}], "links": ["https://example.com/a"]}, 200),
+        (james, "PATCH", other, {"blocks": [{"text": {"markdown": "x"}}], "asExtension": {"id": "spacesheep"}}, 403),
     ):
         r = c.request(method, f"{W}/posts/{path}", headers=who, json=body)
         assert r.status_code == want, (path, body, r.text)

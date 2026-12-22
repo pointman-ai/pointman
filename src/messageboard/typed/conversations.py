@@ -7,7 +7,7 @@ from __future__ import annotations
 from pointman.v1 import blocks_pb2, conversations_pb2, conversations_service_pb2 as cs, refs_pb2
 from pointman.v1 import posts_service_pb2 as ps
 
-from ..server import board, db as core_db, github_watch
+from ..server import board, db as core_db, github_watch, robots
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
 from ..server.v1.common import ApiError, decode, not_found
 from ..server.v1.models import (Answer, ChannelChanges, ChannelMove, ChannelOut, CommandRun, GroupChanges, NewChannel,
@@ -16,7 +16,7 @@ from . import blockrows, convert
 from .agents import available_pb, run_pb
 from .v1bits import checked
 from .convert import number, stamp
-from .posts import extras, item_key, posts_pb
+from .posts import extras, item_key, node_post, posts_pb
 from .routes import Call
 
 
@@ -382,8 +382,21 @@ def DeleteGithubWatch(req: cs.DeleteGithubWatchRequest, x: Call) -> cs.DeleteGit
 
 
 def UpdatePost(req: ps.UpdatePostRequest, x: Call) -> ps.UpdatePostResponse:
-    """Its blocks replaced whole (blockrows.change): a block given with its id keeps it."""
-    blockrows.change(x, req.post.id, lambda _blocks: list(req.blocks))
+    """Its blocks replaced whole (blockrows.change): a block given with its id keeps it. A node edits only for an
+    extension it runs, and only that extension's robot's posts (EXT-231). Links given replace its chips."""
+    ext = node_post(req, x)
+    if ext and blockrows.check(x, req.blocks, {})[0].lstrip().startswith("/"):
+        raise ApiError(422, "invalid_request", "an extension's post is words, never a slash command")
+    author = robots.extension_robot(x.c, x.w.id, ext) if ext else None
+    links = list(dict.fromkeys(req.links))
+
+    def relinked(mid: int) -> None:
+        if links:
+            x.c.execute("DELETE FROM post_links WHERE post_id = ?", (mid,))
+            x.c.executemany("INSERT INTO post_links (post_id, url, at) VALUES (?, ?, ?)",
+                            [(mid, url, at) for at, url in enumerate(links)])
+
+    blockrows.change(x, req.post.id, lambda _blocks: list(req.blocks), author, relinked)
     [post], _ = posts_pb(x.c, [v1_conv.get_post(req.post.id, w=x.w, p=x.p, c=x.c, x=x.ctx).post])
     return ps.UpdatePostResponse(post=post, linked=convert.linked(x, post))
 
