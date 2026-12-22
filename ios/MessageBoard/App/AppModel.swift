@@ -1945,6 +1945,11 @@ final class AppModel {
     /// Opens a route in the iPad's columns: a channel, a project's board or the Roadmap in the tiles on the right, and anything else on top of what's open there. `replace`:
     /// a row in the middle column (a folder from Machines) takes the right-hand column over instead.
     func show(_ route: Route, from tab: Tab? = nil, replace: Bool = false) {
+        if opensLeft(route) {          // the open Duo's left page (MB-1187): an open by you, as the iPhone's push is
+            if case .thread(let c, let r, _) = route { ChannelOpens.shared.ask(channel: c, root: r) }
+            if case .channel(let c, _) = route { ChannelOpens.shared.ask(channel: c) }
+            return paths[leftTab, default: []].append(route)
+        }
         switch route {
         case .channel(let id, let focus?):         // a jump: its post's channel goes there, the one on screen too
             show(PostJump(channel: id, post: focus), in: tab)
@@ -1973,6 +1978,17 @@ final class AppModel {
         }
     }
 
+    /// iPhone Duo open (MB-1187): the left page is the phone's own stack for the list it shows (paths[leftTab]), so a fold
+    /// keeps it; a channel and a thread are pushed there, and only the rest opens on the right.
+    var stacksLeft: Bool { columns && OneRailView.applies }
+    var leftTab: Tab { sidebarPick?.tab ?? .board }
+    func opensLeft(_ route: Route) -> Bool {
+        switch route {
+        case .channel(_, nil), .thread: stacksLeft
+        default: false
+        }
+    }
+
     /// Whether a middle-column row's route is what the right-hand column shows (its row is picked).
     func isOpen(_ route: Route) -> Bool {
         guard columns, let detailRoot else { return false }
@@ -1992,6 +2008,10 @@ final class AppModel {
             sidebarPick = SidebarPick(from) ?? sidebarPick
             if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
+            if stacksLeft {                          // the phone's stack is the left page's (MB-1187)
+                paths[leftTab] = carried
+                return
+            }
             for route in carried {
                 // a thread opens beside its channel in its pane, not as a page over the panes; a resize, not a jump: where
                 // it was read to, with nothing marked (ThreadPlace)
@@ -2008,14 +2028,16 @@ final class AppModel {
                 }
             }
         } else {
+            let to = sidebarPick?.tab ?? .board
             var stack: [Route] = []
             if let detailRoot { stack.append(detailRoot) }
             stack += detailPath
-            if detailPath.isEmpty, let t = paneThread?(), stack.last?.channelID == t.channel {
+            if stacksLeft {          // the left page's stack, what's over the panes on top; their channels stay panes (MB-1187)
+                stack = (paths[to] ?? []) + stack.filter { $0.channelID == nil }
+            } else if detailPath.isEmpty, let t = paneThread?(), stack.last?.channelID == t.channel {
                 stack.append(.thread(t.channel, root: t.root))         // its thread, on top of it, as the phone opens one
                 ThreadPlace.carry(t.root)                       // where it was read to (ThreadPlace)
             }
-            let to = sidebarPick?.tab ?? .board
             if tabs.contains(to) { tab = to } else { listSheet = to }      // a row that isn't a tab: its list's sheet
             paths[to] = stack
             columns = false
@@ -2112,7 +2134,7 @@ final class AppModel {
     func show(_ jump: PostJump, in tab: Tab? = nil) {
         let jump = PostJumps.shared.ask(jump)
         let thread = jump.root.map { Route.thread(jump.channel, root: $0) }
-        if columns {
+        if columns && !stacksLeft {
             detailRoot = .channel(jump.channel, focus: jump.inChannel)
             detailPath = []
             if let root = jump.root {        // once its channel's tile is placed, beside it
@@ -2123,10 +2145,10 @@ final class AppModel {
             }
             return
         }
-        let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
+        let stack = stacksLeft ? leftTab : tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
         // a pane in front of the tabs: in it, where you are, unless another of your tabs is named (MB-1165, MB-1176)
-        let pane = staysHere(tab) ? panePath() : nil
-        if let tab, tabs.contains(tab) { show(tab: tab) }
+        let pane = staysHere(tab) && !stacksLeft ? panePath() : nil
+        if !stacksLeft, let tab, tabs.contains(tab) { show(tab: tab) }
         var path = pane?.wrappedValue ?? paths[stack] ?? []
         switch path.last {
         case .thread(let t, let r, _)? where t == jump.channel && (r == jump.root || jump.root == nil):
