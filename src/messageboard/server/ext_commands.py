@@ -394,10 +394,11 @@ def _form_card(conn, m, cmd, p, rest: list[str], machines: list[str], *, channel
     machine = rest.pop() if rest and rest[-1] in machines else \
         machines[0] if len(machines) == 1 else first_online(conn, machines)
     at = next((i for i, w in enumerate(rest) if w.startswith("name=")), 0 if rest and "=" not in rest[0] else None)
-    label = "" if at is None else rest[at].removeprefix("name=").strip().lower()
-    # the card is the channel's to see: a word left over may be a key typed on the line, so it's refused, and no
-    # error, post or card repeats it (loupe, [116303])
-    if len(rest) > (at is not None):
+    word = "" if at is None else rest[at].removeprefix("name=").strip()
+    label = word.lower()
+    # the card is the channel's to see: a word left over, or one shaped as the form's key, may be a key typed on the
+    # line, so it's refused, and no error, post or card repeats it (loupe, [116303]; shipwright, [116633])
+    if len(rest) > (at is not None) or word and _key_shaped(m, cmd.form, word):
         raise board.BoardError(f"/{m.extension.id} {cmd.slash} takes a label and a machine. Put the key in the form.")
     if label and not sign_ins.LABEL.fullmatch(label):
         raise board.BoardError(f"/{m.extension.id} {cmd.slash}: a label is lowercase letters, digits, . _ -")
@@ -412,6 +413,17 @@ def _form_card(conn, m, cmd, p, rest: list[str], machines: list[str], *, channel
     form_cards.make(conn, post_id=mid, workspace_id=workspace_id, member_id=p.member_id, ext=m.extension.id,
                     form=cmd.form, label=label)
     return mid
+
+
+def _key_shaped(m, form: str, word: str) -> bool:
+    """Whether a word matches the pattern the form sets for its key, or for one of its hidden fields: a key typed
+    where the label goes (`/grok add <key>`). The default pattern (.+) isn't the form's own, and matches any label."""
+    cred = next((c for c in m.credentials if c.id == form), None)
+    if cred is None:
+        return False
+    keys = [cred.value] if "value" in cred.model_fields_set else []
+    keys += [f.value for f in cred.fields if not f.plain and "value" in f.model_fields_set]
+    return any(re.fullmatch(k, word) for k in keys)
 
 
 def _which(conn, ext_id: str, words: list[str], machines: list[str]) -> str:
