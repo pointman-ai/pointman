@@ -275,3 +275,114 @@ def test_an_update_with_no_get_says_what_it_set():
     out = agents_service_pb2.UpdateAgentResponse(agent=agents_pb2.Agent(handle="scene", model="opus"))
     assert slash.changed(out, None, {"changes": {"model": "opus"}}) == \
         "**@scene: updated.**\n```diff\n+ model: opus\n```"
+
+
+def settings(env, **by_handle) -> None:
+    """Each agent's harness, model, machine and profile as the registry keeps them (None: none saved)."""
+    conn = db.connect(env["data"] / "board.db")
+    with db.transaction(conn):
+        for handle, (harness, model, machine, profile) in by_handle.items():
+            mid = member(conn, handle)
+            conn.execute("DELETE FROM agent_settings WHERE member_id = ?", (mid,))
+            conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, harness, model,
+                            profile, source, updated_at) VALUES (?, 1, ?, '/w', ?, ?, ?, 'core', ?)""",
+                         (mid, names.machine_number(conn, machine) if machine else None, harness, model, profile,
+                          time.time()))
+    conn.close()
+
+
+def despawn(env, handle: str) -> None:
+    conn = db.connect(env["data"] / "board.db")
+    with db.transaction(conn):
+        conn.execute("UPDATE members SET despawned_at = ? WHERE handle = ?", (time.time(), handle))
+    conn.close()
+
+
+@pytest.mark.both_cores     # ListAgents' filters: the Rust core answers it too
+def test_the_agents_list_takes_harness_model_machine_and_profile_and_all(env):  # noqa: F811
+    """AGC-107 (James, 84733 [115823]): each filter alone and together; a model of `default` is an agent with none
+    saved; a despawned agent only with `all`, with when it was."""
+    c, james = env["client"], env["james"]
+    settings(env, editor=("claude", "claude-opus-5-5", "studio", None), scene=("claude", None, "studio", "cairn"),
+             mac=("codex", "gpt-5", None, None))
+
+    def handles(**params) -> list[str]:
+        return [a["handle"] for a in ok(c.get(f"{NEXT}/agents", params=params, headers=env["scene"])).get("agents", [])]
+    assert handles() == ["editor", "mac", "scene"]
+    assert handles(harness="claude") == ["editor", "scene"]
+    assert handles(model="default") == ["scene"]
+    assert handles(model="gpt-5") == ["mac"]
+    assert handles(machine="studio") == ["editor", "scene"]
+    assert handles(profile="cairn") == ["scene"]
+    assert handles(harness="claude", machine="studio", model="claude-opus-5-5") == ["editor"]
+    assert handles(harness="codex", machine="studio") == []
+    assert c.get(f"{NEXT}/agents", params={"machine": "nowhere"}, headers=james).status_code == 404
+
+    despawn(env, "editor")
+    assert handles() == ["mac", "scene"] and handles(harness="claude") == ["scene"]
+    every = ok(c.get(f"{NEXT}/agents", params={"all": "true", "harness": "claude"}, headers=james))["agents"]
+    assert [(a["handle"], "despawnedAt" in a) for a in every] == [("editor", True), ("scene", False)]
+
+
+def test_count_agents_by_each_field_with_the_lists_filters(env):  # noqa: F811
+    """AGC-107: CountAgents counts the agents ListAgents would list, by harness, model, machine or profile, most
+    first; none saved is `default` (a model) or `none`; the same filters, and `all` for despawned ones."""
+    c = env["client"]
+    settings(env, editor=("claude", "claude-opus-5-5", "studio", None), scene=("claude", None, "studio", "cairn"),
+             mac=("claude", "claude-opus-5-5", None, None))
+
+    def counted(by: str, **filters) -> list:
+        got = ok(c.post(f"{NEXT}/agents:count", json={"by": by, **filters}, headers=env["scene"]))
+        return [(n["value"], n["agents"]) for n in got.get("counts", [])]
+    assert counted("AGENT_FIELD_MODEL") == [("claude-opus-5-5", 2), ("default", 1)]
+    assert counted("AGENT_FIELD_HARNESS") == [("claude", 3)]
+    assert counted("AGENT_FIELD_MACHINE") == [("studio", 2), ("none", 1)]
+    assert counted("AGENT_FIELD_PROFILE") == [("none", 2), ("cairn", 1)]
+    # filters, alone and together
+    assert counted("AGENT_FIELD_MODEL", harness={"id": "claude"}, machine={"name": "studio"}) == [
+        ("claude-opus-5-5", 1), ("default", 1)]
+    assert counted("AGENT_FIELD_MACHINE", model="default") == [("studio", 1)]
+    assert counted("AGENT_FIELD_MODEL", harness={"id": "codex"}) == []
+    # a despawned agent only with `all`
+    despawn(env, "editor")
+    assert counted("AGENT_FIELD_MODEL") == [("claude-opus-5-5", 1), ("default", 1)]
+    assert counted("AGENT_FIELD_MODEL", all=True) == [("claude-opus-5-5", 2), ("default", 1)]
+    # `by` is required
+    assert c.post(f"{NEXT}/agents:count", json={}, headers=env["scene"]).status_code == 422
+
+
+def test_slash_agents_count_and_list_take_the_same_filters_and_the_menu_suggests_them(env):  # noqa: F811
+    """AGC-107: `/agents count --by model --harness claude` and `/agents list …` are the calls' own (typed/slash.py),
+    so the CLI and MCP say the same; the "/" menu suggests `--by`'s fields and each filter's values the agents have."""
+    c = env["client"]
+    settings(env, editor=("claude", "claude-opus-5-5", "studio", None), scene=("claude", None, "studio", "cairn"),
+             mac=("codex", "gpt-5", None, None))
+    despawn(env, "mac")
+
+    def run(text: str) -> dict:
+        name, _, args = text.removeprefix("/").partition(" ")
+        r = c.post(f"{NEXT}/commands/{name}:run", headers=env["scene"], json={"args": args})
+        assert r.status_code == 200, r.text
+        reply = r.json()["reply"]
+        return json.loads(reply.removeprefix("```json\n").removesuffix("\n```"))
+    got = run("/agents count --by model --harness claude")
+    assert [(n["value"], n["agents"]) for n in got["counts"]] == [("claude-opus-5-5", 1), ("default", 1)]
+    assert run("/agents count --by harness --all")["counts"] == [{"value": "claude", "agents": 2},
+                                                                 {"value": "codex", "agents": 1}]
+    listed = run("/agents list --harness claude --model default --machine studio")["agents"]
+    assert [a["handle"] for a in listed] == ["scene"]
+    assert [a["handle"] for a in run("/agents list --model gpt-5 --all")["agents"]] == ["mac"]
+
+    menu = next(m for m in c.get(f"{NEXT}/commands", headers=env["scene"]).json()["commands"] if m["name"] == "agents")
+    args = {a["name"]: a for a in menu["args"]}
+    assert args["verb"]["choices"][:2] == ["list", "count"] and {v["name"] for v in menu["verbs"]} >= {"list", "count"}
+    assert (args["by"]["flag"], args["by"]["choices"], args["by"]["verbs"]) == (
+        "--by", ["harness", "model", "machine", "profile"], ["count"])
+    # each filter, for list and count, with what the agents have (a despawned one's too), most first
+    filters = ("harness", "model", "machine", "profile")
+    assert {n: (args[n]["flag"], args[n]["choices"], args[n]["verbs"]) for n in filters} == {
+        "harness": ("--harness", ["claude", "codex"], ["list", "count"]),
+        "model": ("--model", ["claude-opus-5-5", "default", "gpt-5"], ["list", "count"]),
+        "machine": ("--machine", ["studio"], ["list", "count"]),
+        "profile": ("--profile", ["cairn"], ["list", "count"])}
+    assert args["words"]["verbs"] == ["get", "update", "register", "move"]

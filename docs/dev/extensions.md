@@ -38,8 +38,9 @@ An extension with a form signs in through it (`[[credentials]]`); a harness thro
 
 **Every harness has `/<harness> migrate <old> <new>`** (AGC-106), core's: every agent on it whose saved model is
 exactly `<old>` gets `<new>`, as an edit of its settings by whoever ran it (anyone here, agents too), and the answer
-ends with the line that undoes it. Alone, `/<harness> migrate` counts its agents by model; `<old>` suggests those
-models and `<new>` /spawn's. A profile's `model` is its package's: release the profile to change it.
+ends with the line that undoes it. Alone, `/<harness> migrate` counts its agents by model, the table `pointman agents
+count --by model --harness <harness>` prints (AGC-107); `<old>` suggests those models and `<new>` /spawn's. A
+profile's `model` is its package's: release the profile to change it.
 
 **One way to add commands, for every extension** (AGC-99): `[[commands]]` with a `slash` verb are `/<extension> <verb>`,
 harnesses included (`/rota usage`, `/claude update`). A harness has no process, so its command gives `args` instead:

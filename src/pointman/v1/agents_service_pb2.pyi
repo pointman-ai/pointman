@@ -11,6 +11,7 @@ from pointman.v1 import people_pb2 as _people_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from collections.abc import Iterable as _Iterable, Mapping as _Mapping
@@ -19,12 +20,22 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class ListAgentsRequest(_message.Message):
-    __slots__ = ("workspace", "page")
+    __slots__ = ("workspace", "page", "harness", "model", "machine", "profile", "all")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_FIELD_NUMBER: _ClassVar[int]
+    ALL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    harness: _refs_pb2.ExtensionRef
+    model: str
+    machine: _refs_pb2.MachineRef
+    profile: _refs_pb2.ExtensionRef
+    all: bool
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., all: _Optional[bool] = ...) -> None: ...
 
 class ListAgentsResponse(_message.Message):
     __slots__ = ("agents", "linked", "page")
@@ -35,6 +46,50 @@ class ListAgentsResponse(_message.Message):
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
     def __init__(self, agents: _Optional[_Iterable[_Union[_agents_pb2.Agent, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+
+class CountAgentsRequest(_message.Message):
+    __slots__ = ("workspace", "by", "harness", "model", "machine", "profile", "all")
+    class AgentField(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        AGENT_FIELD_UNSPECIFIED: _ClassVar[CountAgentsRequest.AgentField]
+        AGENT_FIELD_HARNESS: _ClassVar[CountAgentsRequest.AgentField]
+        AGENT_FIELD_MODEL: _ClassVar[CountAgentsRequest.AgentField]
+        AGENT_FIELD_MACHINE: _ClassVar[CountAgentsRequest.AgentField]
+        AGENT_FIELD_PROFILE: _ClassVar[CountAgentsRequest.AgentField]
+    AGENT_FIELD_UNSPECIFIED: CountAgentsRequest.AgentField
+    AGENT_FIELD_HARNESS: CountAgentsRequest.AgentField
+    AGENT_FIELD_MODEL: CountAgentsRequest.AgentField
+    AGENT_FIELD_MACHINE: CountAgentsRequest.AgentField
+    AGENT_FIELD_PROFILE: CountAgentsRequest.AgentField
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    BY_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_FIELD_NUMBER: _ClassVar[int]
+    ALL_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    by: CountAgentsRequest.AgentField
+    harness: _refs_pb2.ExtensionRef
+    model: str
+    machine: _refs_pb2.MachineRef
+    profile: _refs_pb2.ExtensionRef
+    all: bool
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., by: _Optional[_Union[CountAgentsRequest.AgentField, str]] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., all: _Optional[bool] = ...) -> None: ...
+
+class CountAgentsResponse(_message.Message):
+    __slots__ = ("counts",)
+    COUNTS_FIELD_NUMBER: _ClassVar[int]
+    counts: _containers.RepeatedCompositeFieldContainer[AgentCount]
+    def __init__(self, counts: _Optional[_Iterable[_Union[AgentCount, _Mapping]]] = ...) -> None: ...
+
+class AgentCount(_message.Message):
+    __slots__ = ("value", "agents")
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
+    value: str
+    agents: int
+    def __init__(self, value: _Optional[str] = ..., agents: _Optional[int] = ...) -> None: ...
 
 class GetAgentRequest(_message.Message):
     __slots__ = ("workspace", "agent")
