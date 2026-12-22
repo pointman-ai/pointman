@@ -178,8 +178,7 @@ BY = {svc.CountAgentsRequest.AGENT_FIELD_HARNESS: "harness", svc.CountAgentsRequ
 
 def CountAgents(req: svc.CountAgentsRequest, x: Call) -> svc.CountAgentsResponse:
     got = agent_registry.counts(x.c, x.w.id, BY[req.by], **filters(req))
-    return svc.CountAgentsResponse(counts=[svc.AgentCount(value=v, agents=n) for v, n in got],
-                                   total=sum(n for _, n in got))
+    return svc.CountAgentsResponse(counts=[svc.AgentCount(value=v, agents=n) for v, n in got])
 
 
 def GetAgent(req: svc.GetAgentRequest, x: Call) -> svc.GetAgentResponse:

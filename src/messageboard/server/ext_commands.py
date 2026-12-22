@@ -39,7 +39,10 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
+from pointman.v1 import agents_service_pb2
+
 from ..typed import jobparams
+from ..typed import text as typed_text
 from . import agent_registry, audit, board, charts, db, extension_releases, names, spawning
 
 BLOCKS_VERSION = 1
@@ -215,7 +218,8 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                 a["verbs"].append(c.slash)
                 a.setdefault("hint", "a label for another one (work), sealed as <item>.work")
         args += [*params.values(), *({"name": n, "verbs": [MIGRATE], "hint": h, "choices": c} for n, h, c in (
-            ("old", "the model they're on now", [model for model, _ in _on(conn, workspace_id, ext_id) if model]),
+            ("old", "the model they're on now", [model for model, _ in agent_registry.counts(conn, workspace_id, "model", harness=ext_id)
+                                             if model != agent_registry.DEFAULT_MODEL]),
             ("new", "the model to move them to", spawning.models(conn, workspace_id=workspace_id).get(ext_id, [])))
             if migrate)]
         if len(machines) > 1:
@@ -427,16 +431,6 @@ def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
                       in_thread=in_thread, meta=meta, machine=machine)
 
 
-def _on(conn, workspace_id: int, harness: str) -> list[tuple[str, int]]:
-    """The models this harness's agents here are saved on, with how many, most first ('' = none saved: the harness's
-    default): what `migrate <old>` can match, and what `migrate` alone lists (James, 84733 [115410], [115414])."""
-    return [(r[0], r[1]) for r in conn.execute(
-        """SELECT coalesce(s.model, ''), count(*) FROM agent_settings s JOIN members m ON m.id = s.member_id
-           JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
-           WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND s.harness = ?
-           GROUP BY 1 ORDER BY 2 DESC, 1""", (workspace_id, harness))]
-
-
 def _migrate(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
     """`/claude migrate <old> <new>` (AGC-106): every agent here on this harness whose saved model is exactly <old>
     set to <new>, each as an edit of its settings (agent_registry.edit, audited as PATCH …/agents/{handle} is), which
@@ -444,10 +438,12 @@ def _migrate(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
     [115403]). A profile's model is its package's (extension.toml), changed by releasing it, not here. The answer lists
     each agent moved (no mention: it wakes no one), then the line that undoes it."""
     ext_id, usage = m.extension.id, f"/{m.extension.id} {MIGRATE} <old model> <new model>"
-    if not words:    # alone: how many of its agents are on each model, to pick <old> from (James, 84733 [115414])
-        on = _on(conn, workspace_id, ext_id)
-        said = "\n".join([f"{m.extension.name} agents here by model:",
-                          *(f"- `{model}`: {n}" if model else f"- none saved (its default): {n}" for model, n in on),
+    if not words:    # alone: how many of its agents are on each model, to pick <old> from (James, 84733 [115414]),
+        # as `/agents count --by model --harness <it>` says it (AGC-107: one way to count)
+        on = agent_registry.counts(conn, workspace_id, "model", harness=ext_id)
+        said = "\n".join([f"{m.extension.name} agents here by model (`default`: none saved, on its own):", "",
+                          typed_text.view(agents_service_pb2.CountAgentsResponse(
+                              counts=[agents_service_pb2.AgentCount(value=v, agents=n) for v, n in on])),
                           "", f"Move them: `{usage}`"]) if on else f"No {m.extension.name} agents here."
         return board.post(conn, channel_id, p.member_id, said, in_thread=in_thread)
     if len(words) != 2 or words[0] == words[1]:

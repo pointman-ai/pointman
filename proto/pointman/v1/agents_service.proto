@@ -167,11 +167,10 @@ message CountAgentsRequest {
     AGENT_FIELD_PROFILE = 4;  // the agent profile it's from; none when it isn't from one
   }
 }
+// Only the list, so the CLI and the MCP tool print it as a table (typed/text.py).
 message CountAgentsResponse {
   // Each value with how many agents have it, most first.
   repeated AgentCount counts = 1;
-  // How many agents there are in all.
-  int32 total = 2;
 }
 // One value of the setting counted by, and how many agents have it.
 message AgentCount {

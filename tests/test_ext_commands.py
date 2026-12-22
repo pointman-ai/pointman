@@ -628,9 +628,11 @@ def test_a_harness_migrate_moves_its_agents_on_one_model_to_another(tally):
     e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "aider")
     assert [a.get("choices", []) for a in e["args"][1:3]] == [["a-1", "a-10"], spawning.models(conn)["aider"]]
     ch = counts(tally)
-    # alone, it counts them by model (James, 84733 [115414])
+    # alone, it counts them by model (James, 84733 [115414]): the table `pointman agents count --by model --harness
+    # aider` and the count_agents tool print (AGC-107)
     assert words(ok(say(tally, ch, "/aider migrate"), 201)["post"]) == (
-        "Aider agents here by model:\n- `a-1`: 2\n- `a-10`: 1\n\nMove them: `/aider migrate <old model> <new model>`")
+        "Aider agents here by model (`default`: none saved, on its own):\n\n| value | agents |\n|---|---|\n"
+        "| a-1 | 2 |\n| a-10 | 1 |\n\nMove them: `/aider migrate <old model> <new model>`")
     p = ok(say(tally, ch, "/aider migrate a-1 a-2"), 201)["post"]
     assert words(p) == ("Moved 2 Aider agents to `a-2`:\n- @\u2060editor: a-1 → a-2\n- @\u2060scene: a-1 → a-2\n\n"
                         "Undo: `/aider migrate a-2 a-1`")

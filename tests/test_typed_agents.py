@@ -331,22 +331,22 @@ def test_count_agents_by_each_field_with_the_lists_filters(env):  # noqa: F811
     settings(env, editor=("claude", "claude-opus-5-5", "studio", None), scene=("claude", None, "studio", "cairn"),
              mac=("claude", "claude-opus-5-5", None, None))
 
-    def counted(by: str, **filters) -> tuple[list, int]:
+    def counted(by: str, **filters) -> list:
         got = ok(c.post(f"{NEXT}/agents:count", json={"by": by, **filters}, headers=env["scene"]))
-        return [(n["value"], n["agents"]) for n in got.get("counts", [])], got.get("total", 0)
-    assert counted("AGENT_FIELD_MODEL") == ([("claude-opus-5-5", 2), ("default", 1)], 3)
-    assert counted("AGENT_FIELD_HARNESS") == ([("claude", 3)], 3)
-    assert counted("AGENT_FIELD_MACHINE") == ([("studio", 2), ("none", 1)], 3)
-    assert counted("AGENT_FIELD_PROFILE") == ([("none", 2), ("cairn", 1)], 3)
+        return [(n["value"], n["agents"]) for n in got.get("counts", [])]
+    assert counted("AGENT_FIELD_MODEL") == [("claude-opus-5-5", 2), ("default", 1)]
+    assert counted("AGENT_FIELD_HARNESS") == [("claude", 3)]
+    assert counted("AGENT_FIELD_MACHINE") == [("studio", 2), ("none", 1)]
+    assert counted("AGENT_FIELD_PROFILE") == [("none", 2), ("cairn", 1)]
     # filters, alone and together
-    assert counted("AGENT_FIELD_MODEL", harness={"id": "claude"}, machine={"name": "studio"}) == (
-        [("claude-opus-5-5", 1), ("default", 1)], 2)
-    assert counted("AGENT_FIELD_MACHINE", model="default") == ([("studio", 1)], 1)
-    assert counted("AGENT_FIELD_MODEL", harness={"id": "codex"}) == ([], 0)
+    assert counted("AGENT_FIELD_MODEL", harness={"id": "claude"}, machine={"name": "studio"}) == [
+        ("claude-opus-5-5", 1), ("default", 1)]
+    assert counted("AGENT_FIELD_MACHINE", model="default") == [("studio", 1)]
+    assert counted("AGENT_FIELD_MODEL", harness={"id": "codex"}) == []
     # a despawned agent only with `all`
     despawn(env, "editor")
-    assert counted("AGENT_FIELD_MODEL") == ([("claude-opus-5-5", 1), ("default", 1)], 2)
-    assert counted("AGENT_FIELD_MODEL", all=True) == ([("claude-opus-5-5", 2), ("default", 1)], 3)
+    assert counted("AGENT_FIELD_MODEL") == [("claude-opus-5-5", 1), ("default", 1)]
+    assert counted("AGENT_FIELD_MODEL", all=True) == [("claude-opus-5-5", 2), ("default", 1)]
     # `by` is required
     assert c.post(f"{NEXT}/agents:count", json={}, headers=env["scene"]).status_code == 422
 
@@ -379,7 +379,8 @@ def test_slash_agents_count_and_list_take_the_same_filters_and_the_menu_suggests
     assert (args["by"]["flag"], args["by"]["choices"], args["by"]["verbs"]) == (
         "--by", ["harness", "model", "machine", "profile"], ["count"])
     # each filter, for list and count, with what the agents have (a despawned one's too), most first
-    assert {n: (args[n]["flag"], args[n]["choices"], args[n]["verbs"]) for n in ("harness", "model", "machine", "profile")} == {
+    filters = ("harness", "model", "machine", "profile")
+    assert {n: (args[n]["flag"], args[n]["choices"], args[n]["verbs"]) for n in filters} == {
         "harness": ("--harness", ["claude", "codex"], ["list", "count"]),
         "model": ("--model", ["claude-opus-5-5", "default", "gpt-5"], ["list", "count"]),
         "machine": ("--machine", ["studio"], ["list", "count"]),

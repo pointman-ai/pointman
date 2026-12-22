@@ -236,8 +236,8 @@ def harnesses(conn, workspace_id: int) -> dict[str, str]:
             sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.harness is not None}
 
 
-# what ListAgents and CountAgents filter by and count by (AGC-107): an agent with no model saved is on its harness's own,
-# "default"; one with no machine or profile is "none"
+# what ListAgents and CountAgents filter by and count by (AGC-107): an agent with no model saved is on its harness's
+# own, "default"; one with no machine or profile is "none"
 BY = {"harness": "coalesce(s.harness, 'claude')", "model": "coalesce(nullif(s.model, ''), 'default')",
       "machine": "coalesce((SELECT name FROM machines WHERE id = s.machine_id), 'none')",
       "profile": "coalesce(nullif(s.profile, ''), 'none')"}
@@ -249,7 +249,8 @@ def filtered(workspace_id: int, *, harness: str | None = None, model: str | None
     """SQL for a WHERE over members `m` and agent_settings `s` (LEFT JOINed), and its args: the workspace's agents in
     the registry with these settings, each given one exact (model `default`: none saved), despawned ones only with
     `all` (James, 84733 [115823]: /agents count and list, AGC-107)."""
-    where = ["m.kind = 'agent'", IN_REGISTRY, "m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)"]
+    where = ["m.kind = 'agent'", IN_REGISTRY,
+             "m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)"]
     args: list = [workspace_id]
     if not all:
         where.append("m.despawned_at IS NULL")

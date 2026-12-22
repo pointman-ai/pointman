@@ -78,12 +78,10 @@ class CountAgentsRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., by: _Optional[_Union[CountAgentsRequest.AgentField, str]] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., all: _Optional[bool] = ...) -> None: ...
 
 class CountAgentsResponse(_message.Message):
-    __slots__ = ("counts", "total")
+    __slots__ = ("counts",)
     COUNTS_FIELD_NUMBER: _ClassVar[int]
-    TOTAL_FIELD_NUMBER: _ClassVar[int]
     counts: _containers.RepeatedCompositeFieldContainer[AgentCount]
-    total: int
-    def __init__(self, counts: _Optional[_Iterable[_Union[AgentCount, _Mapping]]] = ..., total: _Optional[int] = ...) -> None: ...
+    def __init__(self, counts: _Optional[_Iterable[_Union[AgentCount, _Mapping]]] = ...) -> None: ...
 
 class AgentCount(_message.Message):
     __slots__ = ("value", "agents")
