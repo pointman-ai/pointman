@@ -215,7 +215,7 @@ SETTINGS: tuple[Setting, ...] = (
       "github"),
     S("EXTENSION_OWNERS", "list", "pointman-ai", "GitHub accounts whose extension releases may enter a "
       "workspace's catalogue, comma-separated. `*` allows any the workspace installed the App on.", "github"),
-    S("DEFAULT_EXTENSIONS", "list", "blender,claude,codex,dailies,opendesign,resolve,spacesheep,walkthrough",
+    S("DEFAULT_EXTENSIONS", "list", "blender,claude,codex,dailies,desktop,opendesign,resolve,spacesheep,walkthrough",
       "The extensions core puts in every workspace's catalogue, comma-separated: each one's newest release, from "
       "pointman-ai/pointman-<id>, once (one an owner takes out stays out). Empty for none.", "github"),
     S("MARKETPLACE_URL", "url", "https://api.pointman.ai", "The extensions marketplace's index, asked about a repo "
