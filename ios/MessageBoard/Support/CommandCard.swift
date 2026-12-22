@@ -58,9 +58,12 @@ enum CommandCard {
         case .cancelled:
             return Row(word: "Cancelled", mark: .quiet("minus.circle"))
         case .expired:
-            return Row(word: "Expired", mark: .quiet("clock"), button: mine ? .tryAgain : nil)
+            return Row(word: "Expired", mark: .quiet("clock"), under: expiredWhy, button: mine ? .tryAgain : nil)
         }
     }
+
+    /// Why a card expired, as the Mac says it (loupe, channel 649 [116290]).
+    static let expiredWhy = "Nobody finished it in time"
 
     /// Any other extension verb's row, under its answer: In progress on its machine, Done, Failed and why, Cancelled.
     static func answerRow(_ a: ExtensionAnswer, me: String?, machineName: (String) -> String = { MachineNames.shared.name($0) }) -> Row {
@@ -72,7 +75,7 @@ enum CommandCard {
         case .done: return Row(word: "Done", mark: .done)
         case .failed: return Row(word: "Failed", mark: .failed, under: a.error ?? "\(a.title) couldn't answer")
         case .cancelled: return Row(word: "Cancelled", mark: .quiet("minus.circle"))
-        case .expired: return Row(word: "Expired", mark: .quiet("clock"))
+        case .expired: return Row(word: "Expired", mark: .quiet("clock"), under: expiredWhy)
         }
     }
 
@@ -102,9 +105,10 @@ enum CommandCard {
 
     /// A form verb typed in a reply box (MB-1190): core's card first, in the channel or thread it's typed in, then the form,
     /// which passes the card on. A core from before it makes none: the form opens as it did. Offline or refused, the box
-    /// gets the line back and the app says why: a command is never lost.
+    /// gets the line back and the app says why: a command is never lost. `opening`: the box's send button, a spinner while
+    /// a slow core answers (`whileSlow`).
     @MainActor static func open(_ d: SecretDraft, typed: String, thread: Int?, model: AppModel,
-                                text: Binding<String>, draft: Binding<SecretDraft?>) {
+                                text: Binding<String>, draft: Binding<SecretDraft?>, opening: Binding<Bool>? = nil) {
         guard d.form != nil, let channel = d.channel, let api = model.api else {
             draft.wrappedValue = d
             return
@@ -113,7 +117,7 @@ enum CommandCard {
         Task {
             do {
                 var made = d
-                made.post = try await api.runFormCommand(line, channel: channel, inThread: thread)
+                made.post = try await whileSlow(opening) { try await api.runFormCommand(line, channel: channel, inThread: thread) }
                 draft.wrappedValue = made
             } catch {
                 if text.wrappedValue.isEmpty { text.wrappedValue = line }
@@ -121,43 +125,94 @@ enum CommandCard {
             }
         }
     }
+
+    /// How long core may take before the send button shows it's waiting: a quick answer never flickers it.
+    static let slowAfter: Duration = .milliseconds(400)
+
+    /// Runs `work`, setting `opening` once it has taken `after` and clearing it when it ends, answered or not, so the send
+    /// button is the app's spinner until the form opens or the line comes back (loupe, channel 649 [116304]).
+    @MainActor static func whileSlow<T>(_ opening: Binding<Bool>?, after: Duration = slowAfter,
+                                        _ work: () async throws -> T) async rethrows -> T {
+        guard let opening else { return try await work() }
+        let slow = Task { @MainActor in
+            try? await Task.sleep(for: after)
+            if !Task.isCancelled { opening.wrappedValue = true }
+        }
+        defer {
+            slow.cancel()
+            opening.wrappedValue = false
+        }
+        return try await work()
+    }
 }
 
-/// A command card's row: its status, the line under it, and Cancel or Try again for whoever ran it (44 pt, with what
-/// they act on for VoiceOver).
+/// A command card's row: its status, the line under it, and Cancel or Try again for whoever ran it, with what they act on
+/// for VoiceOver. The button is compact, on the row's right, so it never outweighs the card (loupe, channel 649 [116290]);
+/// at the accessibility sizes it goes full width under the words, which get the width (as `FailedLine`).
 struct CommandStatusRow: View {
     let row: CommandCard.Row
     /// what the buttons act on: "adding aurelio to Google Drive"
     let what: String
     var busy = false
     var act: (CommandCard.Action) -> Void = { _ in }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                StateMark(mark: row.mark, text: row.word)
-                if let under = row.under {
-                    Text(under).font(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel([row.word, row.under].compactMap { $0 }.joined(separator: ". "))
-            .accessibilityIdentifier("command-status")
+        let big = typeSize.isAccessibilitySize
+        let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: Space.s))
+        layout {
+            status
+            if !big { Spacer(minLength: 0) }
             if let button = row.button {
                 Button { act(button) } label: {
                     HStack(spacing: 6) {
                         if busy { MarkLoader().controlSize(.small) }
-                        Text(button == .cancel ? "Cancel" : "Try again").font(.body.weight(.semibold))
+                        Text(button == .cancel ? "Cancel" : "Try again")
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
+                    .frame(maxWidth: big ? .infinity : nil)
                 }
-                .buttonStyle(.bordered).tint(.primary)
+                .buttonStyle(CommandCard.CompactButton(wide: big))
                 .disabled(busy)
                 .accessibilityLabel(button == .cancel ? "Cancel \(what)" : "Try \(what) again")
                 .accessibilityIdentifier(button == .cancel ? "command-cancel" : "command-try-again")
             }
+        }
+    }
+
+    private var status: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            StateMark(mark: row.mark, text: row.word)
+            if let under = row.under {
+                Text(under).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([row.word, row.under].compactMap { $0 }.joined(separator: ". "))
+        .accessibilityIdentifier("command-status")
+    }
+}
+
+extension CommandCard {
+    /// The app's small bordered button (`.bordered` at `.controlSize(.small)`, as the file saver's Cancel and Retry), drawn
+    /// by hand so its tap area is 44 × 44 pt while what's drawn stays small: a system button answers only on its own shape.
+    /// `wide`: the accessibility sizes' full-width button, 44 pt tall.
+    struct CompactButton: ButtonStyle {
+        var wide = false
+        @Environment(\.isEnabled) private var enabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(wide ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, wide ? Space.m : 10)
+                .padding(.vertical, wide ? 0 : 5)
+                .frame(minHeight: wide ? 44 : nil)
+                .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.26 : 0.14)))
+                .opacity(enabled ? 1 : 0.5)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
     }
 }

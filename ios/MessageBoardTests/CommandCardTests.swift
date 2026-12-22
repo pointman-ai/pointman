@@ -22,7 +22,7 @@ final class CommandCardTests: XCTestCase {
                        job: Int? = nil) -> [String: Any] {
         var a: [String: Any] = ["extension": ["id": ext], "name": name, "command": "add",
                                 "machine": ["id": "machine_1", "name": "mac-m4"], "askedBy": Typed.id("mem", 1),
-                                "state": "STATE_\(state.uppercased())", "text": "/gdrive add aurelio"]
+                                "state": "STATE_\(state.uppercased())", "text": "/\(ext) add\(label.map { " \($0)" } ?? "")"]
         if let form { a["form"] = form }
         if let label { a["label"] = label }
         if let cancelled { a["cancelled"] = cancelled }
@@ -92,7 +92,7 @@ final class CommandCardTests: XCTestCase {
                        .init(word: "Failed", mark: .failed, under: "It didn't work.", button: .tryAgain))
         XCTAssertEqual(try Self.row(Self.answer(state: "failed", cancelled: true)), .init(word: "Cancelled", mark: .quiet("minus.circle")))
         XCTAssertEqual(try Self.row(Self.answer(state: "failed", expired: true)),
-                       .init(word: "Expired", mark: .quiet("clock"), button: .tryAgain))
+                       .init(word: "Expired", mark: .quiet("clock"), under: "Nobody finished it in time", button: .tryAgain))
     }
 
     func testAnyoneElseSeesTheStateButNoButtons() throws {
@@ -100,7 +100,8 @@ final class CommandCardTests: XCTestCase {
                        .init(word: "In progress", mark: .running, under: "Waiting for @james"))
         XCTAssertEqual(try Self.row(Self.answer(state: "failed", error: "You closed the page before it finished."), me: "sam"),
                        .init(word: "Failed", mark: .failed, under: "@james closed the page before it finished."))
-        XCTAssertEqual(try Self.row(Self.answer(state: "failed", expired: true), me: "sam"), .init(word: "Expired", mark: .quiet("clock")))
+        XCTAssertEqual(try Self.row(Self.answer(state: "failed", expired: true), me: "sam"),
+                       .init(word: "Expired", mark: .quiet("clock"), under: "Nobody finished it in time"))
         XCTAssertEqual(try Self.row(Self.answer(state: "running"), me: nil).button, nil)
     }
 
@@ -128,6 +129,8 @@ final class CommandCardTests: XCTestCase {
         XCTAssertEqual(CommandCard.answerRow(failed, me: "james"), .init(word: "Failed", mark: .failed, under: "No such sheet."))
         let cancelled = try XCTUnwrap(try Self.message(Self.card(78, "x", Self.answer(state: "failed", cancelled: true, form: nil, label: nil))).extensionAnswer)
         XCTAssertEqual(CommandCard.answerRow(cancelled, me: "james"), .init(word: "Cancelled", mark: .quiet("minus.circle")))
+        let expired = try XCTUnwrap(try Self.message(Self.card(78, "x", Self.answer(state: "failed", expired: true, form: nil, label: nil))).extensionAnswer)
+        XCTAssertEqual(CommandCard.answerRow(expired, me: "james"), .init(word: "Expired", mark: .quiet("clock"), under: "Nobody finished it in time"))
     }
 
     func testAnAnswerCachedBeforeTheseFieldsStillDecodes() throws {
@@ -154,6 +157,64 @@ final class CommandCardTests: XCTestCase {
         XCTAssertEqual(d.post, 77)
         XCTAssertEqual(d.channel, 649)
         XCTAssertNil(CommandCard.formAgain(a, post: 77, channel: 649, forms: [client]), "its form on no machine now: nothing opens")
+    }
+
+    // MARK: the slow link and the button's size (loupe, 649 [116290] and [116304])
+
+    func testTheSendButtonSpinsOnlyWhileASlowCoreAnswers() async throws {
+        final class Box { var now = false; var ever = false }
+        let box = Box()
+        let opening = Binding(get: { box.now }, set: { box.now = $0; if $0 { box.ever = true } })
+        _ = await CommandCard.whileSlow(opening, after: .milliseconds(400)) { 77 }
+        XCTAssertFalse(box.ever, "a quick answer never flickers it")
+        let post = await CommandCard.whileSlow(opening, after: .milliseconds(100)) { () async -> Int in
+            try? await Task.sleep(for: .milliseconds(600))
+            XCTAssertTrue(box.now, "a slow answer shows the spinner while it waits")
+            return 77
+        }
+        XCTAssertEqual(post, 77)
+        XCTAssertFalse(box.now, "it stops once the form opens")
+        struct Refused: Error {}
+        do {
+            _ = try await CommandCard.whileSlow(opening, after: .milliseconds(50)) { () async throws -> Int in
+                try? await Task.sleep(for: .milliseconds(300))
+                throw Refused()
+            }
+            XCTFail("a refusal comes through")
+        } catch is Refused {}
+        XCTAssertFalse(box.now, "and once the line comes back")
+    }
+
+    func testTheCompactButtonIsSmallButTapsAt44Points() {
+        func size(_ wide: Bool, _ type: DynamicTypeSize = .large) -> CGSize {
+            UIHostingController(rootView: Button("Cancel") {}.buttonStyle(CommandCard.CompactButton(wide: wide)).dynamicTypeSize(type))
+                .sizeThatFits(in: CGSize(width: 400, height: 400))
+        }
+        XCTAssertGreaterThanOrEqual(size(false).height, 44)
+        XCTAssertGreaterThanOrEqual(size(false).width, 44)
+        XCTAssertLessThan(size(false).width, 120, "it fits its word, not the card")
+        XCTAssertGreaterThanOrEqual(size(true, .accessibility5).height, 44)
+    }
+
+    /// "/rota add work sk-ant-…": the box keeps it and says so, the label as typed and never the rest (loupe, 649 [116375])
+    func testAKeyAfterAFormVerbStaysInTheBox() {
+        let forms = [ExtensionForm(ext: "rota", machine: "mac-m4", form: CredentialForm(id: "account", title: "Claude account", item: "rota.{label}"))]
+        let rota = BoardCommand(name: "rota", usage: "/rota <add> …", summary: "Rota", args: [], extensionID: "rota",
+                                verbs: [.init(name: "add", summary: "Add an account", form: "account"),
+                                        .init(name: "connect", summary: "Connect one", form: "account")])
+        let said = ExtensionForms.keyInLine("/rota add work sk-ant-api03-secret", forms: forms, commands: [rota])
+        XCTAssertEqual(said, "Put the key in the form, not here: /rota add work")
+        XCTAssertFalse(said?.contains("sk-ant") ?? true)
+        XCTAssertEqual(ExtensionForms.keyInLine("/rota connect Work  sk-ant-x\n", forms: forms, commands: [rota]),
+                       "Put the key in the form, not here: /rota connect Work", "a verb that names a form, the label as typed")
+        XCTAssertEqual(ExtensionForms.keyInLine("/rota add work sk-ant x y", forms: forms), "Put the key in the form, not here: /rota add work",
+                       "the app's own /rota add, with no menu")
+        XCTAssertNil(ExtensionForms.keyInLine("/rota add work", forms: forms, commands: [rota]), "only a label: the form opens")
+        XCTAssertNil(ExtensionForms.keyInLine("/rota add work ", forms: forms, commands: [rota]))
+        XCTAssertNil(ExtensionForms.keyInLine("/rota usage last week", forms: forms, commands: [rota]), "not a form verb: posted")
+        XCTAssertNil(ExtensionForms.keyInLine("/gdrive add work sk-x", forms: forms), "no form for it here")
+        XCTAssertNil(ExtensionForms.keyInLine("/secrets add NAME value", forms: forms), "/secrets has its own way")
+        XCTAssertNil(ExtensionForms.keyInLine("we ran /rota add work sk-x", forms: forms), "only a line that starts with it")
     }
 
     // MARK: what the app sends

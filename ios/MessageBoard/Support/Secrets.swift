@@ -1276,8 +1276,8 @@ extension View {
     /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box. `kept`: the open
     /// form kept outside the box (the Mac), which it's made again from.
     func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, channel: Int?, thread: Int? = nil, kept: KeptSecretForm? = nil,
-                        post: @escaping (String) -> Void) -> some View {
-        modifier(SecretCommands(text: text, draft: draft, channel: channel, thread: thread, kept: kept, post: post))
+                        opening: Binding<Bool>? = nil, post: @escaping (String) -> Void) -> some View {
+        modifier(SecretCommands(text: text, draft: draft, channel: channel, thread: thread, kept: kept, opening: opening, post: post))
     }
 }
 
@@ -1289,6 +1289,8 @@ private struct SecretCommands: ViewModifier {
     /// the thread the box is in (MB-1190): a form's command leaves its card there
     var thread: Int? = nil
     let kept: KeptSecretForm?
+    /// the box's send button, a spinner while a form's command waits on a slow core (MB-1190)
+    var opening: Binding<Bool>? = nil
     let post: (String) -> Void
 
     func body(content: Content) -> some View {
@@ -1303,7 +1305,7 @@ private struct SecretCommands: ViewModifier {
                     if let label = ExtensionForms.label(now, commands: model.boardCommands) { d.label = label }
                     d.channel = channel
                     // its card first, where it's typed, then the form (MB-1190)
-                    CommandCard.open(d, typed: now, thread: thread, model: model, text: $text, draft: $draft)
+                    CommandCard.open(d, typed: now, thread: thread, model: model, text: $text, draft: $draft, opening: opening)
                 }
             }
             .onChange(of: draft?.id) { _, _ in

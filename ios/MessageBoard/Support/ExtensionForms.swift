@@ -325,6 +325,18 @@ enum ExtensionForms {
         return slug.isEmpty ? nil : slug
     }
 
+    /// "/rota add work sk-ant-…": a form verb with more than a label after it, likely a key typed where it would be posted
+    /// (loupe, channel 649 [116375]). The box keeps it, never sends it, and says this under it: the label as typed, never
+    /// the rest. Nil for anything else, a form verb with only its label included.
+    static func keyInLine(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> String? {
+        guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .prefixMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")\s+\S/) else { return nil }
+        let ext = String(m.1), verb = String(m.2)
+        guard ext != "secrets", ext != "secret", forms.contains(where: { $0.ext == ext }),
+              formVerb(ext, verb, commands) != nil || verb == "add" else { return nil }
+        return "Put the key in the form, not here: /\(ext) \(verb) \(m.3)"
+    }
+
     /// The command as you type it: the box hands over once it names a form (an only one counts) and
     /// a space follows, so nothing after it is posted.
     static func ready(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {

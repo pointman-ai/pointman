@@ -804,12 +804,18 @@ struct Composer: View {
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
     @State private var privateRun: PrivateRun?
     @State private var machinePick: MachinePick?      // an extension's command on several machines: which (EXT-197)
+    /// a form's command waiting on a slow core: the send button is the spinner until the form opens (MB-1190)
+    @State private var opening = false
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
     /// A channel's reply goes while its files upload (the outbox sends it once they're in: MB-242).
+    /// "/rota add work sk-ant-…": a key typed after a form verb stays in the box, never posted (MB-1190)
+    private var keyInLine: String? {
+        text.hasPrefix("/") ? ExtensionForms.keyInLine(text, forms: model.extensionForms, commands: model.boardCommands) : nil
+    }
     private var canSend: Bool {
-        !sending && (sendsWhileUploading || !uploading) && failed == 0
+        keyInLine == nil && !sending && (sendsWhileUploading || !uploading) && failed == 0
             && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || pending.contains { $0.result != nil || sendsWhileUploading })
     }
@@ -853,7 +859,8 @@ struct Composer: View {
                     if let taken = SecretDraft.taken(from: text, model: model, channel: mentions.channel) {
                         let typed = text
                         text = ""                         // never posted: a form's command leaves its card (MB-1190)
-                        CommandCard.open(taken, typed: typed, thread: mentions.thread, model: model, text: $text, draft: $secret)
+                        CommandCard.open(taken, typed: typed, thread: mentions.thread, model: model, text: $text, draft: $secret,
+                                         opening: $opening)
                         return
                     }
                     if let name = PrivateCommands.name(text, commands: model.boardCommands) {
@@ -871,7 +878,7 @@ struct Composer: View {
                     if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
                 } label: {
                     Group {
-                        if sending || (uploading && !sendsWhileUploading) { MarkLoader() } else {
+                        if sending || opening || (uploading && !sendsWhileUploading) { MarkLoader() } else {
                             Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
                         }
                     }
@@ -880,13 +887,21 @@ struct Composer: View {
                 .disabled(!canSend)
                 .tint(Tone.highlight)                    // the primary action: white by night, black by day (brand v2)
                 .accessibilityIdentifier("send")
-                .accessibilityLabel("Send")
+                .accessibilityLabel(opening ? "Opening the form" : "Send")
             }
             .padding(.horizontal, 8)
+            if let keyInLine {
+                Label(keyInLine, systemImage: "key")
+                    .font(.footnote).foregroundStyle(Tone.warm)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier("composer-key-in-line")
+            }
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
-        .secretCommands($text, draft: $secret, channel: mentions.channel, thread: mentions.thread) { line in
+        .secretCommands($text, draft: $secret, channel: mentions.channel, thread: mentions.thread, opening: $opening) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()
