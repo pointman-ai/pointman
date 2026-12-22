@@ -26,6 +26,8 @@ pub mod harnesses;
 pub mod common;
 pub mod disk; // MB-746
 pub mod fseventsd;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // only a Linux node reports it
+pub mod linger; // MB-1189
 pub mod mcp;
 pub mod report;
 

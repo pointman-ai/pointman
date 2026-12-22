@@ -122,6 +122,20 @@ pub type OtherAccounts = Arc<dyn Fn() -> std::collections::HashSet<String> + Sen
 /// [`Options::workspace_mcp`]: their parts, read off the runtime (it reads node-allow.toml and opens secrets).
 pub type WorkspaceMcp = Arc<dyn Fn() -> Vec<Part> + Send + Sync>;
 
+/// Part `linger`, for a node systemd runs on Linux (MB-1189): with lingering off, it stops when its user's last
+/// session ends. None elsewhere.
+fn linger_part(runner: &dyn common::Runner) -> Option<Part> {
+    #[cfg(target_os = "linux")]
+    if super::supervised() {
+        // SAFETY: getuid has no preconditions and can't fail
+        let uid = unsafe { libc::getuid() };
+        let user = std::env::var("USER").unwrap_or_else(|_| uid.to_string());
+        return super::linger::part(runner, uid, &user, super::linger::nixos());
+    }
+    let _ = runner;
+    None
+}
+
 /// What the last check found of the machine's own login, for its records (accounts.rs).
 #[derive(Default, Clone)]
 pub struct AccountsSeen {
@@ -346,7 +360,7 @@ impl Health {
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
         let (profiles, machine) = (self.o.missing_profiles.lock().unwrap().clone(), self.o.machine.clone());
         let workspace = self.o.workspace_mcp.clone();
-        let (harnesses, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
+        let (harnesses, behaviors, servers, seen, linger) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
             let mut behaviors = startup_upgrade_parts(&dir, &state, startup_failures);
             behaviors.extend(behavior_parts(&dir, &state));
@@ -355,7 +369,9 @@ impl Health {
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
             let mut servers = mcp::parts(&env);
             servers.extend(workspace.map(|w| w()).unwrap_or_default());
-            (harnesses, behaviors, servers, seen)
+            // lingering, for a node systemd runs on Linux (MB-1189): off, it stops when its user's sessions end
+            let linger = linger_part(&*env.runner);
+            (harnesses, behaviors, servers, seen, linger)
         })
         .await
         .unwrap_or_default();
@@ -364,6 +380,7 @@ impl Health {
         out.extend(account.map(|p| p.value()));
         *self.accounts.lock().unwrap() = seen;
         out.extend(behaviors.iter().map(Part::value));
+        out.extend(linger.map(|p| p.value()));
         if let Some(x) = &self.o.extensions {
             out.extend(x.health_parts().await);
         }

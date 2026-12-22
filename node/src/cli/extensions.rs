@@ -2682,6 +2682,13 @@ fn upgrade_node(here: &Here) -> (bool, bool) {
         Err(e) => println!("  `pointman` isn't linked to {}: {e}", binary.display()),
     }
     let service = node_service(&config::home());
+    // a node systemd runs gets lingering, so it runs on after its user's last session ends (MB-1189)
+    if service.is_some() && !cfg!(target_os = "macos") {
+        let p = super::setup::Places::here();
+        if let Some(said) = super::setup::linger(&p, &mut super::setup::Real, crate::health::linger::nixos()) {
+            println!("  {said}");
+        }
+    }
     let mut restart = !same;
     let mut another_build = false;
     // before MB-286 the Rust node's job ran ~/.local/bin/mb-node: what's installed beside it isn't what runs
