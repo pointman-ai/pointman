@@ -256,11 +256,14 @@ struct NewPaneMenu: View {
 }
 
 /// What a new pane can be: what the chooser has, a channel only where the list beside it can fill one (the iPad's tiles).
+/// `channels` false: none, as on the open Duo, whose channels open on the left (MB-1187; James: "The right side is
+/// reserved for other panes").
 struct NewPaneItems: View {
     @Environment(TouchTiles.self) private var tiles
+    var channels = true
 
     var body: some View {
-        ForEach(TileChooser.contents.filter { $0.kind != .channel || !tiles.stacked }, id: \.self) { content in
+        ForEach(TileChooser.contents.filter { $0.kind != .channel || channels && !tiles.stacked }, id: \.self) { content in
             Button { open(content) } label: { Label(content.label, systemImage: content.symbol) }
         }
         ForEach(ExtensionPanes.menu) { pick in

@@ -1744,6 +1744,23 @@ extension RenderTests {
                 opener.accessibilityActivate()
                 try await Task.sleep(for: .milliseconds(1500))
                 try still()
+                // what the open menu offers, by label, in every window over the app
+                func labels(_ o: NSObject, depth: Int = 0) -> [String] {
+                    guard depth < 80 else { return [] }
+                    var kids = (o.accessibilityElements as? [NSObject]) ?? []
+                    let n = o.accessibilityElementCount()
+                    if kids.isEmpty, n != NSNotFound, n > 0 { kids = (0..<n).compactMap { o.accessibilityElement(at: $0) as? NSObject } }
+                    if let v = o as? UIView { kids += v.subviews.filter { v in !kids.contains { $0 === v } } }
+                    return [o.accessibilityLabel ?? ""] + kids.flatMap { labels($0, depth: depth + 1) }
+                }
+                let offered = Set(scene.windows.filter { !$0.isHidden }.flatMap { labels($0) })
+                if name == "menu" {                     // the panes, but no channel: channels open on the left (MB-1187)
+                    XCTAssertTrue(offered.contains("Terminal"), "the rail's menu is open: \(offered.sorted())")
+                    XCTAssertFalse(offered.contains("Channel"), "the rail's menu has no Channel")
+                } else {
+                    XCTAssertTrue(offered.contains("New Message"), "the left menu is open: \(offered.sorted())")
+                    XCTAssertTrue(offered.isDisjoint(with: ["Terminal", "Traces", "Workflows"]), "the left menu has no panes: \(offered.sorted())")
+                }
             }
         }
     }

@@ -228,10 +228,11 @@ private struct OneRail: View {
         .accessibilityIdentifier("one-rail-bar")
     }
 
-    /// New pane (MB-1188): the left page's + had it. Its key, New Panel's (⌘D), heads the menu.
+    /// New pane (MB-1188): the left page's + had it. Its key, New Panel's (⌘D), heads the menu. No channel: those open
+    /// on the left.
     private var add: some View {
         Menu {
-            Section(Keys.shared.menuKey("panels.new").map { "New Pane  \($0.symbol)" } ?? "New Pane") { NewPaneItems() }
+            Section(Keys.shared.menuKey("panels.new").map { "New Pane  \($0.symbol)" } ?? "New Pane") { NewPaneItems(channels: false) }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 20))
