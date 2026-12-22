@@ -21,7 +21,9 @@ struct PaneBlock: Identifiable, Hashable {
         case stat(label: String, value: String, delta: String?, tone: PaneTone?)
         case meter(label: String, value: Double, max: Double, tone: PaneTone?, note: String?)
         case table(columns: [Column], rows: [Row], tap: Bool)
-        case list(items: [Item], tap: Bool, more: Bool, limit: Int? = nil, style: ListStyle = .rows)
+        /// with `limit` and `page` (EXT-231): the first `limit`, then "Show N more" opens pages of `page` with Previous and Next,
+        /// as a spawn roster does (RosterPager); `limit` alone: then "Show all N"
+        case list(items: [Item], tap: Bool, more: Bool, limit: Int? = nil, style: ListStyle = .rows, page: Int? = nil)
         /// a number in a ring, as Today's (TodayRing)
         case ring(Ring)
         /// rows with a tick: Today's todos
@@ -354,10 +356,13 @@ private struct Reading {
             try f.unique(items.map(\.id), "item")
             let limit = try f.may("limit", \.wholeInt, "a whole number")
             guard limit.map({ $0 >= 1 }) ?? true else { throw Unfit(why: "limit must be 1 or more") }
+            let page = try f.may("page", \.wholeInt, "a whole number")
+            guard page.map({ (1...100).contains($0) }) ?? true else { throw Unfit(why: "page must be from 1 to 100") }
             return .list(items: items, tap: try f.may("tap", \.bool, "true or false") ?? false,
                          more: try f.may("more", \.bool, "true or false") ?? false, limit: limit,
                          // a style from a newer vocabulary: rows, not a fault
-                         style: try f.may("style", \.string, "rows, cards or lines").map { PaneBlock.ListStyle(rawValue: $0) ?? .rows } ?? .rows)
+                         style: try f.may("style", \.string, "rows, cards or lines").map { PaneBlock.ListStyle(rawValue: $0) ?? .rows } ?? .rows,
+                         page: page)
         case "ring":
             let fill = try f.need("fill", \.double, "a number from 0 to 1")
             guard fill.isFinite else { throw Unfit(why: "fill must be a number from 0 to 1") }

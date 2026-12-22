@@ -18360,6 +18360,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/List/more`.
             internal var more: Swift.Bool?
+            /// with limit: "Show more" opens pages of this many, with Previous and Next, as a spawn roster does (EXT-231); unset: "Show all N" as before
+            ///
+            /// - Remark: Generated from `#/components/schemas/List/page`.
+            internal var page: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/List/style`.
             internal var style: Components.Schemas.ListStyle?
             /// a row with no link sends `tap` (panels only)
@@ -18372,18 +18376,21 @@ extension Components {
             ///   - items:
             ///   - limit: show that many, then "Show all N"
             ///   - more: reaching the end sends `scroll_end` (panels only)
+            ///   - page: with limit: "Show more" opens pages of this many, with Previous and Next, as a spawn roster does (EXT-231); unset: "Show all N" as before
             ///   - style:
             ///   - tap: a row with no link sends `tap` (panels only)
             internal init(
                 items: [Components.Schemas.ListItem]? = nil,
                 limit: Swift.Int32? = nil,
                 more: Swift.Bool? = nil,
+                page: Swift.Int32? = nil,
                 style: Components.Schemas.ListStyle? = nil,
                 tap: Swift.Bool? = nil
             ) {
                 self.items = items
                 self.limit = limit
                 self.more = more
+                self.page = page
                 self.style = style
                 self.tap = tap
             }
@@ -18391,6 +18398,7 @@ extension Components {
                 case items
                 case limit
                 case more
+                case page
                 case style
                 case tap
             }
@@ -35307,10 +35315,18 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/UpdatePostRequest`.
         internal struct UpdatePostRequest: Codable, Hashable, Sendable {
+            /// The extension whose post it is, edited by the node that runs it: only its own robot's post (EXT-231). Only that node may set it, and a node's token edits only with it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdatePostRequest/asExtension`.
+            internal var asExtension: Components.Schemas.ExtensionRef?
             /// What it says now, in order, at least one block.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdatePostRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]
+            /// Pages outside Pointman it links now, by their https link, replacing its chips; none given: they stay (EXT-231).
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdatePostRequest/links`.
+            internal var links: [Swift.String]?
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdatePostRequest/post`.
@@ -35320,20 +35336,28 @@ extension Components {
             /// Creates a new `UpdatePostRequest`.
             ///
             /// - Parameters:
+            ///   - asExtension: The extension whose post it is, edited by the node that runs it: only its own robot's post (EXT-231). Only that node may set it, and a node's token edits only with it.
             ///   - blocks: What it says now, in order, at least one block.
+            ///   - links: Pages outside Pointman it links now, by their https link, replacing its chips; none given: they stay (EXT-231).
             ///   - post: The post.
             ///   - workspace:
             internal init(
+                asExtension: Components.Schemas.ExtensionRef? = nil,
                 blocks: [Components.Schemas.Block],
+                links: [Swift.String]? = nil,
                 post: Components.Schemas.PostRef,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.asExtension = asExtension
                 self.blocks = blocks
+                self.links = links
                 self.post = post
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case asExtension
                 case blocks
+                case links
                 case post
                 case workspace
             }

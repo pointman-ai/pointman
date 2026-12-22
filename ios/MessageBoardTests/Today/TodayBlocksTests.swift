@@ -39,12 +39,12 @@ final class TodayBlocksTests: XCTestCase {
             .init(id: "todo_1", text: "Book the dentist", done: false),
             .init(id: "todo_2", text: "Read today.md", done: true, link: "messageboard://channel/7945")], add: "Add a todo", reorder: true)))
         XCTAssertEqual(byID["plain"]?.kind, .checklist(.init(items: [], add: nil, reorder: false)), "add: null is no field")
-        guard case .list(let items, false, false, 3, .cards)? = byID["needs"]?.kind else { return XCTFail("cards") }
+        guard case .list(let items, false, false, 3, .cards, nil)? = byID["needs"]?.kind else { return XCTFail("cards") }
         XCTAssertEqual(items, [.init(id: "post_812", title: "UI/UX", subtitle: "which one?", badge: "Decision", icon: "hand.point.up.left.fill",
                                      tone: .warm, link: "messageboard://channel/649?post=812", avatar: "boardsmith",
                                      at: "2026-10-12T02:14:00Z", context: "DM", note: "1. A   2. B",
                                      swipe: [.init(id: "done", title: "Done", tone: .done)])])
-        guard case .list(_, _, _, nil, .rows)? = byID["future"]?.kind else { return XCTFail("a style it doesn't know is rows") }
+        guard case .list(_, _, _, nil, .rows, nil)? = byID["future"]?.kind else { return XCTFail("a style it doesn't know is rows") }
     }
 
     func testTheirFaultsAreSaid() {

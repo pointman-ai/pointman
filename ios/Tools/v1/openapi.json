@@ -11361,6 +11361,11 @@
       "description": "reaching the end sends `scroll_end` (panels only)",
       "type": "boolean"
      },
+     "page": {
+      "description": "with limit: \"Show more\" opens pages of this many, with Previous and Next, as a spawn roster does (EXT-231); unset: \"Show all N\" as before",
+      "format": "int32",
+      "type": "integer"
+     },
      "style": {
       "$ref": "#/components/schemas/ListStyle"
      },
@@ -22769,10 +22774,21 @@
    },
    "UpdatePostRequest": {
     "properties": {
+     "asExtension": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "The extension whose post it is, edited by the node that runs it: only its own robot's post (EXT-231). Only that node may set it, and a node's token edits only with it."
+     },
      "blocks": {
       "description": "What it says now, in order, at least one block.",
       "items": {
        "$ref": "#/components/schemas/Block"
+      },
+      "type": "array"
+     },
+     "links": {
+      "description": "Pages outside Pointman it links now, by their https link, replacing its chips; none given: they stay (EXT-231).",
+      "items": {
+       "type": "string"
       },
       "type": "array"
      },
