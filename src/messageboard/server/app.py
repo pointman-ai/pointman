@@ -190,6 +190,9 @@ class RequestPatch(BaseModel):
     progress: float | None = None
     message: str | None = None
     result: dict[str, Any] | None = None
+    # a node's alone: its tool call stopped waiting for this job without the answer (it gave up, or its session went;
+    # EXT-245), so the notice the job held back for it is posted: now if the job has ended, else when it does
+    unheard: bool | None = None
 
 
 class ClaimIn(BaseModel):
@@ -2126,6 +2129,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                             or body.result is not None):
             # only a node reports a job's progress and result: an app (whatever its role) can cancel
             raise HTTPException(403, "an app can only cancel requests")
+        if body.unheard:
+            if not node_binding.is_node(p):
+                raise HTTPException(403, "only a node says a job's answer went unheard")
+            with db.transaction(conn):
+                conn.execute("UPDATE requests SET waited_until = NULL WHERE id = ?", (rid,))
+                # as the machine that ran it, when it's known: the asker's own node says this
+                ran = conn.execute("SELECT member_id FROM tokens WHERE name = ? ORDER BY id DESC LIMIT 1",
+                                   (r["claimed_by"],)).fetchone()
+                waking.job_ended(conn, rid, ran[0] if ran else p.member_id, lambda: job_kinds(conn, r), unheard=True)
+            return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone(), p, conn)
         if body.progress is not None and not 0 <= body.progress <= 100:
             # a percentage, as the node sends it and splits.py counts it: the apps draw it as a bar
             raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")

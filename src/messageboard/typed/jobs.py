@@ -74,7 +74,8 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
         j = job_pb(x.c, split(req, params, x))
         return svc.CreateJobResponse(job=j, linked=linked(x, j))
     b = body(NewJob, kind=req.job.kind, params=params,
-             machine=req.job.machine.name if req.job.HasField("machine") else None)
+             machine=req.job.machine.name if req.job.HasField("machine") else None,
+             waited_for=req.waited_for.ToTimedelta().total_seconds() if req.HasField("waited_for") else None)
     j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
                                     w=x.w, p=x.p, c=x.c))
     return svc.CreateJobResponse(job=j, linked=linked(x, j))

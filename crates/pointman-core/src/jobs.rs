@@ -389,6 +389,11 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
         return Err(ApiError::to_python("a job given more than its kind, params and machine's name"));
     }
     create_rules(&req, &job)?;
+    // how long its asker waits for its end itself (EXT-245): until then it ends without a notice (waking.py)
+    let waited = req.waited_for.as_option().map(|d| d.seconds as f64 + f64::from(d.nanos) / 1e9);
+    if waited.is_some_and(|s| !(0.0..=86400.0).contains(&s)) {
+        return Err(ApiError::to_python("a wait out of its bounds"));
+    }
     let w = call.workspace(&req.workspace).await?;
     let kind = job.kind.clone();
     let name = machine.map(|m| m.name.clone()).filter(|n| !n.is_empty());
@@ -509,8 +514,8 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
         None => tx
             .query_one(
                 "INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at, \
-                 updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
-                &[&kind, &crate::py::dumps(&params, true), &by, &me, &machine_id, &w.id, &t],
+                 updated_at, waited_until) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING id",
+                &[&kind, &crate::py::dumps(&params, true), &by, &me, &machine_id, &w.id, &t, &waited.map(|s| t + s)],
             )
             .await?
             .get(0),

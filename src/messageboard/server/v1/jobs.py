@@ -110,11 +110,11 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
     def make():
         t = core_db.now()
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
-                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                           RETURNING id""",
+                                                 created_at, updated_at, waited_until)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, core_db.dumps(params), p.handle, p.member_id,
                          node_binding.known_machine_in(c, w.id, body.machine), w.id, t,
-                         t)).fetchone()[0]
+                         t, None if body.waited_for is None else t + body.waited_for)).fetchone()[0]
         return job_out(c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)
 

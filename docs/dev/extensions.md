@@ -978,7 +978,12 @@ shipwright's part; what it needs from the manifest:
   `create_job` for the command on that machine as the session's agent, through core, so lanes, audit
   and job lists are as for any job. `returns = "result"` waits for the job (the node itself hears it
   end) and answers with its result's `text` (else the result as JSON), or its failure as an error;
-  `accepted` answers with the job's id at once. **On another machine** (EXT-238): a tool with
+  `accepted` answers with the job's id at once. A `result` call hands the answer over itself, so it
+  tells `create_job` how long it waits (`waited_for`) and core posts the agent no notice of a job
+  that ends within it (EXT-245). A call that stops waiting without handing its answer over (it gave
+  up after 10 minutes, or its session had gone) says so on the job (`PATCH /v1/node/requests/{id}`
+  `{"unheard": true}`), and core's notice comes after all: at once for a job that has ended, else
+  when it ends. `accepted` tools and a plain `create_job` get their notice as before. **On another machine** (EXT-238): a tool with
   `machine = true` gains an optional `machine` in its input schema (a machine's name, as `list_nodes`
   gives it). The node takes it out of the arguments, so the command never sees it, and gives it to
   `create_job`; left out, the job is for the agent's own machine. The command can't have a `machine`

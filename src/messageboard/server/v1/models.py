@@ -1686,6 +1686,8 @@ class NewJob(BaseModel):
     kind: str = Field(min_length=1, max_length=80)
     params: dict = {}
     machine: str | None = Field(None, max_length=64)
+    waited_for: float | None = Field(None, ge=0, le=86400, description="seconds its asker waits for its end itself: "
+                                     "ending within them, it posts its asker no notice (EXT-245)")
 
 
 class ChannelFileOut(BaseModel):

@@ -254,7 +254,7 @@ async fn answer_while(line: &str, ctx: &Ctx, gone: watch::Receiver<bool>) -> Str
                 None => None,
             };
             if result.is_none() {
-                result = crate::agent_tools::call(ctx, &headers, name, arguments).await;
+                result = crate::agent_tools::call(ctx, &headers, name, arguments, &gone).await;
             }
             if let Some(result) = result {
                 let answer = serde_json::json!({"jsonrpc": "2.0", "id": rpc.id, "result": result});

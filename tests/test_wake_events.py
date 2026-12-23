@@ -390,6 +390,55 @@ def test_a_jobs_end_quotes_its_result(core):
     assert waking.job_quote(1, {"text": "a ``` b"}) == "````\na ``` b\n````"
 
 
+def test_a_job_its_asker_waits_for_ends_quietly_unless_the_wait_stops_unheard(core):
+    """EXT-245 (cutool, [120959]): a node's tool call that answers with its job's result got the machine's word on
+    the job too, a DM for every step. A job made with `waited_for` ends without a word inside that wait, done or
+    failed. The word still comes when the wait is over before the job is, and when the node says the wait stopped
+    without the answer (`unheard`: it gave up, or the session went): at once for a job that has ended, at its end for
+    one still going. A job made without it is said as before."""
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+    online(c, mac)
+
+    def step(**more) -> int:
+        text, err = call(c, scene, "create_job", kind="blender.render", channel=f"ch_{loft['channel_id']}",
+                         params={"extension": {"file": "pointman://asset/5", "frames": "1-10"}}, **more)
+        assert not err, text
+        return job_id(text)
+
+    def report(rid: int, who=None, **said) -> int:
+        return c.patch(f"/api/requests/{rid}", headers=who or mac, json=said).status_code
+
+    with node(c, mac):
+        warm(c, james, ch)
+        loft = thread(c, james, "Loft", "the whole shot")
+        root = loft["id"]
+        time.sleep(0.5)
+        before = posts(core, root)
+        ok, bad = step(waited_for="600s"), step(waited_for="10m")
+        assert report(ok, status="done", message="clicked Save", result={"text": "clicked Save"}) == 200
+        assert report(bad, status="failed", message="no such window") == 200
+        assert posts(core, root) == before                    # its tool call has the answer: not a word
+        # the wait stopped without it, the job over already: said now, and once
+        assert report(bad, james, unheard=True) == 403        # a node's alone to say
+        assert report(bad, unheard=True) == 200
+        assert posts(core, root)[len(before):] == [("mac", f"@scene blender.render (job {bad}) failed: no such window")]
+        assert report(bad, unheard=True) == 200
+        assert len(posts(core, root)) == len(before) + 1
+        # stopped while the job's still going: said when it ends
+        going = step(waited_for="600s")
+        assert report(going, unheard=True) == 200
+        assert len(posts(core, root)) == len(before) + 1
+        assert report(going, status="done", message="clicked Save") == 200
+        assert posts(core, root)[-1] == ("mac", f"@scene blender.render (job {going}) is done: clicked Save")
+        # a wait that's over before the job is (the call gave up), and a job nobody waits for: said as before
+        late, plain = step(waited_for="0s"), step()
+        time.sleep(0.05)
+        assert report(late, status="done", message="late") == 200 and report(plain, status="done", message="plain") == 200
+        assert [body for _, body in posts(core, root)[-2:]] == [f"@scene blender.render (job {late}) is done: late",
+                                                                f"@scene blender.render (job {plain}) is done: plain"]
+
+
 def test_a_persons_reply_in_its_thread_naming_the_agent_wakes_it(core):
     """PFE-40 ([14209]): James's "it's fine you merge @resolvedoc" answered resolvedoc's post in its thread: a
     mention, a reply to its post and a thread it follows, all at once. It wakes the agent, as a mention, with its

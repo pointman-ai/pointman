@@ -185,6 +185,10 @@ fn setup_as(dir: &Scratch, id: &str) {
 }
 
 fn start(dir: &Scratch, core: &Mock) -> Node {
+    start_env(dir, core, &[])
+}
+
+fn start_env(dir: &Scratch, core: &Mock, more: &[(&str, &Path)]) -> Node {
     let config = dir.path("agent.toml");
     let allow = dir.path("allow.toml");
     let state = dir.path("state");
@@ -195,7 +199,8 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
         &core.url(),
         TOKEN,
         &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
-        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_PYTHON", py), ("POINTMAN_EXTENSIONS_SDK", &sdk)],
+        &[&[("POINTMAN_AGENT_STATE", state.as_path()), ("POINTMAN_EXTENSIONS_PYTHON", py), ("POINTMAN_EXTENSIONS_SDK", &sdk)], more]
+            .concat(),
     )
 }
 
@@ -1390,6 +1395,60 @@ machine = true
     assert!(!here.is_empty() && here != "studio", "{made}");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 763, "kind": "demo.echo", "params": {"job": 763}}))).unwrap();
     assert_eq!(waiting.await.unwrap()["body"]["result"]["content"][0]["text"], "echo");
+}
+
+/// EXT-245: a `result` call hands its job's answer over itself, so it tells create_job how long it waits and core
+/// posts the agent no notice meanwhile. A call that stops waiting without handing the answer over says so on the job
+/// (`unheard`), which brings core's notice back: one that gave up, and one whose session had gone when the job ended.
+#[tokio::test]
+async fn a_result_tool_says_when_its_answer_went_unheard() {
+    let dir = Scratch::new("unheardtool");
+    setup(&dir);
+    let extra = "\n[[tools]]\nname = \"demo_echo\"\ncommand = \"demo.echo\"\ndescription = \"Echo\"\n\
+                 returns = \"result\"\nmachine = true\n";
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), format!("{MANIFEST}{extra}")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start_env(&dir, &core, &[("POINTMAN_TOOL_WAIT_MS", Path::new("2500"))]);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let sock = node.socket.clone();
+    let call = |id: u64, job: i64| {
+        let sock = sock.clone();
+        let args = json!({"job": job, "machine": "studio"});
+        tokio::spawn(async move {
+            session_rpc(&sock, id, "tools/call", json!({"name": "demo_echo", "arguments": args})).await
+        })
+    };
+    let ended = |job: i64| {
+        json!({"t": "job_ended", "id": job, "kind": "demo.echo", "status": "done", "message": "ok", "result": {"text": "hi"}})
+    };
+    let unheard = |job: i64| move |f: &Value| {
+        f["method"] == "PATCH" && f["path"].as_str().is_some_and(|p| p.ends_with(&format!("/requests/{job}")))
+    };
+
+    // answered: the wait is said to core, and nothing more
+    let waiting = call(1, 790);
+    let made = core.call(10.0, |f| f["body"]["params"]["name"] == "create_job").await.expect("create_job");
+    assert_eq!(made["body"]["params"]["arguments"]["waited_for"], "2.5s", "{made}");
+    ctl.send(Ctl::Send(ended(790))).unwrap();
+    assert_eq!(waiting.await.unwrap()["body"]["result"]["content"][0]["text"], "hi");
+
+    // its session gone when the job ends: nobody took the answer
+    let waiting = call(2, 791);
+    core.call(10.0, |f| f["body"]["params"]["arguments"]["params"]["extension"]["job"] == 791).await.unwrap();
+    waiting.abort();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ctl.send(Ctl::Send(ended(791))).unwrap();
+    let said = core.call(5.0, unheard(791)).await.unwrap_or_else(|| panic!("no word on 791:\n{}", node.log_text()));
+    assert_eq!(said["body"], json!({"unheard": true}), "{said}");
+
+    // it gave up waiting: the job is still going, and core is told the answer wasn't handed over
+    let got = call(3, 792).await.unwrap();
+    let text = got["body"]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("job_792 is still going on studio"), "{text}");
+    assert_eq!(core.call(5.0, unheard(792)).await.expect("a word on 792")["body"], json!({"unheard": true}));
+    assert!(core.call(0.5, unheard(790)).await.is_none(), "an answered call says nothing more");
 }
 
 fn tool_names(answer: &Value) -> Vec<&str> {
