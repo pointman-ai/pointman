@@ -388,7 +388,8 @@ CREATE TABLE IF NOT EXISTS requests (
     machine_id bigint REFERENCES machines(id),
     workspace_id bigint NOT NULL DEFAULT 1,
     parent_id bigint,
-    post_id bigint
+    post_id bigint,
+    waited_until double precision       -- its asker waits for its end itself until then: no notice (EXT-245)
 );
 CREATE TABLE IF NOT EXISTS agents (
     name text PRIMARY KEY,
@@ -1147,6 +1148,7 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS despawned_by bigint REFERENCES memb
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS waited_until double precision;
 CREATE INDEX IF NOT EXISTS requests_parent ON requests (parent_id);
 -- the open jobs alone, by kind: waking.tick asks for open agents.move jobs every look (agent_moves.moving)
 CREATE INDEX IF NOT EXISTS requests_open ON requests (kind) WHERE status IN ('queued', 'running');

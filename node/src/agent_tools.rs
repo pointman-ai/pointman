@@ -11,6 +11,9 @@
 //!   of the arguments and gives create_job. Core tells this node when such a job ends (stream.rs, a `job_ended` frame
 //!   into the same [`ended`]). A frame can be missed, and an older core sends none: the call then asks GetJob as the
 //!   session's agent, [`ASK_FIRST`] after it began waiting, at each reconnect, and every [`ASK_EVERY`] at the least.
+//! - **No second word on it** (EXT-245): a `result` call tells create_job how long it waits (`waited_for`), and core
+//!   posts the agent no notice for a job that ends within it. A call that stops waiting without handing its answer
+//!   over (it gave up, or its session had gone) says so on the job ([`unheard`]), and core's notice comes after all.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
@@ -18,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 use crate::extensions::AgentTool;
 use crate::socket::Ctx;
@@ -207,8 +210,11 @@ pub async fn call(
     headers: &std::collections::BTreeMap<String, String>,
     name: &str,
     arguments: &Value,
+    gone: &watch::Receiver<bool>,
 ) -> Option<Value> {
-    call_within(ctx, headers, name, arguments, WAIT).await
+    // POINTMAN_TOOL_WAIT_MS (tests): a wait short enough to see a call give up
+    let wait = std::env::var("POINTMAN_TOOL_WAIT_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
+    call_within(ctx, headers, name, arguments, wait.unwrap_or(WAIT), gone).await
 }
 
 async fn call_within(
@@ -217,6 +223,7 @@ async fn call_within(
     name: &str,
     arguments: &Value,
     limit: Duration,
+    gone: &watch::Receiver<bool>,
 ) -> Option<Value> {
     let known = CORE.lock().unwrap().clone();
     let core = match known {
@@ -239,8 +246,12 @@ async fn call_within(
     };
     let remote = !machine.eq_ignore_ascii_case(&ctx.machine);
     // the board's create_job, as this session's agent, for that machine
-    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_job",
+    let mut ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_job",
         "arguments": {"kind": tool.kind, "params": {"extension": args}, "machine": machine}}});
+    if tool.waits {
+        // this call hands the job's answer over itself: core posts no notice of an end within the wait (EXT-245)
+        ask["params"]["arguments"]["waited_for"] = format!("{}s", limit.as_secs_f64()).into();
+    }
     let ask = serde_json::value::to_raw_value(&ask).expect("always encodes");
     let reply = match ctx.stream.call("POST", "/mcp", &serde_json::Map::new(), headers, Some(&ask)).await {
         Ok(r) => r,
@@ -268,6 +279,11 @@ async fn call_within(
         ));
     }
     let over = if remote { wait_remote(ctx, headers, id, limit).await } else { wait_for(id, limit).await };
+    if over.is_none() || *gone.borrow() {
+        // on its own, so a core that can't be reached now never holds up the call's answer
+        let stream = ctx.stream.clone();
+        tokio::spawn(async move { unheard(&stream, id).await });
+    }
     Some(match over {
         None => {
             said(&format!("{name}: job_{id} is still going on {machine}. get_job(job_{id}) says how it ends."), false)
@@ -275,6 +291,14 @@ async fn call_within(
         Some(e) if e.status == "done" => said(&result_text(&e), false),
         Some(e) => said(&format!("{name}: job_{id} {}: {}", e.status, e.message), true),
     })
+}
+
+/// A call stopped waiting for job `id` without handing its answer over: it gave up, or its session had gone by then.
+/// Core is told, so the notice it held back for the call is posted to the agent: now if the job has ended, else
+/// when it does (EXT-245).
+async fn unheard(stream: &crate::stream::Stream, id: i64) {
+    let path = format!("/v1/node/requests/{id}");
+    crate::jobs::patch(stream, &path, &json!({"unheard": true}), &format!("job {id}'s answer unheard")).await;
 }
 
 /// Core's tool names, from one `tools/list` over `/mcp` with the session's headers (and kept as the last list's are).

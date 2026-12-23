@@ -1,4 +1,7 @@
+import datetime
+
 from buf.validate import validate_pb2 as _validate_pb2
+from google.protobuf import duration_pb2 as _duration_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import jobs_pb2 as _jobs_pb2
 from pointman.v1 import options_pb2 as _options_pb2
@@ -52,18 +55,20 @@ class GetJobResponse(_message.Message):
     def __init__(self, job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class CreateJobRequest(_message.Message):
-    __slots__ = ("workspace", "job", "request_id", "split", "channel")
+    __slots__ = ("workspace", "job", "request_id", "split", "channel", "waited_for")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     JOB_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     SPLIT_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    WAITED_FOR_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     job: _jobs_pb2.Job
     request_id: str
     split: bool
     channel: _refs_pb2.ChannelRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., request_id: _Optional[str] = ..., split: _Optional[bool] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
+    waited_for: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., request_id: _Optional[str] = ..., split: _Optional[bool] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., waited_for: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
 
 class CreateJobResponse(_message.Message):
     __slots__ = ("job", "linked")

@@ -9,6 +9,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/jobs.proto";
 import "pointman/v1/options.proto";
@@ -73,6 +74,10 @@ message CreateJobRequest {
   bool split = 5;
   // An extension's command: the channel its result is posted in. (A built-in kind's own params say where it posts.)
   optional ChannelRef channel = 6;
+  // How long its asker waits for its end itself, as a node's tool call that answers with the job's result does
+  // (EXT-245): ending within it, the job posts no notice to its asker, who has the answer already. Left out: a notice
+  // as always. A wait that stops without its answer is said on the job's report (`unheard`), and the notice comes.
+  optional google.protobuf.Duration waited_for = 7 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 86400}}];
 }
 message CreateJobResponse {
   Job job = 1;

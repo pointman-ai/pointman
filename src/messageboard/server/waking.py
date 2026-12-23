@@ -772,20 +772,24 @@ def job_quote(job_id: int, result) -> str | None:
     return f"{fence}\n{shown}\n{fence}" + (f"\n(cut short: get_job({job_id}) has all of it)" if cut else "")
 
 
-def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[], set[str]]) -> int | None:
+def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[], set[str]],
+              unheard: bool = False) -> int | None:
     """After a node's report on a request (PATCH …/requests/{id}, and splits.after_update): if the job it's part of
     has ended, an agent asked for it, and nothing has told that agent (its result was posted for it: job_for), the
     machine that ran it says so, naming the agent, which wakes it: where the job was asked (its channel, or a post's
     thread), else in a DM with it, with a short form of its result (job_quote) and its file. A render that failed, or
     was done with nowhere to post, waited unheard (PFE-21). `kinds()`: work an agent asks a machine for (core's request kinds and the extensions'
     commands), so core's own jobs (wakes, spawns, moves) never say anything. A share_file only when it failed: done,
-    it's the agent's own post.
+    it's the agent's own post. Nothing either while its asker waits for its end itself (`waited_until`, EXT-245: a
+    node's tool call hands the answer over); `unheard`: that wait stopped without the answer, so it's said now.
     Inside the caller's transaction. The post, if one was made."""
     r = conn.execute(f"{names.JOBS} WHERE id = ?", (request_id,)).fetchone()
     if r is None or machine_id is None:
         return None
     job = _job(conn, r)
     if job["status"] not in ("done", "failed") or job["kind"] == "publish" and job["status"] == "done":
+        return None
+    if not unheard and job["waited_until"] is not None and db.now() <= job["waited_until"]:
         return None
     asker = _asker(conn, job)
     if asker is None or job["kind"] != "publish" and job["kind"] not in kinds() or conn.execute(

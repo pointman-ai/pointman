@@ -34,6 +34,7 @@ POINTMAN_DEAF_GRACE = "tests: seconds a `claude -p` run may live on with its inp
 POINTMAN_CODEX_SESSION = "set by the node for a Codex keeper: Pointman's session UUID, mapped to the Codex conversation"
 POINTMAN_ZCODE_SESSIONS = "set by the node for a ZCode keeper: the absolute private pairing folder prepared for this wake, independent of ZCode's storage setting"
 MB_RUN_LOGS = "set by the node in each Claude Code run: its runs' logs folder, where `pointman secrets run` notes what it gives the run (as hashes) for its trace to hide (MB-669)"
+POINTMAN_TOOL_WAIT_MS = "tests: how long in ms a tool call that answers with its job's result waits for the job (600000)"
 POINTMAN_TRACE_RETRY_MS = "tests: the first wait in ms before a run's trace tries core again (1000), doubling each time"
 MB_DATABASE_URL = "the Rust core's (crates/pointman-core, not the node's): the Postgres it reads and writes, as Python's core's"
 MB_DATABASE_POOL = "the Rust core's: how many database connections it holds at most (8)"
