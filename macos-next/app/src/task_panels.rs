@@ -105,6 +105,52 @@ pub fn item_of(c: &Map<String, Value>) -> Option<String> {
     (c.get("kind").and_then(Value::as_str) == Some("item")).then(|| c.get("item").and_then(Value::as_str).map(str::to_string)).flatten().filter(|i| !i.is_empty())
 }
 
+/// VEL-234: a file panel's name over its file, as a thread panel's own header: its kind's symbol and its name on one line,
+/// a long one cut before its extension ("03-Rail….mp3"), the whole of it in its help tag. As tall as a one-line bar, so
+/// the bar shown on hover covers it.
+pub(super) fn file_name(tile: TileId, name: &str, p: &next_theme::Palette) -> AnyElement {
+    use gpui::{div, prelude::*};
+    use next_theme::tokens::{Parts, Radius, Space, TypeStyle, Typed, pt};
+    let (stem, ext) = name_parts(name);
+    div()
+        .id(("panel-file-name", tile as usize))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(pt(Space::S))
+        .px(pt(Space::M))
+        .py(pt(Space::S))
+        .min_h(pt(Parts::HOVER_TARGET + 2. * Space::S))
+        .rounded_t(pt(Radius::CARD))
+        .bg(p.top)
+        .border_b_1()
+        .border_color(p.edge)
+        .tooltip(next_ui::tip(name.to_string()))
+        .child(next_theme::icon("doc").color(p.dim))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .typed(TypeStyle::Title3, p)
+                .text_color(p.text)
+                .child(div().min_w_0().overflow_hidden().text_ellipsis().child(stem.to_string()))
+                .child(div().flex_none().child(ext.to_string())),
+        )
+        .into_any_element()
+}
+
+/// A file's name and its extension with the dot: ("03-Rail-Crawl", ".mp3"); no extension for a dotfile, or a last part
+/// too long to be one
+fn name_parts(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 && (2..=6).contains(&(name.len() - i)) && !name[i..].contains(' ') => name.split_at(i),
+        _ => (name, ""),
+    }
+}
+
 impl Card {
     /// its SF Symbol (PanelKind.symbol)
     pub fn symbol(&self) -> &'static str {
@@ -440,6 +486,15 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_files_extension_is_kept_apart_from_its_name() {
+        assert_eq!(name_parts("03-Rail-Crawl.mp3"), ("03-Rail-Crawl", ".mp3"));
+        assert_eq!(name_parts("notes.v2.md"), ("notes.v2", ".md"));
+        for whole in [".env", "Makefile", "v1. The plan", "take."] {
+            assert_eq!(name_parts(whole), (whole, ""));
+        }
+    }
 
     #[test]
     fn a_file_panel_is_kept_as_swift_keeps_it_and_read_back() {

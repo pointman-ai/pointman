@@ -88,6 +88,8 @@ pub const TOP_BAND: f32 = 42.;
 pub const HOVER_INSTRUCTIONS: f32 = 30.;
 /// with a hover bar over a thread panel, what covers the thread's own header under it
 pub const P_COVER: u64 = 36;
+/// VEL-234: a file panel's name, over its file where no bar says it (a panel has 40 parts: this shares the thread's cover's)
+pub const P_FILE_NAME: u64 = P_COVER;
 /// with no bar (`app.panes.bar` Hidden): the height of the invisible strip at the panel's top that drags it (VEL-219)
 pub const GRIP: f32 = 6.;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
@@ -2304,6 +2306,12 @@ impl Root {
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::Side(s)) => ("Thread".into(), self.side_element(s, id, false, cx)),
+            // VEL-234: a file's name over it where no bar says it (on hover, the bar covers it)
+            Some(Panel::Card(c @ task_panels::Card::File(..))) if self.look.bar != PaneBar::Always => {
+                let title = c.title(cx);
+                let name = div().relative().child(track(&self.rects, panel_node(id, P_FILE_NAME))).child(task_panels::file_name(id, &title, &p));
+                (title, div().size_full().flex().flex_col().child(name).child(div().flex_1().min_h_0().child(c.element())).into_any_element())
+            }
             Some(Panel::Card(c)) => (c.title(cx), c.element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
