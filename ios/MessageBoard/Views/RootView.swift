@@ -579,28 +579,20 @@ struct KeyChangedView: View {
 }
 
 /// A phone's keyboard across a wide window (iPhone Duo opened flat, MB-1148) has no key to put it away, as an
-/// iPad's has: one just above it, on the list's side, clear of a reply box's Send. Not for a terminal: its key bar
-/// has its own.
+/// iPad's has: one just above it, on the list's side. Not for a terminal, whose key bar has its own, nor a reply box,
+/// which has it in its row: over it, it covered the box's + (MB-1198).
 struct HideKeyboardKey: View {
+    /// the reply boxes with the cursor in them
+    @MainActor @Observable final class Boxes {
+        static let shared = Boxes()
+        var typing: Set<UUID> = []
+    }
     @State private var up = false
 
     var body: some View {
         Group {
-            if up && UIDevice.current.userInterfaceIdiom == .phone {
-                Button {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                        .font(.body.weight(.medium))
-                        .frame(width: 44, height: 44)
-                        .background(.bar, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(Space.s)
-                .accessibilityLabel("Hide the keyboard")
-                .accessibilityIdentifier("hide-keyboard")
-                .transition(.opacity)
+            if up && Boxes.shared.typing.isEmpty && UIDevice.current.userInterfaceIdiom == .phone {
+                Self.key.background(.bar, in: Circle()).padding(Space.s).transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.15), value: up)
@@ -608,6 +600,20 @@ struct HideKeyboardKey: View {
             up = !(FirstResponder.current is KeyedTerminalView)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
+    }
+
+    static var key: some View {
+        Button {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        } label: {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.body.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Hide the keyboard")
+        .accessibilityIdentifier("hide-keyboard")
     }
 }
 

@@ -265,7 +265,7 @@ struct StaleBanner: View {
         .font(.footnote)
         .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: [])     // its own line only: up under the bar, it hid a list's large title (MB-1197)
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Retry") { Task { await retry() } }
