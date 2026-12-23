@@ -205,21 +205,19 @@ struct SpawnLiveBadge: View {
     let look: SpawnLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
+    private var pulses: Bool { look.dot == .pulse && !reduceMotion }
 
     var body: some View {
         HStack(spacing: 5) {
             switch look.dot {
             case .solid, .pulse:
                 Circle().fill(look.color).frame(width: 8, height: 8)
-                    .opacity(look.dot == .pulse && dim ? 0.35 : 1)
-                    // on its dot, not on appearing: a row that turns Working on screen starts pulsing, and one that stops, stops
-                    .onChange(of: look.dot, initial: true) { _, dot in
-                        guard dot == .pulse, !reduceMotion else {
-                            withAnimation(nil) { dim = false }
-                            return
-                        }
-                        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+                    // its opacity's animation alone: `withAnimation`, endless, takes whatever else moves in its update with it (MB-1199)
+                    .animation(pulses ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil) {
+                        $0.opacity(pulses && dim ? 0.35 : 1)
                     }
+                    // on its dot, not on appearing: a row that turns Working on screen starts pulsing, and one that stops, stops
+                    .onChange(of: pulses, initial: true) { _, now in dim = now }
             case .ring: Circle().strokeBorder(look.color, lineWidth: 2).frame(width: 8, height: 8)
             case .none: EmptyView()
             }

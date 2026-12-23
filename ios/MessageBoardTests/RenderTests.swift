@@ -1852,3 +1852,163 @@ extension RenderTests {
         }
     }
 }
+
+// MB-1197 (James: "top right empty area is very large when there is no connection"): the offline line's bar spread up
+// over the list's large title and hid it, which left a tall empty band. `DUO_STILLS_DIR` keeps a still of each look.
+extension RenderTests {
+    func testTheOfflineLineLeavesTheListsLargeTitleShowing() async throws {
+        let dir = ProcessInfo.processInfo.environment["DUO_STILLS_DIR"].map { URL(filePath: $0) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for look in ["light", "dark", "largest"] {
+            let model = try model()
+            model.channels = try (0..<12).map { i in
+                try decode(Channel.self, ["id": 700 + i, "kind": "channel", "title": "duo-offline-\(i)", "created_at": now - 86_400,
+                                          "last_post_at": now, "post_count": 6, "unread": 0, "mentions": 0, "joined": true])
+            }
+            model.tab = .board
+            model.sidebarPick = .board
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+            let host = UIHostingController(rootView: MainTabs().environment(model)
+                .environment(TouchTiles(defaults: UserDefaults(suiteName: "mb1197-\(UUID())")!)))
+            host.safeAreaRegions = []
+            host.additionalSafeAreaInsets.bottom = 21                     // the home bar
+            host.traitOverrides.horizontalSizeClass = .regular
+            host.traitOverrides.verticalSizeClass = .regular
+            if look == "largest" { host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
+            window.overrideUserInterfaceStyle = look == "dark" ? .dark : .light
+            window.windowLevel = .alert + 1
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(2000))
+            model.boardError = LoadFailure(URLError(.notConnectedToInternet))
+            try await Task.sleep(for: .milliseconds(1200))
+            XCTAssertNotNil(model.boardError, "still offline")
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let still = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            if let dir { try XCTUnwrap(still.pngData()).write(to: dir.appending(path: "offline-\(look).png")) }
+            var titles: [UILabel] = []
+            func walk(_ v: UIView) {
+                if let label = v as? UILabel, label.text == "Home", label.font.pointSize > 28 { titles.append(label) }
+                v.subviews.forEach(walk)
+            }
+            walk(window)
+            let title = try XCTUnwrap(titles.first, "\(look): the large title")
+            let frame = title.convert(title.bounds, to: nil)
+            print("offline:", look, "title", frame, "contrast", contrast(still, in: frame))
+            XCTAssertGreaterThan(contrast(still, in: frame), 0.6, "\(look): the title can be read, not lost behind the bar")
+        }
+    }
+
+    /// The lightest pixel less the darkest in part of a 1x still, 0 to 1.
+    private func contrast(_ still: UIImage, in rect: CGRect) -> Double {
+        guard let part = still.cgImage?.cropping(to: rect.integral) else { return 0 }
+        var bytes = [UInt8](repeating: 0, count: part.width * part.height)
+        CGContext(data: &bytes, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: part.width,
+                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?
+            .draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        return Double((bytes.max() ?? 0) - (bytes.min() ?? 0)) / 255
+    }
+}
+
+// The open Duo's left page on a channel with an agent at work in it (a spawn card, its dot pulsing).
+extension RenderTests {
+    private func duoChannel(_ id: Int) throws -> (AppModel, UIWindow) {
+        let model = try model()
+        let channel = try decode(Channel.self, ["id": id, "kind": "channel", "title": "duo-bar", "created_at": now - 86_400,
+                                                "last_post_at": now, "post_count": 2, "unread": 0, "mentions": 0, "joined": true])
+        model.channels = [channel]
+        let post: [String: Any] = ["id": 1, "channel_id": id, "author": ["id": 3, "handle": "gtm", "name": "gtm", "kind": "agent"],
+                                   "kind": "spawn", "body": "", "deleted": false, "attachments": [], "attachment_count": 0,
+                                   "reactions": [], "mentions": [], "created_at": now - 60,
+                                   "meta": ["spawn": ["handle": "duoleft", "type": "claude", "label": "Claude Code", "machine": "mac-m4",
+                                                      "dir": "~/agents", "status": "ready", "by": "gtm", "task": "The left page", "live": "working"]]]
+        model.channelCache[id] = ChannelDetail(channel: channel, posts: [try decode(Message.self, post)])
+        model.tab = .board
+        model.sidebarPick = .board
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let host = UIHostingController(rootView: MainTabs().environment(model)
+            .environment(TouchTiles(defaults: UserDefaults(suiteName: "duobar-\(UUID())")!)))
+        host.additionalSafeAreaInsets.bottom = 21                     // the home bar
+        host.traitOverrides.horizontalSizeClass = .regular
+        host.traitOverrides.verticalSizeClass = .regular
+        window.windowLevel = .alert + 1
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        return (model, window)
+    }
+
+    private func still(_ window: UIWindow, _ name: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["DUO_STILLS_DIR"] else { return }
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try XCTUnwrap(image.pngData()).write(to: URL(filePath: dir).appending(path: "\(name).png"))
+    }
+
+    /// MB-1199: the dot of an agent at work pulses by itself, an animation of its opacity alone: it starts when the
+    /// agent turns to work, and stops when it's done.
+    func testTheSpawnDotPulsesOnlyWhileWorking() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: SpawnLiveBadge(look: SpawnLook(text: "Online", dot: .solid, color: Tone.done)))
+        window.windowLevel = .alert + 1
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func faintest() async throws -> Float {
+            try await Task.sleep(for: .milliseconds(500))
+            var least: Float = 1
+            func walk(_ l: CALayer) {
+                let shown = l.presentation() ?? l
+                if !l.isHidden, abs(shown.bounds.width - 8) < 0.5 { least = min(least, shown.opacity) }
+                l.sublayers?.forEach(walk)
+            }
+            for _ in 0..<25 { walk(window.layer); try await Task.sleep(for: .milliseconds(80)) }
+            return least
+        }
+        let online = try await faintest()
+        host.rootView = SpawnLiveBadge(look: SpawnLook(text: "Working", dot: .pulse, color: Tone.working))
+        let working = try await faintest()
+        host.rootView = SpawnLiveBadge(look: SpawnLook(text: "Online", dot: .solid, color: Tone.done))
+        let after = try await faintest()
+        print("dot:", online, working, after)
+        XCTAssertEqual(online, 1)
+        XCTAssertLessThan(working, 0.5, "it pulses")
+        XCTAssertEqual(after, 1, "and stops")
+    }
+
+    /// MB-1198 (James: "the minimize keyboard button covers the add files button"): one hide key, beside the +, not over it.
+    func testTheHideKeyboardKeySitsBesideTheReplyBoxsPlus() async throws {
+        let (model, window) = try duoChannel(653)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(2000))
+        model.open(.channel(653))
+        try await Task.sleep(for: .milliseconds(2000))
+        var inputs: [UITextView] = []
+        func walk(_ v: UIView) {
+            if let t = v as? UITextView, t.isEditable { inputs.append(t) }
+            v.subviews.forEach(walk)
+        }
+        walk(window)
+        let box = try XCTUnwrap(inputs.first, "the reply box")
+        let before = box.convert(box.bounds, to: nil)
+        box.becomeFirstResponder()
+        try await Task.sleep(for: .milliseconds(2000))
+        try still(window, "hide-key")
+        let after = box.convert(box.bounds, to: nil)
+        print("hide key: box", before, "→", after)
+        XCTAssertEqual(HideKeyboardKey.Boxes.shared.typing.count, 1, "the floating key is away")
+        XCTAssertEqual(after.minX - before.minX, 48, accuracy: 1, "the key has its own place between the + and the box")
+        box.resignFirstResponder()
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertTrue(HideKeyboardKey.Boxes.shared.typing.isEmpty, "put away, a search field gets the floating key again")
+        XCTAssertEqual(box.convert(box.bounds, to: nil).minX, before.minX, accuracy: 1)
+    }
+}

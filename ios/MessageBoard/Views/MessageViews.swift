@@ -796,6 +796,7 @@ struct Composer: View {
     @State private var picks: [PhotosPickerItem] = []
     @State private var clipboardImage = false
     @FocusState private var focused: Bool
+    @State private var box = UUID()                     // this box, in HideKeyboardKey.Boxes
     /// a pane that's gone behind another stays drawn, hidden (PaneDeck): it lets go of the keyboard, so typing never
     /// lands in a box nobody sees
     @Environment(\.underCards) private var underCards
@@ -849,6 +850,7 @@ struct Composer: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Attach photos or videos")
+                if focused && model.columns && UIDevice.current.userInterfaceIdiom == .phone { HideKeyboardKey.key }
                 TextField(placeholder, text: $text, axis: .vertical)
                     .lineLimit(1...6)
                     .focused($focused)
@@ -924,7 +926,9 @@ struct Composer: View {
             clipboardImage = UIPasteboard.general.hasImages
             if now { onFocus() }
             typing?.wrappedValue = now
+            if now { HideKeyboardKey.Boxes.shared.typing.insert(box) } else { HideKeyboardKey.Boxes.shared.typing.remove(box) }
         }
+        .onDisappear { HideKeyboardKey.Boxes.shared.typing.remove(box) }
         .onChange(of: focusTrigger) { _, _ in focused = true }
         .onChange(of: underCards) { _, under in if under { focused = false } }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
