@@ -649,10 +649,15 @@ def test_a_job_that_ends_on_another_machine_is_told_to_its_askers_node(core):
     from messageboard.server import db, names
 
     c, james, mac, scene = core["c"], core["james"], core["mac"], core["scene"]
+    from tests.test_themes import bind
+
+    air = make_token(core["data"], "air", "agent")
     conn = db.connect(core["data"] / "board.db")
     try:
         studio = names.machine_number(conn, "studio")
         conn.execute("UPDATE members SET machine_id = ? WHERE handle = 'scene'", (studio,))
+        bind(conn, "mac", "studio", "james")
+        bind(conn, "air", "loft", "james")
     finally:
         conn.close()
 
@@ -685,6 +690,12 @@ def test_a_job_that_ends_on_another_machine_is_told_to_its_askers_node(core):
         ends(here, mac, status="done", message="pong")
         assert frames_up_to_a_reply(ws, 5) == []
     with connect(c, mac, {**HELLO, "kinds": []}) as (ws, _):               # ended before this stream: GetJob's too
+        assert frames_up_to_a_reply(ws, 1) == []
+    # a node bound to another machine that says it's this one (only audited unless MB_NODE_BINDING enforces) hears
+    # nothing of studio's agents' jobs: they're another machine's results, and GetJob refuses it them too
+    with connect(c, air, {**HELLO, "node": "loft-rs", "kinds": []}) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        ends(job(c, scene), mac, status="done", message="pong", result={"node": "loft-rs"})
         assert frames_up_to_a_reply(ws, 1) == []
 
 

@@ -1150,6 +1150,9 @@ ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
 CREATE INDEX IF NOT EXISTS requests_parent ON requests (parent_id);
 -- the open jobs alone, by kind: waking.tick asks for open agents.move jobs every look (agent_moves.moving)
 CREATE INDEX IF NOT EXISTS requests_open ON requests (kind) WHERE status IN ('queued', 'running');
+-- the jobs that ended lately, by when: each node's stream asks for them at every change to the job list (stream.py
+-- push_ended, EXT-238)
+CREATE INDEX IF NOT EXISTS requests_ended ON requests (updated_at) WHERE status IN ('done', 'failed', 'cancelled');
 ALTER TABLE extension_releases ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT '';
 ALTER TABLE push_devices ADD COLUMN IF NOT EXISTS topic text;   -- the app id it registered from (MB-119)
 ALTER TABLE extension_releases DROP CONSTRAINT IF EXISTS extension_releases_workspace_id_ext_version_key;

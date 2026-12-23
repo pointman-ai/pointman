@@ -984,8 +984,8 @@ shipwright's part; what it needs from the manifest:
   `create_job`; left out, the job is for the agent's own machine. The command can't have a `machine`
   param of its own: core refuses such a manifest, and the node leaves the tool out. Core tells the
   asking node when a job on another machine ends (a `job_ended` frame, [stream.md](stream.md)), so a
-  `result` call answers as soon as it does. When no frame comes (a dropped stream, an older core, an
-  asker core can't place on a machine), the node asks GetJob as the session's agent: 3 s after the
+  `result` call answers as soon as it does. When no frame comes (a dropped stream, an older core, a node
+  whose token isn't bound to its machine, an asker core can't place on a machine), the node asks GetJob as the session's agent: 3 s after the
   call began waiting, at each reconnect, and then at twice the last wait, 15 s at most. A machine that
   isn't running the extension is core's refusal, said as core says it. The tool is listed only on
   machines that run the extension. A name that is a core tool, a node tool or another

@@ -267,7 +267,7 @@ message SyncsFrame {}
 
 // A job that an agent on this node's machine asked for, and that ran on another machine, is done, failed or cancelled
 // (EXT-238): what GetJob says of it, so a tool call waiting on it (an extension's `machine = true` tool) answers at
-// once. Only to the nodes of the asker's machine. One can be missed (a dropped stream, an asker with no machine) and an
+// once. Only to the nodes of the asker's machine whose token is bound to it. One can be missed (a dropped stream, an asker with no machine) and an
 // older core sends none: the node then asks GetJob.
 message JobEndedFrame {
   JobRef job = 1;
