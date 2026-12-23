@@ -403,8 +403,8 @@ struct Shared {
     state: Mutex<State>,
     version: AtomicU64,
     stopped: AtomicBool,
-    /// VEL-170: the full loads failed in a row before core said who you are (`me_again`'s wait grows with them)
-    me_tries: AtomicU32,
+    /// VEL-170, MB-1200: the full loads failed in a row (`load_again`'s wait grows with them); 0: the last got through
+    load_tries: AtomicU32,
     wants: Mutex<Sender<Want>>,
     /// what a screen waits on (a thread's posts and side threads, a channel's threads, Today): a loader of their own
     /// (VEL-64, VEL-66), so they don't wait behind the first load
@@ -634,7 +634,7 @@ impl LiveBoard {
             state: Mutex::new(state),
             version: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
-            me_tries: AtomicU32::new(0),
+            load_tries: AtomicU32::new(0),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
             fill_wants: Mutex::new(fill_tx),
@@ -1006,25 +1006,27 @@ fn last_post_of(t: &Thread, linked: &pb::Linked) -> Option<LastPost> {
     Some(LastPost { author: who.handle.clone(), author_name, preview: next_board::preview_line(&p.preview), at })
 }
 
-/// The first wait before a full load is asked again while core hasn't said who you are; it doubles with each failure.
+/// The first wait before a failed full load is asked for again; it doubles with each failure.
 #[cfg(not(test))]
-const ME_AGAIN: Duration = Duration::from_secs(2);
+const LOAD_AGAIN: Duration = Duration::from_secs(2);
 #[cfg(test)]
-const ME_AGAIN: Duration = Duration::from_millis(40);
+const LOAD_AGAIN: Duration = Duration::from_millis(40);
 /// The longest wait between those loads.
-const ME_AGAIN_MOST: Duration = Duration::from_secs(60);
+const LOAD_AGAIN_MOST: Duration = Duration::from_secs(60);
 
-/// VEL-170: a full load that ended before core said who you are (GetMe, its first call, failed: core answering 500)
-/// is asked for again, after 2 s, 4 s, … up to a minute, until it gets through. Nothing else loads `me`: a wake only
-/// reconnects the stream, which goes on after its last event. A board that never learned who you are draws every
-/// decision as someone else's, its options dim and unclickable, until the app is quit (James, thread 1018 [70067]).
-fn me_again(shared: &Arc<Shared>) {
-    let n = shared.me_tries.fetch_add(1, Ordering::Relaxed).min(10);
-    let wait = ME_AGAIN.saturating_mul(1 << n).min(ME_AGAIN_MOST);
+/// VEL-170, MB-1200: a full load that failed is asked for again, after 2 s, 4 s, … up to a minute, until one gets
+/// through. Nothing else loads `me` or your groups: a wake only reconnects the stream, which goes on after its last
+/// event. A board that never learned who you are draws every decision as someone else's, its options dim and
+/// unclickable, until the app is quit (James, thread 1018 [70067]). One that has `me` from this Mac's copy (disk.rs)
+/// or from GetMe, but not the rest, shows no groups.
+fn load_again(shared: &Arc<Shared>) {
+    let n = shared.load_tries.fetch_add(1, Ordering::Relaxed);
+    let wait = LOAD_AGAIN.saturating_mul(1 << n.min(10)).min(LOAD_AGAIN_MOST);
     let s = shared.clone();
-    let _ = std::thread::Builder::new().name("live-me-again".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("live-load-again".into()).spawn(move || {
         std::thread::sleep(wait);
-        if !s.stopped.load(Ordering::Relaxed) && s.state.lock().unwrap().me.is_empty() {
+        // (not when a load since got through, or failed and has a wait of its own)
+        if !s.stopped.load(Ordering::Relaxed) && s.load_tries.load(Ordering::Relaxed) == n + 1 {
             s.want(Want::Everything);
         }
     });
@@ -1053,10 +1055,11 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
                 panic!("a loader's panic (test): {want:?}");
             }
             let result = serve(shared, client, &want);
+            let failed = result.is_err();
             let mut st = shared.state.lock().unwrap();
             // marked failed before the count drops, under the writer's lock order (state, then reads): never in neither
-            st.read_failed(&want, result.is_err());
-            warm::read(&mut st, &want, result.is_ok());
+            st.read_failed(&want, failed);
+            warm::read(&mut st, &want, !failed);
             shared.reading(&want, -asks);
             st.asked.remove(&want);
             match result {
@@ -1068,10 +1071,10 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>, wait: D
                 }
             }
             if want == Want::Everything {
-                if st.me.is_empty() {
-                    me_again(shared);
+                if failed {
+                    load_again(shared);
                 } else {
-                    shared.me_tries.store(0, Ordering::Relaxed);
+                    shared.load_tries.store(0, Ordering::Relaxed);
                 }
             }
             drop(st);
@@ -1717,9 +1720,9 @@ fn follow(
             }
             Ok(Heard::Frame(frame)) => route(&shared, frame),
             // core welcomed it again after a break (or a sign-in): live now, before any event (stream_down, above)
-            // VEL-170: and if no load has said who you are yet, one is asked for now that core answers
+            // VEL-170, MB-1200: and if the last full load failed, one is asked for now that core answers
             Ok(Heard::Back) => {
-                if shared.state.lock().unwrap().me.is_empty() {
+                if shared.load_tries.load(Ordering::Relaxed) > 0 {
                     shared.want(Want::Everything);
                 }
             }

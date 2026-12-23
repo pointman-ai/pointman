@@ -4,7 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -244,4 +244,75 @@ fn a_first_load_that_fails_before_core_says_who_you_are_is_asked_again_until_it_
     assert_eq!(asked.load(Ordering::SeqCst), REFUSED + 1, "asked again after each failed load, until it got through");
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(asked.load(Ordering::SeqCst), REFUSED + 1, "known: not asked again");
+}
+
+/// A stand-in core with one group, whose `path` answers 500 while `down`.
+fn grouped(path: &'static str, down: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
+    next_device::stand_in::core(move |_, asked, _| match asked.split('?').next().unwrap() {
+        p if p == path && down.load(Ordering::SeqCst) => (500, json!({"error": {"code": "internal", "message": "core is down"}})),
+        "/v1/me" => (200, json!({"me": {"id": "mem_2", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+        "/v1/workspaces/ws_1/groups" => (200, json!({"groups": [{"id": "grp_1", "name": "Work"}]})),
+        _ => (200, json!({})),
+    })
+}
+
+/// The load's own failure, not the stream's (this core has none), which `error` says too.
+fn load_failed(b: &LiveBoard) -> bool {
+    b.error().is_some_and(|e| e.contains("core is down"))
+}
+
+/// MB-1200: a full load that fails after core said who you are is asked for again too, and your groups fill.
+#[test]
+fn a_load_that_fails_after_core_says_who_you_are_is_asked_again_and_the_groups_fill() {
+    let down = Arc::new(AtomicBool::new(true));
+    let (url, seen) = grouped("/v1/workspaces/ws_1/channels", down.clone());
+    let b = LiveBoard::with_client(Client::new(&url, "tok"));
+    wait_for("the load's failure", || load_failed(&b));
+    assert_eq!((b.me().as_str(), b.groups().len()), ("james", 0), "who you are is known, your groups aren't");
+    down.store(false, Ordering::SeqCst);
+    wait_for("your groups", || b.groups().len() == 1);
+    wait_for("the load's end", || b.loaded());
+    let loads = || seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/me").count();
+    let before = loads();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(loads(), before, "through: not asked again");
+}
+
+/// MB-1200: this Mac's kept copy says who you are before core does, so a first load with no network yet (James's Mac
+/// after a restart, 23 Dec) fails with it known: asked for again all the same.
+#[test]
+fn a_first_load_that_fails_with_who_you_are_kept_on_this_mac_is_asked_again() {
+    let dir = std::env::temp_dir().join(format!("next-kept-me-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let down = Arc::new(AtomicBool::new(false));
+    let (url, _seen) = grouped("/v1/me", down.clone());
+    let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir.clone()));
+    wait_for("the copy", || std::fs::read_to_string(dir.join("index.json")).is_ok_and(|i| i.contains("james")));
+    drop(b);
+    down.store(true, Ordering::SeqCst);
+    let b = LiveBoard::kept_in(Client::new(&url, "tok"), Some(dir));
+    assert_eq!(b.me(), "james", "from this Mac");
+    wait_for("the load's failure", || load_failed(&b));
+    down.store(false, Ordering::SeqCst);
+    wait_for("your groups", || b.groups().len() == 1);
+}
+
+/// MB-1200: core back after a failed load: asked for then, not at the end of a wait that may be a minute.
+#[test]
+fn core_back_after_a_failed_load_asks_for_it_at_once() {
+    let down = Arc::new(AtomicBool::new(true));
+    let (url, _seen) = grouped("/v1/workspaces/ws_1/channels", down.clone());
+    let b = LiveBoard::with_client(Client::new(&url, "tok"));
+    wait_for("the load's failure", || load_failed(&b));
+    // as after many failures: the next wait is longer than this test's
+    b.shared.load_tries.store(10, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(1500));
+    down.store(false, Ordering::SeqCst);
+    let (items, events) = futures::channel::mpsc::unbounded::<Result<Heard, Error>>();
+    let shared = b.shared.clone();
+    let following = std::thread::spawn(move || crate::follow_events(shared, events));
+    items.unbounded_send(Ok(Heard::Back)).unwrap();
+    wait_for("your groups", || b.groups().len() == 1);
+    drop(items);
+    following.join().unwrap();
 }
