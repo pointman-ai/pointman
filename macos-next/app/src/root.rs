@@ -5266,6 +5266,47 @@ mod tests {
         }
     }
 
+    /// VEL-235: the mouse on a file panel's image, its name over it: + and Fit zoom it, a drag pans it.
+    #[gpui::test]
+    fn a_file_panels_image_takes_the_mouse(cx: &mut TestAppContext) {
+        use next_ui::a11y::Screen as _;
+        use panels::task_panels::Card;
+        let board = next_board::fixture_with(|f| f.look_config.bar = next_board::PaneBar::Hidden);
+        let (root, vcx) = planning(board, cx);
+        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("ch_30002"), window, cx)));
+        let tile = tile.expect("a panel");
+        let draw = |vcx: &mut gpui::VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear());
+        };
+        draw(vcx);
+        draw(vcx);
+        let v = root
+            .read_with(vcx, |r, _| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
+                Some(panels::Panel::Card(Card::File(v, _))) => Some(v.clone()),
+                _ => None,
+            })
+            .expect("a file panel");
+        let click = |vcx: &mut gpui::VisualTestContext, id: u64| {
+            let at = v.read_with(vcx, |v, _| v.rects().borrow().get(&id).copied()).expect("drawn").center();
+            vcx.simulate_click(at, gpui::Modifiers::none());
+            draw(vcx);
+        };
+        click(vcx, next_files::file_only::A_ZOOM_IN);
+        click(vcx, next_files::file_only::A_ZOOM_IN);
+        assert_eq!(v.read_with(vcx, |v, _| v.zoom().scale), 2.25, "+ zooms in");
+        let from = v.read_with(vcx, |v, _| v.image_bounds()).expect("its image").center();
+        let to = from + gpui::point(gpui::px(20.), gpui::px(0.));
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(vcx);
+        vcx.simulate_mouse_move(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(v.read_with(vcx, |v, _| v.zoom().offset.0), 20., "a drag pans it");
+        draw(vcx);
+        click(vcx, next_files::file_only::A_ZOOM_FIT);
+        assert_eq!(v.read_with(vcx, |v, _| v.zoom().scale), 1., "Fit");
+    }
+
     /// VEL-165: with a file panel holding the keys, ⌘+ ⌘− ⌘0 zoom its image, not the whole app.
     #[gpui::test]
     fn the_zoom_keys_zoom_a_file_panels_image_while_it_has_the_keys(cx: &mut TestAppContext) {

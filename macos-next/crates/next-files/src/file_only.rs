@@ -211,6 +211,30 @@ mod tests {
         assert_eq!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())).as_deref(), Some("file_9001"), "its file still open");
     }
 
+    /// An image shared as it is (no kind but "other", its one original with role "file") is an image here too, as in its
+    /// thread: − Fit + and the keys zoom it (VEL-235: it opened in Quick Look, where they did nothing).
+    #[gpui::test]
+    fn an_image_shared_as_it_is_zooms(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, "ch_30002", cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        v.update(cx, |v, cx| {
+            v.file_only(true, cx);
+            v.open_file("file_9001", None, cx);
+            let f = v.file.as_mut().unwrap();
+            f.kind = None;
+            for r in f.versions.iter_mut().flat_map(|v| &mut v.renditions) {
+                (r.role, r.width, r.height) = ("file".into(), None, None);
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.update(cx, |v, cx| {
+            assert!(v.image_bounds().is_some(), "drawn as an image");
+            assert!(v.zoom_key(1, cx) && v.zoom().scale > 1.);
+        });
+    }
+
     /// In a panel the file is its viewer alone, filling the panel's width: no name, no buttons, no versions; − Fit +
     /// float over it, and Fit puts the zoom back.
     #[gpui::test]

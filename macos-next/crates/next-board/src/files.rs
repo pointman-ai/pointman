@@ -35,6 +35,53 @@ pub fn kind_name(f: &File) -> &'static str {
     }
 }
 
+/// What a version shows as: its file's kind, or for one shared as it is (kind "other", its original with role "file"),
+/// what that file is (Swift's `version?.asIs?.kind ?? asset.kind`).
+pub fn shown_kind(f: &File, v: Option<&FileVersion>) -> &'static str {
+    match (kind_name(f), v.and_then(main)) {
+        ("other", Some(r)) if r.role == "file" => as_is(&r.mime, &r.name),
+        (kind, _) => kind,
+    }
+}
+
+/// What a file shared as it is shows as, from its type (its name's extension when that's missing or generic): a video
+/// or a sound only of a type the Mac plays, an image only of one the window draws, and a file card for anything else (a
+/// .webm, a .heic, a .zip), never an empty box (Swift's `AsIs.of`).
+pub fn as_is(mime: &str, name: &str) -> &'static str {
+    let mut m = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    if m.is_empty() || m == "application/octet-stream" {
+        let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        m = match ext.as_str() {
+            "mp4" => "video/mp4",
+            "mov" => "video/quicktime",
+            "m4v" => "video/x-m4v",
+            "mp3" => "audio/mpeg",
+            "m4a" => "audio/x-m4a",
+            "aac" => "audio/aac",
+            "wav" => "audio/wav",
+            "aif" | "aiff" => "audio/aiff",
+            "flac" => "audio/flac",
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "bmp" => "image/bmp",
+            "tif" | "tiff" => "image/tiff",
+            _ => "",
+        }
+        .to_string();
+    }
+    match m.as_str() {
+        // AVFoundation's own containers
+        "video/mp4" | "video/quicktime" | "video/x-m4v" | "video/3gpp" => "video",
+        "audio/mpeg" | "audio/mp3" | "audio/mp4" | "audio/x-m4a" | "audio/aac" | "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/aiff"
+        | "audio/x-aiff" | "audio/flac" | "audio/x-caf" => "audio",
+        // what gpui's image loader decodes
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/tiff" => "image",
+        _ => "other",
+    }
+}
+
 /// The version a post or a link names, else the latest.
 pub fn version<'a>(f: &'a File, id: Option<&str>) -> Option<&'a FileVersion> {
     id.and_then(|id| f.versions.iter().find(|v| v.id == id)).or_else(|| f.versions.first()).or(f.latest.as_option())

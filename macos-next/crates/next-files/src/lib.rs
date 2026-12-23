@@ -54,7 +54,7 @@ use gpui::{
     UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rems, uniform_list,
 };
 use next_actions::{Action, Keys, Outcome, Stroke};
-use next_board::files::{kind_name, main, version};
+use next_board::files::{main, shown_kind, version};
 use next_board::{CreateNoteRequest, File, FilePost, FileSummary, Folder, Note, Rendition, SharedBoard, post_text};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{icon, palette};
@@ -595,6 +595,11 @@ impl FilesView {
         cx.notify();
     }
 
+    /// What the version shown is drawn as; "other" with no file open.
+    fn kind(&self) -> &'static str {
+        self.file.as_ref().map_or("other", |f| shown_kind(f, self.shown_version()))
+    }
+
     /// The version shown: the one chosen, else the latest.
     pub fn shown_version(&self) -> Option<&next_board::FileVersion> {
         version(self.file.as_ref()?, self.version.as_deref())
@@ -814,11 +819,11 @@ impl FilesView {
     // ---- notes
 
     fn is_timed(&self) -> bool {
-        self.file.as_ref().is_some_and(|f| matches!(kind_name(f), "video" | "audio" | "timeline"))
+        matches!(self.kind(), "video" | "audio" | "timeline")
     }
 
     fn is_image(&self) -> bool {
-        self.file.as_ref().is_some_and(|f| kind_name(f) == "image")
+        self.kind() == "image"
     }
 
     /// Adds a note to the open file's version shown: at the playhead (a video, with the stamp on), at the pinned spot
@@ -924,7 +929,7 @@ impl FilesView {
         if f.versions.len() < 2 {
             return None;
         }
-        let other = compare::target(kind_name(f), &f.versions, v)?;
+        let other = compare::target(self.kind(), &f.versions, v)?;
         (compare::picture(v).is_some() && compare::picture(other).is_some()).then_some(other)
     }
 
@@ -1006,9 +1011,9 @@ impl FilesView {
             return true;
         }
         // a PDF or a video zooms in its own view (native::zoom_key)
-        let native = match self.file.as_ref().map(kind_name) {
-            Some("video" | "timeline") => true,
-            Some("document") => self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf"),
+        let native = match self.kind() {
+            "video" | "timeline" => true,
+            "document" => self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf"),
             _ => false,
         };
         native && self.comparing.is_none() && native::zoom_key(&self.viewer, by)
@@ -1528,7 +1533,7 @@ impl FilesView {
     /// What the Mac can be asked to do with the open file: render a timeline again, else publish it again.
     fn mac_item(&self) -> Option<More> {
         let f = self.file.as_ref()?;
-        if kind_name(f) == "timeline" && self.shown_version().and_then(more::timeline_name).is_some() {
+        if self.kind() == "timeline" && self.shown_version().and_then(more::timeline_name).is_some() {
             Some(More::Render)
         } else if more::republishable(&f.path) {
             Some(More::Republish)
@@ -2079,7 +2084,7 @@ impl FilesView {
         let Some(v) = version(f, self.version.as_deref()) else {
             return div().child("No versions").into_any_element();
         };
-        let kind = kind_name(f);
+        let kind = self.kind();
         let main_r = main(v);
         let path = main_r.and_then(|r| self.media(r));
         // radius 12 and no edge, as AssetDetailView.swift:117-148 draws it. Its height stays Next's 24 rem, so the page's
@@ -2280,7 +2285,7 @@ impl FilesView {
         if !self.viewed.get() {
             return vec![];
         }
-        let video = self.file.as_ref().is_some_and(|f| matches!(kind_name(f), "video" | "timeline"));
+        let video = matches!(self.kind(), "video" | "timeline");
         if self.player_focus.is_focused(window) {
             return if video { vec![("Space", "play or pause"), ("Esc", "back")] } else { vec![("Esc", "back")] };
         }
@@ -2561,8 +2566,8 @@ impl FilesView {
                             .rounded_full()
                             .bg(p.surface)
                             .typed(TypeStyle::Caption2, &p)
-                            .child(icon(fmt::symbol(kind_name(f))).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD))
-                            .child(fmt::label(kind_name(f))),
+                            .child(icon(fmt::symbol(self.kind())).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD))
+                            .child(fmt::label(self.kind())),
                     ),
             )
             .when(!chips.is_empty(), |d| {
@@ -2832,7 +2837,7 @@ impl FilesView {
                     .items_baseline()
                     .child(div().typed(TypeStyle::Headline, &p).child("Notes"))
                     .when(open > 0, |d| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("{open} open"))))
-                    .when(kind_name(f) == "timeline", |d| {
+                    .when(self.kind() == "timeline", |d| {
                         d.child(div().flex_1())
                             .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child("Become markers in Resolve"))
                     }),
@@ -3451,7 +3456,7 @@ impl Render for FilesView {
         }
         // VEL-166: a file panel's video gives its right-click to the file's menu; a PDF's or Quick Look's view keeps its
         // own (Copy, Look Up), and so does every Mac view on the Files screen
-        let video = self.file.as_ref().is_some_and(|f| matches!(kind_name(f), "video" | "timeline"));
+        let video = matches!(self.kind(), "video" | "timeline");
         native::set_menu(&self.viewer, self.file_only && video && !self.modal());
         if self.menu_asks.is_none() {
             let id = self.viewer.clone();
@@ -3658,7 +3663,7 @@ impl Screen for FilesView {
         // the page
         if let Some(f) = &self.file {
             let mut page = vec![];
-            let kind = kind_name(f);
+            let kind = self.kind();
             let shown = native::shown(&self.viewer);
             let zoomed = if self.zoom.zoomed_in() {
                 format!(", zoomed to {}%", (self.zoom.scale * 100.).round() as i32)
