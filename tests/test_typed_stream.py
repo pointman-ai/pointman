@@ -1,4 +1,4 @@
-"""The stream's frames (TYPES-6; the wire from TYPES-12, docs/dev/types.md): stream.proto's Frame for all 20 kinds
+"""The stream's frames (TYPES-6; the wire from TYPES-12, docs/dev/types.md): stream.proto's Frame for all 21 kinds
 and their ops, on the wire in the standard JSON, and inside core as the dicts its relays check (typed/stream.py).
 proto/fixtures/stream/ holds one file per kind, both forms, which the node's tests (node/src/frames.rs) read too.
 test_stream.py holds the live wire to it."""
@@ -16,7 +16,7 @@ from pointman.v1 import stream_pb2 as S
 FIXTURES = pathlib.Path(__file__).parent.parent / "proto" / "fixtures" / "stream"
 KINDS = {"hello", "welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event",
          "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay", "traces_held", "vault",
-         "notes", "syncs"}
+         "notes", "syncs", "job_ended"}
 
 
 def fixtures() -> dict[str, list[dict]]:
@@ -32,13 +32,14 @@ def ops(message) -> set[str]:
 
 def test_every_kind_and_op_has_its_fixture():
     got = fixtures()
-    assert set(got) == KINDS                                  # the 22 `t`s, one file each
+    assert set(got) == KINDS                                  # the 23 `t`s, one file each
     assert {f.name for f in S.Frame.DESCRIPTOR.oneofs_by_name["kind"].fields} == {
         "node_hello", "app_hello", "node_welcome", "app_welcome", *(KINDS - {"hello", "welcome"})}
     kinds = {next(iter(c["typed"])) for cs in got.values() for c in cs}
     assert kinds == {"nodeHello", "appHello", "nodeWelcome", "appWelcome", "call", "reply", "command", "cancel",
                      "update", "error", "config", "themes", "event", "gap", "term", "termCtl", "pane", "paneCtl",
-                     "panesHeld", "callRelay", "tracesHeld", "vault", "notes", "syncs"}
+                     "panesHeld", "callRelay", "tracesHeld", "vault", "notes", "syncs",
+                     "jobEnded"}
     seen = {kind: {c["today"].get("op") for c in got[kind]} for kind in ("term_ctl", "pane_ctl", "pane")}
     assert seen["term_ctl"] == ops(S.TermCtlFrame) and len(seen["term_ctl"]) == 11
     assert seen["pane_ctl"] == ops(S.PaneCtlFrame) and len(seen["pane_ctl"]) == 11

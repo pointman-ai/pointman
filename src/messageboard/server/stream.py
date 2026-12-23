@@ -31,6 +31,7 @@ from ..typed import stream as wire
 from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
                panes, person_config, pg, terminals)
 from .v1 import events as v1_events
+from .v1 import jobs as v1_jobs
 from .v1.common import decode
 from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
 
@@ -44,6 +45,8 @@ OUTDATED_APP = "Pointman needs an update to talk to this server."
 PING_SECONDS = 20                  # what a node should ping at, and core's own (uvicorn's: keepalive below)
 HELLO_SECONDS = 10                 # a node that doesn't say hello by then is closed
 MAX_FRAME = 1 << 20                # a frame over 1 MiB is refused: big files go to the bucket, never here
+ENDED_OVERLAP = 60.0               # push_ended looks this far back of its last look, for a commit that landed late
+MAX_ENDED = 512 << 10              # a job's result bigger than this isn't put in a job_ended frame: its node asks GetJob
 MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 413, not through the stream
 MAX_IN_FLIGHT = 512                # calls one stream may have running at once, so one node can't exhaust core
 APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
@@ -897,6 +900,55 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     poke.clear()
                     replay = True
 
+        async def push_ended() -> None:
+            """A `job_ended` frame for each job an agent of this node's machine asked for that ended on another machine
+            (EXT-238): as GetJob says it, so the tool call waiting on it there answers at once (agent_tools.rs). Whose
+            the job is: its asker's machine, as permissions.machine_of finds it. Only to a node whose token is bound
+            to the machine it names, as a terminal's jobs are (B4): the name a hello gives is otherwise only audited,
+            and these are another machine's results. Only the jobs GetJob shows, ended since this stream opened: one
+            from before, one too big for a frame, an asker with no machine or a node that isn't bound is the node's to
+            ask GetJob for, as it does of a core that sends none."""
+            if not node.bound or node.workspace_id is None:
+                return
+            since, told = db.now(), set()
+
+            def ended(since: float) -> list[tuple[tuple[int, float], dict]]:
+                conn = db.connect(db_path)
+                try:
+                    here = "(SELECT id FROM machines WHERE name = ?)"
+                    rows = conn.execute(
+                        f"""{names.JOBS} WHERE updated_at >= ? AND status IN ('done', 'failed', 'cancelled')
+                            AND workspace_id = ? AND {v1_jobs.SHOWN}
+                            AND (machine_id IS NULL OR machine_id NOT IN {here})
+                            AND member_id IN (SELECT id FROM members WHERE
+                                              COALESCE(wake_machine_id, spawned_machine_id, machine_id) IN {here})
+                            ORDER BY updated_at, id""", (since, node.workspace_id, node.machine, node.machine)).fetchall()
+                    out = []
+                    for r in rows:
+                        if (key := (r["id"], r["updated_at"])) in told or len(r["result"] or "") > MAX_ENDED:
+                            continue
+                        try:
+                            out.append((key, {"t": "job_ended", "id": r["id"], "kind": r["kind"], "status": r["status"],
+                                              "message": r["message"], "result": v1_jobs.job_out(r).result}))
+                        except Exception:  # noqa: BLE001 - a row that can't be read is its node's to ask GetJob for
+                            log.exception("stream: job %s's end couldn't be read for %s", r["id"], node.name)
+                    return out
+                finally:
+                    conn.close()
+
+            while not changes.closing:
+                seen, began = jobs.version, db.now()
+                try:
+                    for key, e in await asyncio.to_thread(ended, since):
+                        told.add(key)
+                        await send(e)
+                    # the next look starts where this one began, less an overlap for a commit that landed late
+                    since = max(since, began - ENDED_OVERLAP)
+                    told = {k for k in told if k[1] >= since}
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it: the node asks GetJob for what it missed
+                    log.exception("stream: telling %s its agents' jobs ended failed", node.name)
+                await jobs_wait(seen, 25)
+
         async def push_vault() -> None:
             """A `vault` frame each time its workspace's vault changes (pg.VAULT; MB-730): the node stops using what
             it keeps of the vault until it has asked which of it is stale (POST /v1/node/vault/sync). A change before
@@ -958,6 +1010,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         mover = asyncio.create_task(watch_move())
         vault_pusher = asyncio.create_task(push_vault())
         pushed = asyncio.create_task(push_changes())
+        ender = asyncio.create_task(push_ended())
         try:
             while True:
                 message = await ws.receive()
@@ -1031,6 +1084,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             mover.cancel()
             vault_pusher.cancel()
             pushed.cancel()
+            ender.cancel()
             # calls in flight finish, as they would over HTTPS, and their answers are dropped: cancelling
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)

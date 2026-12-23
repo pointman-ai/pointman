@@ -38,3 +38,18 @@ fn what_this_node_added_to_a_list_is_known_again() {
     assert!(is_served(&json!({"name": "resolve_plan", "_meta": {MARK: "node"}})));
     assert!(!is_served(&json!({"name": "create_post"})));
 }
+
+#[test]
+fn get_jobs_job_is_how_it_ended_once_its_over() {
+    let job =
+        |state: &str| json!({"id": "job_9", "state": state, "message": "why", "result": {"extension": {"text": "t"}}});
+    let done = ended_as(&job("STATE_DONE")).unwrap();
+    assert_eq!((done.status.as_str(), done.message.as_str(), done.result), ("done", "why", Some(json!({"text": "t"}))));
+    assert_eq!(ended_as(&job("STATE_FAILED")).unwrap().status, "failed");
+    assert_eq!(
+        ended_as(&json!({"state": "STATE_CANCELLED"})).unwrap(),
+        Ended { status: "cancelled".into(), message: String::new(), result: None }
+    );
+    assert!(ended_as(&job("STATE_RUNNING")).is_none() && ended_as(&job("STATE_QUEUED")).is_none());
+    assert!(ended_as(&json!({})).is_none());
+}

@@ -941,6 +941,7 @@ impl Stream {
         let (fast, mut urgent) = mpsc::unbounded_channel::<String>();
         self.attach_lanes(tx, Some(fast), said);
         *welcomed = true;
+        crate::agent_tools::reconnected(); // a job_ended may have been missed while it was down
         crate::members::welcomed(welcome.machine.as_option());
         info!(
             "connected to core {} as {} (machine {}, core {}, protocol {}, ping {:?}) in {:.0} ms",
@@ -1161,6 +1162,11 @@ impl Stream {
                     None => debug!("a {what:?} frame, but nobody here takes them"),
                 }
             }
+            // a job one of this machine's agents asked for, on another machine, is over: its tool call hears (EXT-238)
+            K::JobEnded(e) => match frames::ended_of(e) {
+                Some((id, status, message, result)) => crate::agent_tools::ended(id, status, &message, result.as_ref()),
+                None => warn!("a job_ended whose job ({}) or state isn't one", e.job.id),
+            },
             K::Error(e) => warn!("core: {}", e.message),
             K::Vault(_) => match self.state.lock().unwrap().vault.clone() {
                 Some(changed) => changed(),

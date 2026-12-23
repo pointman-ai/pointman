@@ -1,0 +1,59 @@
+{
+ "kind": "job_ended",
+ "frames": [
+  {
+   "name": "an extension's command done, with what it gave",
+   "from": "core",
+   "today": {
+    "t": "job_ended",
+    "id": 412,
+    "kind": "desktop.run",
+    "status": "done",
+    "message": "clicked Save",
+    "result": {
+     "ok": true,
+     "text": "clicked Save",
+     "steps": 2
+    }
+   },
+   "typed": {
+    "jobEnded": {
+     "job": {
+      "id": "job_412"
+     },
+     "kind": "desktop.run",
+     "state": "STATE_DONE",
+     "message": "clicked Save",
+     "result": {
+      "extension": {
+       "ok": true,
+       "text": "clicked Save",
+       "steps": 2
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "one cancelled, with nothing given",
+   "from": "core",
+   "today": {
+    "t": "job_ended",
+    "id": 413,
+    "kind": "desktop.run",
+    "status": "cancelled",
+    "message": null,
+    "result": null
+   },
+   "typed": {
+    "jobEnded": {
+     "job": {
+      "id": "job_413"
+     },
+     "kind": "desktop.run",
+     "state": "STATE_CANCELLED"
+    }
+   }
+  }
+ ]
+}

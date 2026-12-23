@@ -642,6 +642,63 @@ def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
         assert frames_up_to_a_reply(ws, 8) == [{"t": "notes"}, {"t": "syncs"}]
 
 
+def test_a_job_that_ends_on_another_machine_is_told_to_its_askers_node(core):
+    """EXT-238: an agent's tool call on its own machine's node waits for a job on another machine, so core tells that
+    node when it ends: one `job_ended` frame, with what GetJob says of it, done, failed or cancelled. Not for a job
+    still open, one its own machine ran (its node hears that itself), or one whose asker has no machine."""
+    from messageboard.server import db, names
+
+    c, james, mac, scene = core["c"], core["james"], core["mac"], core["scene"]
+    from tests.test_themes import bind
+
+    air = make_token(core["data"], "air", "agent")
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        studio = names.machine_number(conn, "studio")
+        conn.execute("UPDATE members SET machine_id = ? WHERE handle = 'scene'", (studio,))
+        bind(conn, "mac", "studio", "james")
+        bind(conn, "air", "loft", "james")
+    finally:
+        conn.close()
+
+    def ends(rid: int, who, **said) -> None:
+        assert c.patch(f"/api/requests/{rid}", headers=who, json=said).status_code == 200
+
+    with connect(c, mac, {**HELLO, "kinds": []}) as (ws, welcome):       # scene's machine's node; it takes no jobs
+        assert welcome["t"] == "welcome"
+        rid = job(c, scene)
+        assert frames_up_to_a_reply(ws, 1) == []                           # queued: nothing yet
+        ends(rid, mac, status="done", message="pong", result={"node": "loft-rs"})
+        assert frames_up_to_a_reply(ws, 2) == [{"t": "job_ended", "id": rid, "kind": "node_ping", "status": "done",
+                                                "message": "pong", "result": {"node": "loft-rs"}}]
+        assert frames_up_to_a_reply(ws, 3) == []                           # once
+        failed, cancelled = job(c, scene), job(c, scene)
+        ends(failed, mac, status="failed", message="no such window")
+        ends(cancelled, james, status="cancelled")
+        got = {m["id"]: m for m in frames_up_to_a_reply(ws, 4)}
+        assert got[failed] == {"t": "job_ended", "id": failed, "kind": "node_ping", "status": "failed",
+                               "message": "no such window", "result": None}
+        assert got[cancelled]["status"] == "cancelled" and len(got) == 2
+
+        ends(job(c, james), mac, status="done", message="pong")            # an asker with no machine: GetJob's
+        here = job(c, scene)                                               # one its own machine ran
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            conn.execute("UPDATE requests SET machine_id = ? WHERE id = ?", (studio, here))
+        finally:
+            conn.close()
+        ends(here, mac, status="done", message="pong")
+        assert frames_up_to_a_reply(ws, 5) == []
+    with connect(c, mac, {**HELLO, "kinds": []}) as (ws, _):               # ended before this stream: GetJob's too
+        assert frames_up_to_a_reply(ws, 1) == []
+    # a node bound to another machine that says it's this one (only audited unless MB_NODE_BINDING enforces) hears
+    # nothing of studio's agents' jobs: they're another machine's results, and GetJob refuses it them too
+    with connect(c, air, {**HELLO, "node": "loft-rs", "kinds": []}) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        ends(job(c, scene), mac, status="done", message="pong", result={"node": "loft-rs"})
+        assert frames_up_to_a_reply(ws, 1) == []
+
+
 def test_a_workspace_a_node_joins_while_connected_is_a_notes_frame_and_then_its_own(core, monkeypatch):
     """VEL-9: a node's workspaces are read again at each wake, at least every WORKSPACES_RECHECK, so one it joins
     while its stream is up is a `notes` frame (its notes are new to the node), and its notes' changes are frames after,

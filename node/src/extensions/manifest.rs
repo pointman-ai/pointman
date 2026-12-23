@@ -187,6 +187,11 @@ impl Command {
     pub fn params_schema(&self) -> Option<Value> {
         self.params.as_ref().and_then(|p| serde_json::to_value(p).ok()).filter(Value::is_object)
     }
+
+    /// Whether its params have a `machine` of their own, which a `machine = true` tool can't call.
+    fn takes_machine(&self) -> bool {
+        self.params_schema().is_some_and(|p| !p["properties"]["machine"].is_null())
+    }
 }
 
 /// One of its `[[tools]]` (manifest.py's Tool): a command agents call as an MCP tool of their own, served by the node
@@ -203,6 +208,9 @@ pub struct ToolDecl {
     /// `accepted` (the job's id at once, the default) or `result` (wait for the job and give what it gave back).
     #[serde(default = "accepted")]
     pub returns: String,
+    /// The tool takes a `machine`, added by the node: where the job runs, this machine when it's left out (EXT-238).
+    #[serde(default)]
+    pub machine: bool,
 }
 
 fn accepted() -> String {
@@ -435,7 +443,7 @@ impl Manifest {
 
     /// Its `[[tools]]` that check, and why each other one was left out. manifest.py's rules: a `name` of
     /// `^[a-z][a-z0-9_]{1,63}$` that starts with `<extension id>_`, once each; a `command` that is one of its own commands' kinds; a `description` of 1–1000
-    /// characters; `returns` either `accepted` or `result`.
+    /// characters; `returns` either `accepted` or `result`; with `machine`, a command with no `machine` param of its own.
     pub fn agent_tools(&self) -> (Vec<ToolDecl>, Vec<String>) {
         let (mut ok, mut problems): (Vec<ToolDecl>, Vec<String>) = (vec![], vec![]);
         for t in &self.tools {
@@ -455,6 +463,8 @@ impl Manifest {
                 Some("description: 1–1000 characters".to_string())
             } else if !matches!(t.returns.as_str(), "accepted" | "result") {
                 Some(format!("returns {:?}: accepted or result", t.returns))
+            } else if t.machine && self.command(&t.command).is_some_and(Command::takes_machine) {
+                Some(format!("machine: command {:?} has a machine param of its own", t.command))
             } else {
                 None
             };
@@ -732,6 +742,18 @@ mod tests {
         assert!(says("tool other_plan: name: starts with rota_"), "{problems:?}");
         assert_eq!(problems.len(), 6, "{problems:?}");
         assert!(manifest("").agent_tools() == (vec![], vec![]));
+        // `machine = true` (EXT-238): kept, unless its command has a `machine` param of its own
+        let m = manifest(
+            "[[commands]]\nkind = \"resolve.plan\"\n\
+             [[commands]]\nkind = \"resolve.on\"\nparams = { type = \"object\", properties = { machine = {} } }\n\
+             [[tools]]\nname = \"rota_plan\"\ncommand = \"resolve.plan\"\ndescription = \"x\"\nmachine = true\n\
+             [[tools]]\nname = \"rota_on\"\ncommand = \"resolve.on\"\ndescription = \"x\"\nmachine = true\n\
+             [[tools]]\nname = \"rota_here\"\ncommand = \"resolve.on\"\ndescription = \"x\"\n",
+        );
+        let (ok, problems) = m.agent_tools();
+        let got: Vec<(&str, bool)> = ok.iter().map(|t| (t.name.as_str(), t.machine)).collect();
+        assert_eq!(got, [("rota_plan", true), ("rota_here", false)]);
+        assert_eq!(problems, ["tool rota_on: machine: command \"resolve.on\" has a machine param of its own"]);
     }
 
     #[test]

@@ -1292,6 +1292,109 @@ async fn session_rpc(path: &Path, id: u64, method: &str, params: Value) -> Value
     socket_op(path, line).await
 }
 
+/// EXT-238: a `machine = true` tool takes a `machine` the command never sees. Its job on another machine is waited for
+/// through core: a `job_ended` frame answers the call at once, done, failed or cancelled, and when none comes the node
+/// asks GetJob within a few seconds. Left out, the machine is this one, as for any tool.
+#[tokio::test]
+async fn a_machine_tool_runs_on_another_machine_and_hears_it_end() {
+    let dir = Scratch::new("machinetool");
+    setup(&dir);
+    let extra = r#"
+[[commands]]
+kind = "demo.where"
+title = "Has a machine of its own"
+params = { type = "object", properties = { machine = { type = "string" } } }
+
+[[tools]]
+name = "demo_echo"
+command = "demo.echo"
+description = "Echo what it is given"
+returns = "result"
+machine = true
+
+[[tools]]
+name = "demo_where"
+command = "demo.where"
+description = "A command with a machine param of its own"
+machine = true
+"#;
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), format!("{MANIFEST}{extra}")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let sock = node.socket.clone();
+
+    // the tool's schema gains `machine`; one whose command has its own is left out
+    let listed = session_rpc(&sock, 1, "tools/list", json!({})).await;
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken", "demo_echo"], "{listed}");
+    let schema = &listed["body"]["result"]["tools"][2]["inputSchema"];
+    assert_eq!(schema["properties"]["machine"]["type"], "string", "{schema}");
+
+    // on another machine: create_job names it, the command's params are without it, and the frame ends the wait
+    let call = |id: u64, args: Value| {
+        let sock = sock.clone();
+        tokio::spawn(async move {
+            session_rpc(&sock, id, "tools/call", json!({"name": "demo_echo", "arguments": args})).await
+        })
+    };
+    let waiting = call(2, json!({"x": 1, "job": 760, "machine": "studio"}));
+    let made = core
+        .call(10.0, |f| f["path"] == "/mcp" && f["body"]["params"]["name"] == "create_job")
+        .await
+        .unwrap_or_else(|| panic!("no create_job:\n{}", node.log_text()));
+    let ask = &made["body"]["params"]["arguments"];
+    assert_eq!(ask["machine"], "studio", "{ask}");
+    assert_eq!(ask["params"], json!({"extension": {"x": 1, "job": 760}}), "the command never sees `machine`");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waiting.is_finished(), "it waits for the job");
+    let began = std::time::Instant::now();
+    ctl.send(Ctl::Send(json!({"t": "job_ended", "id": 760, "kind": "demo.echo", "status": "done", "message": "ok",
+                              "result": {"text": "from studio"}})))
+        .unwrap();
+    let got = waiting.await.unwrap();
+    assert_eq!(got["body"]["result"], json!({"content": [{"type": "text", "text": "from studio"}], "isError": false}));
+    assert!(began.elapsed() < Duration::from_secs(1), "the frame answers it, not a poll: {:?}", began.elapsed());
+
+    // failed and cancelled there: an error that says which, and why
+    for (job, status, message) in [(761, "failed", "no such window"), (762, "cancelled", "")] {
+        let waiting = call(3, json!({"job": job, "machine": "studio"}));
+        core.call(10.0, |f| f["body"]["params"]["arguments"]["params"]["extension"]["job"] == job).await.unwrap();
+        ctl.send(Ctl::Send(json!({"t": "job_ended", "id": job, "kind": "demo.echo", "status": status,
+                                  "message": message, "result": null})))
+            .unwrap();
+        let got = waiting.await.unwrap();
+        let result = &got["body"]["result"];
+        assert_eq!(result["isError"], true, "{got}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("job_{job} {status}")) && text.contains(message), "{text}");
+    }
+
+    // no frame (a missed one, an older core, an asker core can't place): GetJob is asked within a few seconds
+    let began = std::time::Instant::now();
+    let got = call(4, json!({"job": 780, "machine": "studio"})).await.unwrap();
+    assert_eq!(got["body"]["result"]["content"][0]["text"], "asked", "{got}");
+    assert!(began.elapsed() < Duration::from_secs(6), "asked soon: {:?}", began.elapsed());
+    let asked = core.call(5.0, |f| f["path"] == "/v1/workspaces/ws_1/jobs/job_780").await.expect("GetJob");
+    assert_eq!(asked["headers"]["authorization"], "Bearer agent-token", "as the session's agent");
+
+    // a machine that isn't running it is core's refusal, as it says it
+    let got = call(5, json!({"refuse": true, "machine": "attic"})).await.unwrap();
+    let text = got["body"]["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(got["body"]["result"]["isError"] == true && text.contains("attic isn't running Demo right now"), "{got}");
+
+    // a machine that isn't a name is refused here; none given is this machine, heard as before
+    let got = call(6, json!({"machine": 7})).await.unwrap();
+    assert_eq!(got["body"]["result"]["isError"], true, "{got}");
+    let waiting = call(7, json!({"job": 763}));
+    let made = core.call(10.0, |f| f["body"]["params"]["arguments"]["params"]["extension"]["job"] == 763).await.unwrap();
+    let here = made["body"]["params"]["arguments"]["machine"].as_str().unwrap().to_string();
+    assert!(!here.is_empty() && here != "studio", "{made}");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 763, "kind": "demo.echo", "params": {"job": 763}}))).unwrap();
+    assert_eq!(waiting.await.unwrap()["body"]["result"]["content"][0]["text"], "echo");
+}
+
 fn tool_names(answer: &Value) -> Vec<&str> {
     answer["body"]["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect()
 }

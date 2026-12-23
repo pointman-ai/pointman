@@ -91,6 +91,8 @@ pub struct AgentTool {
     /// The command's `params`, as the tool's inputSchema.
     pub schema: serde_json::Value,
     pub extension: String,
+    /// `machine = true`: a call may name the machine its job runs on (the schema has it; the command never sees it).
+    pub machine: bool,
 }
 use wire::{
     agents_join_request, AgentRunRequest, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest,
@@ -1664,6 +1666,10 @@ impl Extensions {
                 schema = serde_json::json!({});
             }
             schema["type"] = serde_json::json!("object");
+            if t.machine {
+                schema["properties"]["machine"] = serde_json::json!({"type": "string",
+                    "description": "The machine to run it on, by name (list_nodes): this one when left out."});
+            }
             out.push(AgentTool {
                 name: t.name.clone(),
                 description: t.description.clone(),
@@ -1671,6 +1677,7 @@ impl Extensions {
                 waits: t.returns == "result",
                 schema,
                 extension: h.id.clone(),
+                machine: t.machine,
             });
         }
         let mut seen = self.tool_clashes.lock().unwrap();

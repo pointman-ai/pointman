@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, refs_pb2, panes_pb2, signed_pb2, terminals_pb2
+from pointman.v1 import blocks_pb2, jobs_pb2, refs_pb2, panes_pb2, signed_pb2, terminals_pb2
 from pointman.v1 import stream_pb2 as S
 
 from . import jobparams
@@ -315,6 +315,30 @@ def _command(d: dict) -> Frame:
     if d.get("created_by") is not None:
         c.created_by.CopyFrom(_handle(d["created_by"], "created_by"))
     return Frame(command=c)
+
+
+def _job_ended(d: dict) -> Frame:
+    kind, status = _str(d["kind"], "kind"), _str(d["status"], "status")
+    if status not in ("done", "failed", "cancelled"):
+        raise Bad("status: done, failed or cancelled")
+    e = S.JobEndedFrame(job=refs_pb2.JobRef(id=_numbered(d["id"], "job", "id")), kind=kind,
+                        state=jobs_pb2.Job.State.Value(f"STATE_{status.upper()}"))
+    if d.get("message") is not None:
+        e.message = _str(d["message"], "message")
+    if d.get("result") is not None:
+        if not isinstance(d["result"], dict):
+            raise Bad("result: an object")
+        if (result := jobparams.result_pb(kind, d["result"])) is not None:
+            e.result.CopyFrom(result)
+    return Frame(job_ended=e)
+
+
+def _job_ended_out(e: S.JobEndedFrame) -> dict:
+    # as stream.py's push_ended writes it: message and result null when there's none
+    return {"t": "job_ended", "id": _number_of(e.job.id, "job"), "kind": e.kind,
+            "status": jobs_pb2.Job.State.Name(e.state).removeprefix("STATE_").lower(),
+            "message": e.message if e.HasField("message") else None,
+            "result": jobparams.result_dict(e.result) if e.HasField("result") else None}
 
 
 def command_frame(c, workspace_id: int | None, d: dict) -> Frame:
@@ -631,6 +655,7 @@ _IN = {
     "vault": lambda d: Frame(vault=S.VaultFrame(version=_int(d["version"], "version"))),
     "notes": lambda d: Frame(notes=S.NotesFrame()),
     "syncs": lambda d: Frame(syncs=S.SyncsFrame()),
+    "job_ended": _job_ended,
     "gap": lambda d: Frame(gap=S.GapFrame(cursor=refs_pb2.EventRef(id=_str(d["cursor"], "cursor")))),
     "term": lambda d: Frame(term=S.TermFrame(terminal=refs_pb2.TerminalRef(id=_str(d["id"], "id")),
                                              seq=_int(d["seq"], "seq"), data=_bytes(d["data"], "data"))),
@@ -946,6 +971,7 @@ _OUT = {
     "vault": lambda c: {"t": "vault", "version": c.version},
     "notes": lambda n: {"t": "notes"},
     "syncs": lambda s: {"t": "syncs"},
+    "job_ended": _job_ended_out,
     "gap": lambda g: {"t": "gap", "cursor": g.cursor.id},
     "term": lambda t: {"t": "term", "id": t.terminal.id, "seq": t.seq, "data": _b64(t.data)},
     "term_ctl": _term_ctl_out,

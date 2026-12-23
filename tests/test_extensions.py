@@ -119,12 +119,23 @@ def test_minimal():
     (('params = { type = "object",', 'params = { type = "array",'), 'type = "object"'),
     (('title = "Go"', 'title = "Go"\noutputs = ["hologram"]'), "outputs"),
     (('title = "Go"', 'title = "Go"\nmystery = 1'), "mystery"),
+    # a `machine = true` tool's machine is the node's to add (EXT-238): its command can't have one of its own
+    (('properties = { n = { type = "integer" } } }\n\n[[tools]]',
+      'properties = { machine = { type = "string" } } }\n\n[[tools]]\nmachine = true'), "machine param of its own"),
 ])
 def test_mistakes(change, reason):
     old, new = change
     assert old in MINIMAL
     with pytest.raises(ManifestError, match=reason):
         parse(MINIMAL.replace(old, new, 1))
+
+
+def test_a_tool_may_take_a_machine():
+    """EXT-238: `machine = true` in [[tools]], off unless it says; a command with a `machine` of its own is fine for a
+    tool that doesn't."""
+    assert parse(MINIMAL).tools[0].machine is False
+    assert parse(MINIMAL.replace('description = "Go."', 'description = "Go."\nmachine = true')).tools[0].machine is True
+    parse(MINIMAL.replace("n = { type", "machine = { type"))
 
 
 def test_agents_and_post_are_asked_for():

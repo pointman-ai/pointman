@@ -376,6 +376,7 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
         "vault" => vault(v)?.into(),
         "notes" => pb::NotesFrame::default().into(),
         "syncs" => pb::SyncsFrame::default().into(),
+        "job_ended" => job_ended(d)?.into(),
         "gap" => pb::GapFrame { cursor: id!(EventRef, text(d.get("cursor")?)?).into(), ..Default::default() }.into(),
         "term" => term(v)?.into(),
         "term_ctl" => term_ctl(v)?.into(),
@@ -546,6 +547,43 @@ fn command(d: &Obj) -> Option<pb::CommandFrame> {
         c.created_by = handle(v)?.into();
     }
     Some(c)
+}
+
+/// A job_ended frame (EXT-238): a job on another machine is over, as stream.py's `push_ended` writes it.
+fn job_ended(d: &Obj) -> Option<pb::JobEndedFrame> {
+    use pb::job::State;
+    let state = match d.get("status")?.as_str()? {
+        "done" => State::STATE_DONE,
+        "failed" => State::STATE_FAILED,
+        "cancelled" => State::STATE_CANCELLED,
+        _ => return None,
+    };
+    let kind = text(d.get("kind")?)?;
+    let mut e = pb::JobEndedFrame { job: id!(JobRef, job(d.get("id")?)?).into(), state: state.into(), ..Default::default() };
+    if let Some(v) = given(d, "message") {
+        e.message = Some(text(v)?);
+    }
+    if let Some(v) = given(d, "result") {
+        if let Some(r) = crate::jobparams::result_pb(&kind, v.as_object().map(|_| v)?).ok()? {
+            e.result = r.into();
+        }
+    }
+    e.kind = kind;
+    Some(e)
+}
+
+/// How a job_ended frame's job ended: its number, `done`, `failed` or `cancelled`, what it last said and what it gave
+/// (as today's JSON, as the node that ran it reports it). None for a job that isn't over, or an id that isn't a job's.
+pub fn ended_of(e: &pb::JobEndedFrame) -> Option<(i64, &'static str, String, Option<Value>)> {
+    use pb::job::State;
+    let status = match e.state.as_known()? {
+        State::STATE_DONE => "done",
+        State::STATE_FAILED => "failed",
+        State::STATE_CANCELLED => "cancelled",
+        _ => return None,
+    };
+    let result = e.result.as_option().map(crate::jobparams::result_value).filter(|r| !r.is_null());
+    Some((job_number(&e.job.id)?, status, e.message.clone().unwrap_or_default(), result))
 }
 
 /// A config frame (stream.rs matches it as JSON): the settings' new version.
@@ -1100,6 +1138,10 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::Vault(c) => json!({"t": "vault", "version": c.version}),
         K::Notes(_) => json!({"t": "notes"}),
         K::Syncs(_) => json!({"t": "syncs"}),
+        K::JobEnded(e) => {
+            let (id, status, _, result) = ended_of(e)?;
+            json!({"t": "job_ended", "id": id, "kind": e.kind, "status": status, "message": e.message, "result": result})
+        }
         K::Gap(g) => json!({"t": "gap", "cursor": g.cursor.id}),
         K::Term(t) => json!({"t": "term", "id": t.terminal.id, "seq": t.seq, "data": B64.encode(&t.data)}),
         K::TermCtl(x) => term_ctl_out(x)?,
