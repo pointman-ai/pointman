@@ -713,6 +713,7 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
     assert!(!dir.path("state/extensions/demo/extension-posts").exists());
 
     // and after the node restarts, with nothing posted since
+    drop(node);
     let node = start(&dir, &core);
     let (_, _hello, _, ctl) = core.hello(10.0).await.expect("hello again");
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
@@ -819,6 +820,7 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
     assert!(asked(&core).is_empty(), "core isn't asked");
 
     // and now they do
+    drop(node);
     let manifest = dir.path("ext/demo/0.2.0/extension.toml");
     let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\"]\nread = true");
     assert_ne!(with, MANIFEST);
@@ -932,6 +934,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert!(!dir.path("state/extension-posts/demo.json").exists());
 
     // and now they do
+    drop(node);
     let manifest = dir.path("ext/demo/0.2.0/extension.toml");
     let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\"]\nagents = true\npost = true");
     assert_ne!(with, MANIFEST);
