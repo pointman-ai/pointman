@@ -110,7 +110,7 @@ pub fn shown_of(kind: &str, renditions: &[Rendition], number: Option<i32>) -> Sh
     let thumb = ["thumb", "thumbnail", "poster", "preview", "image"].into_iter().find_map(role);
     // shared as it is: its one original, in its real type, with no picture or player's copy made from it
     let as_is_file = if thumb.is_none() && role("video").is_none() && role("audio").is_none() { role("file") } else { None };
-    let as_is = as_is_file.map(|f| as_is(&f.mime, &f.name));
+    let as_is = as_is_file.map(|f| next_board::files::as_is(&f.mime, &f.name));
     let kind = as_is.map(str::to_string).unwrap_or_else(|| if kind.is_empty() { "other".into() } else { kind.to_string() });
     let picture = match as_is {
         Some("image") => as_is_file.cloned(),
@@ -127,44 +127,6 @@ pub fn shown_of(kind: &str, renditions: &[Rendition], number: Option<i32>) -> Sh
         picture,
         duration,
         number,
-    }
-}
-
-/// What a file shared as it is shows as, from its type (its name's extension when that's missing or generic): a video
-/// or a sound only of a type the Mac plays, an image only of one the window draws, and a file card for anything else (a
-/// .webm, a .heic, a .zip), never an empty box (Swift's `AsIs.of`).
-pub fn as_is(mime: &str, name: &str) -> &'static str {
-    let mut m = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-    if m.is_empty() || m == "application/octet-stream" {
-        let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        m = match ext.as_str() {
-            "mp4" => "video/mp4",
-            "mov" => "video/quicktime",
-            "m4v" => "video/x-m4v",
-            "mp3" => "audio/mpeg",
-            "m4a" => "audio/x-m4a",
-            "aac" => "audio/aac",
-            "wav" => "audio/wav",
-            "aif" | "aiff" => "audio/aiff",
-            "flac" => "audio/flac",
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            "bmp" => "image/bmp",
-            "tif" | "tiff" => "image/tiff",
-            _ => "",
-        }
-        .to_string();
-    }
-    match m.as_str() {
-        // AVFoundation's own containers
-        "video/mp4" | "video/quicktime" | "video/x-m4v" | "video/3gpp" => "video",
-        "audio/mpeg" | "audio/mp3" | "audio/mp4" | "audio/x-m4a" | "audio/aac" | "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/aiff"
-        | "audio/x-aiff" | "audio/flac" | "audio/x-caf" => "audio",
-        // what gpui's image loader decodes
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/tiff" => "image",
-        _ => "other",
     }
 }
 
