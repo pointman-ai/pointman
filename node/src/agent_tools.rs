@@ -280,7 +280,9 @@ async fn call_within(
     }
     let over = if remote { wait_remote(ctx, headers, id, limit).await } else { wait_for(id, limit).await };
     if over.is_none() || *gone.borrow() {
-        unheard(ctx, id).await;
+        // on its own, so a core that can't be reached now never holds up the call's answer
+        let stream = ctx.stream.clone();
+        tokio::spawn(async move { unheard(&stream, id).await });
     }
     Some(match over {
         None => {
@@ -294,9 +296,9 @@ async fn call_within(
 /// A call stopped waiting for job `id` without handing its answer over: it gave up, or its session had gone by then.
 /// Core is told, so the notice it held back for the call is posted to the agent: now if the job has ended, else
 /// when it does (EXT-245).
-async fn unheard(ctx: &Ctx, id: i64) {
+async fn unheard(stream: &crate::stream::Stream, id: i64) {
     let path = format!("/v1/node/requests/{id}");
-    crate::jobs::patch(&ctx.stream, &path, &json!({"unheard": true}), &format!("job {id}'s answer unheard")).await;
+    crate::jobs::patch(stream, &path, &json!({"unheard": true}), &format!("job {id}'s answer unheard")).await;
 }
 
 /// Core's tool names, from one `tools/list` over `/mcp` with the session's headers (and kept as the last list's are).
