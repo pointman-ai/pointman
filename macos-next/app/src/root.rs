@@ -5243,6 +5243,29 @@ mod tests {
         assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1.);
     }
 
+    /// VEL-234: a file panel says its file's name over it with no bar, or one on hover, which covers it; an always-on bar
+    /// says it already.
+    #[gpui::test]
+    fn a_file_panel_names_its_file_when_no_bar_does(cx: &mut TestAppContext) {
+        use next_board::PaneBar;
+        let board = next_board::fixture_with(|f| f.look_config.bar = PaneBar::Hidden);
+        let (root, vcx) = planning(board.clone(), cx);
+        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("ch_30002"), window, cx)));
+        let tile = tile.expect("a panel");
+        for (bar, named) in [("hidden", true), ("hover", true), ("always", false)] {
+            board.borrow_mut().set_config(vec![(next_board::PANES_BAR_KEY.into(), serde_json::json!(bar))]).unwrap();
+            root.update(vcx, |r, cx| r.sync_board(cx));
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear());
+            let rect = |part: u64| root.read_with(vcx, |r, _| r.rects.borrow().get(&panels::panel_node(tile, part)).copied());
+            let (panel, name) = (rect(panels::P_PANEL).expect("the panel"), rect(panels::P_FILE_NAME));
+            assert_eq!(name.is_some(), named, "{bar}");
+            if let Some(name) = name {
+                assert_eq!((name.top(), name.size.width), (panel.top(), panel.size.width), "{bar}: across its top");
+            }
+        }
+    }
+
     /// VEL-165: with a file panel holding the keys, ⌘+ ⌘− ⌘0 zoom its image, not the whole app.
     #[gpui::test]
     fn the_zoom_keys_zoom_a_file_panels_image_while_it_has_the_keys(cx: &mut TestAppContext) {
