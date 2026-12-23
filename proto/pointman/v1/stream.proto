@@ -69,6 +69,8 @@ message Frame {
     NotesFrame notes = 23;
     // core → node: the syncs changed; its extensions read them again.
     SyncsFrame syncs = 24;
+    // core → node: a job one of its agents asked for, on another machine, is over (EXT-238).
+    JobEndedFrame job_ended = 25;
   }
 }
 
@@ -262,6 +264,22 @@ message NotesFrame {}
 // The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, as NotesFrame. A sync
 // backfilled or published into isn't a change.
 message SyncsFrame {}
+
+// A job that an agent on this node's machine asked for, and that ran on another machine, is done, failed or cancelled
+// (EXT-238): what GetJob says of it, so a tool call waiting on it (an extension's `machine = true` tool) answers at
+// once. Only to the nodes of the asker's machine. One can be missed (a dropped stream, an asker with no machine) and an
+// older core sends none: the node then asks GetJob.
+message JobEndedFrame {
+  JobRef job = 1;
+  // Its kind, which its result is shaped by.
+  string kind = 2;
+  // STATE_DONE, STATE_FAILED or STATE_CANCELLED.
+  Job.State state = 3;
+  // What it last said: why it failed, when it did.
+  optional string message = 4;
+  // What it gave back, when it gave something.
+  JobResult result = 5;
+}
 
 // An event, as GET /v1/workspaces/{ws}/events gives them, as its person may see it.
 message EventFrame {

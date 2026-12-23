@@ -7,6 +7,10 @@
 //!   as the input schema. A name core, the node or another extension has is left out (extensions/mod.rs, `agent_tools`).
 //! - **Called:** `returns = "accepted"` answers with the job's id at once. `result` waits for the job, which this node
 //!   itself does: [`ended`] (jobs.rs) tells it when the job is over, so there's nothing to poll.
+//! - **On another machine** (EXT-238): a `machine = true` tool takes an optional `machine`, which the node takes out
+//!   of the arguments and gives create_job. Core tells this node when such a job ends (stream.rs, a `job_ended` frame
+//!   into the same [`ended`]). A frame can be missed, and an older core sends none: the call then asks GetJob as the
+//!   session's agent, [`ASK_FIRST`] after it began waiting, at each reconnect, and every [`ASK_EVERY`] at the least.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
@@ -24,6 +28,10 @@ const MARK: &str = "pointman/served-by";
 
 /// How long a `result` call waits for its job before it says where the job is and gives up waiting.
 const WAIT: Duration = Duration::from_secs(600);
+/// How long a call waits for another machine's job before it first asks GetJob, when no frame has said it ended.
+const ASK_FIRST: Duration = Duration::from_secs(3);
+/// The longest it then goes between asks: each wait is twice the last, up to this.
+const ASK_EVERY: Duration = Duration::from_secs(15);
 /// How many ended jobs are remembered, for a call that asks after its job has ended.
 const KEPT: usize = 256;
 /// The most of a result that goes to the agent as text.
@@ -47,6 +55,13 @@ struct Done {
 
 static DONE: Mutex<Done> = Mutex::new(Done { jobs: VecDeque::new() });
 static CHANGED: Notify = Notify::const_new();
+/// The stream is back (stream.rs): a `job_ended` may have been missed while it was down.
+static BACK: Notify = Notify::const_new();
+
+/// The stream to core is up again: each call waiting on another machine's job asks GetJob now.
+pub fn reconnected() {
+    BACK.notify_waiters();
+}
 
 /// A job of this node's is over (jobs.rs): a call waiting on it hears. Not for one that goes back in the queue.
 pub fn ended(id: i64, status: &str, message: &str, result: Option<&Value>) {
@@ -80,6 +95,77 @@ async fn wait_for(id: i64, limit: Duration) -> Option<Ended> {
             return ended_of(id);
         }
     }
+}
+
+/// Another machine's job, waited for up to `limit`: a `job_ended` frame into [`ended`], else what GetJob says, asked
+/// [`ASK_FIRST`] after the wait began, when the stream comes back, and then at twice the last wait, [`ASK_EVERY`] at most.
+async fn wait_remote(
+    ctx: &Ctx,
+    headers: &std::collections::BTreeMap<String, String>,
+    id: i64,
+    limit: Duration,
+) -> Option<Ended> {
+    let until = tokio::time::Instant::now() + limit;
+    let (mut pause, mut workspace) = (ASK_FIRST, None);
+    loop {
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        let told = tokio::select! {
+            e = wait_for(id, pause.min(left)) => e,
+            _ = BACK.notified() => None,
+        };
+        if told.is_some() {
+            return told;
+        }
+        if let Some(e) = asked(ctx, headers, id, &mut workspace).await {
+            return Some(e);
+        }
+        if tokio::time::Instant::now() >= until {
+            return ended_of(id);
+        }
+        pause = (pause * 2).min(ASK_EVERY);
+    }
+}
+
+/// GetJob as the session's agent: how the job ended, or None while it hasn't (or core can't say now). Its workspace
+/// is the one of the agent's that has the job, found once and kept in `workspace`.
+async fn asked(
+    ctx: &Ctx,
+    headers: &std::collections::BTreeMap<String, String>,
+    id: i64,
+    workspace: &mut Option<String>,
+) -> Option<Ended> {
+    let get = |path: String| async move {
+        let reply = ctx.stream.call("GET", &path, &serde_json::Map::new(), headers, None).await.ok()?;
+        (reply.status == 200).then_some(())?;
+        serde_json::from_str::<Value>(reply.body.as_deref()?.get()).ok()
+    };
+    let known: Vec<String> = match workspace {
+        Some(w) => vec![w.clone()],
+        None => get("/v1/me".into()).await?["me"]["workspaces"]
+            .as_array()?
+            .iter()
+            .filter_map(|w| w["id"].as_str().map(str::to_string))
+            .collect(),
+    };
+    for w in known {
+        let Some(got) = get(format!("/v1/workspaces/{w}/jobs/job_{id}")).await else { continue };
+        *workspace = Some(w);
+        return ended_as(&got["job"]);
+    }
+    None
+}
+
+/// A Job, as GetJob's JSON has it, once it's over: its state's word, its message, and what its result's one member
+/// holds (an extension's command's own answer).
+fn ended_as(job: &Value) -> Option<Ended> {
+    let status = match job["state"].as_str()? {
+        "STATE_DONE" => "done",
+        "STATE_FAILED" => "failed",
+        "STATE_CANCELLED" => "cancelled",
+        _ => return None,
+    };
+    let result = job["result"].as_object().and_then(|r| r.values().next()).cloned();
+    Some(Ended { status: status.into(), message: job["message"].as_str().unwrap_or_default().into(), result })
 }
 
 /// The tools of the extensions running here that a list of core's gains, given the names that list has.
@@ -140,14 +226,21 @@ async fn call_within(
         None => core_names(ctx, headers).await?,
     };
     let tool = open(ctx, &node_names(&core)).into_iter().find(|t| t.name == name)?;
-    let args = match arguments {
+    let mut args = match arguments {
         Value::Null => json!({}),
         a if a.is_object() => a.clone(),
         _ => return Some(said("the tool's arguments are an object", true)),
     };
-    // the board's create_job, as this session's agent, for this machine
+    // a `machine = true` tool's `machine` is the node's, never the command's: this machine when it's left out
+    let machine = match tool.machine.then(|| args.as_object_mut().and_then(|a| a.remove("machine"))).flatten() {
+        None | Some(Value::Null) => ctx.machine.clone(),
+        Some(Value::String(m)) if !m.trim().is_empty() => m.trim().to_string(),
+        Some(_) => return Some(said(&format!("{name}: machine is a machine's name"), true)),
+    };
+    let remote = !machine.eq_ignore_ascii_case(&ctx.machine);
+    // the board's create_job, as this session's agent, for that machine
     let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_job",
-        "arguments": {"kind": tool.kind, "params": {"extension": args}, "machine": ctx.machine}}});
+        "arguments": {"kind": tool.kind, "params": {"extension": args}, "machine": machine}}});
     let ask = serde_json::value::to_raw_value(&ask).expect("always encodes");
     let reply = match ctx.stream.call("POST", "/mcp", &serde_json::Map::new(), headers, Some(&ask)).await {
         Ok(r) => r,
@@ -170,15 +263,15 @@ async fn call_within(
     };
     if !tool.waits {
         return Some(said(
-            &format!("{name} accepted: job_{id} on {}. get_job(job_{id}) says how it goes.", ctx.machine),
+            &format!("{name} accepted: job_{id} on {machine}. get_job(job_{id}) says how it goes."),
             false,
         ));
     }
-    Some(match wait_for(id, limit).await {
-        None => said(
-            &format!("{name}: job_{id} is still going on {}. get_job(job_{id}) says how it ends.", ctx.machine),
-            false,
-        ),
+    let over = if remote { wait_remote(ctx, headers, id, limit).await } else { wait_for(id, limit).await };
+    Some(match over {
+        None => {
+            said(&format!("{name}: job_{id} is still going on {machine}. get_job(job_{id}) says how it ends."), false)
+        }
         Some(e) if e.status == "done" => said(&result_text(&e), false),
         Some(e) => said(&format!("{name}: job_{id} {}: {}", e.status, e.message), true),
     })

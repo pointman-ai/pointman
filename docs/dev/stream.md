@@ -43,6 +43,7 @@ it, rides on it.
 | `themes` | core → node | The same for their themes. |
 | `notes` | core → node | Notes on files in its workspaces were added, changed, resolved or deleted: the node tells its running extensions (`notes.changed`), which read them again. A note marked synced isn't a change (VEL-9). |
 | `syncs` | core → node | The syncs were added, changed, paused or removed (`syncs.changed`). A sync backfilled or published into isn't a change. |
+| `job_ended` | core → node | A job an agent on the node's machine asked for, which ran on another machine, is done, failed or cancelled: its id, kind, state, message and result, as GetJob says them. The node's tool call waiting on it answers at once (EXT-238, [extensions.md](extensions.md)). Sent once, only for jobs GetJob shows and that ended while the stream was open; a result over 512 KiB isn't sent. The node asks GetJob for one it didn't hear of. |
 
 Every frame on the stream is a `Frame` of [proto/pointman/v1/stream.proto](../../proto/pointman/v1/stream.proto), in
 protobuf's standard JSON (protocol 2, TYPES-12): its one key is its kind (`nodeHello`, `termCtl`), an op is its own

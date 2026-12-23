@@ -1015,6 +1015,17 @@ fn answer(
     if method == "GET" && path == "/v1/me" {
         return Some((Duration::ZERO, 200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     }
+    // GetJob (EXT-238), for a job on another machine no frame told the node of: job_780 to job_789 are done, with what
+    // they gave; any other is still running
+    if let Some(n) = path.strip_prefix("/v1/workspaces/ws_1/jobs/job_").and_then(|n| n.parse::<i64>().ok()) {
+        let job = if (780..790).contains(&n) {
+            json!({"id": format!("job_{n}"), "kind": "demo.echo", "state": "STATE_DONE", "message": "done",
+                   "result": {"extension": {"text": "asked", "n": n}}})
+        } else {
+            json!({"id": format!("job_{n}"), "kind": "demo.echo", "state": "STATE_RUNNING"})
+        };
+        return Some((Duration::ZERO, 200, json!({ "job": job })));
+    }
     // an extension's post from its own robot (CreatePost with as_extension, EXT-83): in the channel it names, or the
     // thread, but ch_404, which there isn't
     if method == "POST" && path == "/v1/workspaces/ws_1/posts" {

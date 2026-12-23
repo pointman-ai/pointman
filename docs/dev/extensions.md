@@ -191,6 +191,7 @@ name = "resolve_render"
 command = "resolve.render"
 description = "Render the open (or named) Resolve timeline to a small preview and post it."
 returns = "accepted"                # "accepted": the request's id now; "result": wait for it
+machine = false                     # true: a call may name the machine it runs on (the node adds `machine`)
 
 [[events]]
 name = "resolve.status"
@@ -229,6 +230,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `machines` | no | Where it runs when nobody names a machine and the extension is on more than one (EXT-65): `one` (the default) asks "which machine?", `any` runs it on the first by name whose node is online now (the first by name when none is: a laptop asleep would hold it). For a command whose answer is the same from any of them, or opens a `machines = "all"` pane (Trace's `/trace live`). A machine named still wins. Any other value is refused |
 | `tools[]` | `name`, `command`, `description` | yes | An agent tool that makes a request of `command`. Its input schema is the command's `params`. The node serves it to every agent on a machine where the extension runs |
 | | `returns` | no | `accepted` (default) gives the request's id at once, for long jobs; `result` waits for the result, for quick ones (a still) |
+| | `machine` | no | `true`: a call may name the machine its job runs on. The node adds an optional `machine` to the tool's input and takes it out before the command's params are checked, so the command can't have a `machine` param of its own. Left out or `false`: the agent's own machine (EXT-238) |
 | `events[]` | `name`, `description` | yes | `<id>.<noun>`. Status the extension reports. The latest of each per node is kept in core and shown under the machine |
 | | `key` | no | A field of the event's data (`key = "review"`): the node keeps the latest per name *and* that field's value, so two reviews' `review.changed` never overwrite each other, and something on the machine waits on one with `ext.wait` ([sessions.md](sessions.md#an-extensions-commands-and-events-extcall-and-extwait-ext-23)). A keyed event is the node's alone: core never sees it (EXT-23) |
 | `files[]` | `extensions` | yes | File types it understands, as `.blend` |
@@ -976,7 +978,17 @@ shipwright's part; what it needs from the manifest:
   `create_job` for the command on that machine as the session's agent, through core, so lanes, audit
   and job lists are as for any job. `returns = "result"` waits for the job (the node itself hears it
   end) and answers with its result's `text` (else the result as JSON), or its failure as an error;
-  `accepted` answers with the job's id at once. A name that is a core tool, a node tool or another
+  `accepted` answers with the job's id at once. **On another machine** (EXT-238): a tool with
+  `machine = true` gains an optional `machine` in its input schema (a machine's name, as `list_nodes`
+  gives it). The node takes it out of the arguments, so the command never sees it, and gives it to
+  `create_job`; left out, the job is for the agent's own machine. The command can't have a `machine`
+  param of its own: core refuses such a manifest, and the node leaves the tool out. Core tells the
+  asking node when a job on another machine ends (a `job_ended` frame, [stream.md](stream.md)), so a
+  `result` call answers as soon as it does. When no frame comes (a dropped stream, an older core, an
+  asker core can't place on a machine), the node asks GetJob as the session's agent: 3 s after the
+  call began waiting, at each reconnect, and then at twice the last wait, 15 s at most. A machine that
+  isn't running the extension is core's refusal, said as core says it. The tool is listed only on
+  machines that run the extension. A name that is a core tool, a node tool or another
   extension's is left out of the list, said in the node's log and in node health. A stopped extension's
   tools are gone from the next list. Today `/agent <name> add <ext>` gives an agent
   a behaviour or an MCP server ([`server/agent_extensions.py`](../../src/messageboard/server/agent_extensions.py)).

@@ -283,6 +283,8 @@ class Tool(_Strict):
     description: str = Field(min_length=1, max_length=1000)
     returns: Literal["accepted", "result"] = Field(
         default="accepted", description="accepted: the request's id at once; result: wait for the result")
+    machine: bool = Field(default=False, description="a call may name the machine it runs on (EXT-238): the node "
+                                                     "adds an optional `machine`, this machine when left out")
 
 
 class Event(_Strict):
@@ -1117,6 +1119,10 @@ class Manifest(_Strict):
                 raise ValueError(f"tool {t.name!r} must start with {ext}_")
             if t.command not in kinds:
                 raise ValueError(f"tool {t.name!r} calls {t.command!r}, which isn't one of its commands")
+            if t.machine and any("machine" in (c.params.get("properties") or {})
+                                 for c in self.commands if c.kind == t.command):
+                raise ValueError(f"tool {t.name!r} takes a machine, and so does {t.command!r}: the node adds the "
+                                 "tool's, so the command can't have a machine param of its own")
         _unique([t.name for t in self.tools], "tool name")
         for e in self.events:
             if not re.fullmatch(rf"{ext}\.[a-z][a-z0-9_]*", e.name):
