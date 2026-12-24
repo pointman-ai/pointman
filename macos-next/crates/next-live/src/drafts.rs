@@ -131,11 +131,17 @@ pub(crate) fn posted(shared: &Shared, post: &str) {
     shared.drafts.lock().unwrap().rows.retain(|r| r.draft.became.as_deref() != Some(post));
 }
 
-/// The stream reconnected: core forgot what was held. It says again what's still being written.
+/// The stream reconnected: core forgot what was held, and what was shown here, so an end missed meanwhile never comes.
+/// The rows go, and core says again what's still being written.
 pub(crate) fn rehold(shared: &Shared) {
-    let d = shared.drafts.lock().unwrap();
+    let mut d = shared.drafts.lock().unwrap();
+    let gone = !std::mem::take(&mut d.rows).is_empty();
     if !d.channels.is_empty() || !d.threads.is_empty() {
         shared.up.send(&held_frame(&d));
+    }
+    drop(d);
+    if gone {
+        shared.changed();
     }
 }
 
@@ -214,6 +220,23 @@ mod tests {
         end["end"] = json!({});
         heard(&b.shared, &end);
         assert!(words(&b).is_empty());
+    }
+
+    /// Its end may have been missed while the stream was down: the row goes, its place is still asked for, and what core
+    /// says again shows again.
+    #[test]
+    fn after_a_reconnect_only_what_core_says_again_shows() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../proto/fixtures/stream/draft.json")).unwrap();
+        let said = fixture["frames"].as_array().unwrap().iter().filter(|f| f["from"] == "core").map(|f| &f["typed"]["draft"]).find(|f| f.get("words").is_some()).unwrap();
+        let b = board(true);
+        words(&b);
+        heard(&b.shared, said);
+        assert_eq!(words(&b).len(), 1);
+        rehold(&b.shared);
+        assert!(words(&b).is_empty());
+        assert_eq!(held(&b), (vec![], vec!["post_123142".to_string()]));
+        heard(&b.shared, said);
+        assert_eq!(words(&b).len(), 1);
     }
 
     #[test]

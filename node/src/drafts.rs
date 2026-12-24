@@ -123,12 +123,16 @@ impl Pieces {
 /// What a call's arguments say so far: JSON cut off anywhere. A string cut off ends with [`OPEN`]; a key, a number or
 /// a word cut off isn't there yet.
 fn so_far(json: &str) -> Value {
-    Json { s: json, at: 0 }.value().unwrap_or(Value::Null)
+    Json { s: json, at: 0, depth: 0 }.value().unwrap_or(Value::Null)
 }
+
+/// how deep lists and records go, as serde_json's own: `value` calls itself, and a stack that runs out ends the node
+const DEEPEST: usize = 128;
 
 struct Json<'a> {
     s: &'a str,
     at: usize,
+    depth: usize,
 }
 
 impl Json<'_> {
@@ -144,8 +148,18 @@ impl Json<'_> {
         there
     }
 
-    /// The value here; None once there's no more, or it isn't JSON.
+    /// The value here; None once there's no more, it isn't JSON, or it's too deep.
     fn value(&mut self) -> Option<Value> {
+        if self.depth == DEEPEST {
+            return None;
+        }
+        self.depth += 1;
+        let v = self.value_here();
+        self.depth -= 1;
+        v
+    }
+
+    fn value_here(&mut self) -> Option<Value> {
         match self.next()? {
             b'{' => {
                 self.at += 1;
@@ -487,6 +501,20 @@ mod tests {
             }
         }
         assert_eq!(so_far(r#"{"n": 4"#), json!({}), "a number may go on");
+    }
+
+    /// However deep it's nested, it's read to `DEEPEST` and no further: the stack would run out, and the node with it.
+    #[test]
+    fn json_nested_too_deep_is_left_there() {
+        for open in ["[", r#"{"a":"#] {
+            let v = so_far(&format!(r#"{{"in_thread": "post_12", "blocks": ["hi", {}"#, open.repeat(200_000)));
+            assert_eq!((&v["in_thread"], &v["blocks"][0]), (&json!("post_12"), &json!("hi")));
+            let (mut deep, mut at) = (0, &v["blocks"][1]);
+            while let Some(next) = at.get(0).or_else(|| at.get("a")) {
+                (deep, at) = (deep + 1, next);
+            }
+            assert!((100..DEEPEST).contains(&deep), "{deep}");
+        }
     }
 
     #[test]

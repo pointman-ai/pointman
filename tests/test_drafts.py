@@ -2,6 +2,7 @@
 who gets it, and the swap for the post by id."""
 
 import json
+import threading
 import time
 
 import pytest
@@ -119,6 +120,31 @@ def test_the_end_names_the_post_and_comes_before_its_event(core, n):
         assert [m for m in seen if m["t"] == "draft"] == [
             {"t": "draft", "run": rid, "call": "toolu_1", "op": "end", "post": new}]
         assert quiet(app) == []                         # the node's own end says nothing more
+
+
+def test_a_post_made_before_its_first_words_were_checked_shows_once(core, monkeypatch):
+    """A short post: its call can be answered while its first frame is still being checked. Nothing opens after it."""
+    rid, root, asked, go = run(core, status="running"), core["a_post"], threading.Event(), threading.Event()
+    check = drafts.Relay.check
+
+    def slow(self, *a):
+        got = check(self, *a)
+        asked.set()
+        assert go.wait(10)
+        return got
+
+    monkeypatch.setattr(drafts.Relay, "check", slow)
+    with connect(core["c"], core["mac"], NODE) as (node, _), connect(core["c"], core["james"], APP) as (app, _):
+        held(app, threads=[root])
+        node.send_json(words(rid, "Done", in_thread=f"post_{root}"))
+        assert asked.wait(10)
+        assert not post(node, core, "Done.", in_thread=f"post_{root}").get("isError")
+        while (m := app.receive_json()).get("type") != "post.created":
+            assert m["t"] != "draft"
+        go.set()
+        assert quiet(app, 0.8) == []
+        node.send_json(words(rid, "Done.", in_thread=f"post_{root}"))      # nor does the node's next one
+        assert quiet(app) == []
 
 
 def test_a_refused_post_ends_its_draft_with_none(core):

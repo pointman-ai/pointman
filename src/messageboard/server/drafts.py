@@ -164,6 +164,8 @@ class Relay:
                 self.finish(key)
             return
         channel_id, root, author_id, handle = got
+        if had is None and self.made.by_call((key[1], author_id)) is not None:
+            return                          # its post was made while this was checked: there's nothing left to show
         out = wire.Frame()
         out.draft.CopyFrom(f.draft)
         out.draft.channel.id = f"ch_{channel_id}"
