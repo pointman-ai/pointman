@@ -893,6 +893,8 @@ def post_in(ch: str | int, body: NewPost, request: Request, idempotency_key: str
             if why:
                 refused(c, mid, why)
         made.append(mid)
+        if (streams := getattr(request.app.state.ctx, "streams", None)) is not None:
+            streams.drafts.made.note(mid)       # the call that made it, for the draft it was (MB-1206, drafts.py)
         out = posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
         return {**out, "refused": why} if why else out          # (CreatePost's `refused`; the REST answer drops it)
     try:

@@ -28,7 +28,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout, rust
 from ..typed import stream as wire
-from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
+from . import (audit, board, call_relay, db, drafts, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
                panes, person_config, pg, terminals)
 from .v1 import events as v1_events
 from .v1 import jobs as v1_jobs
@@ -118,6 +118,7 @@ class App:
     token_id: int | None = None         # which app it is: a terminal's frames go only to the app that opened it
     # the traces it shows now (traces_held, MB-669): run.events go to it only for these runs and channels' runs
     traces: tuple[list[int], list[int]] = field(default_factory=lambda: ([], []))
+    drafts: drafts.View = field(default_factory=drafts.View, repr=False)    # and the places whose drafts it wants (MB-1206)
 
 
 class Streams:
@@ -141,6 +142,7 @@ class Streams:
         self.terminals: terminals.Relay | None = None     # set by router(): term frames between apps and nodes
         self.panes: panes.Relay | None = None             # and pane frames (panes.py)
         self.calls: call_relay.Relay | None = None        # and relayed agents' words in calls (call_relay.py)
+        self.drafts: drafts.Relay | None = None           # and the posts agents are writing (drafts.py)
 
     async def revoked(self, ids: set[int]) -> int:
         """Close every stream, node or app, opened with one of these tokens (by id: two can share a name): deleted,
@@ -373,6 +375,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     streams.terminals = terminals.Relay(streams, db_path)
     streams.panes = panes.Relay(streams, db_path)
     streams.calls = call_relay.Relay(streams, db_path)
+    streams.drafts = drafts.Relay(streams, db_path)
     r = APIRouter()
     conn = db.connect(db_path)
     try:
@@ -1049,6 +1052,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     except Exception:  # noqa: BLE001 - one bad frame mustn't drop the node's stream
                         log.exception("stream: a call_relay frame from %s failed", node.name)
                     continue
+                if f.WhichOneof("kind") == "draft":
+                    streams.drafts.from_node(node, f)          # kept for its worker: nothing here waits (drafts.py)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
                     had = (node.extensions, node.harnesses, node.kinds)
@@ -1102,6 +1108,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 await streams.terminals.node_gone(conn_id)      # the terminals it held close with it
                 await streams.panes.node_gone(conn_id)          # and its panes, their snapshots kept
                 await streams.calls.node_gone(node)             # and the calls' sessions relayed through it
+                streams.drafts.node_gone(conn_id)               # and the drafts it was sending
             except Exception:  # noqa: BLE001 - shutting down
                 log.exception("stream: closing %s's terminals and panes failed", node.name)
 
@@ -1171,6 +1178,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if gap:
                     await send({"t": "gap", "cursor": f"evt_{last}"})
                 for f in await asyncio.to_thread(event_frames, events):
+                    if (e := f.event.event).WhichOneof("payload") == "post_created":
+                        # the draft it was ends first, naming it, so the app swaps the one for the other (MB-1206)
+                        await streams.drafts.before_post(app_conn, decode("post", e.post_created.post.id))
                     await send(f)
                 cursor = last
                 if len(events) == EVENT_BATCH:
@@ -1238,6 +1248,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if f.WhichOneof("kind") == "traces_held":
                     app_conn.traces = held_traces(f.traces_held)
                     continue
+                if f.WhichOneof("kind") == "drafts_held":
+                    streams.drafts.held(app_conn, f.drafts_held)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "panes_held":
                     try:
                         await streams.panes.held(app_conn, msg)      # the panes it lost close (panes.py)
@@ -1261,6 +1274,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             pusher.cancel()
             seer.cancel()
             streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
+            streams.drafts.app_gone(app_conn)
             streams.terminals.app_left(p.token_id)   # its last stream gone: its terminals close soon
             streams.panes.app_left(p.member_id)      # the person's last app gone: their panes close soon
             otel.connected("app", -1)
