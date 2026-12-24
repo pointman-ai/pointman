@@ -175,9 +175,10 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "on a machine list_nodes shows it on, rather than handing your person the steps: "
         "create_job(kind=\"desktop.run\", machine=...), as its guidance says. Never use it to get round a permission "
         "check or a no. Ask first, and wait for a yes, before anything there that can't be undone (creating, sending, "
-        "deleting, buying, publishing, approving, signing in, changing a setting). Never snapshot or screenshot a page "
-        "showing a key or token: leave it open and use ask_secret, so your person copies it into the form. No machine "
-        "has it? Ask an owner to add it.",
+        "deleting, buying, publishing, approving, giving something access to an account). Signing in with a saved login, "
+        "or changing a setting the task needs that can be put back, needs no yes: do it and say so. Never snapshot or "
+        "screenshot a page showing a key or token: leave it open and use ask_secret, so your person copies it into the "
+        "form. No machine has it? Ask an owner to add it.",
     ]
     return "\n".join(lines)
 
