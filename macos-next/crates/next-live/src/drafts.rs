@@ -1,0 +1,146 @@
+//! Agents' posts as they write them (MB-1206, docs/dev/stream.md "Drafts"), with `app.posts.live` on. The stream's
+//! `drafts_held` names the channels and side threads shown lately, and core sends each post being written there, its
+//! whole text so far every time. A draft is kept here only, never on this Mac's disk, and isn't a post: it's not read,
+//! counted or notified. When core says which post it became, it stays till that post is here, so the one takes the
+//! other's place in one draw.
+
+use std::time::{Duration, Instant};
+
+use next_board::{Draft, LIVE_POSTS_KEY, Post, pb};
+use serde_json::{Value, json};
+
+use crate::Shared;
+
+/// the channels, and the side threads, core is asked for at once (stream.proto's most)
+const HELD: usize = 50;
+/// one not heard of for this long is gone: its agent's machine says it again every 10 s, and core gives it 30
+const SILENT: Duration = Duration::from_secs(40);
+/// a post core named that hasn't come by now came some other way, or never will
+const LATE: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+pub(crate) struct Drafts {
+    /// the places named in the stream's `drafts_held`, the last shown last
+    channels: Vec<String>,
+    threads: Vec<String>,
+    rows: Vec<Row>,
+}
+
+struct Row {
+    /// its run and call
+    key: (String, String),
+    channel: String,
+    thread: Option<String>,
+    draft: Draft,
+    heard: Instant,
+}
+
+fn held_frame(d: &Drafts) -> Value {
+    let refs = |ids: &[String]| ids.iter().map(|t| json!({"id": t})).collect::<Vec<_>>();
+    json!({"draftsHeld": {"channels": refs(&d.channels), "threads": refs(&d.threads)}})
+}
+
+/// What's being written in a channel's main stream, or in `root`'s side thread; asked for from now on.
+pub(crate) fn shown(shared: &Shared, thread: &str, root: Option<&str>) -> Vec<Draft> {
+    let on = shared.state.lock().unwrap().config.as_ref().and_then(|c| c.values.get(LIVE_POSTS_KEY).and_then(Value::as_bool)) == Some(true);
+    let mut d = shared.drafts.lock().unwrap();
+    if !on {
+        if !d.channels.is_empty() || !d.threads.is_empty() {
+            *d = Drafts::default();
+            shared.up.send(&held_frame(&d));
+        }
+        return vec![];
+    }
+    let (held, id) = match root {
+        Some(root) => (&mut d.threads, root),
+        None => (&mut d.channels, thread),
+    };
+    if !held.iter().any(|h| h == id) {
+        held.push(id.to_string());
+        let gone = (held.len() > HELD).then(|| held.remove(0));
+        // core says nothing more of what's let go
+        d.rows.retain(|r| gone.as_deref() != Some(r.thread.as_deref().unwrap_or(&r.channel)));
+        shared.up.send(&held_frame(&d));
+    }
+    d.rows.iter().filter(|r| r.channel == thread && r.thread.as_deref() == root).map(|r| r.draft.clone()).collect()
+}
+
+/// A `draft` frame from core.
+pub(crate) fn heard(shared: &Shared, f: &Value) {
+    let id = |k: &str| f[k]["id"].as_str().map(str::to_string);
+    let (Some(run), Some(call)) = (id("run"), f["call"].as_str()) else { return };
+    let key = (run, call.to_string());
+    let mut d = shared.drafts.lock().unwrap();
+    let at = d.rows.iter().position(|r| r.key == key);
+    if let Some(end) = f.get("end") {
+        let Some(at) = at else { return };
+        match end["post"]["id"].as_str() {
+            Some(post) => {
+                d.rows[at].draft.became = Some(post.to_string());
+                d.rows[at].heard = Instant::now();
+                return; // it looks the same
+            }
+            None => drop(d.rows.remove(at)),
+        }
+    } else {
+        let Some(channel) = id("channel") else { return };
+        let blocks = f["words"]["parts"].as_array().into_iter().flatten().map(block).collect::<Vec<_>>();
+        match at {
+            Some(at) => {
+                let r = &mut d.rows[at];
+                r.heard = Instant::now();
+                if r.draft.became.is_some() || r.draft.post.blocks == blocks {
+                    return;
+                }
+                r.draft.post.blocks = blocks;
+            }
+            None => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+                let post = Post {
+                    id: format!("draft_{}_{}", key.0, key.1),
+                    author: pb::MemberRef { id: id("author").unwrap_or_default(), name: f["author"]["name"].as_str().unwrap_or_default().into(), ..Default::default() }.into(),
+                    created_at: buffa_types::google::protobuf::Timestamp { seconds: now, ..Default::default() }.into(),
+                    blocks,
+                    ..Default::default()
+                };
+                d.rows.push(Row { key, channel, thread: id("inThread"), draft: Draft { post, became: None }, heard: Instant::now() });
+            }
+        }
+    }
+    drop(d);
+    shared.changed();
+}
+
+/// A part as the block it will be: its words, or a word for what isn't words.
+fn block(part: &Value) -> pb::Block {
+    let markdown = match part["text"].as_str() {
+        Some(t) => t.to_string(),
+        None => format!("*{}…*", part["other"].as_str().unwrap_or("block")),
+    };
+    pb::Block { family: Some(pb::Text { markdown, ..Default::default() }.into()), ..Default::default() }
+}
+
+/// A post is here: the draft it was goes.
+pub(crate) fn posted(shared: &Shared, post: &str) {
+    shared.drafts.lock().unwrap().rows.retain(|r| r.draft.became.as_deref() != Some(post));
+}
+
+/// The stream reconnected: core forgot what was held. It says again what's still being written.
+pub(crate) fn rehold(shared: &Shared) {
+    let d = shared.drafts.lock().unwrap();
+    if !d.channels.is_empty() || !d.threads.is_empty() {
+        shared.up.send(&held_frame(&d));
+    }
+}
+
+/// Once a second: those not heard of for too long go.
+pub(crate) fn sweep(shared: &Shared) {
+    let mut d = shared.drafts.lock().unwrap();
+    let n = d.rows.len();
+    d.rows.retain(|r| r.heard.elapsed() < if r.draft.became.is_some() { LATE } else { SILENT });
+    let gone = d.rows.len() < n;
+    drop(d);
+    if gone {
+        shared.changed();
+    }
+}

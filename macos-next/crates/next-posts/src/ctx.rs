@@ -294,6 +294,8 @@ pub fn image_format(b: &[u8]) -> Option<gpui::ImageFormat> {
 
 /// A post with everything drawn around it: what `post_view` takes.
 pub struct PostItem {
+    /// one an agent is still writing (Board::drafts): dimmed, with no menu, hover or node of its own
+    pub draft: bool,
     pub post: Post,
     /// MB-1153: the first post of a run of spawns draws them all as one roster (roster.rs)
     pub roster: Option<crate::roster::Roster>,

@@ -448,8 +448,8 @@ async fn session(
                                 }
                             }
                             Some(K::Error(e)) => return lost(true, format!("core: {}", e.message)),
-                            // a terminal's or a pane's frame, as it came, when the app takes them
-                            Some(K::Term(_) | K::TermCtl(_) | K::Pane(_) | K::PaneCtl(_)) if frames => {
+                            // a terminal's or a pane's frame, or a post being written, as it came, when the app takes them
+                            Some(K::Term(_) | K::TermCtl(_) | K::Pane(_) | K::PaneCtl(_) | K::Draft(_)) if frames => {
                                 let Ok(raw) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                                 if tx.send(Ok(Heard::Frame(raw))).await.is_err() {
                                     return Ended::Dropped;

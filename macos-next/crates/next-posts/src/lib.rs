@@ -84,6 +84,11 @@ pub struct ThreadView {
     thread: Option<Thread>,
     posts: std::sync::Arc<Vec<Post>>,
     activity: Vec<PostActivity>,
+    /// posts being written there (Board::drafts), drawn as rows after the posts, dimmed: not posts, so nothing else here
+    /// knows them (not the keys, the marks, the counts nor the tree)
+    drafts: Vec<Post>,
+    /// drafts whose posts just came, with those: one opened with Show more stays open (`carry_folds`)
+    became: Vec<(String, String)>,
     /// what's at work in it, above the reply box: its status lines and its runs as one set (status.rs, VEL-145)
     status: status::Set,
     /// VEL-145: who's in it, as core last said (presence.rs); a face goes by itself at its `until`
@@ -234,6 +239,8 @@ impl ThreadView {
             thread: None,
             posts: Default::default(),
             activity: vec![],
+            drafts: vec![],
+            became: vec![],
             status: Default::default(),
             present: vec![],
             at_work_tick: None,
@@ -419,7 +426,7 @@ impl ThreadView {
     /// The thread's posts read afresh, the list starting at its newest (a thread opened).
     fn load(&mut self, thread: &str) {
         self.read(thread);
-        self.list.reset(self.posts.len());
+        self.list.reset(self.rows());
         self.selected = None;
         self.landed = None;
         self.opening = None;
@@ -433,14 +440,20 @@ impl ThreadView {
     /// isn't touched at all. Every reload once put the list back at its newest, pulling you down as you scrolled up.
     fn reread(&mut self, thread: &str) {
         let (before, before_activity) = (self.posts.clone(), std::mem::take(&mut self.activity));
+        let before_drafts = self.drafts.clone();
         let selected = self.selected.and_then(|i| self.posts.get(i)).map(|p| p.id.clone());
         let place = self.place();
         self.read(thread);
         // the same posts, or (a side thread's, read afresh every time) equal ones: nothing to lay out again
         if (std::sync::Arc::ptr_eq(&before, &self.posts) || before == self.posts) && before_activity == self.activity {
+            // only what's being written moved: its rows alone are measured again
+            if before_drafts != self.drafts {
+                let n = self.posts.len();
+                self.list.splice(n..n + before_drafts.len(), self.drafts.len());
+            }
             return;
         }
-        self.list.reset(self.posts.len());
+        self.list.reset(self.rows());
         if let Some((post, offset_in_item)) = place {
             if let Some(item_ix) = self.posts.iter().position(|p| p.id == post) {
                 self.list.scroll_to(gpui::ListOffset { item_ix, offset_in_item });
@@ -464,6 +477,16 @@ impl ThreadView {
         }
     }
 
+    /// The list's rows: its posts, then those being written.
+    fn rows(&self) -> usize {
+        self.posts.len() + self.drafts.len()
+    }
+
+    /// Row `ix`'s post, and whether it's one being written.
+    fn row(&self, ix: usize) -> Option<(&Post, bool)> {
+        self.posts.get(ix).map(|p| (p, false)).or_else(|| Some((self.drafts.get(ix.checked_sub(self.posts.len())?)?, true)))
+    }
+
     /// Where the list is: None while it follows the newest (its end), else the post at its top and how far into it.
     fn place(&self) -> Option<(String, gpui::Pixels)> {
         let top = self.list.logical_scroll_top();
@@ -478,11 +501,22 @@ impl ThreadView {
         let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
         self.thread = b.channel(thread);
+        // read before the posts: one that becomes a post meanwhile is in both, and dropped below
+        let mut drafts = b.drafts(thread, self.in_thread.as_deref());
         let s1 = gpui::frame_stats::span("load: board.posts");
         self.posts = match &self.in_thread {
             Some(root) => std::sync::Arc::new(b.side_posts(thread, root)),
             None => b.posts_shared(thread),
         };
+        // with no posts yet there's nothing to put one after
+        drafts.retain(|d| match &d.became {
+            Some(id) if self.posts.iter().rev().any(|p| p.id == *id) => {
+                self.became.push((d.post.id.clone(), id.clone()));
+                false
+            }
+            _ => !self.posts.is_empty(),
+        });
+        self.drafts = drafts.into_iter().map(|d| d.post).collect();
         drop(s1);
         let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
@@ -608,6 +642,7 @@ impl ThreadView {
         self.board.borrow_mut().refresh();
         let id = self.ctx.thread.clone();
         self.reread(&id);
+        self.carry_folds(cx);
         self.status_changed(cx);
         cx.notify();
     }
@@ -623,7 +658,18 @@ impl ThreadView {
     pub fn reload_in_draw(&mut self, cx: &mut Context<Self>) {
         let id = self.ctx.thread.clone();
         self.reread(&id);
+        self.carry_folds(cx);
         self.status_changed(cx);
+    }
+
+    /// A post that was open with Show more while it was being written is open now it's posted.
+    fn carry_folds(&mut self, cx: &mut Context<Self>) {
+        for (draft, post) in std::mem::take(&mut self.became) {
+            if fold::is_open(cx, &draft) && !fold::is_open(cx, &post) {
+                fold::toggle(cx, &draft);
+                fold::toggle(cx, &post);
+            }
+        }
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
@@ -830,7 +876,7 @@ impl ThreadView {
 
     /// To the newest post: the list's end, exactly (as `land`)
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-        self.list.scroll_to(gpui::ListOffset { item_ix: self.posts.len(), offset_in_item: px(0.) });
+        self.list.scroll_to(gpui::ListOffset { item_ix: self.rows(), offset_in_item: px(0.) });
         cx.notify();
     }
 
@@ -956,11 +1002,11 @@ impl ThreadView {
 
     /// Post `ix` with everything drawn around it, as its row draws it now: its mark and its colour, its chips, its flash
     pub fn item(&self, ix: usize) -> Option<PostItem> {
-        let post = self.posts.get(ix)?.clone();
+        let (post, draft) = self.row(ix).map(|(p, d)| (p.clone(), d))?;
         let author = |p: &Post| p.author.as_option().map(|a| a.id.clone());
         let at = |p: &Post| p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
         let same_before = ix > 0 && {
-            let before = &self.posts[ix - 1];
+            let before = self.row(ix - 1)?.0;
             author(before) == author(&post)
                 && at(&post) - at(before) < GROUP_SECONDS
                 && before.reply_to.as_option().map(|r| &r.id) == post.reply_to.as_option().map(|r| &r.id)
@@ -996,15 +1042,15 @@ impl ThreadView {
         // jump's post till the keys move on from it
         let selected = self.selected == Some(ix) && !landed && self.keys_here;
         // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
-        let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
+        let new_day = (ix == 0 || fmt::date_of(at(self.row(ix - 1)?.0)) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
         // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
         let spawn = |p: &Post| p.blocks.iter().any(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_))));
-        let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
+        let after_spawn = ix > 0 && spawn(self.row(ix - 1)?.0);
         // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
         let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
         let in_side = self.in_thread.is_some();
         // MB-1153: in the channel, a run of spawns is one roster, drawn by its first post; the posts after it draw nothing
-        let run = (!in_side).then(|| roster::run_of(&self.posts, ix)).flatten();
+        let run = (!in_side && !draft).then(|| roster::run_of(&self.posts, ix)).flatten();
         let in_roster = run.as_ref().is_some_and(|r| r[0] != ix);
         let roster = run.filter(|r| r[0] == ix).map(|run| self.roster(&post, &run));
         // a roster has its author line ("gtm spawned six agents"), and so has an agent's thread's first post ("gtm spawned
@@ -1017,6 +1063,7 @@ impl ThreadView {
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
         Some(PostItem {
             post,
+            draft,
             roster,
             in_roster,
             activity,

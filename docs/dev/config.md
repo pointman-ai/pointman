@@ -5,7 +5,7 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml                     each machine's: node.keep_awake.* (MB-577, MB-781), node.disk_warn_gb and node.disk_fail_gb (MB-746); node.terminal.default, the allowlist (MB-368)
+node.toml                     each machine's: node.keep_awake.* (MB-577, MB-781), node.disk_warn_gb and node.disk_fail_gb (MB-746), node.live_posts (MB-1206); node.terminal.default, the allowlist (MB-368)
 extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
@@ -136,6 +136,7 @@ its own. The devices from before this got theirs once from their names.
 | `app.compose.vim` | true, false | false | Vim keys in the Mac's reply box: Esc for normal mode (motions, operators, counts, visual), `i` to type again, Return sends in either |
 | `app.mac.node` | true, false | true | Whether this Mac runs its node, so agents can work on it (James, thread 1018 [13711]). On at launch once you're signed in, unless a node is set up there already (agent.toml, as `pointman init` leaves it). Settings › Agents & Extensions › This Mac sets it for that Mac alone, in app.<device>.toml; iPad and iPhone run none |
 | `app.mac.updates` | true, false | true | Whether Pointman for Mac checks for a newer build of the download by itself (MB-548): a minute after launch and every four hours (ten minutes after a check that failed), fetching it and checking its sha-256, signature, team and Gatekeeper's assessment before offering it. Check for Updates… (⌃⌘U) asks either way. Settings › General › Updates sets it for that Mac alone, in app.<device>.toml; a build made on a Mac rather than downloaded never updates itself |
+| `app.posts.live` | true, false | false | An experiment (MB-1206): agents' posts shown as they write them, dimmed until they're posted, where an agent's machine sends them (`node.live_posts`; [stream.md](stream.md#drafts)). An agent may change its words before it posts, or never post them. Pointman Next on the Mac only |
 | `app.today.sections` | Today's section ids, in order | `["rings", "needs_you", "todos", "done"]` | Today's sections in the order shown: core's `rings`, `needs_you`, `todos`, `done` and `pinned` (pins.md), and an extension's as `ext:<extension>/<id>` (today.md). One not listed isn't shown. Set it here or with `pointman config update`; `GET …/today?available=1` lists the ids you can use. Core reads it to build Today (`GET …/today`) |
 | `app.sidebar.items` | any of `today`, `needs_you`, `inbox`, `extensions`, `board`, `projects`, `usage`, `machines`, `workflows`, `pinned`, in order, each once | `["today", "needs_you", "extensions", "pinned", "workflows", "board"]` | The sidebar's items in the order shown (James, thread 9921 [12920]). `board` is your channels, their groups and your direct messages (what was Channels); `usage` is Telemetry; `pinned` is the posts and side threads you pinned (MB-624); `workflows` is the workspace's workflows, their list and editor in a panel (FLOW-6). One not listed isn't shown, though its keys still go to it; with none, Today is shown alone. On the command line `today,needs_you,board` |
 | `app.sidebar.folded` | any of `projects`, `board`, in order, each once | `[]` | The sidebar's sections you've folded, showing only their heading. On the command line `projects,board`, `none` for none |
@@ -228,6 +229,7 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 | `node.keep_awake.stop_below_percent` | 0 to 100 | 20 | On battery, stop under this much charge left (a session started under it carries on) |
 | `node.keep_awake.display` | true, false | false | Keep the display awake too |
 | `node.keep_awake.session.*` | `awake`, `until`, `by`, `why` | none | Over the mode for a while: `awake = true` holds, `false` lets it sleep, until `until` (a TOML date and time), when the node removes it |
+| `node.live_posts` | true, false | false | An experiment: a Claude Code run here sends the words of each post it's writing to the apps showing that thread ([stream.md](stream.md#drafts), MB-1206), from the next run on |
 
 - **Defined in proto:** the keys are NodeSettings's fields (`proto/pointman/v1/node_settings.proto`, MB-780): each
   one's comment is its notes in the file and in `pointman config list --docs`, `(pointman.v1.setting).default` its
