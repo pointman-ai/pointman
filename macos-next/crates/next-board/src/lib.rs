@@ -949,6 +949,10 @@ pub trait Board {
     fn drafts(&self, _thread: &str, _root: Option<&str>) -> Vec<Draft> {
         Vec::new()
     }
+    /// Whether any post is being written where you're looking: a view looks at the board more often then.
+    fn writing(&self) -> bool {
+        false
+    }
     /// A post's side thread: the post first, then its replies, oldest first (ListPosts with `in_thread`: core's side
     /// thread, its replies never in the main stream unless sent `also_in_channel`). A live board loads it the first time
     /// it's asked and answers what it has meanwhile (the post alone, or nothing), its version going up once it's in.

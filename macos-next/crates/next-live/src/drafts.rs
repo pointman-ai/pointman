@@ -26,6 +26,12 @@ pub(crate) struct Drafts {
     rows: Vec<Row>,
 }
 
+impl Drafts {
+    pub(crate) fn any(&self) -> bool {
+        !self.rows.is_empty()
+    }
+}
+
 struct Row {
     /// its run and call
     key: (String, String),

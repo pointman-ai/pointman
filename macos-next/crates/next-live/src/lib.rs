@@ -2448,6 +2448,10 @@ impl Board for LiveBoard {
         drafts::shown(&self.shared, thread, root)
     }
 
+    fn writing(&self) -> bool {
+        self.shared.drafts.lock().unwrap().any()
+    }
+
     fn older(&self, thread: &str, to: Option<&str>) -> bool {
         {
             let st = self.shared.state.lock().unwrap();
