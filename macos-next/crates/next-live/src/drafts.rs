@@ -190,7 +190,7 @@ mod tests {
         assert!(words(&b).is_empty());
         assert_eq!(held(&b), (vec![], vec!["post_123142".to_string()]), "asked for as it's shown");
         heard(&b.shared, &said);
-        assert_eq!(words(&b), ["Two runs 🌊\n\n*chart…*\n\nNext:"]);
+        assert_eq!(words(&b), ["Two runs 🌊\n*chart…*\nNext:"]);
         let d = &b.drafts("ch_649", Some("post_123142"))[0];
         assert_eq!(d.post.author.as_option().map(|a| (a.id.as_str(), a.name.as_str())), Some(("mem_22578", "livewords")));
         assert!(b.drafts("ch_649", None).is_empty(), "a reply isn't in the channel");
