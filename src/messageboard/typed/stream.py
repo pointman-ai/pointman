@@ -641,6 +641,30 @@ def _call_relay(d: dict) -> Frame | None:
     return Frame(call_relay=out)
 
 
+def _draft(d: dict) -> Frame:
+    out = S.DraftFrame(run=refs_pb2.RunRef(id=_str(d["run"], "run")), call=_str(d["call"], "call"))
+    if d.get("channel") is not None:
+        out.channel.id = _str(d["channel"], "channel")
+    if d.get("in_thread") is not None:
+        out.in_thread.id = _str(d["in_thread"], "in_thread")
+    if (by := d.get("author")) is not None:
+        out.author.id, out.author.name = _str(by["id"], "author.id"), _str(by["handle"], "author.handle")
+    if d["op"] == "words":
+        out.words.SetInParent()
+        for part in _list(d.get("parts"), "parts"):
+            [(kind, v)] = part.items()
+            if kind not in ("text", "other"):
+                raise Bad("parts: text or other")
+            setattr(out.words.parts.add(), kind, _str(v, f"parts.{kind}"))
+    elif d["op"] == "end":
+        out.end.SetInParent()
+        if d.get("post") is not None:
+            out.end.post.id = _str(d["post"], "post")
+    else:
+        raise Bad("op: words or end")
+    return Frame(draft=out)
+
+
 _IN = {
     "hello": _hello,
     "welcome": _welcome,
@@ -668,6 +692,10 @@ _IN = {
         runs=[refs_pb2.RunRef(id=_str(i, "runs")) for i in _list(d.get("runs"), "runs")],
         channels=[refs_pb2.ChannelRef(id=_str(i, "channels")) for i in _list(d.get("channels"), "channels")])),
     "call_relay": _call_relay,
+    "draft": _draft,
+    "drafts_held": lambda d: Frame(drafts_held=S.DraftsHeldFrame(
+        channels=[refs_pb2.ChannelRef(id=_str(i, "channels")) for i in _list(d.get("channels"), "channels")],
+        threads=[refs_pb2.PostRef(id=_str(i, "threads")) for i in _list(d.get("threads"), "threads")])),
 }
 
 
@@ -954,6 +982,24 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
     return out
 
 
+def _draft_out(m: S.DraftFrame) -> dict | None:
+    op = m.WhichOneof("op")
+    if op is None:
+        return None
+    out: dict = {"t": "draft", "run": m.run.id, "call": m.call, "op": op}
+    for k in ("channel", "in_thread"):
+        if m.HasField(k):
+            out[k] = getattr(m, k).id
+    if m.HasField("author"):
+        out["author"] = {"id": m.author.id, "handle": m.author.name}
+    if op == "words":
+        # (a part of a later build's kind reads as a block not shown, so the rest keep their places)
+        out["parts"] = [{"text": p.text} if p.WhichOneof("part") == "text" else {"other": p.other} for p in m.words.parts]
+    elif m.end.HasField("post"):
+        out["post"] = m.end.post.id
+    return out
+
+
 _OUT = {
     "node_hello": _node_hello,
     "app_hello": _app_hello,
@@ -981,6 +1027,9 @@ _OUT = {
     "traces_held": lambda p: {"t": "traces_held", "runs": [i.id for i in p.runs],
                               "channels": [i.id for i in p.channels]},
     "call_relay": _call_relay_out,
+    "draft": _draft_out,
+    "drafts_held": lambda h: {"t": "drafts_held", "channels": [i.id for i in h.channels],
+                              "threads": [i.id for i in h.threads]},
 }
 
 

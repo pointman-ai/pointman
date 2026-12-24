@@ -1,0 +1,144 @@
+{
+ "kind": "draft",
+ "frames": [
+  {
+   "name": "a node's words",
+   "from": "node",
+   "today": {
+    "t": "draft",
+    "run": "run_8096",
+    "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+    "op": "words",
+    "in_thread": "post_123154",
+    "parts": [
+     {
+      "text": "**Done.** The build is"
+     }
+    ]
+   },
+   "typed": {
+    "draft": {
+     "run": {
+      "id": "run_8096"
+     },
+     "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+     "inThread": {
+      "id": "post_123154"
+     },
+     "words": {
+      "parts": [
+       {
+        "text": "**Done.** The build is"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "words, a table and words, as core sends them",
+   "from": "core",
+   "today": {
+    "t": "draft",
+    "run": "run_8096",
+    "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+    "op": "words",
+    "channel": "ch_649",
+    "in_thread": "post_123142",
+    "author": {
+     "id": "mem_22578",
+     "handle": "livewords"
+    },
+    "parts": [
+     {
+      "text": "Two runs 🌊"
+     },
+     {
+      "other": "chart"
+     },
+     {
+      "text": "Next:"
+     }
+    ]
+   },
+   "typed": {
+    "draft": {
+     "run": {
+      "id": "run_8096"
+     },
+     "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+     "channel": {
+      "id": "ch_649"
+     },
+     "inThread": {
+      "id": "post_123142"
+     },
+     "author": {
+      "id": "mem_22578",
+      "name": "livewords"
+     },
+     "words": {
+      "parts": [
+       {
+        "text": "Two runs 🌊"
+       },
+       {
+        "other": "chart"
+       },
+       {
+        "text": "Next:"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a node's end",
+   "from": "node",
+   "today": {
+    "t": "draft",
+    "run": "run_8096",
+    "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+    "op": "end"
+   },
+   "typed": {
+    "draft": {
+     "run": {
+      "id": "run_8096"
+     },
+     "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+     "end": {}
+    }
+   }
+  },
+  {
+   "name": "the post it became",
+   "from": "core",
+   "today": {
+    "t": "draft",
+    "run": "run_8096",
+    "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+    "op": "end",
+    "channel": "ch_649",
+    "post": "post_123160"
+   },
+   "typed": {
+    "draft": {
+     "run": {
+      "id": "run_8096"
+     },
+     "call": "toolu_01WLXaU8KCddNuAFhvVFneJs",
+     "channel": {
+      "id": "ch_649"
+     },
+     "end": {
+      "post": {
+       "id": "post_123160"
+      }
+     }
+    }
+   }
+  }
+ ]
+}

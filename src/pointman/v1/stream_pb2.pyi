@@ -21,7 +21,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Frame(_message.Message):
-    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay", "traces_held", "vault", "notes", "syncs", "job_ended")
+    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay", "traces_held", "vault", "notes", "syncs", "job_ended", "draft", "drafts_held")
     NODE_HELLO_FIELD_NUMBER: _ClassVar[int]
     APP_HELLO_FIELD_NUMBER: _ClassVar[int]
     NODE_WELCOME_FIELD_NUMBER: _ClassVar[int]
@@ -47,6 +47,8 @@ class Frame(_message.Message):
     NOTES_FIELD_NUMBER: _ClassVar[int]
     SYNCS_FIELD_NUMBER: _ClassVar[int]
     JOB_ENDED_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    DRAFTS_HELD_FIELD_NUMBER: _ClassVar[int]
     node_hello: NodeHelloFrame
     app_hello: AppHelloFrame
     node_welcome: NodeWelcomeFrame
@@ -72,7 +74,9 @@ class Frame(_message.Message):
     notes: NotesFrame
     syncs: SyncsFrame
     job_ended: JobEndedFrame
-    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ..., traces_held: _Optional[_Union[TracesHeldFrame, _Mapping]] = ..., vault: _Optional[_Union[VaultFrame, _Mapping]] = ..., notes: _Optional[_Union[NotesFrame, _Mapping]] = ..., syncs: _Optional[_Union[SyncsFrame, _Mapping]] = ..., job_ended: _Optional[_Union[JobEndedFrame, _Mapping]] = ...) -> None: ...
+    draft: DraftFrame
+    drafts_held: DraftsHeldFrame
+    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ..., traces_held: _Optional[_Union[TracesHeldFrame, _Mapping]] = ..., vault: _Optional[_Union[VaultFrame, _Mapping]] = ..., notes: _Optional[_Union[NotesFrame, _Mapping]] = ..., syncs: _Optional[_Union[SyncsFrame, _Mapping]] = ..., job_ended: _Optional[_Union[JobEndedFrame, _Mapping]] = ..., draft: _Optional[_Union[DraftFrame, _Mapping]] = ..., drafts_held: _Optional[_Union[DraftsHeldFrame, _Mapping]] = ...) -> None: ...
 
 class NodeOffer(_message.Message):
     __slots__ = ("kinds", "extensions", "harnesses", "settings", "settings_version", "awake")
@@ -808,3 +812,46 @@ class CallRelayFrame(_message.Message):
     look: CallRelayFrame.Look
     looked: CallRelayFrame.Looked
     def __init__(self, call: _Optional[_Union[_refs_pb2.CallRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., n: _Optional[int] = ..., join: _Optional[_Union[CallRelayFrame.Join, _Mapping]] = ..., joined: _Optional[_Union[CallRelayFrame.Joined, _Mapping]] = ..., say: _Optional[_Union[CallRelayFrame.Say, _Mapping]] = ..., interrupt: _Optional[_Union[CallRelayFrame.Interrupt, _Mapping]] = ..., leave: _Optional[_Union[CallRelayFrame.Leave, _Mapping]] = ..., text: _Optional[_Union[CallRelayFrame.Text, _Mapping]] = ..., tool: _Optional[_Union[CallRelayFrame.Tool, _Mapping]] = ..., turn: _Optional[_Union[CallRelayFrame.Turn, _Mapping]] = ..., left: _Optional[_Union[CallRelayFrame.Left, _Mapping]] = ..., hello: _Optional[_Union[CallRelayFrame.Hello, _Mapping]] = ..., ack: _Optional[_Union[CallRelayFrame.Ack, _Mapping]] = ..., look: _Optional[_Union[CallRelayFrame.Look, _Mapping]] = ..., looked: _Optional[_Union[CallRelayFrame.Looked, _Mapping]] = ...) -> None: ...
+
+class DraftFrame(_message.Message):
+    __slots__ = ("run", "call", "channel", "in_thread", "author", "words", "end")
+    class Words(_message.Message):
+        __slots__ = ("parts",)
+        PARTS_FIELD_NUMBER: _ClassVar[int]
+        parts: _containers.RepeatedCompositeFieldContainer[DraftFrame.Part]
+        def __init__(self, parts: _Optional[_Iterable[_Union[DraftFrame.Part, _Mapping]]] = ...) -> None: ...
+    class Part(_message.Message):
+        __slots__ = ("text", "other")
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        OTHER_FIELD_NUMBER: _ClassVar[int]
+        text: str
+        other: str
+        def __init__(self, text: _Optional[str] = ..., other: _Optional[str] = ...) -> None: ...
+    class End(_message.Message):
+        __slots__ = ("post",)
+        POST_FIELD_NUMBER: _ClassVar[int]
+        post: _refs_pb2.PostRef
+        def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
+    AUTHOR_FIELD_NUMBER: _ClassVar[int]
+    WORDS_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    run: _refs_pb2.RunRef
+    call: str
+    channel: _refs_pb2.ChannelRef
+    in_thread: _refs_pb2.PostRef
+    author: _refs_pb2.MemberRef
+    words: DraftFrame.Words
+    end: DraftFrame.End
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., call: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., words: _Optional[_Union[DraftFrame.Words, _Mapping]] = ..., end: _Optional[_Union[DraftFrame.End, _Mapping]] = ...) -> None: ...
+
+class DraftsHeldFrame(_message.Message):
+    __slots__ = ("channels", "threads")
+    CHANNELS_FIELD_NUMBER: _ClassVar[int]
+    THREADS_FIELD_NUMBER: _ClassVar[int]
+    channels: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ChannelRef]
+    threads: _containers.RepeatedCompositeFieldContainer[_refs_pb2.PostRef]
+    def __init__(self, channels: _Optional[_Iterable[_Union[_refs_pb2.ChannelRef, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_refs_pb2.PostRef, _Mapping]]] = ...) -> None: ...

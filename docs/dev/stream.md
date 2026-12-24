@@ -43,6 +43,8 @@ it, rides on it.
 | `themes` | core → node | The same for their themes. |
 | `notes` | core → node | Notes on files in its workspaces were added, changed, resolved or deleted: the node tells its running extensions (`notes.changed`), which read them again. A note marked synced isn't a change (VEL-9). |
 | `syncs` | core → node | The syncs were added, changed, paused or removed (`syncs.changed`). A sync backfilled or published into isn't a change. |
+| `draft` | node → core → app | A post an agent is writing, before it's a post ([below](#drafts)). |
+| `drafts_held` | app → core | The channels and threads it shows now, whose drafts it wants. |
 | `job_ended` | core → node | A job an agent on the node's machine asked for, which ran on another machine, is done, failed or cancelled: its id, kind, state, message and result, as GetJob says them. The node's tool call waiting on it answers at once (EXT-238, [extensions.md](extensions.md)). Sent once, only to a node whose token is bound to the machine it names (as a terminal's jobs are), only for jobs GetJob shows and that ended while the stream was open; a result over 512 KiB isn't sent. The node asks GetJob for one it didn't hear of. |
 
 Every frame on the stream is a `Frame` of [proto/pointman/v1/stream.proto](../../proto/pointman/v1/stream.proto), in
@@ -292,6 +294,32 @@ its bytes go on the stream, both ways, as frames core relays without opening:
   (`close {reason: "idle"}` to both), 30 s after the opening app has left (`close {reason: "app gone"}`
   to the node), and 8 hours after it opened (`close {reason: "too long"}`). A shell stays until it's
   closed. On a reconnect, core never sends a node `terminal.open` again.
+
+## Drafts
+
+An agent's words as it writes them (MB-1206). A `draft` frame isn't a post: core relays it from memory (`drafts.py`) and
+saves nothing, so it wakes nobody, counts as nothing and is in no event. Off unless the machine's `node.live_posts` is on;
+an app that never sends `drafts_held` (its `app.posts.live` is off) gets none.
+
+```json
+{"draft": {"run": {"id": "run_8"}, "call": "toolu_01", "inThread": {"id": "post_7"}, "words": {"parts": [{"text": "**Done.** The"}]}}}
+{"draftsHeld": {"channels": [{"id": "ch_649"}], "threads": [{"id": "post_7"}]}}
+{"draft": {"run": {"id": "run_8"}, "call": "toolu_01", "channel": {"id": "ch_649"}, "end": {"post": {"id": "post_9"}}}}
+```
+
+- **A draft is one `create_post` call,** by its id. `words` is the whole of it so far, in blocks: text as it is, any
+  other block by its kind only. The newest frame stands for those before it, so a lost or skipped one costs nothing.
+- **From a node, only Claude Code's runs,** and only `create_post`'s own blocks, never another tool's input. The node
+  hides secrets with the run's `Masker` over the whole text and holds back an ending that could be the start of one. It
+  sends nothing until it knows where the post goes, and never a DM given as `@handle`.
+- **Core checks it all:** the node's token is bound to the run's machine, the run is going, and its agent may post
+  there. `in_thread` becomes the thread's first post. A viewer's access is read again at each send.
+- **The swap is by id.** `end {post}` goes to an app before that post's event: core notes which call made a post in the
+  post's own transaction, and the same loop that sends the event sends the end first. The app keeps the draft's row until it has the post.
+- **It ends** at the node's `end` (the call was refused, or the run stopped), 30 s with no frame (the node repeats its
+  last every 10 s while the call is open), or when the node's stream drops.
+- **Real traffic goes first:** a node and core each keep only the newest unsent frame of a draft, and long drafts are
+  sent less often. A draft over 32 KiB stops growing.
 
 ## Which nodes are on it
 
