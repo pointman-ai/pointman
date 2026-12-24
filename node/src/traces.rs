@@ -347,6 +347,47 @@ impl Masker {
             .into_owned()
     }
 
+    /// What can be shown of a text still being written ([`crate::drafts`]): hidden as [`Masker::mask`] does, less any
+    /// ending that may turn out to be part of a secret. That's its last word; from where a secret it was given may have
+    /// begun (one can have spaces); from a private key's BEGIN with no END; and from a quoted value whose name says
+    /// it's one. What it gives for more of the same text always starts with what it gave before.
+    pub fn mask_unfinished(&self, text: &str) -> String {
+        static BEGUN: OnceLock<(Regex, Regex)> = OnceLock::new();
+        let (pem, pair) = BEGUN.get_or_init(|| {
+            (
+                Regex::new(r"-----BEGIN (?:[A-Z0-9 ]*-{0,5}$|[A-Z0-9 ]*PRIVATE KEY-----)").unwrap(),
+                Regex::new(r#""([A-Za-z_][A-Za-z0-9_-]*)"\s*,\s*"([^"]*)$"#).unwrap(),
+            )
+        });
+        let mut end = text.char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        loop {
+            let t = &text[..end];
+            let mut to = end;
+            for h in self.given.iter().filter(|h| !h.head.is_empty()) {
+                // only where it would go on past the end
+                let from = (0..=t.len().saturating_sub(h.n - 1)).rev().find(|i| t.is_char_boundary(*i)).unwrap_or(0);
+                let begun = |i: &usize| {
+                    let rest = &t[*i..];
+                    rest.len() < h.n && (rest.starts_with(&h.head) || h.head.starts_with(rest))
+                };
+                to = t[from..].char_indices().map(|(i, _)| from + i).find(begun).map_or(to, |i| to.min(i));
+            }
+            for m in pem.find_iter(t) {
+                let after = &t[m.start()..];
+                if !after.contains("-----END ") || !shapes().pem.find(after).is_some_and(|k| k.as_str().contains("-----END ")) {
+                    to = to.min(m.start());
+                }
+            }
+            if let Some(c) = pair.captures(t).filter(|c| secret_field(&c[1])) {
+                to = to.min(c.get(2).unwrap().start());
+            }
+            if to == end {
+                return self.mask(t);
+            }
+            end = to; // the cut may now be inside another
+        }
+    }
+
     /// The secrets it was given, found by their hashes at each place their first bytes are.
     fn given_out(&self, text: &str) -> String {
         let mut hidden: Vec<(usize, usize)> = vec![];
@@ -1671,6 +1712,47 @@ mod tests {
 
     /// The Trace extension's own masker cases (pointman-trace 0.5.0's tests/test_runs.py), so retiring it hides no
     /// less: each secret is gone, and each ordinary text stays as it was. Core's re-mask reads the same file.
+    /// MB-1206: a text is shown as it's written, cut off anywhere, and nothing of a secret in it is, wherever the cut
+    /// falls. More of it only ever adds to what was shown.
+    #[test]
+    fn a_text_cut_off_anywhere_shows_nothing_of_its_secrets() {
+        let mut m = Masker::default();
+        // one with spaces, one that starts inside it, one that starts as it ends, one over lines
+        let given = ["correct horse battery staple", "horse battery nail", "staple and é glue", "first line\nsecond line"];
+        m.add(given.map(Hashed::of));
+        let key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow one two\nthree four==\n-----END RSA PRIVATE KEY-----";
+        let secrets = [given[0], given[1], given[2], given[3], key, "sk-ant-REDACTED", "tr0ub4dor&3",
+                       "my long pass phrase", "Zm9vYmFyOmJheg==", "hunter2hunter2"];
+        let pieces: Vec<&str> = secrets.iter().flat_map(|s| s.split_whitespace()).filter(|w| w.len() > 3).collect();
+        for s in secrets {
+            let said = match s {
+                "tr0ub4dor&3" => format!("set DB_PASSWORD = {s}"),
+                "my long pass phrase" => format!("env [\"API_TOKEN\", \"{s}\"]"),
+                "Zm9vYmFyOmJheg==" => format!("Authorization: Basic {s}"),
+                "hunter2hunter2" => format!("https://me:{s}@example.com/x"),
+                _ => s.to_string(),
+            };
+            let text = format!("Here it is: {said} and on it goes, coral reef.\nThen {said}, more, and more of the same words. ");
+            let whole = m.mask(&text);
+            assert_eq!(whole.matches(SECRET).count(), 2, "{whole}");
+            let mut last = String::new();
+            for i in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
+                let shown = m.mask_unfinished(&text[..i]);
+                let bare = shown.replace("Authorization: Basic", "");
+                assert!(!pieces.iter().any(|p| bare.contains(p)), "{s:?} cut at {i}: {shown:?}");
+                assert!(whole.starts_with(&shown), "{s:?} cut at {i}: {shown:?}");
+                assert!(shown.len() >= last.len(), "{s:?} cut at {i}: {last:?} then {shown:?}");
+                last = shown;
+            }
+            assert_eq!(last, whole);
+        }
+        // glued to what's before it, and the last thing written
+        for (s, i) in given.iter().flat_map(|s| (1..s.len()).map(move |i| (s, i))).filter(|(s, i)| s.is_char_boundary(*i)) {
+            let shown = m.mask_unfinished(&format!("so x{}", &s[..i]));
+            assert!(["so ", "so x"].contains(&shown.as_str()), "{s:?} cut at {i}: {shown:?}");
+        }
+    }
+
     #[test]
     fn hides_what_the_trace_extension_hid() {
         let cases: Value = serde_json::from_str(include_str!("../../tests/fixtures/traces/masker.json")).unwrap();

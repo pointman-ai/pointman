@@ -202,6 +202,10 @@ impl HarnessSpec for Claude {
     /// next run resumes as before.
     /// Only the last `--append-system-prompt-file` is read (2.1.346), so the call's file, which has the wake's
     /// guidance in it, takes the wake's place.
+    fn live_posts_argv(&self, run: &[String]) -> Option<Vec<String>> {
+        Some([run, &["--include-partial-messages".to_string()]].concat())
+    }
+
     fn live_argv(&self, run: Vec<String>, system_file: Option<&Path>, effort: Option<&str>) -> Option<Vec<String>> {
         let mut a = run;
         a.push("--include-partial-messages".into());

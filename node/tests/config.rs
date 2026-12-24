@@ -864,6 +864,7 @@ node.keep_awake.session.awake  (not set)
 node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
+node.live_posts = false  (default)
 "#;
 
 const DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -937,6 +938,13 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
+# Show agents' posts as they write them (an experiment): a Claude Code run here
+# sends each post's words so far to the apps showing its thread. People may read
+# words it then changes or never posts.
+#
+#   takes:   true or false
+node.live_posts = false  (default)
+
 "#;
 
 const DEFAULT_LIST: &str = r#"node.disk_warn_gb = 50
@@ -951,6 +959,7 @@ node.keep_awake.session.awake  (not set)
 node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
+node.live_posts = false
 "#;
 
 const DEFAULT_DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1024,6 +1033,13 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
+# Show agents' posts as they write them (an experiment): a Claude Code run here
+# sends each post's words so far to the apps showing its thread. People may read
+# words it then changes or never posts.
+#
+#   takes:   true or false
+node.live_posts = false
+
 "#;
 
 const LIST_SET: &str = r#"node.disk_warn_gb = 5000
@@ -1038,6 +1054,7 @@ node.keep_awake.session.awake  (not set)
 node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
+node.live_posts = false  (default)
 "#;
 
 const DOCS_SET: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1112,5 +1129,12 @@ node.keep_awake.session.by  (not set)
 #
 #   takes:   a string
 node.keep_awake.session.why  (not set)
+
+# Show agents' posts as they write them (an experiment): a Claude Code run here
+# sends each post's words so far to the apps showing its thread. People may read
+# words it then changes or never posts.
+#
+#   takes:   true or false
+node.live_posts = false  (default)
 
 "#;

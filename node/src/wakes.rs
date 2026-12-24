@@ -1868,6 +1868,7 @@ impl Waker {
                 prompt: "",
                 live: Some(out),
                 system: Some(system),
+                live_posts: false,
             })
             .await?;
         self.started(&wake.handle, &wake.session_id, &wake.harness, wake.channel, &folder);
@@ -2063,6 +2064,9 @@ impl Waker {
                     prompt: &wake.prompt,
                     live: None,
                     system: None,
+                    // read each time, so a change takes effect at the next run
+                    live_posts: crate::nodetoml::read(&crate::nodetoml::path())
+                        .is_ok_and(|t| t.live_posts == Some(true)),
                 })
                 .await?;
             self.started(&wake.handle, &wake.session_id, &wake.harness, wake.channel, &folder);

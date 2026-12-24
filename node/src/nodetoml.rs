@@ -42,6 +42,8 @@ pub struct NodeToml {
     pub disk_fail_gb: Option<f64>,
     #[serde(default, skip_serializing_if = "KeepAwakeToml::is_empty")]
     pub keep_awake: KeepAwakeToml,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_posts: Option<bool>,
 }
 
 /// `[keep_awake]`: KeepAwake's fields.
@@ -1012,7 +1014,7 @@ mod tests {
         put(&f, "disk_warn_gb", Some("30")).unwrap();
         put(&f, "keep_awake.mode", Some("Working")).unwrap();
         let t = put(&f, "disk_fail_gb", Some(" 7.5 ")).unwrap();
-        let want = NodeToml { keep_awake: ka(Mode::Working), disk_warn_gb: Some(30.0), disk_fail_gb: Some(7.5) };
+        let want = NodeToml { keep_awake: ka(Mode::Working), disk_warn_gb: Some(30.0), disk_fail_gb: Some(7.5), live_posts: None };
         assert_eq!(t, want);
         assert_eq!(read(&f), Ok(t));
         let text = std::fs::read_to_string(&f).unwrap();
@@ -1021,7 +1023,7 @@ mod tests {
         assert!(text.contains("\ndisk_fail_gb = 7.5\n"), "{text}");
         assert!(text.contains("\n[keep_awake]\n"), "{text}");
         let t = put(&f, "disk_warn_gb", None).unwrap();
-        assert_eq!(t, NodeToml { keep_awake: ka(Mode::Working), disk_warn_gb: None, disk_fail_gb: Some(7.5) });
+        assert_eq!(t, NodeToml { keep_awake: ka(Mode::Working), disk_warn_gb: None, disk_fail_gb: Some(7.5), live_posts: None });
         assert!(std::fs::read_to_string(&f).unwrap().contains("\n# disk_warn_gb = 50\n"));
         // a whole number by hand is a number too
         std::fs::write(&f, "disk_fail_gb = 12\n").unwrap();
@@ -1240,6 +1242,7 @@ mod tests {
                 ("keep_awake.session.until", "a date and time: 2026-11-01T09:00:00Z"),
                 ("keep_awake.session.by", "a handle: james"),
                 ("keep_awake.session.why", "words, at most 200 characters"),
+                ("live_posts", "true or false"),
             ]
         );
     }

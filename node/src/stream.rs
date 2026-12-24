@@ -162,6 +162,8 @@ struct State {
     /// What the node takes, said in `hello` and `update`; `offered` counts its changes.
     offer: Offer,
     offered: u64,
+    /// Posts being written ([`Stream::send_draft`]): only the newest frame of each, by its run and call.
+    drafts: BTreeMap<(String, String), pb::DraftFrame>,
     /// Where `term` and `term_ctl` frames from core go (the terminals), once someone takes them.
     terminals: Option<mpsc::UnboundedSender<Value>>,
     /// Where `pane` and `pane_ctl` frames go (the extensions' panes).
@@ -287,6 +289,8 @@ pub struct Stream {
     run_steps: Mutex<BTreeSet<i64>>,
     /// Counts this machine's network changes ([`Stream::watch_network`]).
     net: watch::Sender<u64>,
+    /// A post being written is waiting to go ([`Stream::send_draft`]).
+    drafted: tokio::sync::Notify,
     /// True once [`Stream::run`] has stopped (the node is stopping): calls waiting to be sent again end at once.
     stopped: watch::Sender<bool>,
 }
@@ -333,6 +337,7 @@ impl Stream {
             hosted: Mutex::new(None),
             run_steps: Mutex::default(),
             net: watch::Sender::new(0),
+            drafted: tokio::sync::Notify::new(),
             stopped: watch::Sender::new(false),
         })
     }
@@ -439,6 +444,24 @@ impl Stream {
             self.queued.fetch_add(n, Ordering::Relaxed);
         }
         sent
+    }
+
+    /// A post being written, as it is now (drafts.rs): it takes the place of its last frame if that hasn't gone, and
+    /// goes only when nothing else waits to. While the stream is down it waits.
+    pub fn send_draft(&self, f: pb::DraftFrame) {
+        self.state.lock().unwrap().drafts.insert((f.run.id.clone(), f.call.clone()), f);
+        self.drafted.notify_one();
+    }
+
+    /// The next of them to go.
+    async fn next_draft(&self) -> String {
+        loop {
+            let next = self.state.lock().unwrap().drafts.pop_first();
+            if let Some((_, f)) = next {
+                return encode(f);
+            }
+            self.drafted.notified().await;
+        }
     }
 
     /// From now on `config` frames from core (the person's app settings changed) go to `sink`.
@@ -1050,6 +1073,11 @@ impl Stream {
                 _ = &mut silence => {
                     warn!("nothing from core for {:.0} s: the stream is dead", last.elapsed().as_secs_f64());
                     return Ok(Ended::Lost);
+                }
+                // last: only when nothing above is ready
+                frame = self.next_draft() => {
+                    let n = frame.len();
+                    write!(Message::text(frame), n);
                 }
             }
         }
