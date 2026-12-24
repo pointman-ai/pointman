@@ -137,7 +137,8 @@
           }
         },
         "--resume",
-        "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d"
+        "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d",
+        "--include-partial-messages"
       ],
       "cwd": "$DIR/work",
       "env": {

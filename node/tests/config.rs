@@ -938,9 +938,9 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
-# Show agents' posts as they write them: a Claude Code run here sends each post's
-# words so far to the apps showing its thread. People may read words it then
-# changes or never posts; false turns it off.
+# Show agents' posts as they write them: a Claude Code run here sends each
+# post's words so far to the apps showing its thread. People may read words it
+# then changes or never posts; false turns it off.
 #
 #   takes:   true or false
 node.live_posts = true  (default)
@@ -1033,9 +1033,9 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
-# Show agents' posts as they write them: a Claude Code run here sends each post's
-# words so far to the apps showing its thread. People may read words it then
-# changes or never posts; false turns it off.
+# Show agents' posts as they write them: a Claude Code run here sends each
+# post's words so far to the apps showing its thread. People may read words it
+# then changes or never posts; false turns it off.
 #
 #   takes:   true or false
 node.live_posts = true
@@ -1130,9 +1130,9 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
-# Show agents' posts as they write them: a Claude Code run here sends each post's
-# words so far to the apps showing its thread. People may read words it then
-# changes or never posts; false turns it off.
+# Show agents' posts as they write them: a Claude Code run here sends each
+# post's words so far to the apps showing its thread. People may read words it
+# then changes or never posts; false turns it off.
 #
 #   takes:   true or false
 node.live_posts = true  (default)
