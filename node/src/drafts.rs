@@ -1,4 +1,4 @@
-//! Agents' posts as they write them (MB-1206, docs/dev/stream.md "Drafts"): with node.toml's `live_posts` on, a Claude
+//! Agents' posts as they write them (MB-1206, docs/dev/stream.md "Drafts"): unless node.toml's `live_posts` is false, a Claude
 //! Code run says each piece of its `create_post` calls as the model writes it (`--include-partial-messages`), and the
 //! node sends core the text so far, for the apps showing that thread.
 //!

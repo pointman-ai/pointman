@@ -944,7 +944,7 @@ pub trait Board {
         std::sync::Arc::new(self.posts(thread))
     }
     /// Posts being written in the thread's main stream, or in `root`'s side thread, oldest first (MB-1206): a live board
-    /// asks core for them as they're asked for here, with [`LIVE_POSTS_KEY`] on. Read them before the posts: one whose
+    /// asks core for them as they're asked for here, unless [`LIVE_POSTS_KEY`] is false. Read them before the posts: one whose
     /// `became` is among those is that post now.
     fn drafts(&self, _thread: &str, _root: Option<&str>) -> Vec<Draft> {
         Vec::new()

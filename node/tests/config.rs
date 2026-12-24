@@ -864,7 +864,7 @@ node.keep_awake.session.awake  (not set)
 node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
-node.live_posts = false  (default)
+node.live_posts = true  (default)
 "#;
 
 const DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -938,12 +938,12 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
-# Show agents' posts as they write them (an experiment): a Claude Code run here
-# sends each post's words so far to the apps showing its thread. People may read
-# words it then changes or never posts.
+# Show agents' posts as they write them: a Claude Code run here sends each post's
+# words so far to the apps showing its thread. People may read words it then
+# changes or never posts; false turns it off.
 #
 #   takes:   true or false
-node.live_posts = false  (default)
+node.live_posts = true  (default)
 
 "#;
 
@@ -959,7 +959,7 @@ node.keep_awake.session.awake  (not set)
 node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
-node.live_posts = false
+node.live_posts = true
 "#;
 
 const DEFAULT_DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1033,12 +1033,12 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
-# Show agents' posts as they write them (an experiment): a Claude Code run here
-# sends each post's words so far to the apps showing its thread. People may read
-# words it then changes or never posts.
+# Show agents' posts as they write them: a Claude Code run here sends each post's
+# words so far to the apps showing its thread. People may read words it then
+# changes or never posts; false turns it off.
 #
 #   takes:   true or false
-node.live_posts = false
+node.live_posts = true
 
 "#;
 
@@ -1054,7 +1054,7 @@ node.keep_awake.session.awake  (not set)
 node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
-node.live_posts = false  (default)
+node.live_posts = true  (default)
 "#;
 
 const DOCS_SET: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1130,11 +1130,11 @@ node.keep_awake.session.by  (not set)
 #   takes:   a string
 node.keep_awake.session.why  (not set)
 
-# Show agents' posts as they write them (an experiment): a Claude Code run here
-# sends each post's words so far to the apps showing its thread. People may read
-# words it then changes or never posts.
+# Show agents' posts as they write them: a Claude Code run here sends each post's
+# words so far to the apps showing its thread. People may read words it then
+# changes or never posts; false turns it off.
 #
 #   takes:   true or false
-node.live_posts = false  (default)
+node.live_posts = true  (default)
 
 "#;

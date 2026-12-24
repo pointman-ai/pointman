@@ -907,7 +907,8 @@ always, schedule). `pointman config set node.keep_awake.mode working`, each othe
 `list node` lists them before the extensions' keys. The node looks at the file every 2 s.
 `node.disk_warn_gb` (50) and `node.disk_fail_gb` (20) are where node health's `disk` part warns and fails
 (MB-746): `pointman config set node.disk_warn_gb 30` on a small disk.
-`node.live_posts` (false) shows agents' posts as they write them (MB-1206).
+`node.live_posts` (true) shows agents' posts as they write them (MB-1206): `pointman config set node.live_posts false`
+turns it off, from the next run on.
 The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes new|check`

@@ -2064,9 +2064,10 @@ impl Waker {
                     prompt: &wake.prompt,
                     live: None,
                     system: None,
-                    // read each time, so a change takes effect at the next run
+                    // on unless it's set off; a node.toml that can't be read may say off, so it's off. Read each time,
+                    // so a change takes effect at the next run
                     live_posts: crate::nodetoml::read(&crate::nodetoml::path())
-                        .is_ok_and(|t| t.live_posts == Some(true)),
+                        .is_ok_and(|t| t.live_posts != Some(false)),
                 })
                 .await?;
             self.started(&wake.handle, &wake.session_id, &wake.harness, wake.channel, &folder);

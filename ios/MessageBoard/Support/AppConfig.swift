@@ -171,9 +171,9 @@ struct AppConfig: Codable, Equatable {
     static let macUpdatesKey = "app.mac.updates"
     var macUpdates: Bool { values[Self.macUpdatesKey]?.bool ?? true }
 
-    /// Agents' posts shown as they write them (MB-1206), an experiment only Pointman Next on the Mac shows: off unless set.
+    /// Agents' posts shown as they write them (MB-1206), which only Pointman Next on the Mac shows: on unless set off.
     static let livePostsKey = "app.posts.live"
-    var livePosts: Bool { values[Self.livePostsKey]?.bool ?? false }
+    var livePosts: Bool { values[Self.livePostsKey]?.bool ?? true }
 
     private static func opacity(_ value: JSONValue?) -> Double {
         guard let v = value?.double, v.isFinite else { return 1 }

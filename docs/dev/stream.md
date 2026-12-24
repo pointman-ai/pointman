@@ -298,8 +298,8 @@ its bytes go on the stream, both ways, as frames core relays without opening:
 ## Drafts
 
 An agent's words as it writes them (MB-1206). A `draft` frame isn't a post: core relays it from memory (`drafts.py`) and
-saves nothing, so it wakes nobody, counts as nothing and is in no event. Off unless the machine's `node.live_posts` is on;
-an app that never sends `drafts_held` (its `app.posts.live` is off) gets none.
+saves nothing, so it wakes nobody, counts as nothing and is in no event. On by default. A machine whose
+`node.live_posts` is false sends none, and an app whose `app.posts.live` is false never sends `drafts_held`, so gets none.
 
 ```json
 {"draft": {"run": {"id": "run_8"}, "call": "toolu_01", "inThread": {"id": "post_7"}, "words": {"parts": [{"text": "**Done.** The"}]}}}

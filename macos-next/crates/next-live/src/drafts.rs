@@ -1,4 +1,4 @@
-//! Agents' posts as they write them (MB-1206, docs/dev/stream.md "Drafts"), with `app.posts.live` on. The stream's
+//! Agents' posts as they write them (MB-1206, docs/dev/stream.md "Drafts"), unless `app.posts.live` is false. The stream's
 //! `drafts_held` names the channels and side threads shown lately, and core sends each post being written there, its
 //! whole text so far every time. A draft is kept here only, never on this Mac's disk, and isn't a post: it's not read,
 //! counted or notified. When core says which post it became, it stays till that post is here, so the one takes the
@@ -48,7 +48,8 @@ fn held_frame(d: &Drafts) -> Value {
 
 /// What's being written in a channel's main stream, or in `root`'s side thread; asked for from now on.
 pub(crate) fn shown(shared: &Shared, thread: &str, root: Option<&str>) -> Vec<Draft> {
-    let on = shared.state.lock().unwrap().config.as_ref().and_then(|c| c.values.get(LIVE_POSTS_KEY).and_then(Value::as_bool)) == Some(true);
+    // core sends only the settings you've set, so one it doesn't send is at its default, on; off till yours are here
+    let on = shared.state.lock().unwrap().config.as_ref().is_some_and(|c| c.values.get(LIVE_POSTS_KEY).and_then(Value::as_bool) != Some(false));
     let mut d = shared.drafts.lock().unwrap();
     if !on {
         if !d.channels.is_empty() || !d.threads.is_empty() {
@@ -237,6 +238,21 @@ mod tests {
         assert_eq!(held(&b), (vec![], vec!["post_123142".to_string()]));
         heard(&b.shared, said);
         assert_eq!(words(&b).len(), 1);
+    }
+
+    /// Core sends only the settings someone has set, so none sent is on. Before they're here, it's off: they may say so.
+    #[test]
+    fn unset_is_on_once_your_settings_are_here() {
+        let b = LiveBoard::open("http://127.0.0.1:9", "tok");
+        b.shared.state.lock().unwrap().config = None;
+        b.drafts("ch_1", None);
+        assert_eq!(held(&b), (vec![], vec![]));
+        b.shared.state.lock().unwrap().config = Some(Default::default());
+        b.drafts("ch_1", None);
+        assert_eq!(held(&b), (vec!["ch_1".to_string()], vec![]));
+        set(&b, false);
+        b.drafts("ch_1", None);
+        assert_eq!(held(&b), (vec![], vec![]));
     }
 
     #[test]

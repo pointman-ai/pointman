@@ -196,16 +196,16 @@ impl HarnessSpec for Claude {
         crate::moves::running(&crate::moves::claude_dir(), session_id)
     }
 
+    fn live_posts_argv(&self, run: &[String]) -> Option<Vec<String>> {
+        Some([run, &["--include-partial-messages".to_string()]].concat())
+    }
+
     /// A resumed session sends the system prompt its first request recorded, whatever a later launch passes, unless
     /// the record is off: so the call's addition is taken only with `--system-prompt-snapshot off` (Claude Code
     /// 2.1.306, measured on mac-m4: "NONE" without it, the added word with it). Off records nothing, so the agent's
     /// next run resumes as before.
     /// Only the last `--append-system-prompt-file` is read (2.1.346), so the call's file, which has the wake's
     /// guidance in it, takes the wake's place.
-    fn live_posts_argv(&self, run: &[String]) -> Option<Vec<String>> {
-        Some([run, &["--include-partial-messages".to_string()]].concat())
-    }
-
     fn live_argv(&self, run: Vec<String>, system_file: Option<&Path>, effort: Option<&str>) -> Option<Vec<String>> {
         let mut a = run;
         a.push("--include-partial-messages".into());
