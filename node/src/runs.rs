@@ -510,6 +510,9 @@ pub fn keep_stream(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
         Ok(f) => f,
         Err(e) => return fail(format!("its output: {e}")),
     };
+    // a run whose posts are shown as they're written: its pieces go there, not in its log (drafts.rs)
+    let mut partial = std::fs::OpenOptions::new().append(true).open(crate::drafts::file(logs, run_id)).ok();
+    let mut pieces = crate::drafts::Pieces::default();
     let mut child = match std::process::Command::new(program)
         .args(&argv[1..])
         .stdin(Stdio::piped())
@@ -570,6 +573,15 @@ pub fn keep_stream(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
         for line in std::io::BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
             spoke.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(partial) = partial.as_mut() {
+                let (piece, kept) = pieces.take(&line);
+                for k in kept {
+                    let _ = partial.write_all(format!("{k}\n").as_bytes());
+                }
+                if piece {
+                    continue;
+                }
+            }
             let _ = out.write_all(format!("{line}\n").as_bytes());
         }
     }
@@ -846,6 +858,8 @@ pub struct Start<'a> {
     /// ([`Runs::system_file`], its command line names it).
     pub live: Option<LiveOut>,
     pub system: Option<String>,
+    /// Its posts are shown as it writes them (node.toml's `live_posts`, drafts.rs), where its harness says them.
+    pub live_posts: bool,
 }
 
 impl Runs {
@@ -1007,8 +1021,16 @@ impl Runs {
         }
         let _ = std::fs::remove_file(p("in"));
         input_pipe(&p("in"))?;
+        let _ = std::fs::remove_file(crate::drafts::file(&self.logs, s.run_id));
+        let mut argv = s.argv.clone();
+        if let Some(says) = (s.live_posts && s.live.is_none()).then(|| spec.live_posts_argv(&argv)).flatten() {
+            match crate::drafts::make(&self.logs, s.run_id) {
+                Ok(()) => argv = says,
+                Err(e) => warn!("run {}: its posts won't be shown as it writes them: {e}", s.run_id),
+            }
+        }
         let launch = Launch {
-            argv: s.argv.clone(),
+            argv,
             env: s.env.clone(),
             folder: s.folder.to_path_buf(),
             model: s.model.clone(),
@@ -1122,6 +1144,7 @@ impl Runs {
             },
         );
         let me = self.clone();
+        let drafts = crate::drafts::follow(self.stream.clone(), self.logs.clone(), run_id);
         // a keeper already gone when this node picked the run up: the machine restarted under it
         let mut gone_at_pickup = matches!(keeper, Keeper::Gone);
         tokio::spawn(async move {
@@ -1202,6 +1225,7 @@ impl Runs {
                 }
                 break (status, summary, error, total);
             };
+            drop(drafts); // its drafts end with it
             let (status, summary, error, total) = ending;
             // its cost kept by session and the hooks told how it ended, before it's gone from the runs going
             // on: a wake waiting for its end starts from its session's total as it left it, on the account the
@@ -1862,7 +1886,7 @@ impl Runs {
 }
 
 /// What a file holds from `pos` on (nothing if it isn't there yet).
-fn read_from(path: &Path, pos: u64) -> Vec<u8> {
+pub fn read_from(path: &Path, pos: u64) -> Vec<u8> {
     use std::io::{Read, Seek, SeekFrom};
     let mut out = Vec::new();
     if let Ok(mut f) = std::fs::File::open(path) {
@@ -1951,6 +1975,7 @@ mod tests {
                 prompt: "hello",
                 live: None,
                 system: None,
+                live_posts: false,
             })
             .await
             .unwrap_err();

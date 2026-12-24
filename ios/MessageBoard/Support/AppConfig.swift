@@ -171,6 +171,10 @@ struct AppConfig: Codable, Equatable {
     static let macUpdatesKey = "app.mac.updates"
     var macUpdates: Bool { values[Self.macUpdatesKey]?.bool ?? true }
 
+    /// Agents' posts shown as they write them (MB-1206), which only Pointman Next on the Mac shows: on unless set off.
+    static let livePostsKey = "app.posts.live"
+    var livePosts: Bool { values[Self.livePostsKey]?.bool ?? true }
+
     private static func opacity(_ value: JSONValue?) -> Double {
         guard let v = value?.double, v.isFinite else { return 1 }
         return min(1, max(leastOpacity, v))
@@ -211,6 +215,7 @@ struct AppConfig: Codable, Equatable {
         vimKey: { .bool($0.composeVim) },
         macNodeKey: { .bool($0.macNode) },
         macUpdatesKey: { .bool($0.macUpdates) },
+        livePostsKey: { .bool($0.livePosts) },
         todayKey: { .array($0.todaySections.map(JSONValue.string)) },
         SidebarLayout.itemsKey: { .array($0.sidebar.itemsList) },
         SidebarLayout.foldedKey: { .array($0.sidebar.foldedList) },

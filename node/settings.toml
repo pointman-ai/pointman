@@ -497,6 +497,13 @@ type = "string"
 doc = "What for, in a few words (200 characters at most)."
 source = "node/src/awake/decide.rs"
 
+[[group.setting]]
+key = "live_posts"
+type = "bool"
+default = true
+doc = "A Claude Code run here sends the words of each post it's writing to the apps showing that thread (docs/dev/stream.md, Drafts), from the next run on. People may read words it then changes or never posts. `pointman config set node.live_posts false` turns it off (MB-1206)."
+source = "node/src/wakes.rs"
+
 # ------------------------------------------------------------------------------------------- environment
 
 [[group]]

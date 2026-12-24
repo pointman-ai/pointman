@@ -58,6 +58,7 @@ pub mod sign_in;
 pub mod test_board;
 pub mod terminal;
 mod telemetry;
+mod drafts;
 mod traces;
 mod workflow_writes;
 mod writes;
@@ -437,6 +438,8 @@ struct Shared {
     open_problem: Mutex<Option<String>>,
     /// threads' traces, and what their loader is asked for (traces.rs)
     traces: Mutex<traces::Traces>,
+    /// posts being written, and the places named for them (drafts.rs)
+    drafts: Mutex<drafts::Drafts>,
     trace_asks: Mutex<Sender<traces::Ask>>,
     /// the telemetry board, and what its loader is asked for (telemetry.rs)
     telemetry: Mutex<telemetry::Telemetry>,
@@ -651,6 +654,7 @@ impl LiveBoard {
             key_check: Mutex::new(None),
             open_problem: Mutex::new(None),
             traces: Mutex::default(),
+            drafts: Mutex::default(),
             trace_asks: Mutex::new(trace_tx),
             telemetry: Mutex::default(),
             telemetry_asks: Mutex::new(telemetry_tx),
@@ -1736,6 +1740,7 @@ fn follow(
                 }
                 open_timer::gap(shared.state.lock().unwrap().posts.len());
                 shared.want(Want::Everything);
+                drafts::rehold(&shared);
                 traces::rehold(&shared);
             }
             // signed out (pointman-client's auth.rs): the stream waits for a token, and goes on with it, no relaunch
@@ -1756,6 +1761,7 @@ fn follow(
                 shared.state.lock().unwrap().error = Some(e.to_string());
                 shared.changed();
                 shared.want(Want::Lists); // (the next success clears it, and what was missed comes with it)
+                drafts::rehold(&shared);
                 traces::rehold(&shared); // (it reconnects, and core has forgotten what it held)
             }
         }
@@ -1774,6 +1780,10 @@ fn stream_down(item: &Result<Heard, pointman_client::Error>) -> bool {
 fn route(shared: &Shared, frame: Value) {
     if frame.get("pane").is_some() || frame.get("paneCtl").is_some() {
         panes::heard(shared, &frame);
+        return;
+    }
+    if let Some(d) = frame.get("draft") {
+        drafts::heard(shared, d);
         return;
     }
     let Some(id) = terminal::frame_terminal(&frame).map(str::to_string) else { return };
@@ -1868,7 +1878,9 @@ fn apply(shared: &Shared, event: pb::Event) {
                 sign_in_cards::read_again(shared, p.activity.as_option());
                 sign_in_cards::read_card_again(shared, Some(&post));
                 warm::replied(&mut shared.state.lock().unwrap(), &post);
+                let id = post.id.clone();
                 sides::keep(shared, post, p.activity.into_option());
+                drafts::posted(shared, &id);
             }
             shared.changed();
             warm::step(shared);
@@ -2430,6 +2442,14 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    fn drafts(&self, thread: &str, root: Option<&str>) -> Vec<next_board::Draft> {
+        drafts::shown(&self.shared, thread, root)
+    }
+
+    fn writing(&self) -> bool {
+        self.shared.drafts.lock().unwrap().any()
     }
 
     fn older(&self, thread: &str, to: Option<&str>) -> bool {

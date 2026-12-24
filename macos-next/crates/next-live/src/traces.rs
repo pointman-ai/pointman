@@ -155,6 +155,7 @@ pub(crate) fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Ask
         if shared.stopped.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        crate::drafts::sweep(shared);
         if matches!(&a, Ask::Newest(t) if t.is_empty()) {
             continue;
         }

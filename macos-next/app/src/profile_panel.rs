@@ -266,6 +266,7 @@ impl Render for ProfileView {
             let ctx = self.ctx(&thread, cx);
             let item = PostItem {
                 post: post.clone(),
+                draft: false,
                 roster: None,
                 in_roster: false,
                 activity: None,

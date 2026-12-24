@@ -616,6 +616,18 @@ impl LookConfig {
     }
 }
 
+/// `app.posts.live` in GetConfig's values: agents' posts shown as they write them
+pub const LIVE_POSTS_KEY: &str = "app.posts.live";
+
+/// A post an agent is writing (MB-1206): what it says so far. Not a post: it isn't saved, counted, read or answered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    /// drawn as a post is: its own id, its author, when it was first heard of, its blocks so far
+    pub post: Post,
+    /// the post it became, once core has said so and until that post is here
+    pub became: Option<String>,
+}
+
 /// This Mac's device key as a live board knows it (terminals-signing.md, "One check per device").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceState {
@@ -930,6 +942,16 @@ pub trait Board {
     /// the same, shared: a board that keeps its posts behind an `Arc` hands that out without copying them
     fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
         std::sync::Arc::new(self.posts(thread))
+    }
+    /// Posts being written in the thread's main stream, or in `root`'s side thread, oldest first (MB-1206): a live board
+    /// asks core for them as they're asked for here, unless [`LIVE_POSTS_KEY`] is false. Read them before the posts: one whose
+    /// `became` is among those is that post now.
+    fn drafts(&self, _thread: &str, _root: Option<&str>) -> Vec<Draft> {
+        Vec::new()
+    }
+    /// Whether any post is being written where you're looking: a view looks at the board more often then.
+    fn writing(&self) -> bool {
+        false
     }
     /// A post's side thread: the post first, then its replies, oldest first (ListPosts with `in_thread`: core's side
     /// thread, its replies never in the main stream unless sent `also_in_channel`). A live board loads it the first time

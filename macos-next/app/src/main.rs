@@ -193,13 +193,21 @@ fn main() {
             let n = std::env::var("POINTMAN_NEXT_BENCH_N").ok().and_then(|s| s.parse().ok()).unwrap_or(50);
             cx.spawn(async move |cx| pointman_next::bench::run(cx, handle, out, n).await).detach();
         }
-        // a live board changes by itself: look at its version twice a second
+        // a live board changes by itself: look at its version twice a second, and at a post being written (MB-1206)
+        // eight times, so its words come as they're said rather than in lumps
         cx.spawn(async move |cx| {
+            let mut writing = false;
             loop {
-                cx.background_executor().timer(Duration::from_millis(500)).await;
+                for left in (0..4).rev() {
+                    cx.background_executor().timer(Duration::from_millis(125)).await;
+                    if writing && left > 0 && handle.update(cx, |root, _, cx| root.sync_board(cx)).is_err() {
+                        return;
+                    }
+                }
                 // and what agents arranged on this Mac's screen (VEL-85: arranged.rs), with the window to open it in
                 if handle.update(cx, |root, window, cx| {
                     root.sync_board(cx);
+                    writing = root.board.borrow().writing();
                     root.sync_arranged(window, cx);
                     // a call this device started or joined, its panel forward once its node has it (VEL-109)
                     root.bring_calls_forward(window, cx);

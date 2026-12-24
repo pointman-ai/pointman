@@ -16,14 +16,16 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class NodeSettings(_message.Message):
-    __slots__ = ("disk_warn_gb", "disk_fail_gb", "keep_awake")
+    __slots__ = ("disk_warn_gb", "disk_fail_gb", "keep_awake", "live_posts")
     DISK_WARN_GB_FIELD_NUMBER: _ClassVar[int]
     DISK_FAIL_GB_FIELD_NUMBER: _ClassVar[int]
     KEEP_AWAKE_FIELD_NUMBER: _ClassVar[int]
+    LIVE_POSTS_FIELD_NUMBER: _ClassVar[int]
     disk_warn_gb: float
     disk_fail_gb: float
     keep_awake: KeepAwake
-    def __init__(self, disk_warn_gb: _Optional[float] = ..., disk_fail_gb: _Optional[float] = ..., keep_awake: _Optional[_Union[KeepAwake, _Mapping]] = ...) -> None: ...
+    live_posts: bool
+    def __init__(self, disk_warn_gb: _Optional[float] = ..., disk_fail_gb: _Optional[float] = ..., keep_awake: _Optional[_Union[KeepAwake, _Mapping]] = ..., live_posts: _Optional[bool] = ...) -> None: ...
 
 class KeepAwake(_message.Message):
     __slots__ = ("mode", "linger", "windows", "on_battery", "stop_below_percent", "display", "session")

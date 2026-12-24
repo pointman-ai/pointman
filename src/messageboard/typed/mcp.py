@@ -34,7 +34,7 @@ from starlette.requests import Request
 
 from pointman.v1 import options_pb2
 
-from ..server import audit, board, names, sessions
+from ..server import audit, board, drafts, names, sessions
 from ..server.v1 import common as v1_common
 from . import refs, rust, text
 from .doors import descriptors, doors
@@ -383,8 +383,19 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = "", dm=
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
             # (its ToolError is said as it is, outside the try below)
             sent = await rust.send(core, context.headers or {}, door, req, out_cls, p.member_id) if out_cls else None
+            # which call this is, for the draft its post was (MB-1206): Claude Code names each in its _meta
+            use = ((context.request_context.params or {}).get("_meta") or {}).get("claudecode/toolUseId")
+            drafting = (use, p.member_id) if door["mcp"] == "create_post" and isinstance(use, str) else None
+            token = drafts.making.set(drafting)
             try:
-                out = sent if sent is not None else await run(impl, req, x)
+                try:
+                    out = sent if sent is not None else await run(impl, req, x)
+                except BaseException:
+                    if drafting and (streams := getattr(core, "streams", None)) is not None:
+                        streams.drafts.made.undo(drafting)      # rolled back: it made no post
+                    raise
+                finally:
+                    drafts.making.reset(token)
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None

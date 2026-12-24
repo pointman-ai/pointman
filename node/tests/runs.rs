@@ -111,6 +111,28 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     let args: Vec<&str> = args.lines().collect();
     assert_eq!(&args[..6], ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
     assert!(args.contains(&"--session-id") && !args.contains(&"You are @scene. Relight the loft."), "{args:?}");
+    assert!(args.contains(&"--include-partial-messages"), "no node.toml: its posts show as it writes them: {args:?}");
+    // a node.toml that says nothing of it is on too; false turns it off, and so does one that can't be read
+    let toml = dir.path("xdg/pointman/node.toml");
+    let cases = [("disk_warn_gb = 30\n", true), ("live_posts = false\n", false), ("live_posts = true\n", true), ("live_posts = \n", false)];
+    for (i, (text, on)) in cases.into_iter().enumerate() {
+        std::fs::write(&toml, text).unwrap();
+        std::fs::remove_file(bin.join("args")).unwrap();
+        let (run, id) = (50 + i as i64, 80 + i as i64);
+        let mut wake = wake.clone();
+        wake["run_id"] = json!(run);
+        ctl.send(Ctl::Send(json!({"t": "command", "id": id, "kind": "agent.wake", "params": wake, "machine": null}))).unwrap();
+        let report = core.call(10.0, |f| f["path"] == format!("/v1/node/requests/{id}")).await.expect("the wake's report");
+        assert_eq!(report["body"]["status"], "done", "{report}");
+        let path = format!("/v1/node/runs/{run}");
+        core.call(10.0, |f| f["path"] == path && body_of(f)["activity"].is_string()).await.expect("it works");
+        let args = std::fs::read_to_string(bin.join("args")).unwrap();
+        assert_eq!(args.lines().any(|a| a == "--include-partial-messages"), on, "{text:?}: {args}");
+        ctl.send(Ctl::Send(json!({"t": "command", "id": id + 10, "kind": "agent.prompt",
+                                  "params": {"run_id": run, "handle": "scene", "channel": 9, "text": "That's all."}})))
+            .unwrap();
+        core.call(10.0, |f| f["path"] == path && body_of(f)["status"].is_string()).await.expect("its end");
+    }
     let input = std::fs::read_to_string(bin.join("input")).unwrap();
     let said: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(said[0]["message"]["content"], "You are @scene. Relight the loft.");

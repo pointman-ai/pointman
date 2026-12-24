@@ -417,6 +417,12 @@ pub trait HarnessSpec: Sync {
     /// What one line of its run's output says.
     fn events(&self, line: &str) -> Vec<Event>;
 
+    /// A run's command line that also says its posts piece by piece as it writes them, as Claude Code's stream-json
+    /// does ([`crate::drafts::Pieces`] reads them). None: it only says them whole.
+    fn live_posts_argv(&self, _run: &[String]) -> Option<Vec<String>> {
+        None
+    }
+
     /// A live session's command line, from its run's ([`HarnessSpec::run_argv`]): its words as they stream, the system
     /// prompt's addition in `system_file` (taken afresh on a resumed session) and its `effort`. None: it can't join a
     /// call ([`HarnessSpec::live`]).

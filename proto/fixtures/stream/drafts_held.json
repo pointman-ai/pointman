@@ -1,0 +1,44 @@
+{
+ "kind": "drafts_held",
+ "frames": [
+  {
+   "name": "drafts_held",
+   "from": "app",
+   "today": {
+    "t": "drafts_held",
+    "channels": [
+     "ch_649"
+    ],
+    "threads": [
+     "post_123142"
+    ]
+   },
+   "typed": {
+    "draftsHeld": {
+     "channels": [
+      {
+       "id": "ch_649"
+      }
+     ],
+     "threads": [
+      {
+       "id": "post_123142"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "none",
+   "from": "app",
+   "today": {
+    "t": "drafts_held",
+    "channels": [],
+    "threads": []
+   },
+   "typed": {
+    "draftsHeld": {}
+   }
+  }
+ ]
+}

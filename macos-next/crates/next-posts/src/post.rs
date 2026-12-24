@@ -59,7 +59,9 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         return div().into_any_element();
     }
     let base = base_of(item.index);
-    ctx.seen.borrow_mut().insert(base, item.index);
+    if !item.draft {
+        ctx.seen.borrow_mut().insert(base, item.index);
+    }
     // dd-files (VEL-120): what its files' cards say a while after their menus acted (tiles.rs)
     crate::tiles::take_states(ctx, &post.id, cx);
     let bx = Bx { ctx, p, post: &post.id, base, index: item.index, files: Default::default(), chart: crate::chart_post::of(post).map(|(b, _)| b.id.as_str()) };
@@ -273,7 +275,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .id(id)
         .group(SharedString::from(format!("g-{}", post.id)))
         // a right-click: its menu (VEL-83, the app draws it)
-        .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| menu_ctx.emit(PostEvent::Menu { post: menu_post.clone(), at: e.position }, cx))
+        .when(!item.draft, |d| d.on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| menu_ctx.emit(PostEvent::Menu { post: menu_post.clone(), at: e.position }, cx)))
+        .when(item.draft, |d| d.opacity(DRAFT))
         .relative()
         .w_full()
         .flex()
@@ -387,6 +390,8 @@ fn new_line(n: usize, p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
+/// how much of a post still being written shows
+pub const DRAFT: f32 = 0.6;
 /// a post's face, in points (MessageViews.swift:277)
 pub const FACE: f32 = 34.;
 /// the reading column: face, gap and words (MessageViews.swift:384)

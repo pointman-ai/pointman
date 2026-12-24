@@ -395,6 +395,13 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
         }
         .into(),
         "call_relay" => call_relay(v)?.into(),
+        "draft" => draft(d)?.into(),
+        "drafts_held" => pb::DraftsHeldFrame {
+            channels: texts(d, "channels")?.into_iter().map(|i| id!(ChannelRef, i)).collect(),
+            threads: texts(d, "threads")?.into_iter().map(|i| id!(PostRef, i)).collect(),
+            ..Default::default()
+        }
+        .into(),
         _ => return None,
     };
     Some(pb::Frame { kind: Some(kind), ..Default::default() })
@@ -547,6 +554,84 @@ fn command(d: &Obj) -> Option<pb::CommandFrame> {
         c.created_by = handle(v)?.into();
     }
     Some(c)
+}
+
+/// A draft frame (MB-1206), as typed/stream.py's `_draft` reads it.
+fn draft(d: &Obj) -> Option<pb::DraftFrame> {
+    use pb::draft_frame::{part::Part as P, End, Op, Part, Words};
+    let mut f = pb::DraftFrame {
+        run: id!(RunRef, text(d.get("run")?)?).into(),
+        call: text(d.get("call")?)?,
+        ..Default::default()
+    };
+    if let Some(v) = d.get("channel") {
+        f.channel = id!(ChannelRef, text(v)?).into();
+    }
+    if let Some(v) = d.get("in_thread") {
+        f.in_thread = id!(PostRef, text(v)?).into();
+    }
+    if let Some(v) = d.get("author") {
+        f.author =
+            pb::MemberRef { id: text(v.get("id")?)?, name: text(v.get("handle")?)?, ..Default::default() }.into();
+    }
+    f.op = Some(match d.get("op")?.as_str()? {
+        "words" => {
+            let part = |v: &Value| {
+                let (k, v) = v.as_object()?.iter().next()?;
+                let part = match k.as_str() {
+                    "text" => P::Text(text(v)?),
+                    "other" => P::Other(text(v)?),
+                    _ => return None,
+                };
+                Some(Part { part: Some(part), ..Default::default() })
+            };
+            Op::from(Words { parts: list(d, "parts")?.iter().map(part).collect::<Option<_>>()?, ..Default::default() })
+        }
+        "end" => {
+            let mut e = End::default();
+            if let Some(p) = d.get("post") {
+                e.post = id!(PostRef, text(p)?).into();
+            }
+            Op::from(e)
+        }
+        _ => return None,
+    });
+    Some(f)
+}
+
+fn draft_out(f: &pb::DraftFrame) -> Option<Value> {
+    use pb::draft_frame::{part::Part as P, Op};
+    let mut out = json!({"t": "draft", "run": f.run.id, "call": f.call});
+    if let Some(c) = f.channel.as_option() {
+        out["channel"] = c.id.as_str().into();
+    }
+    if let Some(p) = f.in_thread.as_option() {
+        out["in_thread"] = p.id.as_str().into();
+    }
+    if let Some(a) = f.author.as_option() {
+        out["author"] = json!({"id": a.id, "handle": a.name});
+    }
+    match f.op.as_ref()? {
+        Op::Words(w) => {
+            out["op"] = "words".into();
+            out["parts"] = w
+                .parts
+                .iter()
+                .map(|p| match &p.part {
+                    Some(P::Text(t)) => json!({"text": t}),
+                    Some(P::Other(k)) => json!({"other": k}),
+                    None => json!({"other": ""}),
+                })
+                .collect();
+        }
+        Op::End(e) => {
+            out["op"] = "end".into();
+            if let Some(p) = e.post.as_option() {
+                out["post"] = p.id.as_str().into();
+            }
+        }
+    }
+    Some(out)
 }
 
 /// A job_ended frame (EXT-238): a job on another machine is over, as stream.py's `push_ended` writes it.
@@ -1156,6 +1241,12 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
             json!({"t": "traces_held", "runs": runs, "channels": channels})
         }
         K::CallRelay(r) => call_relay_out(r)?,
+        K::Draft(f) => draft_out(f)?,
+        K::DraftsHeld(h) => {
+            let channels: Vec<&str> = h.channels.iter().map(|i| i.id.as_str()).collect();
+            let threads: Vec<&str> = h.threads.iter().map(|i| i.id.as_str()).collect();
+            json!({"t": "drafts_held", "channels": channels, "threads": threads})
+        }
         K::Event(_) => return None,
     })
 }

@@ -35,6 +35,7 @@ mod connectors;
 mod deliveries;
 mod direct;
 mod docs_publish;
+mod drafts; // MB-1206: agents' posts as they write them
 mod extensions;
 mod fetch;
 mod fileoffer;

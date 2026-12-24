@@ -71,6 +71,10 @@ message Frame {
     SyncsFrame syncs = 24;
     // core → node: a job one of its agents asked for, on another machine, is over (EXT-238).
     JobEndedFrame job_ended = 25;
+    // node to core, core to app: a post an agent is writing (MB-1206).
+    DraftFrame draft = 26;
+    // app to core: the channels and threads it shows, whose drafts it wants.
+    DraftsHeldFrame drafts_held = 27;
   }
 }
 
@@ -731,4 +735,52 @@ message CallRelayFrame {
     string reason = 2 [(buf.validate.field).string = {min_len: 1, max_len: 32}];
     optional string error = 3 [(buf.validate.field).string.max_len = 1000];
   }
+}
+
+// A post an agent is writing, before it's a post (MB-1206; docs/dev/stream.md "Drafts"). Relayed from memory and never
+// saved, so it wakes nobody and counts as nothing. From a node, core checks it all against the run: it must be going,
+// on that node's machine, and its agent able to post there. To an app, core says the channel, the thread by its first
+// post and the author, and only to someone who may read the channel now.
+message DraftFrame {
+  RunRef run = 1 [(buf.validate.field).required = true];
+  // The create_post call's id: two posts at once are two drafts.
+  string call = 2 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+  // Where it goes. A node's: as the agent gave it, one of the two. Core's: always the channel.
+  optional ChannelRef channel = 3;
+  // A node's may be any post of the thread; core's is its first.
+  optional PostRef in_thread = 4;
+  // The run's agent: core's to say, ignored from a node.
+  optional MemberRef author = 5;
+  oneof op {
+    Words words = 6;
+    End end = 7;
+  }
+
+  // The whole of it so far, its secrets hidden: the newest frame stands for all before it. Said again every 10 s while
+  // the call is open, so a quiet draft is one whose node is gone.
+  message Words {
+    // Its blocks, in order.
+    repeated Part parts = 1 [(buf.validate.field).repeated.max_items = 100];
+  }
+  message Part {
+    oneof part {
+      // A text block's words so far.
+      string text = 1;
+      // A block not shown live, by its kind (chart, list, code), never what's in it. Empty: not known yet.
+      string other = 2 [(buf.validate.field).string.max_len = 32];
+    }
+  }
+  // It's over.
+  message End {
+    // The post it became, core's to say, and sent before that post's event. Unset: no post came of it.
+    optional PostRef post = 1;
+  }
+}
+
+// What an app shows now, sent again whenever that changes and after each reconnect: core answers with the drafts
+// being written there, then sends each as it grows. Empty: none.
+message DraftsHeldFrame {
+  repeated ChannelRef channels = 1 [(buf.validate.field).repeated.max_items = 50];
+  // Threads, by their first post.
+  repeated PostRef threads = 2 [(buf.validate.field).repeated.max_items = 50];
 }
