@@ -144,3 +144,89 @@ pub(crate) fn sweep(shared: &Shared) {
         shared.changed();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use next_board::Board;
+
+    use super::*;
+    use crate::LiveBoard;
+
+    /// a board with nothing behind it, and your settings as given
+    fn board(live: bool) -> LiveBoard {
+        let b = LiveBoard::open("http://127.0.0.1:9", "tok");
+        set(&b, live);
+        b
+    }
+
+    fn set(b: &LiveBoard, live: bool) {
+        let mut st = b.shared.state.lock().unwrap();
+        st.config = Some(Default::default());
+        st.config.as_mut().unwrap().values.insert(LIVE_POSTS_KEY.into(), live.into());
+    }
+
+    fn held(b: &LiveBoard) -> (Vec<String>, Vec<String>) {
+        let d = b.shared.drafts.lock().unwrap();
+        (d.channels.clone(), d.threads.clone())
+    }
+
+    fn words(b: &LiveBoard) -> Vec<String> {
+        b.drafts("ch_649", Some("post_123142")).iter().map(|d| next_board::post_text(&d.post)).collect()
+    }
+
+    /// The frames as stream.proto's fixture has them: the words core sends, then its end with the post.
+    #[test]
+    fn a_draft_shows_where_its_written_and_stays_till_its_post_is_here() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../proto/fixtures/stream/draft.json")).unwrap();
+        let from_core: Vec<Value> = fixture["frames"].as_array().unwrap().iter().filter(|f| f["from"] == "core").map(|f| f["typed"]["draft"].clone()).collect();
+        let said = from_core.iter().find(|f| f.get("words").is_some()).expect("core's words").clone();
+        let b = board(true);
+        assert!(words(&b).is_empty());
+        assert_eq!(held(&b), (vec![], vec!["post_123142".to_string()]), "asked for as it's shown");
+        heard(&b.shared, &said);
+        assert_eq!(words(&b), ["Two runs 🌊\n\n*chart…*\n\nNext:"]);
+        let d = &b.drafts("ch_649", Some("post_123142"))[0];
+        assert_eq!(d.post.author.as_option().map(|a| (a.id.as_str(), a.name.as_str())), Some(("mem_22578", "livewords")));
+        assert!(b.drafts("ch_649", None).is_empty(), "a reply isn't in the channel");
+        // more of it takes its place
+        let mut more = said.clone();
+        more["words"]["parts"] = json!([{"text": "Three runs"}]);
+        heard(&b.shared, &more);
+        assert_eq!(words(&b), ["Three runs"]);
+        // the post it became: the row stays as it is till that post is here
+        let mut end = said.clone();
+        end.as_object_mut().unwrap().remove("words");
+        end["end"] = json!({"post": {"id": "post_9"}});
+        heard(&b.shared, &end);
+        heard(&b.shared, &said);
+        let d = b.drafts("ch_649", Some("post_123142"));
+        assert_eq!((d.len(), d[0].became.as_deref(), words(&b)[0].as_str()), (1, Some("post_9"), "Three runs"), "late words change nothing");
+        posted(&b.shared, "post_9");
+        assert!(words(&b).is_empty());
+        // one that ends with no post goes at once
+        heard(&b.shared, &said);
+        end["end"] = json!({});
+        heard(&b.shared, &end);
+        assert!(words(&b).is_empty());
+    }
+
+    #[test]
+    fn off_nothing_is_asked_for_and_turned_off_what_was_goes() {
+        let b = board(false);
+        assert!(b.drafts("ch_1", None).is_empty());
+        assert_eq!(held(&b), (vec![], vec![]));
+        set(&b, true);
+        for i in 0..HELD + 2 {
+            b.drafts(&format!("ch_{i}"), None);
+        }
+        let (channels, _) = held(&b);
+        assert_eq!((channels.len(), channels[0].as_str()), (HELD, "ch_2"), "the last shown, no more than core takes");
+        set(&b, false);
+        b.drafts("ch_5", None);
+        assert_eq!(held(&b), (vec![], vec![]));
+        let fixture: Value = serde_json::from_str(include_str!("../../../../proto/fixtures/stream/drafts_held.json")).unwrap();
+        let typed = &fixture["frames"][0]["typed"];
+        let ids = |k: &str| typed["draftsHeld"][k].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(&held_frame(&Drafts { channels: ids("channels"), threads: ids("threads"), rows: vec![] }), typed);
+    }
+}

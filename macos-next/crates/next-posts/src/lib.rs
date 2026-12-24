@@ -2418,6 +2418,83 @@ mod tests {
         }
     }
 
+    /// MB-1206: a post being written is a dimmed row after the posts, no post to the keys, the pointer or the tree. The
+    /// post it becomes takes its place in one draw, exactly where the row was, and one opened with Show more stays open.
+    #[gpui::test]
+    fn a_draft_is_a_row_and_its_post_takes_its_place(cx: &mut TestAppContext) {
+        use next_board::pb::Channel;
+        use next_board::{Board, Counts, Draft, FixtureBoard, Group, Pane, Project, Task};
+        /// the fixture, with what's being written, and the posts that came after it
+        type Said = Rc<std::cell::RefCell<(Vec<Draft>, Vec<Post>)>>;
+        struct Writing(FixtureBoard, Said);
+        impl Board for Writing {
+            fn me(&self) -> String { self.0.me() }
+            fn counts(&self) -> Counts { self.0.counts() }
+            fn projects(&self) -> Vec<Project> { self.0.projects() }
+            fn channels(&self) -> Vec<Channel> { self.0.channels() }
+            fn groups(&self) -> Vec<Group> { self.0.groups() }
+            fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
+            fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
+            fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
+            fn panes(&self) -> Vec<Pane> { self.0.panes() }
+            fn posts(&self, thread: &str) -> Vec<Post> { [self.0.posts(thread), self.1.borrow().1.clone()].concat() }
+            fn drafts(&self, _: &str, _: Option<&str>) -> Vec<Draft> { self.1.borrow().0.clone() }
+            fn reply(&mut self, thread: &str, text: &str) -> Option<Post> { self.0.reply(thread, text) }
+            fn read(&mut self, thread: &str) { self.0.read(thread) }
+        }
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let said: Said = Default::default();
+        let board: SharedBoard = Rc::new(std::cell::RefCell::new(Writing(FixtureBoard::new(), said.clone())));
+        let n = board.borrow().posts("ch_28818").len();
+        let author = board.borrow().posts("ch_28818")[0].author.clone();
+        let post = |id: &str, words: &str| {
+            let mut p = Post { id: id.into(), author: author.clone(), ..Default::default() };
+            p.created_at.get_or_insert_default().seconds = fmt::now();
+            let text = next_board::pb::Text { markdown: words.into(), ..Default::default() };
+            p.blocks = vec![next_board::pb::Block { family: Some(text.into()), ..Default::default() }];
+            p
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            view.update(cx, |v, cx| v.reload_quiet(cx));
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+            view.read_with(cx, |v, _| (v.ctx.rects.borrow().get(&post::base_of(ix)).copied(), v.list_viewport()))
+        };
+        assert_eq!(row(cx, n).0, None);
+        let mut last = px(0.);
+        let long = (0..14).map(|i| format!("Line {i} of it.")).collect::<Vec<_>>().join("\n\n");
+        for words in ["Two runs", "Two runs, both fine.\n\nThe second took **3 s**.", &long] {
+            said.borrow_mut().0 = vec![Draft { post: post("draft_run_1_toolu_1", words), became: None }];
+            let (r, vp) = row(cx, n);
+            let r = r.expect("its row is drawn");
+            assert!(r.size.height > last && r.bottom() <= vp.bottom() + px(0.5), "it grows, and the list follows it: {r:?} in {vp:?}");
+            last = r.size.height;
+        }
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.posts().len(), n, "not a post");
+            assert!(!v.ctx.seen.borrow().values().any(|ix| *ix == n), "nor a row to the pointer or the tree");
+            let _ = v.fragment(cx);
+        });
+        view.update(cx, |v, cx| v.select(Some(n), cx));
+        assert_eq!(view.read_with(cx, |v, _| v.selected()), None, "nor to the keys");
+        // opened with Show more, then posted: the event comes with its end
+        cx.update(|_, cx| fold::toggle(cx, "draft_run_1_toolu_1"));
+        said.borrow_mut().0[0].became = Some("post_9".into());
+        let (was, _) = row(cx, n);
+        assert!(was.unwrap().size.height > last, "open: taller");
+        said.borrow_mut().1 = vec![post("post_9", &long)];
+        assert_eq!(row(cx, n).0, was, "the post is exactly where its row was");
+        view.read_with(cx, |v, _| assert_eq!((v.posts().len(), v.rows()), (n + 1, n + 1)));
+        // scrolled up, what's written below moves nothing
+        said.borrow_mut().0 = vec![Draft { post: post("draft_run_1_toolu_2", "More"), became: None }];
+        view.update(cx, |v, cx| v.land(3, cx));
+        let up = row(cx, 3).0;
+        said.borrow_mut().0[0].post = post("draft_run_1_toolu_2", &long);
+        assert_eq!(row(cx, 3).0, up);
+    }
+
     /// VEL-226: a thread opened before its members came (a live board's first page and ListMembers land about a second
     /// after the open) shows their names and faces once they're in, without opening it again; the view's ctx (its
     /// pictures, selection, seen) is the same one. A ctx that kept the members it read at the open said "J" for james.
