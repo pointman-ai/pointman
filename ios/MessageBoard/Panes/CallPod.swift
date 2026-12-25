@@ -268,9 +268,13 @@ struct CallCaptionBar: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(name(c.handle)): \(c.text)")
             case .step(let s)?:
-                Text(s.text).lineLimit(2)
-                MarkLoader(height: 18).accessibilityHidden(true)
-                CallWait(since: s.at)
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(s.text).lineLimit(2)
+                    HStack(spacing: Space.s) {
+                        MarkLoader(height: 16).accessibilityHidden(true)
+                        CallWait(since: s.at)
+                    }
+                }
             case .muted?:
                 Label("You're muted", systemImage: "mic.slash.fill")
             case nil:

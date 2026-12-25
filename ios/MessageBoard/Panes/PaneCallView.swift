@@ -678,7 +678,7 @@ struct CallActions: View {
             }
             .frame(width: 20)
             .accessibilityHidden(true)
-            Text(s.text).font(.callout.weight(.semibold))
+            Text(s.text).font(.callout.weight(.semibold)).layoutPriority(1)
             Spacer(minLength: 0)
             if !s.done { CallWait(since: s.at) }
         }
@@ -696,6 +696,7 @@ struct CallWait: View {
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { t in
             Text("Working… " + CallFeed.clock(t.date.timeIntervalSince(since))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .lineLimit(1).fixedSize()
         }
     }
 }
