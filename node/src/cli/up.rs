@@ -30,7 +30,7 @@ const LABEL: &str = "ai.pointman.core";
 const UNIT: &str = "pointman-core";
 
 /// core.toml: the local board, as `up` set it up and `core run` starts it.
-#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Clone)]
 pub struct CoreToml {
     /// The core this machine's node talks to (agent.toml's `server`): Python's for now, Rust's port when the last
     /// call moves to it. Only `up` copies it into agent.toml.
@@ -340,8 +340,9 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     path.canonicalize().with_context(|| format!("no {}", path.display()))
 }
 
-/// How long `up` waits for a new board to answer: its first start installs Python's packages (about 45 s on an M4).
-const BOARD_WAIT: u32 = 300;
+/// How long `up` waits for a new board to answer: its first start installs Python's packages (about 45 s on an M4,
+/// over 5 minutes under 3 Mbit/s: MB-1214).
+const BOARD_WAIT: u32 = 900;
 
 /// Back once the board answers (its `/v1/health`), or an error with its log after [`BOARD_WAIT`] seconds.
 fn wait_for_board(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn Write) -> Result<()> {
@@ -351,13 +352,23 @@ fn wait_for_board(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn W
             return Ok(());
         }
         if waited == 2 {
-            writeln!(out, "waiting for the board (its first start installs Python's packages: about a minute)")?;
+            writeln!(
+                out,
+                "waiting for the board (its first start installs Python's packages: about a minute, up to {} on a slow \
+                 connection)",
+                BOARD_WAIT / 60
+            )?;
             out.flush()?;
         }
         m.sleep(Duration::from_secs(1));
     }
     let log = if p.mac { core_log(p).display().to_string() } else { format!("journalctl --user -u {UNIT}") };
-    bail!("the board didn't answer on {} in {BOARD_WAIT} s; its log: {log}", c.server)
+    bail!(
+        "the board didn't answer on {} in {} minutes; its log: {log}\nOn a slow connection it may still be installing: \
+         run the same line again, and it carries on from here",
+        c.server,
+        BOARD_WAIT / 60
+    )
 }
 
 pub(crate) fn core_toml_text(c: &CoreToml) -> Result<String> {
@@ -1022,6 +1033,9 @@ mod tests {
         assert_eq!(never.ran.iter().filter(|a| a[0] == "GET").count(), BOARD_WAIT as usize);
         let log = home.join("Library/Logs/pointman-core.log");
         assert!(e.contains(&c.server) && e.contains(&log.display().to_string()), "{e}");
+        // 15 minutes, for a slow connection, and the way out last (MB-1214)
+        assert_eq!(BOARD_WAIT, 15 * 60);
+        assert!(e.ends_with("run the same line again, and it carries on from here"), "{e}");
     }
 
     #[test]

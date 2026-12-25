@@ -318,7 +318,8 @@ pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trus
     }
     // `agent init`'s part: agent.toml (with neither, it wrote `server = "None"`: thread 4740 [4785])
     let (Some(server), Some(token)) = (a.server.filter(|s| !s.is_empty()), a.token.filter(|t| !t.is_empty())) else {
-        bail!("pointman init needs --server (your core's address) and --token (this node's token)")
+        bail!("pointman init needs --server (your core's address) and --token (this node's token). For a board on \
+             this machine, run the install line or `pointman up` again: it sets the node up itself")
     };
     if p.agent_toml.exists() && !a.force {
         bail!("{} exists; pass --force to overwrite", p.agent_toml.display());
@@ -2588,7 +2589,8 @@ mod tests {
             let a = Init { server, token, force: true, no_service: true, ..Init { root: Some("~/work"), ..a } };
             init(&a, &p, &mut m, &mut Vec::new(), Trust { listed: &mut listed, pin: &mut pin }).unwrap_err().to_string()
         };
-        let needs = "pointman init needs --server (your core's address) and --token (this node's token)";
+        let needs = "pointman init needs --server (your core's address) and --token (this node's token). For a board on \
+             this machine, run the install line or `pointman up` again: it sets the node up itself";
         assert_eq!(no(None, Some("t")), needs);
         assert_eq!(no(Some("https://c"), Some("")), needs);
         assert_eq!(node_here(&p.agent_toml).unwrap(), "render-2");

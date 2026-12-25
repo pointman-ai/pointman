@@ -195,7 +195,8 @@ pointman init --server https://delta.pointman.network --token mb_… --node stud
 `~/.config/pointman/core.toml`, starts the board once (the Rust core seeds it and makes the node's token), runs it as
 its own service (launchd's `ai.pointman.core`, or systemd's `pointman-core`: `pointman core run`, the Rust core with
 Python's core beside it, both on 127.0.0.1), and sets this machine's node up on it. Run again, it does what's
-missing. A node on another board is left alone: moving one is `pointman connect` or `pointman move to`.
+missing. It waits up to 15 minutes for a new board to answer (its first start installs Python's packages); after that
+it says where the log is, and running it again carries on. A node on another board is left alone: moving one is `pointman connect` or `pointman move to`.
 `pointman down` stops the board's service; its data (`~/.local/share/message-board/board`) and the node stay.
 
 ### `pointman status`, `restart`, `run`
@@ -1012,7 +1013,9 @@ sudo pointman machine key                                      # its signing key
 Linux. It's never replaced, since the joins it signed would go with it. It registers the public half as one
 of your devices, kind `machine` (`POST /v1/node/devices`, as the node), and the machine waits to be let in
 like any device. Once it's in, `sudo pointman devices add` lets your devices in from it. Agents run as you,
-so they can't read the key or sign with it.
+so they can't read the key or sign with it. On a board `pointman up` made, `sudo pointman pair` and `sudo pointman
+approve` do the same first when the board has no key for this machine, as after a reinstall that kept the file; a
+board with another key for it refuses, and says to run `machine key`.
 
 A machine can open secrets only once its key is approved. Compare the fingerprint the machine prints
 with what the app shows before approving. `list`, `approve` and `reject` act as you.

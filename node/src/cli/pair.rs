@@ -34,7 +34,7 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
     let p = Places::here(); // HOME is its person's again, under sudo
     let mut c = this_board(&p)?;
     let key_path = machine::sign_key_path();
-    approve::ready(&config::default_config_path(), &key_path, machine::key)?;
+    approve::ready(&config::default_config_path(), &key_path, approve::on_board, machine::key)?;
     let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").context("no terminal to ask on")?;
     let now = wifi_address();
     let ask = match &c.lan {
@@ -52,6 +52,8 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
             _ => None,
         },
     };
+    let was = c.lan.clone();
+    let opens = ask.is_some();
     if let Some((ip, question)) = ask {
         write!(tty, "{question} [y/N] ")?;
         if !matches!(line(&tty)?.as_str(), "y" | "Y" | "yes") {
@@ -59,11 +61,8 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
             bail!("the door stays {stays}: nothing can pair from the Wi-Fi");
         }
         c.lan = Some(format!("{ip}:{}", first_free_on(ip, DOOR_PORT)?));
-        up::write_private(&up::core_toml_path(&p), &up::core_toml_text(&c)?)?;
-        up::restart_core(&p, &mut setup::Real)?;
     }
     let lan = c.lan.clone().unwrap_or_default();
-    let pin = door_pin(&c.data, &lan, Duration::from_secs(90))?;
     let (sk, _) = machine::sign_key(&key_path, false)?;
     let here = config::load(&config::Overrides::default())?.machine;
     let core = super::board()?.core(None)?;
@@ -81,13 +80,11 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
         payload.extend(more.iter().cloned());
         approve::signed_body(&sk, &payload)
     };
-    let (status, opened) = core.request("POST", "/v1/node/pairings", Some(&sign("pairing.open", &[("kind", json!(kind))])?), &[])?;
-    if status == 404 {
-        bail!("this core doesn't pair from the machine: it takes that only on a board `pointman up` made");
-    }
-    if status >= 400 {
-        bail!("core didn't open a pairing: {}", opened["message"].as_str().unwrap_or("refused"));
-    }
+    let open = || {
+        let pin = door_pin(&c.data, &lan, Duration::from_secs(90))?;
+        Ok((pin, open_pairing(&core, &sign("pairing.open", &[("kind", json!(kind))])?)?))
+    };
+    let (pin, opened) = if opens { through_door(&p, &c, was, &mut setup::Real, open)? } else { open()? };
     let id = opened["id"].as_str().context("core didn't say the pairing's id")?.to_string();
     let link = link(&lan, config::short_hostname().as_deref(), opened["code"].as_str().unwrap_or_default(), &pin, kind);
     if as_machine {
@@ -116,6 +113,39 @@ pub fn run(as_machine: bool, close: bool) -> Result<()> {
         name_of(&claim),
         if as_machine { ": its node starts there now" } else { ", and can approve for you" }
     )?)
+}
+
+/// A code for the new device or machine, from core.
+fn open_pairing(core: &super::api::Core, signed: &Value) -> Result<Value> {
+    let (status, opened) = core.request("POST", "/v1/node/pairings", Some(signed), &[])?;
+    if status == 404 {
+        bail!("this core doesn't pair from the machine: it takes that only on a board `pointman up` made");
+    }
+    if status >= 400 {
+        bail!("core didn't open a pairing: {}", approve::refusal(&opened));
+    }
+    Ok(opened)
+}
+
+/// Opens the board's door on `c.lan`, then a pairing (`open`). Without one the door goes back to how it `was`: a
+/// refused `pair` never leaves the board open to the Wi-Fi (MB-1214).
+fn through_door<T>(
+    p: &Places,
+    c: &up::CoreToml,
+    was: Option<String>,
+    m: &mut dyn setup::Machine,
+    open: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let set = |c: &up::CoreToml, m: &mut dyn setup::Machine| {
+        up::write_private(&up::core_toml_path(p), &up::core_toml_text(c)?)?;
+        up::restart_core(p, m)
+    };
+    set(c, m).and_then(|()| open()).map_err(|e| match set(&up::CoreToml { lan: was, ..c.clone() }, m) {
+        Ok(()) => anyhow::anyhow!("{e:#}. The door to the Wi-Fi it opened is shut again"),
+        Err(shut) => anyhow::anyhow!(
+            "{e:#}. The door to the Wi-Fi may still be open ({shut:#}): `pointman pair --close` shuts it"
+        ),
+    })
 }
 
 /// The board `pointman up` made here, when this machine's node is on it; anywhere else nothing changes, and it says
@@ -382,6 +412,54 @@ mod tests {
         }
         let here = scratch("local", "http://127.0.0.1:18787", true);
         assert_eq!(this_board(&here).unwrap().machine, "box1");
+    }
+
+    /// Notes what's run, and core.toml's `lan` as each command ran.
+    struct Fake(std::path::PathBuf, Vec<(String, Option<String>)>);
+
+    impl setup::Machine for Fake {
+        fn run(&mut self, argv: &[String]) -> std::io::Result<setup::Ran> {
+            let c: up::CoreToml = toml::from_str(&std::fs::read_to_string(&self.0)?).unwrap();
+            self.1.push((argv.join(" "), c.lan));
+            Ok(setup::Ran { ok: true, stdout: String::new(), stderr: String::new() })
+        }
+        fn tty(&self) -> bool {
+            false
+        }
+        fn ask(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn sleep(&mut self, _: Duration) {}
+    }
+
+    #[test]
+    fn a_refused_pair_shuts_the_door_it_opened() {
+        let refused = json!({"error": {"code": "forbidden", "message": "signed.device: not this machine's own key that's in"}});
+        let (server, heard) = approve::tests::stand_in(vec![(403, refused), (201, json!({"id": "pair_1"}))]);
+        let core = super::super::api::Core::new(&server, "t").unwrap();
+        let p = scratch("refused", "http://127.0.0.1:18787", true);
+        let path = up::core_toml_path(&p);
+        let lan = || this_board(&p).unwrap().lan;
+        let mut c = this_board(&p).unwrap();
+        c.lan = Some("192.168.1.20:8443".into());
+        let mut m = Fake(path.clone(), vec![]);
+        // core says no: the door it opened is shut again, and core restarted without it
+        let e = through_door(&p, &c, None, &mut m, || open_pairing(&core, &json!({}))).unwrap_err().to_string();
+        let hint = super::super::sudo_pointman("machine key");
+        assert!(e.contains("not this machine's own key") && e.contains(&hint), "{e}");
+        assert!(e.ends_with("is shut again"), "{e}");
+        assert_eq!(lan(), None);
+        let doors: Vec<_> = m.1.iter().map(|(_, lan)| lan.as_deref()).collect();
+        assert_eq!(doors, [Some("192.168.1.20:8443"), None]);
+        // a pairing opened: the door stays open for it
+        let mut m = Fake(path, vec![]);
+        through_door(&p, &c, None, &mut m, || open_pairing(&core, &json!({}))).unwrap();
+        assert_eq!(lan(), c.lan);
+        assert_eq!(m.1.len(), 1);
+        // moved from an address it had left: it's back on that one, not open on the new one
+        through_door(&p, &c, Some("10.0.0.2:8443".into()), &mut m, || -> Result<()> { bail!("no") }).unwrap_err();
+        assert_eq!(lan().as_deref(), Some("10.0.0.2:8443"));
+        assert_eq!(heard.join().unwrap().len(), 2);
     }
 
     #[test]
