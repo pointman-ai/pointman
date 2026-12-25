@@ -295,7 +295,8 @@ const TURN_HOOKS: [&str; 3] = ["SessionStart", "UserPromptSubmit", "Stop"];
 /// A call's command line with no hook to wait for at each turn (VOICE-54: 3.2 s of a 4.3 s first word): the node's
 /// own run in the background, and the person's aren't loaded. Claude Code can't leave out some of a file's hooks, so
 /// when `person` (their settings.json) has any, all the rest of it goes in `file` with the node's settings, and their
-/// own source is off (their skills and CLAUDE.md with it). Their other hooks stay: one may be a guard on tools.
+/// own source is off (their CLAUDE.md with it); their skills come in as an added folder's. Their other hooks stay: one
+/// may be a guard on tools.
 fn quick_turns(argv: Vec<String>, person: &Path, file: &Path) -> Vec<String> {
     let mut a = argv;
     let Some(at) = a.iter().position(|x| x == "--settings").map(|i| i + 1) else { return a };
@@ -326,10 +327,33 @@ fn quick_turns(argv: Vec<String>, person: &Path, file: &Path) -> Vec<String> {
         Ok(()) => {
             a[at] = file.to_string_lossy().into_owned();
             a.extend(["--setting-sources".into(), "project,local".into()]);
+            a.extend(with_skills(person, file).map(|dir| format!("--add-dir={}", dir.display())));
         }
         Err(e) => tracing::warn!("a call's settings: {e}: its turns wait for the person's hooks"),
     }
     a
+}
+
+/// A folder whose skills are the person's: `person-skills/.claude/skills` beside `file`, a link to the `skills` beside
+/// their `person` settings, the same one for every call. None when they have none.
+#[cfg(unix)]
+fn with_skills(person: &Path, file: &Path) -> Option<PathBuf> {
+    let theirs = person.with_file_name("skills");
+    let dir = file.with_file_name("person-skills");
+    let link = dir.join(".claude/skills");
+    if !theirs.is_dir() {
+        return None;
+    }
+    if std::fs::read_link(&link).ok().as_ref() != Some(&theirs) {
+        let _ = std::fs::remove_file(&link);
+        std::fs::create_dir_all(dir.join(".claude")).and_then(|()| std::os::unix::fs::symlink(&theirs, &link)).ok()?;
+    }
+    Some(dir)
+}
+
+#[cfg(not(unix))]
+fn with_skills(_: &Path, _: &Path) -> Option<PathBuf> {
+    None
 }
 
 /// Whether this `claude` takes [`system_file_args`]: 2.1.299 on do; 2.1.250 refuses `--system-prompt-snapshot` and
@@ -557,8 +581,15 @@ mod tests {
         let theirs = json!({"model": "opus", "env": {"KEY": "secret"}, "allowedMcpServers": [],
                             "hooks": {"UserPromptSubmit": hook("slow"), "Stop": hook("slow"), "PreToolUse": hook("guard")}});
         std::fs::write(&person, theirs.to_string()).unwrap();
-        let got = quick_turns(argv, &person, &file);
+        let got = quick_turns(argv.clone(), &person, &file);
         assert_eq!(got[3..], a(&[file.to_str().unwrap(), "--setting-sources", "project,local"]));
+        // their skills too, once they have some, by one link however many calls
+        std::fs::create_dir_all(dir.join("skills/sheep")).unwrap();
+        for _ in 0..2 {
+            let got = quick_turns(argv.clone(), &person, &file);
+            assert_eq!(got.last().unwrap(), &format!("--add-dir={}", dir.join("person-skills").display()));
+            assert!(dir.join("person-skills/.claude/skills/sheep").is_dir());
+        }
         let set: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         let tools = json!([hook("guard")[0], hook("node")[0]]);
         assert_eq!(
