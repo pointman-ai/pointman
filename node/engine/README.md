@@ -1,7 +1,7 @@
 # The voice call engine
 
 The node runs this for the calls it hosts (docs/dev/calls.md, "The node"). It listens to each device's mic, ends a
-person's turn after 0.6 s of silence, gives the agent what was said, speaks each agent's answer in its own voice
+person's turn after 0.6 s of silence (speech to text starts 0.2 s into it, so the words are ready), gives the agent what was said, speaks each agent's answer in its own voice
 as its words stream, and stops an agent within 0.2 s when someone talks over it. Silero (voice detection, ONNX),
 Parakeet TDT v3 (speech to text, MLX on a Mac; Whisper turbo on Linux) and Kokoro (voices, MLX on a Mac, PyTorch
 on Linux). Models come from the Hugging Face cache (`~/.cache/huggingface/hub`), fetched once, each pinned to the

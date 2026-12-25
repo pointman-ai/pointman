@@ -32,6 +32,7 @@ MIN_TURN_S = 0.25         # shorter than this is a cough, not a turn
 MAX_TURN_S = 30.0
 PARTIAL_EVERY_S = 1.0
 PREROLL_S = 0.2
+AHEAD_S = 0.2             # a pause this long sends the turn so far to speech to text, so its words are ready at its end
 CONTEXT_LINES = 10        # what others said since an agent's last turn, given with its next one: at most this
 CONTEXT_CHARS = 1500
 VOICES = ["af_heart", "am_michael", "bf_emma", "am_fenrir", "af_bella", "bm_george", "af_nicole", "am_puck"]
@@ -179,6 +180,8 @@ class Listener:
     turn_no: int = 0
     last_partial: float = 0.0
     barged: bool = False
+    asked_ahead: int = 0             # `voiced` when the turn so far last went to speech to text, in a pause
+    ahead: tuple = ()                # (its turn_no, that `voiced`, the words): the turn's own if it ends there
     offset_ms: float | None = None   # this machine's clock minus the device's: the smallest seen (call-video.md)
     now_ms: float = 0.0              # the end of the newest packet, on the device's clock
     from_ms: float = 0.0             # when this turn's speech began, on the device's clock
@@ -537,6 +540,7 @@ class Call:
                 lis.run = 0
             if not lis.speaking and lis.run >= START_WINDOWS:
                 lis.speaking, lis.voiced, lis.barged = True, lis.run - 1, False   # the run counts as speech
+                lis.asked_ahead = 0
                 lis.from_ms = lis.now_ms - lis.run * WINDOW_S * 1000
                 lis.turn_no += 1
                 lis.audio = list(lis.preroll)
@@ -552,7 +556,11 @@ class Call:
                     self.finish(lis)
         if lis.speaking:
             lis.audio.append(pcm)
-            if time.monotonic() - lis.last_partial >= PARTIAL_EVERY_S:
+            if lis.quiet * WINDOW_S >= AHEAD_S:
+                if lis.voiced * WINDOW_S >= MIN_TURN_S and lis.asked_ahead != lis.voiced:   # once a pause
+                    lis.asked_ahead = lis.voiced
+                    self.engine.ahead(self, lis, np.concatenate(lis.audio), f"{lis.person}-t{lis.turn_no}")
+            elif time.monotonic() - lis.last_partial >= PARTIAL_EVERY_S:
                 lis.last_partial = time.monotonic()
                 self.engine.partial(self, lis, np.concatenate(lis.audio), f"{lis.person}-t{lis.turn_no}")
         else:
@@ -591,7 +599,7 @@ class Call:
 
     def finish(self, lis: Listener) -> None:
         audio = np.concatenate(lis.audio) if lis.audio else np.zeros(0, dtype=np.int16)
-        voiced = lis.voiced * WINDOW_S
+        voiced, so_far = lis.voiced * WINDOW_S, (lis.turn_no, lis.voiced)
         off = lis.offset_ms or 0.0          # both ends by the same offset: the best one known by now
         start = round(lis.from_ms + off)
         span = (start, max(start, round(lis.now_ms - lis.quiet * WINDOW_S * 1000 + off)))
@@ -602,7 +610,7 @@ class Call:
             return
         self.timing(cid, "speech_end", at=span[1])   # when they stopped, not when the silence ran out
         self.timing(cid, "turn_committed")
-        self.engine.final(self, lis, audio, cid, span)
+        self.engine.final(self, lis, audio, cid, span, so_far)
 
     def said(self, person: str, text: str, cid: str, span: tuple[int, int] | None = None) -> None:
         a = self.agent_for(text)
@@ -761,24 +769,35 @@ class Engine:
         if self._partial_busy:
             return
         self._partial_busy = True
-        self._work.put(("partial", c, lis, audio, cid, None))
+        self._work.put(("partial", c, lis, audio, cid, None, None))
+
+    def ahead(self, c: Call, lis: Listener, audio: np.ndarray, cid: str) -> None:
+        self._work.put(("ahead", c, lis, audio, cid, None, (lis.turn_no, lis.voiced)))
 
     def final(self, c: Call, lis: Listener, audio: np.ndarray, cid: str,
-              span: tuple[int, int] | None = None) -> None:
-        self._work.put(("final", c, lis, audio, cid, span))
+              span: tuple[int, int] | None = None, so_far: tuple[int, int] | None = None) -> None:
+        self._work.put(("final", c, lis, audio, cid, span, so_far))
 
     def _worker(self) -> None:
         while True:
-            kind, c, lis, audio, cid, span = self._work.get()
+            kind, c, lis, audio, cid, span, so_far = self._work.get()
+            if kind == "ahead" and so_far != (lis.turn_no, lis.voiced):
+                continue                               # they've talked on, or the turn is over
             if kind == "final":
                 c.timing(cid, "stt_start")
             try:
-                text, ms = self.stt(audio)
+                if kind == "final" and lis.ahead[:2] == so_far:    # nothing said since the pause: here already
+                    text, ms = lis.ahead[2], 0.0
+                else:
+                    text, ms = self.stt(audio)
+                if kind == "ahead":
+                    lis.ahead = (*so_far, text)
             except Exception as e:  # noqa: BLE001
                 self.host.log(f"listen: {e}")
                 text, ms = "", 0.0
-            if kind == "partial":
-                self._partial_busy = False
+            if kind != "final":
+                if kind == "partial":
+                    self._partial_busy = False
                 if text and lis.speaking:
                     c.send({"kind": "caption", "id": cid, "handle": lis.person, "text": text, "final": False})
                 continue

@@ -164,6 +164,30 @@ class EngineTests(unittest.TestCase):
         self.engine.agents_event("run_research", 1, "turn", {"text": "", "interrupted": False})
         self.assertEqual(a.asked, "james-t7")
 
+    def test_a_turns_words_are_ready_when_its_silence_ends(self):
+        heard = []
+        self.engine.stt = lambda audio: (heard.append(len(audio)) or self.spoken, 12.0)
+        self.talk(0.8)
+        self.talk(0.3, b".")
+        self.assertTrue(wait(lambda: self.engine.calls["call-1"].listeners["pane_1"].ahead))
+        self.assertEqual(len(self.host.said), 1)       # only the greeting: the turn isn't over
+        self.talk(0.4, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        self.assertEqual(self.host.said[1][1], self.spoken)
+        self.assertEqual(len(heard), 1)
+
+    def test_talking_on_after_a_pause_is_one_turn_heard_whole(self):
+        heard = []
+        self.engine.stt = lambda audio: (heard.append(len(audio)) or f"heard {len(heard)}", 12.0)
+        self.talk(0.8)
+        self.talk(0.4, b".")
+        self.assertTrue(wait(lambda: heard))
+        self.talk(0.8)
+        self.talk(0.7, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        self.assertEqual(self.host.said[1][1], f"heard {len(heard)}")
+        self.assertGreater(heard[-1], 16000 * 2)       # both halves and the pause between
+
     def test_an_agent_invited_into_a_seated_call_joins_now_and_is_greeted(self):
         self.engine.invite("call-1", ["research", "design"])
         self.assertTrue(wait(lambda: self.host.joined_ == ["research", "design"]))
