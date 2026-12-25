@@ -205,4 +205,4 @@ class Models:
 
 
 if __name__ == "__main__":   # the node asks whether they're all here (node/src/calls.rs): no network, nothing fetched
-    sys.exit(0 if all(local_snapshot(m) for m in models_here()) else 1)
+    sys.exit(0 if all(local_snapshot(m) for m in models_here()) else 3)
