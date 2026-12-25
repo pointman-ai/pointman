@@ -1327,7 +1327,8 @@ final class CallRenderTests: XCTestCase {
             try decode(Channel.self, ["id": 7 + i, "kind": "channel", "title": ["Loupe", "Releases", "Kitchen camera"][i],
                                       "created_at": now - 86_400, "last_post_at": now - Double(i) * 600, "post_count": 4, "unread": 0,
                                       "mentions": 0, "joined": true,
-                                      "last_post": ["author": a["handle"]!, "author_name": a["name"]!, "body": "Ready when you are."]])
+                                      "last_post": ["author": a["handle"]!, "author_name": a["name"]!, "body": "Ready when you are.",
+                                                    "created_at": now - Double(i) * 600]])
         }
         let posts = try ([james] + agents).enumerated().map { i, who in
             try decode(Message.self, ["id": 801 + i, "channel_id": 7, "author": who, "kind": "message", "meta": [:], "deleted": false,
@@ -1393,6 +1394,7 @@ final class CallRenderTests: XCTestCase {
                     ["kind": "joined", "handle": "cairn", "role": "agent"],
                     ["kind": "speaking", "handle": "loupe", "on": speaking], ["kind": "speaking", "handle": "james", "on": speaking]]
                 try await shoot(speaking ? "speaking" : "rest", MainTabs().environment(model).environment(tiles), size: duo, dark: dark, duo: true) {
+                    for _ in 0..<100 where hub.session(slot)?.call == nil { try await Task.sleep(for: .milliseconds(100)) }
                     let feed = try XCTUnwrap(hub.session(slot)?.call, "the call's pane opened")
                     feed.stage(events, since: Date().addingTimeInterval(-67))
                     try await Task.sleep(for: .milliseconds(900))
