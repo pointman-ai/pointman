@@ -948,10 +948,10 @@ node.live_posts = true  (default)
 
 # When the calls' engine starts with the node, so the first call here needn't
 # wait for it: installed (when it has been downloaded here before), always
-# (downloading it first, several GB), or never. Else it starts at the first
-# call this node hosts. Read as the node starts.
+# (downloading it first, several GB), or never. Else it starts at the first call
+# this node hosts. Read as the node starts.
 #
-#   takes:   installed, always or never
+#   takes:   installed | always | never
 node.calls_warm = "installed"  (default)
 
 "#;
@@ -1052,10 +1052,10 @@ node.live_posts = true
 
 # When the calls' engine starts with the node, so the first call here needn't
 # wait for it: installed (when it has been downloaded here before), always
-# (downloading it first, several GB), or never. Else it starts at the first
-# call this node hosts. Read as the node starts.
+# (downloading it first, several GB), or never. Else it starts at the first call
+# this node hosts. Read as the node starts.
 #
-#   takes:   installed, always or never
+#   takes:   installed | always | never
 node.calls_warm = "installed"
 
 "#;
@@ -1158,10 +1158,10 @@ node.live_posts = true  (default)
 
 # When the calls' engine starts with the node, so the first call here needn't
 # wait for it: installed (when it has been downloaded here before), always
-# (downloading it first, several GB), or never. Else it starts at the first
-# call this node hosts. Read as the node starts.
+# (downloading it first, several GB), or never. Else it starts at the first call
+# this node hosts. Read as the node starts.
 #
-#   takes:   installed, always or never
+#   takes:   installed | always | never
 node.calls_warm = "installed"  (default)
 
 "#;
