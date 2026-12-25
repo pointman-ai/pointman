@@ -240,7 +240,8 @@ pub async fn list_channels(call: Call, given: Value) -> Result<Value, ApiError> 
         None => None,
     };
     let archived = req.archived.unwrap_or(false);
-    let joined = item.is_none() && !archived;
+    // (a node's own member posts without joining: it lists those it may see)
+    let joined = item.is_none() && !archived && !call.p.is_node();
     let rows = call
         .db
         .query(

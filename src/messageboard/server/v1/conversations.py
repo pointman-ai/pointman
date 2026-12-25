@@ -15,7 +15,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_registry, agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, names, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_registry, agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, names, node_binding, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges,
@@ -510,9 +510,9 @@ def list_channels(after: str | None = None, limit: int = Query(200, ge=1, le=500
     item's whole set (board.item_channels: in it or not); archived ones only with `archived`. Each with what's unread for you
     and its newest post. A node's own member lists those it may see."""
     grp = decode("group", group) if group else None
+    joined = item is None and not archived and not node_binding.is_node(p)     # (a node posts without joining)
     rows = board.channels_for(c, p.member_id, workspace_id=w.id, kind=kind, group_id=grp, item_id=task(c, w, item),
-                              joined=item is None and not archived, archived=archived, before=cursor(after),
-                              limit=limit + 1)
+                              joined=joined, archived=archived, before=cursor(after), limit=limit + 1)
     rows, nxt = page_of(rows, limit, lambda r: r["last_post_id"] or r["id"])
     return Page[ChannelOut](items=channels_out(c, x, p.member_id, rows), next=nxt)
 
