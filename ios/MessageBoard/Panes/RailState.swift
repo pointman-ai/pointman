@@ -22,8 +22,9 @@ struct RailState: Codable, Equatable {
 
     /// Brings the groups in line with the panes open now (`leaves`, in reading order): a closed pane drops out of its
     /// group, and a new one joins whichever group has fewer (the Top on a tie). With none kept (a first look, or core
-    /// replacing every pane), the first half goes in the Top and the rest in the Bottom. Each group then shows a pane it has.
-    mutating func reconcile(_ leaves: [UUID]) {
+    /// replacing every pane), the first half goes in the Top and the rest in the Bottom. Each group then shows a pane it has,
+    /// but never one that comes up only when asked (`quiet`, the call's action view; VOICE-62).
+    mutating func reconcile(_ leaves: [UUID], quiet: Set<UUID> = []) {
         let open = Set(leaves)
         top.removeAll { !open.contains($0) }
         bottom.removeAll { !open.contains($0) }
@@ -40,8 +41,8 @@ struct RailState: Codable, Equatable {
         }
         if let s = shownTop, !top.contains(s) { shownTop = nil }
         if let s = shownBottom, !bottom.contains(s) { shownBottom = nil }
-        if shownTop == nil { shownTop = top.first }
-        if shownBottom == nil { shownBottom = bottom.first }
+        if shownTop == nil { shownTop = top.first { !quiet.contains($0) } }
+        if shownBottom == nil { shownBottom = bottom.first { !quiet.contains($0) } }
         if let o = one, !open.contains(o) { one = nil }
     }
 
@@ -54,6 +55,19 @@ struct RailState: Codable, Equatable {
         let ids = two ? (bottom.contains(id) ? bottom : top) : top + bottom
         guard let i = ids.firstIndex(of: id) else { return nil }
         return i > 0 ? ids[i - 1] : ids.dropFirst().first
+    }
+
+    /// This pane goes from sight, still open: the one beside it shows, else its group shows none and the other has the
+    /// room. The pane to focus, nil when none is left on screen.
+    mutating func putAway(_ id: UUID) -> UUID? {
+        if let to = beside(id) {
+            show(to)
+            return to
+        }
+        if shownTop == id { shownTop = nil }
+        if shownBottom == id { shownBottom = nil }
+        if one == id { one = nil }
+        return visible.first
     }
 
     /// The panes on screen now, top first: one, or each group's (a group with none leaves the other the room).

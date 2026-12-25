@@ -1429,6 +1429,7 @@ final class CallRenderTests: XCTestCase {
                     let tiles = TouchTiles(defaults: UserDefaults(suiteName: "voice62-\(UUID())")!)
                     tiles.set(tiles.tree.leaves[0].id, content: .channel(8))
                     tiles.callPodded = true
+                    tiles.callOn = { _ in true }
                     tiles.openCall(call)
                     let slot = try XCTUnwrap(tiles.tree.leaves.first { $0.content?.call != nil }).id
                     model.paths[.board] = [.channel(7)]
@@ -1436,14 +1437,14 @@ final class CallRenderTests: XCTestCase {
                     let events: [[String: Any]] = [
                         ["kind": "joined", "handle": "james", "role": "person"], ["kind": "joined", "handle": "loupe", "role": "agent"],
                         ["kind": "step", "id": "s1", "handle": "loupe", "text": "Read build.log", "state": "end", "at": ms - 48_000],
-                        ["kind": "block", "handle": "loupe", "block": ["type": "text", "id": "b1", "text": "**Duo build checks**\n\nSound test: passed\n\nUpload: running"]],
+                        ["kind": "block", "handle": "loupe", "block": ["type": "text", "id": "b1", "markdown": "**Duo build checks**\n\nSound test: passed\n\nUpload: running"]],
                         ["kind": "step", "id": "s2", "handle": "loupe", "text": "Opened the last check", "state": looking ? "start" : "end", "at": ms - 8_000],
                         ["kind": "caption", "id": "c1", "handle": "loupe", "text": "Two checks are still running. The sound test passed, so once the last one is green I'll send it to your phone.", "final": looking],
                         ["kind": "speaking", "handle": "loupe", "on": !looking]]
                     try await shoot("side-\(closed ? "closed" : "open")-\(name)", MainTabs().environment(model).environment(tiles),
                                     size: closed ? CGSize(width: 466, height: 678) : duo, dark: dark, duo: !closed) {
                         for _ in 0..<100 where hub.session(slot)?.call == nil { try await Task.sleep(for: .milliseconds(100)) }
-                        try XCTUnwrap(hub.session(slot)?.call, "the call's pane opened unseen").stage(events, since: Date().addingTimeInterval(-67))
+                        try XCTUnwrap(hub.session(slot)?.call, "the call's pane opened unseen").stage(events, since: Date().addingTimeInterval(-67), fresh: true)
                         if view { tiles.showAction(slot) }
                         try await Task.sleep(for: .milliseconds(1200))
                     }
@@ -1594,15 +1595,29 @@ extension CallPaneTests {
     func testThePaneBesideTheActionView() {
         let a = UUID(), b = UUID()
         var rail = RailState()
-        rail.reconcile([a, b])
+        rail.reconcile([a, b], quiet: [b])                                    // top a, bottom b, not shown
+        XCTAssertEqual(rail.visible, [a], "the action view doesn't come up by itself")
+        rail.reconcile([a, b], quiet: [b])
+        XCTAssertEqual(rail.visible, [a])
+        rail.show(b)
+        XCTAssertEqual(rail.visible, [a, b])
+        XCTAssertEqual(rail.putAway(b), a)
+        XCTAssertEqual(rail.visible, [a])
+        XCTAssertNil(rail.beside(b), "each group has one")
+        rail.toggle(focused: b)
+        XCTAssertEqual(rail.visible, [b])
+        XCTAssertEqual(rail.putAway(b), a, "one pane: the other takes the room")
+        XCTAssertEqual(rail.visible, [a])
         XCTAssertEqual(rail.beside(b), a)
         XCTAssertEqual(rail.beside(a), b)
         rail.reconcile([a])
         XCTAssertNil(rail.beside(a))
     }
 
-    func testTheStripIsTheClosedDuosAlone() {
-        XCTAssertEqual(CallStrip.fits(CGSize(width: 466, height: 678)), OneRailView.applies)
+    func testThePodIsTheDuosAlone() {
+        XCTAssertEqual(CallStrip.fits(CGSize(width: 466, height: 678)), OneRailView.applies, "closed")
+        XCTAssertEqual(CallStrip.fits(CGSize(width: 951, height: 669)), OneRailView.applies, "open")
+        XCTAssertFalse(CallStrip.fits(CGSize(width: 678, height: 466)), "closed, on its side")
         XCTAssertFalse(CallStrip.fits(CGSize(width: 440, height: 956)), "an iPhone Pro Max")
         XCTAssertFalse(CallStrip.fits(CGSize(width: 956, height: 440)), "an iPhone on its side")
     }

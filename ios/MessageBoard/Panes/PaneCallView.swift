@@ -60,8 +60,20 @@ struct PaneCallView: View {
                         .frame(height: min(fit.height, geo.size.height * 0.6))
                         .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                 } else if !busy.isEmpty {
-                    CallFaces(members: [], me: me, muted: false, hand: false, busy: busy, selected: selectedFace, force: askForce)
-                        .padding(.vertical, Space.m)
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ForEach(busy) { b in
+                            HStack(alignment: .top, spacing: Space.s) {
+                                HandleAvatar(handle: b.handle, size: 36).opacity(0.45).accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(TodayText.member(b.handle, in: model)?.name ?? b.handle).font(.callout.weight(.semibold))
+                                    CallBusyLine(busy: b, handle: b.handle, alignment: .leading, force: askForce.map { f in { f(b) } })
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                    Divider().opacity(0.5)
                 }
                 CallActions(actions: feed.room.actions, since: feed.since, me: me)
                 noteLine

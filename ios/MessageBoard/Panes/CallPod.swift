@@ -66,6 +66,12 @@ extension TouchTiles {
     /// This pane is this device's live call, and the call has its pod: the pane is the action view.
     func isAction(_ panel: Panel) -> Bool { callPodded && panel.content?.call.map { callOn?($0) ?? false } ?? false }
 
+    func title(_ panel: Panel, model: AppModel) -> String {
+        isAction(panel) ? CallActions.title : TileTitles.title(panel.content, model: model)
+    }
+
+    func symbol(_ panel: Panel) -> String { isAction(panel) ? CallActions.symbol : panel.content?.symbol ?? "plus.square.dashed" }
+
     /// The call in the pod: its pane, once it's open.
     func podCall(_ model: AppModel) -> (panel: UUID, pane: PaneSession, feed: CallFeed)? {
         for p in order where isAction(p) {
@@ -242,9 +248,15 @@ struct CallCaptionBar: View {
             if let who = handle(line) { HandleAvatar(handle: who, size: 40).accessibilityHidden(true) }
             switch line {
             case .caption(let c)?:
-                Text(c.text + (c.cut ? " —" : "")).foregroundStyle(c.final ? .primary : .secondary)
-                    .lineLimit(3).truncationMode(.head)
-                    .accessibilityLabel("\(name(c.handle)): \(c.text)")
+                let words = Text(c.text + (c.cut ? " —" : "")).foregroundStyle(c.final ? .primary : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .vertical) {
+                    words
+                    Text(" ").lineLimit(3, reservesSpace: true).frame(maxWidth: .infinity)      // its last three lines
+                        .overlay(alignment: .bottomLeading) { words }.clipped()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(name(c.handle)): \(c.text)")
             case .step(let s)?:
                 Text(s.text).lineLimit(2)
                 MarkLoader(height: 18).accessibilityHidden(true)
@@ -258,7 +270,7 @@ struct CallCaptionBar: View {
         }
         .font(.callout.weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xLarge)                 // three lines fit its height
-        .padding(.horizontal, Space.l)
+        .padding(.horizontal, Space.l).padding(.vertical, Space.s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -286,8 +298,16 @@ struct CallStrip: View {
     let feed: CallFeed
     @Environment(TouchTiles.self) private var tiles
 
-    /// a phone this wide and upright is the Duo, closed: room for the strip beside a screen as wide as an iPhone's
-    static func fits(_ size: CGSize) -> Bool { OneRailView.applies && size.width >= 460 && size.height > size.width }
+    /// the pod starts here, clear of the camera, time and status ring iOS draws down that edge
+    static let statusClear: CGFloat = 178
+    /// iOS's own strip, a safe area inset down the right edge
+    static let width: CGFloat = 84
+
+    /// The Duo by its size, closed (466×678) and open (951×669) alike, so folding it mid-call never drops the pod. Not
+    /// closed on its side: that's too low for the pod.
+    static func fits(_ size: CGSize) -> Bool {
+        OneRailView.applies && min(size.width, size.height) >= 460 && (size.height > size.width || size.width >= 900)
+    }
 
     var body: some View {
         let open = tiles.front == .pane(panel)
@@ -303,10 +323,11 @@ struct CallStrip: View {
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("call-strip-actions")
         }
-        .frame(width: 84)
-        .frame(maxHeight: .infinity)
+        .padding(.top, Self.statusClear)
+        .frame(width: Self.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea(edges: .top)
         .background { Rectangle().fill(.bar).ignoresSafeArea() }
-        .overlay(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1).ignoresSafeArea() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-strip")
     }

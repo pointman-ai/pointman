@@ -229,12 +229,10 @@ struct TilePanel: View {
     /// Its kind and name: hold it for the panel's menu.
     private var name: some View {
         HStack(spacing: Space.xs) {
-            let action = tiles.isAction(panel)
-            Image(systemName: action ? CallActions.symbol : panel.content?.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
+            Image(systemName: tiles.symbol(panel)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 0) {
-                Text(action ? CallActions.title : TileTitles.title(panel.content, model: model))
-                    .font(.subheadline.weight(.semibold)).lineLimit(1)
-                if !action, let sub = TileTitles.subtitle(panel.content, model: model) {
+                Text(tiles.title(panel, model: model)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !tiles.isAction(panel), let sub = TileTitles.subtitle(panel.content, model: model) {
                     Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

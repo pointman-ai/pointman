@@ -1032,7 +1032,8 @@ final class CallFeed {
     #if DEBUG
     /// The call as if a node had said it (keys-smoke's checks and renders, the render tests): events taken as if they
     /// came on a path, and a path shown as attached. Never from a node, and no sound card.
-    func stage(_ events: [[String: Any]], info: CallInfo = CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)), since: Date = Date()) {
+    func stage(_ events: [[String: Any]], info: CallInfo = CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)), since: Date = Date(), fresh: Bool = false) {
+        if fresh { room = CallRoom(); seenAction = nil }
         noPathClock?.cancel()
         noPathClock = nil
         noPath = false

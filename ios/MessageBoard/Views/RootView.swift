@@ -177,8 +177,8 @@ struct MainTabs: View {
         (pad || heightClass == .regular) && !usesStack(sizeClass: sizeClass, typeSize: typeSize)
     }
 
-    /// room for the call's strip (CallStrip)
-    @State private var closedDuo = false
+    /// room for the call's pod (CallStrip); nil until the window's size is known
+    @State private var duo: Bool?
 
     private var wantsColumns: Bool {
         Self.wantsColumns(pad: UIDevice.current.userInterfaceIdiom == .pad, sizeClass: sizeClass,
@@ -197,7 +197,14 @@ struct MainTabs: View {
                         tabs.terminalAccessory(model, podded: call != nil)
                         if let call { CallCaptionBar(feed: call.feed) }
                     }
-                    if let call { CallStrip(panel: call.panel, pane: call.pane, feed: call.feed).ignoresSafeArea(.keyboard) }
+                    // iOS moves the bars of a screen that reaches its strip in there: a hairline off, they stay out of the pod's way
+                    if call != nil { Color.primary.opacity(0.12).frame(width: 1).ignoresSafeArea() }
+                }
+                .overlay(alignment: .trailing) {
+                    if let call {
+                        CallStrip(panel: call.panel, pane: call.pane, feed: call.feed)
+                            .offset(x: CallStrip.width).ignoresSafeArea(.keyboard)
+                    }
                 }
             }
         }
@@ -206,8 +213,8 @@ struct MainTabs: View {
             model.useColumns(on)
         }
         // the keyboard's room counted in, so the pod stays as you type
-        .background { Color.clear.onGeometryChange(for: Bool.self) { CallStrip.fits($0.size) } action: { closedDuo = $0 }.ignoresSafeArea() }
-        .onChange(of: model.columns ? OneRailView.applies : closedDuo, initial: true) { _, on in tiles.callPodded = on }
+        .background { Color.clear.onGeometryChange(for: Bool.self) { CallStrip.fits($0.size) } action: { duo = $0 }.ignoresSafeArea() }
+        .onChange(of: duo) { _, on in if let on { tiles.callPodded = on } }
         // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
         .onChange(of: model.columns, initial: true) { _, on in
             tiles.stacked = !on

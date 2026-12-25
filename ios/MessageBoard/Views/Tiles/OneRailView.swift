@@ -90,7 +90,7 @@ struct OneRailView: View {
         }
         // the panes open and closed anywhere (here, the Mac, an agent): the groups follow, and the focused one shows
         .onChange(of: tiles.tree.leaves.map(\.id), initial: true) { _, ids in
-            rail.reconcile(ids)
+            rail.reconcile(ids, quiet: Set(tiles.order.filter(tiles.isAction).map(\.id)))
             rail.show(tiles.focused)
         }
         .onChange(of: tiles.focused) { _, id in withAnimation(TilesView.spring) { rail.show(id) } }
@@ -129,11 +129,9 @@ struct OneRailView: View {
         return id.hasPrefix("panels.resize_")
     }
 
-    /// The action view's place goes to the pane beside it in its group, else the other group's has the room, else a new one.
+    /// The action view goes from sight; with nothing else to show, a new pane.
     private func putAway(_ id: UUID) {
-        if let to = rail.beside(id) { tiles.focus(to); rail.show(to) }
-        else if rail.two, let other = rail.visible.first(where: { $0 != id }) { tiles.focus(other); rail.toggle(focused: other) }
-        else { tiles.open(nil) }
+        if let to = rail.putAway(id) { tiles.focus(to) } else { tiles.open(nil) }
     }
 
     /// Every pane, each at its group's slot, so none reloads when it shows: the shown ones on top, the rest unseen.
@@ -396,6 +394,7 @@ struct RailScroll: Equatable {
 
     /// Icon `i`'s scale and opacity: smaller and fainter within `fadeOver` of an end that has more beyond it.
     func fade(_ i: Int) -> (scale: CGFloat, opacity: CGFloat) {
+        guard viewport > 0, content > viewport + 0.5 else { return (1, 1) }      // not laid out yet, or all of it shows
         let step = OneRailView.icon + OneRailView.iconGap
         let top = CGFloat(i) * step - offset                       // its top edge, from the viewport's
         let bottom = viewport - (top + OneRailView.icon)           // its bottom edge, from the viewport's
@@ -422,8 +421,8 @@ private struct RailIcon: View {
 
     /// the call's in the pod, and this is its action view
     private var action: Bool { tiles.isAction(panel) }
-    private var title: String { action ? CallActions.title : TileTitles.title(panel.content, model: model) }
-    private var symbol: String { action ? CallActions.symbol : panel.content?.symbol ?? "plus.square.dashed" }
+    private var title: String { tiles.title(panel, model: model) }
+    private var symbol: String { tiles.symbol(panel) }
     /// an agent opened it and you haven't looked yet, or its channel has posts you haven't read
     private var fresh: Bool {
         if tiles.waiting[panel.id] != nil { return true }

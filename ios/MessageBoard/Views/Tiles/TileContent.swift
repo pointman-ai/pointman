@@ -15,7 +15,7 @@ struct TileContent: View {
 
     var body: some View {
         content
-            .navigationTitle(TileTitles.title(panel.content, model: model))
+            .navigationTitle(tiles.title(panel, model: model))
             .navigationBarTitleDisplayMode(.inline)
     }
 
