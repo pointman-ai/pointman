@@ -25,6 +25,7 @@ WINDOW_S = 0.032          # one VAD decision (512 samples at 16 kHz)
 SPEECH_ON, SPEECH_OFF = 0.5, 0.35
 START_WINDOWS = 3         # ~0.1 s of speech before it counts as speaking
 FIRST_LONG, FIRST_COMMA = 60, 20   # a turn's first sentence longer than this goes at its first comma past that
+FIRST_BREAK = 30                   # or, with no comma yet, before the first joining word past this
 JOIN_WAIT_S = 180.0       # the longest an agent's join waits for the models to be warm
 LEAD_S = 0.3              # how far ahead of each device's playing the voices are sent: a late wake-up (macOS
                           # coalesces a background process's timers by up to 150 ms) never runs its queue dry
@@ -94,6 +95,20 @@ _FENCE = re.compile(r"```.*?```", re.S)
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _URL = re.compile(r"https?://\S+")
 _SENTENCE = re.compile(r"(.+?[.!?…]+[\"')\]]*)(?:\s+|$)", re.S)
+_JOINING = (r"(?:about|after|and|as|at|because|before|but|by|for|from|if|into|is|or|since|so|that|to|until|was|when"
+            r"|where|which|while|with|without)\s")
+_BREAK = re.compile(rf"\s(?!{_JOINING})\S+(\s)(?={_JOINING})")   # never between two of them ("until about")
+_STOPS = re.compile(r"[.!?…,;:\"')\]]$")
+
+
+def join(pcm: np.ndarray, *, head: bool, tail: bool) -> np.ndarray:
+    """A piece of a sentence without the silence the voice puts at that end, so the pieces play as one."""
+    w = 240                                                         # 10 ms at the voice's 24 kHz
+    loud = np.abs(pcm[:len(pcm) // w * w].astype(np.int32)).reshape(-1, w).max(axis=1)
+    said = np.flatnonzero(loud > 0.05 * loud.max(initial=0))
+    if not len(said):
+        return pcm
+    return pcm[max(0, said[0] - 2) * w if head else 0:(said[-1] + 4) * w if tail else len(pcm)]
 
 
 def speakable(text: str) -> str:
@@ -109,7 +124,7 @@ def speakable(text: str) -> str:
 def sentences(buffer: str, *, done: bool, first: bool = False) -> tuple[list[str], str]:
     """Whole sentences out of what's streamed so far, and what's left over. A long run without a full stop is cut
     at its last comma so the voice can start; at the turn's end everything goes. A turn's first long sentence goes
-    at its first comma, so the voice starts on a few words rather than all of them."""
+    at its first comma, or before a joining word (_JOINING), so the voice starts on a few words rather than all."""
     out, rest = [], buffer
     while True:
         m = _SENTENCE.match(rest)
@@ -119,12 +134,14 @@ def sentences(buffer: str, *, done: bool, first: bool = False) -> tuple[list[str
         rest = rest[m.end():]
     if first:
         head = out[0] if out else rest
-        i = head.find(",", FIRST_COMMA)
-        if len(head) > FIRST_LONG and 0 < i < len(head) - 12:
+        i = head.find(",", FIRST_COMMA) + 1
+        if not i and (m := _BREAK.search(head, FIRST_BREAK)):
+            i = m.start(1)
+        if len(head) > FIRST_LONG and 0 < i < len(head) - 11:
             if out:
-                out[0:1] = [head[:i + 1], head[i + 1:]]
+                out[0:1] = [head[:i], head[i:]]
             elif not done:
-                out, rest = [head[:i + 1]], head[i + 1:]
+                out, rest = [head[:i]], head[i:]
     if not done and len(rest) > 160 and "," in rest[40:]:
         cut = rest.rindex(",") + 1
         out.append(rest[:cut])
@@ -250,6 +267,7 @@ class Speaker:
         self._play.put(None)
 
     def _synth_loop(self) -> None:
+        cut = None                        # the turn whose last words stopped mid-sentence: its next ones join them
         while not self._stop:
             item = self._synth.get()
             if item is None:
@@ -264,6 +282,8 @@ class Speaker:
                 t = time.perf_counter()
                 try:
                     pcm = self.call.engine.tts(text, agent.voice, agent.speed)
+                    head, tail = cut == cid, not _STOPS.search(text)
+                    pcm, cut = join(pcm, head=head, tail=tail), cid if tail else None
                     packets = self.call.engine.encoder.frames(pcm)   # encoded as they're sent
                     n = max(1, -(-len(pcm) // 480))
                 except Exception as e:  # noqa: BLE001 - one sentence that won't speak is skipped, not the call
