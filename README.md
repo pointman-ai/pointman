@@ -163,14 +163,16 @@ one network (containers), with ufw on the board's: the second joined, posted in 
 # on the board's machine: opens its door to the Wi-Fi (asked once) and prints a link
 sudo pointman pair --machine
 
-# on the other machine, with the node built and installed as in steps 1 and 2
-pointman join 'pointman://pair?url=…'
+# on the other machine: installs the node alone, with no board, then joins yours
+curl -fsSL https://github.com/pointman-ai/pointman-releases/releases/download/pointman-0.6.6/install.sh | POINTMAN_NODE_ONLY=1 sh
+~/.local/bin/pointman join 'pointman://pair?url=…'
 ```
 
-`join` first asks which folder this machine publishes from, then prints 4 digits. Type them at the board's machine,
-where `pair` shows the other machine's name and address first. A wrong number, or none, says no, and the link works
-once, for 10 minutes. Once in, `join` asks you to trust the board's machine as your first device: its fingerprint is
-the one `up` printed for the board's key (`Made <machine>'s key, …: XXXX-XXXX-XXXX-XXXX`).
+`join` first asks which folder this machine publishes from (the install made `~/pointman`), then prints 4 digits.
+Type them at the board's machine, where `pair` shows the other machine's name and address first. A wrong number, or
+none, says no, and the link works once, for 10 minutes. Once in, `join` asks you to trust the board's machine as your
+first device: its fingerprint is the one `up` printed for the board's key (`Made <machine>'s key, …:
+XXXX-XXXX-XXXX-XXXX`).
 
 **What joining lets that machine do:** its node runs agents on the board as you, and opens the secrets you share
 with it. Its `agent.toml` keeps the board's address, a token and the pin of the board's own key (0600). It trusts
