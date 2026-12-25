@@ -324,7 +324,8 @@ struct CallFaces: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {                               // centred while they fit, else a row that scrolls
             row
-            ScrollView(.horizontal, showsIndicators: false) { row }
+            // clipped a little above the row: a ring's glow and a face's mark go past its top
+            ScrollView(.horizontal, showsIndicators: false) { row.padding(.top, Space.m) }.padding(.top, -Space.m)
         }
         .animation(.smooth(duration: 0.25), value: members)
         .animation(.smooth(duration: 0.25), value: busy)
@@ -362,18 +363,17 @@ struct CallFace: View {
 
     var body: some View {
         VStack(spacing: Space.xs) {
+            let who = TodayText.member(member.handle, in: model)
             HandleAvatar(handle: member.handle, size: size)
                 .opacity(busy == nil ? 1 : 0.45)
-                .padding(4)
-                .overlay {
-                    if selected {
-                        Circle().strokeBorder(Tone.new, lineWidth: 2).padding(-2)
-                    }
+                .modifier(FaceMark(symbol: busy == nil ? nil : "clock.fill", tint: .secondary, member: who, size: size))
+                .background {
+                    if selected { FaceRing(member: who, width: 2).fill(Tone.new) }
+                    FaceRing(member: who).fill(Tone.working)
+                        .shadow(color: Tone.working.opacity(0.6), radius: 8)
+                        .opacity(member.speaking ? 1 : 0)
                 }
-                .overlay {
-                    Circle().strokeBorder(Tone.working, lineWidth: member.speaking ? 3 : 0)
-                        .shadow(color: Tone.working.opacity(member.speaking ? 0.6 : 0), radius: member.speaking ? 8 : 0)
-                }
+                .padding(5)
                 .overlay(alignment: .topTrailing) {
                     if hand {
                         Text("✋").font(.system(size: size * 0.3))
@@ -387,10 +387,6 @@ struct CallFace: View {
                         Image(systemName: "mic.slash.fill").font(.system(size: size * 0.2, weight: .semibold))
                             .foregroundStyle(.white).padding(5).background(Color.red, in: Circle())
                             .accessibilityLabel("muted")
-                    } else if busy != nil {
-                        Image(systemName: "clock.fill").font(.system(size: size * 0.2, weight: .semibold))
-                            .foregroundStyle(.secondary).padding(4).background(.background, in: Circle())
-                            .accessibilityHidden(true)
                     }
                 }
                 .scaleEffect(member.speaking ? 1.04 : 1)
@@ -854,10 +850,7 @@ struct CallInvite: View {
         HStack(alignment: .center, spacing: Space.s) {
             HandleAvatar(handle: b.handle, size: 22)
                 .opacity(0.45)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "clock.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
-                        .padding(1.5).background(.background, in: Circle()).offset(x: 3, y: 3)
-                }
+                .modifier(FaceMark(symbol: "clock.fill", tint: .secondary, member: TodayText.member(b.handle, in: model), size: 22))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Space.xs) {
                     Text(CallWords.name(b.handle, model: model)).lineLimit(1)

@@ -1274,4 +1274,229 @@ final class CallRenderTests: XCTestCase {
         }
         for (_, pane) in screens { pane.close() }
     }
+
+    /// The open Duo's call (VOICE-56): the call card, the call's pane and the rail together, at rest and with an agent
+    /// speaking, one agent busy; the pane by itself at the largest text; and agents' faces out of a call, in the channel
+    /// list, a channel and at the sizes they're drawn. PNGs in CALL_RENDER_DIR (TEST_RUNNER_CALL_RENDER_DIR), with the
+    /// harnesses' own logos from CALL_ICONS_DIR (`<harness>.png`).
+    func testRenderTheOpenDuosCall() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["CALL_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }), let icons = env["CALL_ICONS_DIR"] else {
+            throw XCTSkip("CALL_RENDER_DIR or CALL_ICONS_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let sound = CallFeed.makeSound
+        CallFeed.makeSound = { _, ends in FakeCallSound(ends) }                 // never the microphone
+        let catalogue = HarnessBadgeCatalogue.shared
+        defer {
+            CallFeed.makeSound = sound
+            HarnessBadgeCatalogue.shared = catalogue
+            UserDefaults.standard.removeObject(forKey: RailState.key)
+        }
+
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+            try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let base = URL(string: "https://voice56.invalid")!, now = Date().timeIntervalSince1970
+        let harnesses = ["claude", "codex", "opencode"]
+        let cards = Typed.json(["publisher": "pointman-ai", "extensions": harnesses.map { id in
+            ["id": id, "publisher": "pointman-ai", "name": id, "repo": "pointman-ai/pointman-\(id)", "kind": "harness",
+             "kinds": ["harness"], "icon": "\(base.absoluteString)/\(id).png"] as [String: Any]
+        }])
+        HarnessBadgeCatalogue.shared = HarnessBadgeCatalogue(cards: MarketplaceStore(client: Marketplace.Client(base: base) { r in
+            (cards, HTTPURLResponse(url: r.url ?? base, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }))
+        for id in harnesses {
+            let logo = try XCTUnwrap(UIImage(contentsOfFile: "\(icons)/\(id).png"), id)
+            HarnessBadgeCatalogue.shared.drawn[base.appending(path: "\(id).png")] = Image(uiImage: logo)
+        }
+
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        let agents: [[String: Any]] = [("loupe", "Loupe", "claude"), ("cairn", "Cairn", "codex"), ("scout", "Scout", "opencode")]
+            .enumerated().map { ["id": 16 + $0, "handle": $1.0, "name": $1.1, "kind": "agent", "harness": $1.2] }
+        let model = AppModel(api: API(baseURL: base, token: "mb_voice56"))
+        model.me = try decode(Member.self, james)
+        model.members = try ([james] + agents).map { try decode(Member.self, $0) }
+        Directory.shared.learn(members: model.members)
+        model.extensions = try Typed.extensions("{\"extensions\": [" + harnesses.map {
+            """
+            {"id": "\($0)", "name": "\($0)", "version": "0.3.1", "source": {"repo": "pointman-ai/pointman-\($0)"}, "kind": "KIND_HARNESS", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}
+            """
+        }.joined(separator: ",") + "]}")
+        model.channels = try agents.enumerated().map { i, a in
+            try decode(Channel.self, ["id": 7 + i, "kind": "channel", "title": ["Loupe", "Releases", "Kitchen camera"][i],
+                                      "created_at": now - 86_400, "last_post_at": now - Double(i) * 600, "post_count": 4, "unread": 0,
+                                      "mentions": 0, "joined": true,
+                                      "last_post": ["author": a["handle"]!, "author_name": a["name"]!, "body": "Ready when you are.",
+                                                    "created_at": now - Double(i) * 600]])
+        }
+        let posts = try ([james] + agents).enumerated().map { i, who in
+            try decode(Message.self, ["id": 801 + i, "channel_id": 7, "author": who, "kind": "message", "meta": [:], "deleted": false,
+                                      "body": i == 0 ? "Shall we talk it through?" : "Ready when you are.",
+                                      "created_at": now - Double(500 - i * 60), "attachments": [], "attachment_count": 0,
+                                      "reactions": [], "mentions": []])
+        }
+        model.channelCache[7] = ChannelDetail(channel: model.channels[0], posts: posts)
+
+        let core = StandInCalls()
+        await core.has(CallState(id: "call_7", channel: 7, machine: "mac-m4", startedAt: Date().addingTimeInterval(-67),
+                                 members: [.init(member: "mem_9"), .init(member: "mem_16", agent: true), .init(member: "mem_17", agent: true)],
+                                 agents: ["mem_16", "mem_17", "mem_18"],
+                                 waiting: [.init(agent: "mem_18", run: "run_77", channel: 8, channelName: "Releases")]))
+        model.calls.reset(api: core, me: "mem_9")
+        try await model.calls.join("call_7")
+        let call = try XCTUnwrap(model.calls.mine)
+        let hub = PaneHub(connect: { PaneHubTests.FakeSocket() }, open: { _ in
+            var opened = PaneOpened(id: "pane_40", extension: "", machine: "mac-m4", state: "open", title: "Call")
+            opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
+            return opened
+        })
+        model.paneHubFor = ("mb_voice56", hub)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shoot(_ name: String, _ root: some View, size: CGSize, dark: Bool, largest: Bool = false, duo: Bool = false,
+                   then: () async throws -> Void = {}) async throws {
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            let host = UIHostingController(rootView: root)
+            if duo {
+                host.additionalSafeAreaInsets.bottom = 21               // the home bar
+                host.traitOverrides.horizontalSizeClass = .regular
+                host.traitOverrides.verticalSizeClass = .regular
+            }
+            if largest { host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(1800))
+            try await then()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let url = dir.appending(path: "duo-\(name)\(largest ? "-largest" : "")-\(dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+
+        let duo = CGSize(width: 951, height: 669)
+        for dark in [false, true] {
+            for speaking in [false, true] {
+                let tiles = TouchTiles(defaults: UserDefaults(suiteName: "voice56-\(UUID())")!)
+                tiles.set(tiles.tree.leaves[0].id, content: PanelContent(kind: .pane, pane: .call(call)))
+                let slot = tiles.tree.leaves[0].id
+                model.tab = .board
+                model.sidebarPick = .board
+                model.paths[.board] = [.channel(7)]
+                let events: [[String: Any]] = [
+                    ["kind": "joined", "handle": "james", "role": "person"], ["kind": "joined", "handle": "loupe", "role": "agent"],
+                    ["kind": "joined", "handle": "cairn", "role": "agent"],
+                    ["kind": "speaking", "handle": "loupe", "on": speaking], ["kind": "speaking", "handle": "james", "on": speaking]]
+                try await shoot(speaking ? "speaking" : "rest", MainTabs().environment(model).environment(tiles), size: duo, dark: dark, duo: true) {
+                    for _ in 0..<100 where hub.session(slot)?.call == nil { try await Task.sleep(for: .milliseconds(100)) }
+                    let feed = try XCTUnwrap(hub.session(slot)?.call, "the call's pane opened")
+                    feed.stage(events, since: Date().addingTimeInterval(-67))
+                    try await Task.sleep(for: .milliseconds(900))
+                }
+                if speaking, let pane = hub.session(slot) {
+                    try await shoot("pane", PaneView(pane: pane).environment(model).environment(tiles), size: CGSize(width: 437, height: 669),
+                                    dark: dark, largest: true)
+                }
+            }
+            let tiles = TouchTiles(defaults: UserDefaults(suiteName: "voice56-\(UUID())")!)
+            tiles.show(channel: 7)
+            model.paths[.board] = []
+            try await shoot("faces", MainTabs().environment(model).environment(tiles), size: duo, dark: dark, duo: true)
+            try await shoot("rows", VStack(spacing: 8) { ForEach(model.channels) { ChannelRow(channel: $0) } }.padding(20)
+                .environment(model).environment(tiles), size: CGSize(width: 437, height: 300), dark: dark)
+            // every size a face is drawn at, the smallest first
+            let sizes: [CGFloat] = [16, 18, 20, 22, 26, 34, 36, 40, 52, 64, 68]
+            try await shoot("sizes", VStack(alignment: .leading, spacing: 14) {
+                ForEach(["loupe", "cairn", "scout"], id: \.self) { h in
+                    HStack(spacing: 14) { ForEach(sizes, id: \.self) { HandleAvatar(handle: h, size: $0) } }
+                }
+            }.padding(20).environment(model), size: CGSize(width: 640, height: 300), dark: dark)
+        }
+        for (_, pane) in hub.panes { pane.close() }
+    }
+}
+
+/// The call's marks on a face, and the rail's phone (VOICE-56).
+
+extension CallPaneTests {
+    private func faced(_ kind: String, harness: String? = nil) -> Member {
+        Member(id: 1, handle: "loupe", name: "Loupe", kind: kind, description: nil, lastSeen: nil, wake: nil, harness: harness)
+    }
+
+    /// The speaking ring goes round an agent's rounded square without touching it, nor its harness logo; a person's stays
+    /// a circle.
+    func testTheRingFollowsTheFaceAndClearsTheHarnessLogo() {
+        let agent = faced("agent", harness: "claude"), person = faced("human")
+        for size in [16, 26, 40, 52, 68] as [CGFloat] {
+            for (gap, width) in [(2, 3), (2, 2), (1, 2)] as [(CGFloat, CGFloat)] {
+                let face = CGRect(x: 0, y: 0, width: size, height: size)
+                let square = Path(roundedRect: face, cornerRadius: size * AvatarFace.corner, style: .continuous).cgPath
+                let badge = Avatar.badge(on: face)
+                let logo = Path(roundedRect: badge, cornerRadius: badge.width * HarnessBadge.corner, style: .continuous).cgPath
+                let ring = FaceRing(member: agent, gap: gap, width: width).path(in: face)
+                XCTAssertFalse(ring.cgPath.intersects(square), "\(size): clear of the face")
+                XCTAssertFalse(ring.cgPath.intersects(logo), "\(size): clear of the harness logo")
+                XCTAssertTrue(FaceRing(member: faced("agent"), gap: gap, width: width).path(in: face).cgPath.intersects(logo),
+                              "\(size): whole where there's no logo")
+                let mid = gap + width / 2
+                XCTAssertTrue(ring.contains(CGPoint(x: size / 2, y: -mid)), "\(size): over the top")
+                let round = FaceRing(member: person, gap: gap, width: width).path(in: face)
+                let r = (size / 2 + mid) * CGFloat(0.5).squareRoot()
+                XCTAssertTrue(round.contains(CGPoint(x: size / 2 + r, y: size / 2 + r)), "\(size): a person's is a circle")
+            }
+        }
+    }
+
+    /// The clock's bubble is the same at every text size, its symbol's box whole inside the circle.
+    func testTheClockFitsItsBubbleAtEveryTextSize() throws {
+        for type in [DynamicTypeSize.xSmall, .large, .accessibility5] {
+            let made = ImageRenderer(content: FaceMark.bubble("clock.fill", .black, side: 24).dynamicTypeSize(type))
+            XCTAssertEqual(try XCTUnwrap(made.uiImage).size, CGSize(width: 24, height: 24), "\(type)")
+        }
+        XCTAssertLessThanOrEqual(0.68, CGFloat(0.5).squareRoot())
+    }
+
+    func testACallsPaneHasAPhone() {
+        let call = PaneLayout.Spec.call(CallState(id: "call_7", channel: 7, machine: "mac-m4"))
+        XCTAssertEqual(PanelContent(kind: .pane, pane: call).symbol, "phone.fill")
+        XCTAssertEqual(PanelContent(kind: .pane, pane: call).call, "call_7")
+        let other = PanelContent(kind: .pane, pane: .ext("rota", open: "accounts", target: .object([:])))
+        XCTAssertEqual(other.symbol, PanelKind.pane.symbol)
+        XCTAssertNil(other.call)
+    }
+
+    /// A live call's tile pulses, shown or not; not once the call has ended, nor under Reduce Motion.
+    func testTheRailsPhonePulsesOnlyWhileTheCallIsLive() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func faintest(shown: Bool, live: Bool, still: Bool = false) async throws -> Float {
+            window.rootViewController = UIHostingController(rootView: RailTile(symbol: "phone.fill", shown: shown, fresh: false, live: live)
+                .environment(\._accessibilityReduceMotion, still))
+            try await Task.sleep(for: .milliseconds(500))
+            var least: Float = 1
+            func walk(_ l: CALayer) {
+                if !l.isHidden { least = min(least, (l.presentation() ?? l).opacity) }
+                l.sublayers?.forEach(walk)
+            }
+            for _ in 0..<25 { walk(window.layer); try await Task.sleep(for: .milliseconds(80)) }
+            return least
+        }
+        for shown in [true, false] {
+            let live = try await faintest(shown: shown, live: true)
+            XCTAssertLessThan(live, 0.6, "it pulses (shown: \(shown))")
+            let ended = try await faintest(shown: shown, live: false)
+            XCTAssertEqual(ended, 1, "ended: still (shown: \(shown))")
+            let reduced = try await faintest(shown: shown, live: true, still: true)
+            XCTAssertEqual(reduced, 1, "Reduce Motion: still (shown: \(shown))")
+        }
+    }
 }

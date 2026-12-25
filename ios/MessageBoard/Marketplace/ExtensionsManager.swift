@@ -716,8 +716,8 @@ struct ExtensionIcon: View {
 
 // The harness mark belongs to its extension, never inferred from a model or an agent's name.
 // Shared by Mac, iPad and iPhone avatars, including the compact thread faces (MB-706). It takes the star's place
-// (MB-742; James, channel 649 [28153]): its circle while the logo loads, then the logo in it, no star under it; `star`
-// once the logo can't be had (no card, no icon, offline, not an image), never an empty circle for good.
+// (MB-742; James, channel 649 [28153]): its shape while the logo loads, then the logo in it, no star under it; `star`
+// once the logo can't be had (no card, no icon, offline, not an image), never an empty badge for good.
 struct HarnessBadge<Star: View>: View {
     @Environment(AppModel.self) private var model: AppModel?
     let harness: String
@@ -790,19 +790,21 @@ extension HarnessBadge where Star == EmptyView {
         return url
     }
 
-    /// The circle, with the logo in it once there is one.
+    /// The logos are rounded squares, each with a clear margin round it (12 px of 256, corners 0.28 of its side): the
+    /// badge is one too, its corners round the same centres, so the logo sits evenly inside it (VOICE-56).
+    static var corner: CGFloat { 0.3 }
+
+    /// The rounded square, with the logo in it once there is one.
     static func mark(_ image: Image?, size: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * corner, style: .continuous)
         // A white backing preserves transparent black official marks in both appearances.
-        Circle().fill(.white)
+        return shape.fill(.white)
             .overlay {
-                if let image {
-                    image.resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                        .padding(size * 0.10)
-                }
+                if let image { image.resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
             }
             .frame(width: size, height: size)
-            .clipShape(Circle())
-            .overlay(Circle().stroke(.gray.opacity(0.35), lineWidth: 1))
+            .clipShape(shape)
+            .overlay(shape.stroke(.gray.opacity(0.35), lineWidth: 1))
     }
 }
 

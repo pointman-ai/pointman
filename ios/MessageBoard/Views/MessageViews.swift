@@ -13,11 +13,21 @@ struct Avatar: View {
             // An agent's harness logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
             // harness loads the catalogue.
             if let harness = HarnessBadge.harness(member) {
-                HarnessBadge(harness: harness, size: max(9, size * 0.46)) { EmptyView() }
-                    .offset(x: size * 0.08, y: size * 0.08)
+                HarnessBadge(harness: harness, size: Self.badgeSide(size)) { EmptyView() }
+                    .offset(x: size * Self.badgeOut, y: size * Self.badgeOut)
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(HarnessBadge.harness($0).map { ", \($0) harness" } ?? "")" } ?? "unknown")
+    }
+
+    /// the harness logo: its side on a face this size, and how far over the face's corner it goes
+    static func badgeSide(_ size: CGFloat) -> CGFloat { max(9, size * 0.46) }
+    static let badgeOut: CGFloat = 0.08
+
+    /// where the harness logo is on a face drawn in `face`
+    static func badge(on face: CGRect) -> CGRect {
+        let side = badgeSide(face.width), out = face.width * badgeOut
+        return CGRect(x: face.maxX + out - side, y: face.maxY + out - side, width: side, height: side)
     }
 }
 

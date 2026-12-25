@@ -26,6 +26,7 @@ struct CallFaceDot: View {
     var busy = false
     /// a tap opens their profile (MB-660): not where the whole row is one button (the call bar and pill open the call)
     var opens = false
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         if opens {
@@ -36,32 +37,20 @@ struct CallFaceDot: View {
     }
 
     private var face: some View {
-        HandleAvatar(handle: handle, size: size)
+        let who = TodayText.member(handle, in: model)
+        return HandleAvatar(handle: handle, size: size)
             .opacity(waiting ? 0.45 : 1)
-            .overlay {
-                Circle().strokeBorder(Tone.working, lineWidth: speaking ? 2.5 : 0)
-                    .shadow(color: Tone.working.opacity(speaking ? 0.6 : 0), radius: speaking ? 5 : 0)
-                    .padding(-3)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if hand {
-                    badge("hand.raised.fill", Tone.warm)
-                } else if muted {
-                    badge("mic.slash.fill", .secondary)
-                } else if busy {
-                    badge("clock.fill", .secondary)
-                }
+            .modifier(FaceMark(symbol: hand ? "hand.raised.fill" : muted ? "mic.slash.fill" : busy ? "clock.fill" : nil,
+                               tint: hand ? Tone.warm : .secondary, member: who, size: size))
+            .background {
+                FaceRing(member: who, gap: 1, width: 2).fill(Tone.working)
+                    .shadow(color: Tone.working.opacity(0.6), radius: 5)
+                    .opacity(speaking ? 1 : 0)
             }
             .animation(.smooth(duration: 0.2), value: speaking)
             .padding(3)
             .accessibilityElement()
             .accessibilityLabel("@\(handle)\(speaking ? ", speaking" : "")\(hand ? ", hand up" : "")\(muted ? ", muted" : "")\(busy ? ", busy" : waiting ? ", joining" : "")")
-    }
-
-    private func badge(_ symbol: String, _ tint: Color) -> some View {
-        Image(systemName: symbol).font(.system(size: size * 0.32, weight: .bold)).foregroundStyle(tint)
-            .padding(2).background(.background, in: Circle())
-            .offset(x: 3, y: 3)
     }
 }
 
