@@ -178,7 +178,7 @@ struct CallPod<More: View>: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityHint("Transcribed into its channel")
+                .accessibilityValue("Transcribed into its channel")
             }
             if let stopSharing {
                 Button(action: stopSharing) { key("video.slash.fill", fill: .red) }
@@ -199,7 +199,7 @@ struct CallPod<More: View>: View {
                 .accessibilityLabel("Leave")
                 .accessibilityIdentifier("call-pod-leave")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PodPress())
         .foregroundStyle(.white)
         .padding(.vertical, 9)
         .frame(width: 74)
@@ -218,6 +218,16 @@ struct CallPod<More: View>: View {
             .background(fill ?? .white.opacity(0.2), in: shape(15))
             .contentShape(shape(15))
             .hoverEffect(.highlight)
+    }
+}
+
+/// A pod key held down: smaller and dimmed.
+private struct PodPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 

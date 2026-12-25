@@ -240,6 +240,14 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(room.actions.count, 3, "no words, no line")
     }
 
+    /// The first line in sight is a whole one: the room that's left goes under the newest.
+    func testTheActionViewStartsOnAWholeLine() {
+        XCTAssertEqual(CallActions.spare([20, 100, 20], in: 200), 0, "all of it fits")
+        XCTAssertEqual(CallActions.spare([20, 100, 20], in: 170), 10, "the card and the step after it, whole")
+        XCTAssertEqual(CallActions.spare([20, 100, 20], in: 150), 0, "the step alone would leave most of it empty")
+        XCTAssertEqual(CallActions.spare([], in: 0), 0)
+    }
+
     // MARK: - the jitter buffer
 
     /// 60 ms held before it plays; in seq order; an old one or a copy dropped; run dry, it fills up again

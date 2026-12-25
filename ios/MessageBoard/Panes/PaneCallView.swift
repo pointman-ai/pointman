@@ -66,7 +66,11 @@ struct PaneCallView: View {
                                 HandleAvatar(handle: b.handle, size: 36).opacity(0.45).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(TodayText.member(b.handle, in: model)?.name ?? b.handle).font(.callout.weight(.semibold))
-                                    CallBusyLine(busy: b, handle: b.handle, alignment: .leading, force: askForce.map { f in { f(b) } })
+                                    // Force Invite at the end of the row while it fits: the list under it gets the height
+                                    ViewThatFits(in: .horizontal) {
+                                        CallBusyLine(busy: b, handle: b.handle, alignment: .leading, beside: true, force: askForce.map { f in { f(b) } })
+                                        CallBusyLine(busy: b, handle: b.handle, alignment: .leading, force: askForce.map { f in { f(b) } })
+                                    }
                                 }
                             }
                         }
@@ -425,16 +429,20 @@ struct CallBusyLine: View {
     /// a small face's (the stage's column): its words a size smaller
     var compact = false
     var alignment: HorizontalAlignment = .center
+    /// Force Invite after the words, not under them
+    var beside = false
     var force: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: alignment, spacing: Space.xs) {
+        let layout = beside ? AnyLayout(HStackLayout(spacing: Space.s)) : AnyLayout(VStackLayout(alignment: alignment, spacing: Space.xs))
+        layout {
             Text(CallWords.busyLinked(busy))
                 .font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(alignment == .center ? .center : .leading)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("call-busy-\(handle)")
+            if beside { Spacer(minLength: 0) }
             if let force, busy.forceable {
                 Button(action: force) {
                     Text(CallBusyLine.forceTitle).font((compact ? Font.caption2 : .caption).weight(.semibold))
@@ -594,8 +602,8 @@ struct CallShown: View {
 }
 
 /// The action view (VOICE-62, James's pick in https://spacesheep.dev/@james/voice-57-call-screen-on-the-duo): what
-/// agents look up and do, with when, among what's shown, the newest at the bottom. A step still going has the loader
-/// and how long it has taken.
+/// agents look up and do, with when, among what's shown, the newest at the bottom. A step still going has the loader,
+/// "Working…" and how long it has taken.
 struct CallActions: View {
     static let symbol = "checklist"
     static let title = "Action view"
@@ -604,6 +612,20 @@ struct CallActions: View {
     let since: Date?
     var me: String? = nil
     @Environment(AppModel.self) private var model: AppModel?
+    @State private var heights: [String: CGFloat] = [:]
+    @State private var room: CGFloat = 0
+
+    /// Room left under the newest, so the first line in sight is a whole one: the list ends at its bottom, and what
+    /// doesn't fit whole goes above. None when all of it fits, or when a tall card would leave half the room empty.
+    static func spare(_ heights: [CGFloat], in room: CGFloat) -> CGFloat {
+        guard heights.reduce(2 * Space.l - Space.m, { $0 + $1 + Space.m }) > room else { return 0 }
+        var used = Space.l
+        for h in heights.reversed() {
+            guard used + h + Space.m <= room else { break }
+            used += h + Space.m
+        }
+        return room - used < room / 2 ? max(0, room - used) : 0
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -613,23 +635,33 @@ struct CallActions: View {
                         Text("What agents look up and show you comes here.").font(.callout).foregroundStyle(.secondary)
                     }
                     ForEach(actions) { a in
-                        switch a {
+                        Group { switch a {
                         case .step(let s): step(s)
                         case .shown(let s):
                             PaneBlocksView(blocks: PaneBlocks.decode(.array([s.block])).blocks, enabled: true) { _ in }
                                 .environment(\.paneScrolls, false)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityLabel(s.handle.map { "\($0 == me ? "You" : name($0)) showed" } ?? "Shown")
-                        }
+                        } }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[a.id] = $0 }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.l)
+                .padding(.bottom, Self.spare(actions.map { heights[$0.id] ?? 0 }, in: room))
+                .id("list")
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             .defaultScrollAnchor(.bottom)
-            .onChange(of: actions.last?.id) { _, last in
-                guard let last else { return }
-                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+            .onChange(of: actions.last?.id) { _, _ in
+                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("list", anchor: .bottom) }
+            }
+            // a line scrolled part way out fades into the edge; the gap over a whole one is as tall
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.m)
+                    Color.black
+                }
             }
         }
         .accessibilityIdentifier("call-actions")
@@ -657,13 +689,13 @@ struct CallActions: View {
     private func name(_ handle: String) -> String { TodayText.member(handle, in: model)?.name ?? handle }
 }
 
-/// How long something has gone on, counting: "0:08"
+/// Something still going, in words, and how long: "Working… 0:08"
 struct CallWait: View {
     let since: Date
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { t in
-            Text(CallFeed.clock(t.date.timeIntervalSince(since))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            Text("Working… " + CallFeed.clock(t.date.timeIntervalSince(since))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
 }
