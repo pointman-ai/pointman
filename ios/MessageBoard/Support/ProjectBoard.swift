@@ -824,7 +824,8 @@ struct ProjectCard: View {
     }
 
     private var people: some View {
-        HStack(spacing: -5) {
+        // apart while one's at work: a ring crosses the next face's, and its harness logo, otherwise
+        HStack(spacing: shown.contains { item.workingHandles.contains($0) } ? 7 : -5) {
             ForEach(shown, id: \.self) { handle in
                 Group {
                     if let p = person(handle) {

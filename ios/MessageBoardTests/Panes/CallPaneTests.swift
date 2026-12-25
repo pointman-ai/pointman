@@ -1427,7 +1427,7 @@ final class CallRenderTests: XCTestCase {
             try await shoot("rings", VStack(alignment: .leading, spacing: 8) {
                 PresenceRow(present: present)
                 ForEach(cards, id: \.id) { ProjectCard(item: $0) }
-            }.padding(20).environment(model), size: CGSize(width: 330, height: 420), dark: dark)
+            }.padding(20).environment(model), size: CGSize(width: 330, height: 600), dark: dark)
             // every size a face is drawn at, the smallest first
             let sizes: [CGFloat] = [16, 18, 20, 22, 26, 34, 36, 40, 52, 64, 68]
             try await shoot("sizes", VStack(alignment: .leading, spacing: 14) {
