@@ -1421,14 +1421,14 @@ final class CallRenderTests: XCTestCase {
 /// The call's marks on a face, and the rail's phone (VOICE-56).
 
 extension CallPaneTests {
-    private func face(_ kind: String, harness: String? = nil) -> Member {
+    private func faced(_ kind: String, harness: String? = nil) -> Member {
         Member(id: 1, handle: "loupe", name: "Loupe", kind: kind, description: nil, lastSeen: nil, wake: nil, harness: harness)
     }
 
     /// The speaking ring goes round an agent's rounded square without touching it, nor its harness logo; a person's stays
     /// a circle.
     func testTheRingFollowsTheFaceAndClearsTheHarnessLogo() {
-        let agent = face("agent", harness: "claude"), person = face("human")
+        let agent = faced("agent", harness: "claude"), person = faced("human")
         for size in [16, 26, 40, 52, 68] as [CGFloat] {
             for (gap, width) in [(2, 3), (2, 2), (1, 2)] as [(CGFloat, CGFloat)] {
                 let face = CGRect(x: 0, y: 0, width: size, height: size)
@@ -1438,7 +1438,7 @@ extension CallPaneTests {
                 let ring = FaceRing(member: agent, gap: gap, width: width).path(in: face)
                 XCTAssertFalse(ring.cgPath.intersects(square), "\(size): clear of the face")
                 XCTAssertFalse(ring.cgPath.intersects(logo), "\(size): clear of the harness logo")
-                XCTAssertTrue(FaceRing(member: face("agent"), gap: gap, width: width).path(in: face).cgPath.intersects(logo),
+                XCTAssertTrue(FaceRing(member: faced("agent"), gap: gap, width: width).path(in: face).cgPath.intersects(logo),
                               "\(size): whole where there's no logo")
                 let mid = gap + width / 2
                 XCTAssertTrue(ring.contains(CGPoint(x: size / 2, y: -mid)), "\(size): over the top")
