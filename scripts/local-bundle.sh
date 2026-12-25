@@ -51,10 +51,11 @@ git -C "$root" archive HEAD LICENSE NOTICE | tar -x -C "$b/licenses"
 ln -s ../themes "$b/python/themes"
 if [ -n "$pg_url" ]; then
     mkdir -p "$b/postgres/pgserver"
-    curl -fsSL "$pg_url" -o "$tmp/pg.whl"
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$pg_url" -o "$tmp/pg.whl"
     echo "$pg_sha  $tmp/pg.whl" | shasum -a 256 -c - >/dev/null
     echo "$pg_version" > "$b/postgres/VERSION"
-    curl -fsSL "https://raw.githubusercontent.com/postgres/postgres/REL_$(echo $pg_version | tr . _)/COPYRIGHT" -o "$b/licenses/postgresql-COPYRIGHT"
+    # (its tag's COPYRIGHT, kept here: raw.githubusercontent.com answered CI's Macs 503 for hours)
+    cp "$root/scripts/postgresql-$pg_version-COPYRIGHT" "$b/licenses/postgresql-COPYRIGHT"
     echo "$copyright_sha  $b/licenses/postgresql-COPYRIGHT" | shasum -a 256 -c - >/dev/null
     unzip -q "$tmp/pg.whl" -d "$tmp/w"
     cp "$tmp"/w/pgserver-*.dist-info/LICENSE "$b/licenses/pgserver-LICENSE"
