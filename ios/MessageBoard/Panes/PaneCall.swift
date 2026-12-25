@@ -223,6 +223,27 @@ struct CallRoom: Equatable {
         var id: String { block.object?["id"]?.string ?? "" }
     }
 
+    /// something an agent looked up or did mid-call, in words, replaced by another with its id: its start, then its end
+    struct Step: Equatable, Identifiable {
+        let id: String
+        let handle: String
+        var text: String
+        var done: Bool
+        let at: Date
+    }
+
+    /// The action view's lines (VOICE-62): steps and what's shown, in the order each first came
+    enum Action: Equatable, Identifiable {
+        case step(Step), shown(Shown)
+
+        var id: String {
+            switch self {
+            case .step(let s): "step:" + s.id
+            case .shown(let s): "shown:" + s.id
+            }
+        }
+    }
+
     /// what someone shares (call-video.md, "The `share` event"): their camera, a screen or a video pane, drawn on
     /// the stage from the direction-7 frames under its `no`
     struct Share: Equatable, Identifiable {
@@ -250,6 +271,9 @@ struct CallRoom: Equatable {
     private(set) var captions: [Caption] = []
     /// the newest last
     private(set) var shown: [Shown] = []
+    private(set) var steps: [Step] = []
+    /// the ids of `actions`, in the order each first came
+    private var acted: [String] = []
     /// live, in the order each started
     private(set) var shares: [Share] = []
     private(set) var ended: Ended?
@@ -257,6 +281,7 @@ struct CallRoom: Equatable {
     /// captions kept, blocks, and shares (core's own most is a camera and a screen a person, and 4 panes)
     static let mostCaptions = 200
     static let mostShown = 20
+    static let mostSteps = 100
     static let mostShares = 16
 
     /// What an event changes. `flush` is the sound's: it changes nothing here, and its `through` comes back (nil when
@@ -308,6 +333,20 @@ struct CallRoom: Equatable {
             else {
                 shown.append(new)
                 if shown.count > Self.mostShown { shown.removeFirst(shown.count - Self.mostShown) }
+                acted.append(Action.shown(new).id)
+            }
+        case "step":
+            guard let handle, let id = event["id"] as? String, !id.isEmpty else { return nil }
+            let text = event["text"] as? String ?? "", done = event["state"] as? String == "end"
+            if let i = steps.firstIndex(where: { $0.id == id }) {
+                if !text.isEmpty { steps[i].text = text }
+                steps[i].done = steps[i].done || done                       // a late start never undoes its end
+            } else if !text.isEmpty {
+                let at = (event["at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date()
+                let new = Step(id: id, handle: handle, text: text, done: done, at: at)
+                steps.append(new)
+                if steps.count > Self.mostSteps { steps.removeFirst(steps.count - Self.mostSteps) }
+                acted.append(Action.step(new).id)
             }
         case "floor":
             // who has a hand up (the conductor's, VOICE-11): drawn when it says, passed over when it doesn't
@@ -345,6 +384,12 @@ struct CallRoom: Equatable {
     static func cutShort(_ final: String, from partial: String) -> Bool {
         let f = final.trimmingCharacters(in: .whitespaces), p = partial.trimmingCharacters(in: .whitespaces)
         return f.count < p.count && p.hasPrefix(f)
+    }
+
+    /// what agents did and showed, the newest last
+    var actions: [Action] {
+        let all = Dictionary((steps.map(Action.step) + shown.map(Action.shown)).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        return acted.compactMap { all[$0] }
     }
 
     /// who's talking now

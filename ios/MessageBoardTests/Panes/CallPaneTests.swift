@@ -223,6 +223,23 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(CallRoom.words(.init(reason: "error", by: nil), me: nil), "The call ended: something went wrong on its machine.")
     }
 
+    /// The action view's lines: a lookup's end replaces its start in place, among what's shown, in the order they came.
+    func testStepsAndWhatIsShownKeepTheirOrder() {
+        var room = CallRoom()
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "Read the build log", "state": "start", "at": 100])
+        room.take(["kind": "block", "handle": "loupe", "block": ["id": "s1", "type": "stat", "label": "Calls", "value": "3"]])
+        room.take(["kind": "step", "id": "2", "handle": "loupe", "text": "Open the last check", "state": "start", "at": 104])
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "", "state": "end"])
+        XCTAssertEqual(room.actions.map(\.id), ["step:1", "shown:s1", "step:2"])
+        XCTAssertEqual(room.steps.map(\.done), [true, false])
+        XCTAssertEqual(room.steps[0].text, "Read the build log", "an end with no words keeps its start's")
+        XCTAssertEqual(room.steps[0].at, Date(timeIntervalSince1970: 100))
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "Read the build log", "state": "start"])
+        XCTAssertTrue(room.steps[0].done, "a late start doesn't undo its end")
+        room.take(["kind": "step", "id": "3", "handle": "loupe", "text": "", "state": "start"])
+        XCTAssertEqual(room.actions.count, 3, "no words, no line")
+    }
+
     // MARK: - the jitter buffer
 
     /// 60 ms held before it plays; in seq order; an old one or a copy dropped; run dry, it fills up again
