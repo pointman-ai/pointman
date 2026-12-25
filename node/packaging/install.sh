@@ -2,6 +2,8 @@
 # Pointman in one line (MB-1117): this machine's node, and a board of its own beside it, on macOS (Apple silicon) or
 # Linux x86_64. No Rust, no clone:
 #   curl -fsSL <the release>/install.sh | sh
+# On a machine that joins a board you have on another one, the node alone: no `up`, so no board here (MB-1212):
+#   curl -fsSL <the release>/install.sh | POINTMAN_NODE_ONLY=1 sh
 # The release workflow (.github/workflows/local-release.yml) fills in the version and each binary's sha256 below, so
 # this script is the only thing taken on trust; the node it installs pins its board's bundle in turn.
 # What it writes: ~/.local/bin/pointman-node (the node) and ~/.local/bin/pointman (a link to it), and the folder the
@@ -9,6 +11,7 @@
 # ~/.local/share/message-board, core.toml and agent.toml under ~/.config/pointman, and two login services: launchd's
 # ai.pointman.core and the node's in ~/Library/LaunchAgents, or systemd user units on Linux. `pointman down` stops the
 # board; its data stays.
+#   POINTMAN_NODE_ONLY 1: the node and that folder, no `up`; `pointman join '<link>'` then puts it on your board
 #   POINTMAN_ROOT     the folder the node may publish from [~/pointman]
 #   POINTMAN_RELEASES where the release's files are [its GitHub release]: https only, or http:// on this machine
 set -eu
@@ -43,5 +46,9 @@ ln -sf pointman-node "$bin/pointman"
 echo "installed $bin/pointman-node ($version)"
 root=${POINTMAN_ROOT:-$HOME/pointman}
 mkdir -p "$root"
-POINTMAN_RELEASES=$releases "$bin/pointman" up --root "$root" </dev/null
+[ -n "${POINTMAN_NODE_ONLY:-}" ] || POINTMAN_RELEASES=$releases "$bin/pointman" up --root "$root" </dev/null
 case ":$PATH:" in *":$bin:"*) ;; *) echo "add $bin to your PATH to run \`pointman\`" ;; esac
+if [ -n "${POINTMAN_NODE_ONLY:-}" ]; then
+    echo "no board made here. \`sudo ~/.local/bin/pointman pair --machine\` on your board's machine prints a link; then, here:"
+    echo "  $bin/pointman join '<link>'"
+fi
