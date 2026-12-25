@@ -38,6 +38,11 @@
      "description": {
       "type": "string"
      },
+     "despawnedAt": {
+      "description": "When it was despawned: only ListAgents' `all` lists such an agent.",
+      "format": "date-time",
+      "type": "string"
+     },
      "folder": {
       "description": "Its project folder there: an absolute path, or ~/….",
       "type": "string"
@@ -121,6 +126,19 @@
      "wakes": {
       "description": "A node wakes it when it's mentioned.",
       "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "AgentCount": {
+    "description": "One value of the setting counted by, and how many agents have it.",
+    "properties": {
+     "agents": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "value": {
+      "type": "string"
      }
     },
     "type": "object"
@@ -2502,6 +2520,10 @@
    },
    "CallRelayFrameTool": {
     "properties": {
+     "id": {
+      "description": "The call's id, and what it does in a few words (AgentsToolRequest's id and text). Empty from an older node.",
+      "type": "string"
+     },
      "name": {
       "type": "string"
      },
@@ -2511,6 +2533,9 @@
      },
      "state": {
       "description": "start or end.",
+      "type": "string"
+     },
+     "text": {
       "type": "string"
      }
     },
@@ -4061,6 +4086,58 @@
     },
     "type": "object"
    },
+   "CountAgentsRequest": {
+    "properties": {
+     "all": {
+      "description": "Despawned agents too.",
+      "type": "boolean"
+     },
+     "by": {
+      "$ref": "#/components/schemas/CountAgentsRequestAgentField",
+      "description": "What to count them by."
+     },
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "Only those on this harness (claude, codex)."
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "Only those whose node runs on this machine."
+     },
+     "model": {
+      "description": "Only those on this model; default: those with none saved, on their harness's own.",
+      "type": "string"
+     },
+     "profile": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "Only those from this agent profile."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "by"
+    ],
+    "type": "object"
+   },
+   "CountAgentsRequestAgentField": {
+    "description": "Known values: AGENT_FIELD_UNSPECIFIED, AGENT_FIELD_HARNESS, AGENT_FIELD_MODEL, AGENT_FIELD_MACHINE, AGENT_FIELD_PROFILE",
+    "type": "string"
+   },
+   "CountAgentsResponse": {
+    "description": "Only the list, so the CLI and the MCP tool print it as a table (typed/text.py).",
+    "properties": {
+     "counts": {
+      "description": "Each value with how many agents have it, most first.",
+      "items": {
+       "$ref": "#/components/schemas/AgentCount"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "CreateAppRequest": {
     "properties": {
      "app": {
@@ -4597,6 +4674,11 @@
      "split": {
       "description": "A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `channel`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.",
       "type": "boolean"
+     },
+     "waitedFor": {
+      "description": "How long its asker waits for its end itself, as a node's tool call that answers with the job's result does (EXT-245): ending within it, the job posts no notice to its asker, who has the answer already. Left out: a notice as always. A wait that stops without its answer is said on the job's report (`unheard`), and the notice comes.",
+      "pattern": "^-?\\d+(\\.\\d+)?s$",
+      "type": "string"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -6317,6 +6399,95 @@
      "title": {},
      "url": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "DraftFrame": {
+    "description": "A post an agent is writing, before it's a post (MB-1206; docs/dev/stream.md \"Drafts\"). Relayed from memory and never saved, so it wakes nobody and counts as nothing. From a node, core checks it all against the run: it must be going, on that node's machine, and its agent able to post there. To an app, core says the channel, the thread by its first post and the author, and only to someone who may read the channel now.",
+    "properties": {
+     "author": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "The run's agent: core's to say, ignored from a node."
+     },
+     "call": {
+      "description": "The create_post call's id: two posts at once are two drafts.",
+      "type": "string"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Where it goes. A node's: as the agent gave it, one of the two. Core's: always the channel."
+     },
+     "end": {
+      "$ref": "#/components/schemas/DraftFrameEnd"
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A node's may be any post of the thread; core's is its first."
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunRef"
+     },
+     "words": {
+      "$ref": "#/components/schemas/DraftFrameWords"
+     }
+    },
+    "required": [
+     "run"
+    ],
+    "type": "object"
+   },
+   "DraftFrameEnd": {
+    "description": "It's over.",
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post it became, core's to say, and sent before that post's event. Unset: no post came of it."
+     }
+    },
+    "type": "object"
+   },
+   "DraftFramePart": {
+    "properties": {
+     "other": {
+      "description": "A block not shown live, by its kind (chart, list, code), never what's in it. Empty: not known yet.",
+      "type": "string"
+     },
+     "text": {
+      "description": "A text block's words so far.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "DraftFrameWords": {
+    "description": "The whole of it so far, its secrets hidden: the newest frame stands for all before it. Said again every 10 s while the call is open, so a quiet draft is one whose node is gone.",
+    "properties": {
+     "parts": {
+      "description": "Its blocks, in order.",
+      "items": {
+       "$ref": "#/components/schemas/DraftFramePart"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "DraftsHeldFrame": {
+    "description": "What an app shows now, sent again whenever that changes and after each reconnect: core answers with the drafts being written there, then sends each as it grows. Empty: none.",
+    "properties": {
+     "channels": {
+      "items": {
+       "$ref": "#/components/schemas/ChannelRef"
+      },
+      "type": "array"
+     },
+     "threads": {
+      "description": "Threads, by their first post.",
+      "items": {
+       "$ref": "#/components/schemas/PostRef"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -8728,6 +8899,14 @@
       "$ref": "#/components/schemas/ConfigFrame",
       "description": "core → node: a person's settings changed; read them again."
      },
+     "draft": {
+      "$ref": "#/components/schemas/DraftFrame",
+      "description": "node to core, core to app: a post an agent is writing (MB-1206)."
+     },
+     "draftsHeld": {
+      "$ref": "#/components/schemas/DraftsHeldFrame",
+      "description": "app to core: the channels and threads it shows, whose drafts it wants."
+     },
      "error": {
       "$ref": "#/components/schemas/ErrorFrame",
       "description": "core → node or app: why core is about to close, or dropped a frame."
@@ -8739,6 +8918,10 @@
      "gap": {
       "$ref": "#/components/schemas/GapFrame",
       "description": "core → app: too far behind to replay; reload, then follow from here."
+     },
+     "jobEnded": {
+      "$ref": "#/components/schemas/JobEndedFrame",
+      "description": "core → node: a job one of its agents asked for, on another machine, is over (EXT-238)."
      },
      "nodeHello": {
       "$ref": "#/components/schemas/NodeHelloFrame",
@@ -10410,6 +10593,31 @@
      "updatedAt": {
       "format": "date-time",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "JobEndedFrame": {
+    "description": "A job that an agent on this node's machine asked for, and that ran on another machine, is done, failed or cancelled (EXT-238): what GetJob says of it, so a tool call waiting on it (an extension's `machine = true` tool) answers at once. Only to the nodes of the asker's machine whose token is bound to it. One can be missed (a dropped stream, an asker with no machine) and an older core sends none: the node then asks GetJob.",
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/JobRef"
+     },
+     "kind": {
+      "description": "Its kind, which its result is shaped by.",
+      "type": "string"
+     },
+     "message": {
+      "description": "What it last said: why it failed, when it did.",
+      "type": "string"
+     },
+     "result": {
+      "$ref": "#/components/schemas/JobResult",
+      "description": "What it gave back, when it gave something."
+     },
+     "state": {
+      "$ref": "#/components/schemas/JobState",
+      "description": "STATE_DONE, STATE_FAILED or STATE_CANCELLED."
      }
     },
     "type": "object"
@@ -14254,6 +14462,10 @@
    "NodeSettings": {
     "description": "This machine's node settings: `~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set), `node.*` on the command line (`pointman config set node.<key>`, `unset`). A field's name is its key in the file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a number named `…_gb` is in GB. Each is optional, as unset is its default. A message is a table of the file (`[keep_awake]`), its fields `node.keep_awake.<key>`. The node reads and writes the file from this message's descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it. Core keeps each node's as it last reported (Node.settings), keyed by its machine, and changes it with UpdateNodeSettings (MB-782).",
     "properties": {
+     "callsWarm": {
+      "$ref": "#/components/schemas/NodeSettingsCallsWarm",
+      "description": "When the calls' engine starts with the node, so the first call here needn't wait for it: installed (when it has been downloaded here before), always (downloading it first, several GB), or never. Else it starts at the first call this node hosts. Read as the node starts."
+     },
      "diskFailGb": {
       "description": "Under this much room left on home's disk, node health's `disk` part fails.",
       "type": "number"
@@ -14265,9 +14477,17 @@
      "keepAwake": {
       "$ref": "#/components/schemas/KeepAwake",
       "description": "Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's `node/awake` says what it does now, and why."
+     },
+     "livePosts": {
+      "description": "Show agents' posts as they write them: a Claude Code run here sends each post's words so far to the apps showing its thread. People may read words it then changes or never posts; false turns it off.",
+      "type": "boolean"
      }
     },
     "type": "object"
+   },
+   "NodeSettingsCallsWarm": {
+    "description": "Known values: CALLS_WARM_UNSPECIFIED, CALLS_WARM_INSTALLED, CALLS_WARM_ALWAYS, CALLS_WARM_NEVER",
+    "type": "string"
    },
    "NodeSettingsUpdateParams": {
     "description": "node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.",
@@ -26810,6 +27030,51 @@
        "format": "int32",
        "type": "integer"
       }
+     },
+     {
+      "description": "Only those on this harness (claude, codex).",
+      "in": "query",
+      "name": "harness",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only those on this model; default: those with none saved, on their harness's own.",
+      "in": "query",
+      "name": "model",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only those whose node runs on this machine.",
+      "in": "query",
+      "name": "machine",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only those from this agent profile.",
+      "in": "query",
+      "name": "profile",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Despawned agents too, each with when it was.",
+      "in": "query",
+      "name": "all",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -27146,6 +27411,47 @@
      }
     },
     "summary": "Register an agent where it runs, so a mention wakes it there: owners and admins. A session's member too.",
+    "tags": [
+     "AgentService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/agents:count": {
+   "post": {
+    "operationId": "countAgents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CountAgentsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CountAgentsResponse"
+        }
+       }
+      },
+      "description": "CountAgentsResponse"
+     }
+    },
+    "summary": "How many of the workspace's agents there are by harness, model, machine or profile, most first, with the same filters as ListAgents.",
     "tags": [
      "AgentService"
     ]
