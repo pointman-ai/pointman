@@ -17,6 +17,7 @@ struct PaneCallView: View {
     let pane: PaneSession
     let feed: CallFeed
     @Environment(AppModel.self) private var model: AppModel?
+    @Environment(TouchTiles.self) private var tiles: TouchTiles?
     @Environment(\.paneLeave) private var closePanel
 
     @State private var inviting = false
@@ -36,12 +37,61 @@ struct PaneCallView: View {
     private var closed: Bool { if case .closed = pane.phase { true } else { false } }
 
     var body: some View {
+        Group { if podded { actionView } else { whole } }
+            .background(.background)
+            .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
+            .onAppear {
+                feed.me = me
+                if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
+            }
+            .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
+            // its pane let go from the other side (you switched to another device, or left from one): not in it here
+            .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
+            .accessibilityIdentifier("call")
+    }
+
+    /// What's shared, who's finishing a run first, then what agents do and show.
+    private var actionView: some View {
+        GeometryReader { geo in
+            let fit = CallStageFit.fit(geo.size, aspect: stageAspect)
+            VStack(spacing: 0) {
+                if staged {
+                    CallStage(feed: feed, layout: fit.layout, stop: stopOne, busy: busy, selected: selectedFace, force: askForce)
+                        .frame(height: min(fit.height, geo.size.height * 0.6))
+                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                } else if !busy.isEmpty {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ForEach(busy) { b in
+                            HStack(alignment: .top, spacing: Space.s) {
+                                HandleAvatar(handle: b.handle, size: 36).opacity(0.45).accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(TodayText.member(b.handle, in: model)?.name ?? b.handle).font(.callout.weight(.semibold))
+                                    // Force Invite at the end of the row while it fits: the list under it gets the height
+                                    ViewThatFits(in: .horizontal) {
+                                        CallBusyLine(busy: b, handle: b.handle, alignment: .leading, beside: true, force: askForce.map { f in { f(b) } })
+                                        CallBusyLine(busy: b, handle: b.handle, alignment: .leading, force: askForce.map { f in { f(b) } })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                    Divider().opacity(0.5)
+                }
+                CallActions(actions: feed.room.actions, since: feed.since, me: me)
+                noteLine
+            }
+        }
+    }
+
+    private var whole: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && !feed.room.shown.isEmpty
             // something's shared: it large, the faces beside or under it, as the room allows (CallStageFit, VOICE-36)
             let fit = CallStageFit.fit(geo.size, aspect: stageAspect)
             VStack(spacing: 0) {
-                CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: stopSharing)
+                CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: moves.stopSharing)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
                 if staged, fit.captionsBeside {              // a phone on its side: the stage the whole height, captions beside
                     HStack(alignment: .top, spacing: 0) {
@@ -85,33 +135,22 @@ struct PaneCallView: View {
                         }
                     }
                 }
-                if let note {
-                    Text(RefLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity).padding(.vertical, Space.xs).padding(.horizontal, Space.l)
-                        .accessibilityIdentifier("call-note")
-                }
-                CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: mute, raise: raise,
-                             leave: leave, end: callID == nil ? nil : endForAll,
+                noteLine
+                CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: moves.mute, raise: moves.raise,
+                             leave: moves.leave, end: callID == nil ? nil : { moves.endForAll() },
                              invite: callID == nil ? nil : { inviting.toggle() },
-                             sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
+                             sharing: !myShares.isEmpty, share: moves.share, stopSharing: moves.stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }, ask: inviteAsk) }
                     .padding(Space.m)
             }
         }
-        .background(.background)
-        .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
-        .onAppear {
-            feed.me = me
-            if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
-        }
-        .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
-        // its pane let go from the other side (you switched to another device, or left from one): not in it here
-        .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
-        .accessibilityIdentifier("call")
     }
 
-    /// this pane is this device's call: what it shares goes up it
-    private var mine: Bool { callID != nil && callID == model?.calls.mine?.id }
+    /// what you can do in it, the pod's too
+    private var moves: CallMoves { CallMoves(pane: pane, feed: feed, model: model, close: closePanel) }
+    private var mine: Bool { moves.mine }
+    /// the Duo's: its pod has the controls and its bar the captions, so this is the action view (VOICE-62)
+    private var podded: Bool { model.flatMap { tiles?.podCall($0) }?.feed === feed }
 
     /// the agents asked in that are finishing a run, not among the faces yet (VOICE-40); none once it has ended
     private var busy: [CallLook.Busy] {
@@ -135,8 +174,7 @@ struct PaneCallView: View {
         return nil
     }
 
-    /// what this device shares in this call
-    private var myShares: [CallShare] { mine ? model?.calls.myShares ?? [] : [] }
+    private var myShares: [CallShare] { moves.shares }
 
     /// something's shared in the call, and it hasn't ended: the stage
     private var staged: Bool { !feed.room.shares.isEmpty && !feed.ended }
@@ -146,16 +184,6 @@ struct PaneCallView: View {
         guard let share = feed.stageShare, let f = feed.frames[share.no], f.width > 0, f.height > 0 else { return nil }
         return CGFloat(f.width) / CGFloat(f.height)
     }
-
-    /// Share: the Mac's picker; on the iPhone and iPad, the camera (VOICE-36's)
-    private var shareAction: (() -> Void)? {
-        guard mine else { return nil }
-        // the camera, once: while it's shared, Stop Sharing takes its place
-        return CallCameraShare.sharing(model) ? nil : { Task { await CallCameraShare.start(model) } }
-    }
-
-    /// Stop Sharing: everything of yours, at once
-    private func stopSharing() { model?.calls.stopAllShares() }
 
     /// one share of yours, from its card on the stage
     private func stopOne(_ id: String) {
@@ -181,6 +209,14 @@ struct PaneCallView: View {
         return nil
     }
 
+    @ViewBuilder private var noteLine: some View {
+        if let note {
+            Text(RefLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity).padding(.vertical, Space.xs).padding(.horizontal, Space.l)
+                .accessibilityIdentifier("call-note")
+        }
+    }
+
     /// the people in it and its machine, as its note names them, each opening its own (MB-660)
     private var named: [(name: String, url: URL?)] {
         var out: [(name: String, url: URL?)] = faces.map { m in
@@ -190,42 +226,10 @@ struct PaneCallView: View {
         return out
     }
 
-    /// Mute and hand: on the direct path at once (the node hears it first), and on core (UpdateCallMember), so every
-    /// device and the call's card know.
-    private func mute() {
-        feed.setMuted(!feed.muted)
-        let on = feed.muted
-        Task { await model?.calls.mute(on) }
-    }
-
-    private func raise() {
-        feed.setHand(!feed.hand)
-        let up = feed.hand
-        Task { await model?.calls.hand(up) }
-    }
-
-    /// Leave: its panel goes first, so the hub closes the pane on core both ways (the stream, and over HTTP should the
-    /// stream be down), then the pane here: the mic stops at once either way. Then LeaveCall: the call goes on without
-    /// you, and ends once no person is left in it.
-    private func leave() {
-        closePanel?()
-        pane.close()
-        if let callID, model?.calls.mine?.id == callID { Task { await model?.calls.leave() } }
-    }
-
     /// The call's card in its channel (its transcript once it has ended), when core has said which post it is.
     private var openCard: (() -> Void)? {
         guard let call, let post = call.post, let url = URL(string: PostActions.channel(call.channel, post: post)) else { return nil }
         return { openURL(url) }
-    }
-
-    /// End for All (EndCall): everyone's panes close as the node ends it, this one with them.
-    private func endForAll() {
-        Task {
-            do { try await model?.calls.endForEveryone() } catch {
-                model?.calls.failure = LoadFailure.line("Couldn't end the call", error)
-            }
-        }
     }
 }
 
@@ -425,16 +429,20 @@ struct CallBusyLine: View {
     /// a small face's (the stage's column): its words a size smaller
     var compact = false
     var alignment: HorizontalAlignment = .center
+    /// Force Invite after the words, not under them
+    var beside = false
     var force: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: alignment, spacing: Space.xs) {
+        let layout = beside ? AnyLayout(HStackLayout(spacing: Space.s)) : AnyLayout(VStackLayout(alignment: alignment, spacing: Space.xs))
+        layout {
             Text(CallWords.busyLinked(busy))
                 .font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(alignment == .center ? .center : .leading)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("call-busy-\(handle)")
+            if beside { Spacer(minLength: 0) }
             if let force, busy.forceable {
                 Button(action: force) {
                     Text(CallBusyLine.forceTitle).font((compact ? Font.caption2 : .caption).weight(.semibold))
@@ -590,6 +598,106 @@ struct CallShown: View {
             }
         }
         .accessibilityIdentifier("call-shown")
+    }
+}
+
+/// The action view (VOICE-62, James's pick in https://spacesheep.dev/@james/voice-57-call-screen-on-the-duo): what
+/// agents look up and do, with when, among what's shown, the newest at the bottom. A step still going has the loader,
+/// "Working…" and how long it has taken.
+struct CallActions: View {
+    static let symbol = "checklist"
+    static let title = "Action view"
+    let actions: [CallRoom.Action]
+    /// when the call began: each step's time is from there
+    let since: Date?
+    var me: String? = nil
+    @Environment(AppModel.self) private var model: AppModel?
+    @State private var heights: [String: CGFloat] = [:]
+    @State private var room: CGFloat = 0
+
+    /// Room left under the newest, so the first line in sight is a whole one: the list ends at its bottom, and what
+    /// doesn't fit whole goes above. None when all of it fits, or when a tall card would leave half the room empty.
+    static func spare(_ heights: [CGFloat], in room: CGFloat) -> CGFloat {
+        guard heights.reduce(2 * Space.l - Space.m, { $0 + $1 + Space.m }) > room else { return 0 }
+        var used = Space.l
+        for h in heights.reversed() {
+            guard used + h + Space.m <= room else { break }
+            used += h + Space.m
+        }
+        return room - used < room / 2 ? max(0, room - used) : 0
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    if actions.isEmpty {
+                        Text("What agents look up and show you comes here.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    ForEach(actions) { a in
+                        Group { switch a {
+                        case .step(let s): step(s)
+                        case .shown(let s):
+                            PaneBlocksView(blocks: PaneBlocks.decode(.array([s.block])).blocks, enabled: true) { _ in }
+                                .environment(\.paneScrolls, false)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel(s.handle.map { "\($0 == me ? "You" : name($0)) showed" } ?? "Shown")
+                        } }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[a.id] = $0 }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Space.l)
+                .padding(.bottom, Self.spare(actions.map { heights[$0.id] ?? 0 }, in: room))
+                .id("list")
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: actions.last?.id) { _, _ in
+                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("list", anchor: .bottom) }
+            }
+            // a line scrolled part way out fades into the edge; the gap over a whole one is as tall
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.m)
+                    Color.black
+                }
+            }
+        }
+        .accessibilityIdentifier("call-actions")
+    }
+
+    private func step(_ s: CallRoom.Step) -> some View {
+        HStack(spacing: Space.s) {
+            if let since {
+                Text(CallFeed.clock(s.at.timeIntervalSince(since))).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(minWidth: 34, alignment: .leading)
+            }
+            Group {
+                if s.done { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) } else { MarkLoader(height: 16) }
+            }
+            .frame(width: 20)
+            .accessibilityHidden(true)
+            Text(s.text).font(.callout.weight(.semibold)).layoutPriority(1)
+            Spacer(minLength: 0)
+            if !s.done { CallWait(since: s.at) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name(s.handle)): \(s.text), \(s.done ? "done" : "going on now")")
+    }
+
+    private func name(_ handle: String) -> String { TodayText.member(handle, in: model)?.name ?? handle }
+}
+
+/// Something still going, in words, and how long: "Working… 0:08"
+struct CallWait: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { t in
+            Text("Working… " + CallFeed.clock(t.date.timeIntervalSince(since))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .lineLimit(1).fixedSize()
+        }
     }
 }
 

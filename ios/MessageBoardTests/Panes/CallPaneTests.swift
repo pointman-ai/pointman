@@ -223,6 +223,31 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(CallRoom.words(.init(reason: "error", by: nil), me: nil), "The call ended: something went wrong on its machine.")
     }
 
+    /// The action view's lines: a lookup's end replaces its start in place, among what's shown, in the order they came.
+    func testStepsAndWhatIsShownKeepTheirOrder() {
+        var room = CallRoom()
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "Read the build log", "state": "start", "at": 100_000])
+        room.take(["kind": "block", "handle": "loupe", "block": ["id": "s1", "type": "stat", "label": "Calls", "value": "3"]])
+        room.take(["kind": "step", "id": "2", "handle": "loupe", "text": "Open the last check", "state": "start", "at": 104_000])
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "", "state": "end"])
+        XCTAssertEqual(room.actions.map(\.id), ["step:1", "shown:s1", "step:2"])
+        XCTAssertEqual(room.steps.map(\.done), [true, false])
+        XCTAssertEqual(room.steps[0].text, "Read the build log", "an end with no words keeps its start's")
+        XCTAssertEqual(room.steps[0].at, Date(timeIntervalSince1970: 100))
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "Read the build log", "state": "start"])
+        XCTAssertTrue(room.steps[0].done, "a late start doesn't undo its end")
+        room.take(["kind": "step", "id": "3", "handle": "loupe", "text": "", "state": "start"])
+        XCTAssertEqual(room.actions.count, 3, "no words, no line")
+    }
+
+    /// The first line in sight is a whole one: the room that's left goes under the newest.
+    func testTheActionViewStartsOnAWholeLine() {
+        XCTAssertEqual(CallActions.spare([20, 100, 20], in: 200), 0, "all of it fits")
+        XCTAssertEqual(CallActions.spare([20, 100, 20], in: 170), 10, "the card and the step after it, whole")
+        XCTAssertEqual(CallActions.spare([20, 100, 20], in: 150), 0, "the step alone would leave most of it empty")
+        XCTAssertEqual(CallActions.spare([], in: 0), 0)
+    }
+
     // MARK: - the jitter buffer
 
     /// 60 ms held before it plays; in seq order; an old one or a copy dropped; run dry, it fills up again
@@ -1406,6 +1431,33 @@ final class CallRenderTests: XCTestCase {
                                     dark: dark)
                 }
             }
+            // Side Call (VOICE-62): open and closed, the action view put away and shown, a lookup going on
+            for closed in [false, true] {
+                for (name, view, looking) in [("rest", false, false), ("view", true, false), ("looking", true, true)] {
+                    let tiles = TouchTiles(defaults: UserDefaults(suiteName: "voice62-\(UUID())")!)
+                    tiles.set(tiles.tree.leaves[0].id, content: .channel(8))
+                    tiles.callPodded = true
+                    tiles.callOn = { _ in true }
+                    tiles.openCall(call)
+                    let slot = try XCTUnwrap(tiles.tree.leaves.first { $0.content?.call != nil }).id
+                    model.paths[.board] = [.channel(7)]
+                    let ms = Date().timeIntervalSince1970 * 1000
+                    let events: [[String: Any]] = [
+                        ["kind": "joined", "handle": "james", "role": "person"], ["kind": "joined", "handle": "loupe", "role": "agent"],
+                        ["kind": "step", "id": "s1", "handle": "loupe", "text": "Read build.log", "state": "end", "at": ms - 48_000],
+                        ["kind": "block", "handle": "loupe", "block": ["type": "text", "id": "b1", "markdown": "**Duo build checks**\n\nSound test: passed\n\nUpload: running"]],
+                        ["kind": "step", "id": "s2", "handle": "loupe", "text": "Opened the last check", "state": looking ? "start" : "end", "at": ms - 8_000],
+                        ["kind": "caption", "id": "c1", "handle": "loupe", "text": "Two checks are still running. The sound test passed, so once the last one is green I'll send it to your phone.", "final": looking],
+                        ["kind": "speaking", "handle": "loupe", "on": !looking]]
+                    try await shoot("side-\(closed ? "closed" : "open")-\(name)", MainTabs().environment(model).environment(tiles),
+                                    size: closed ? CGSize(width: 466, height: 678) : duo, dark: dark, duo: !closed) {
+                        for _ in 0..<100 where hub.session(slot)?.call == nil { try await Task.sleep(for: .milliseconds(100)) }
+                        try XCTUnwrap(hub.session(slot)?.call, "the call's pane opened unseen").stage(events, since: Date().addingTimeInterval(-67), fresh: true)
+                        if view { tiles.showAction(slot) }
+                        try await Task.sleep(for: .milliseconds(1200))
+                    }
+                }
+            }
             let tiles = TouchTiles(defaults: UserDefaults(suiteName: "voice56-\(UUID())")!)
             tiles.show(channel: 7)
             model.paths[.board] = []
@@ -1498,6 +1550,84 @@ extension CallPaneTests {
         let other = PanelContent(kind: .pane, pane: .ext("rota", open: "accounts", target: .object([:])))
         XCTAssertEqual(other.symbol, PanelKind.pane.symbol)
         XCTAssertNil(other.call)
+    }
+
+    // MARK: the Duo's pod (VOICE-62)
+
+    func testThePodsFaceAndLine() {
+        var room = CallRoom()
+        XCTAssertNil(room.line(me: "james", muted: false))
+        for (h, r) in [("james", "person"), ("loupe", "agent")] { room.take(["kind": "joined", "handle": h, "role": r]) }
+        XCTAssertEqual(room.podFace(me: "james", muted: false)?.handle, "loupe")
+        XCTAssertEqual(room.podFace(me: "james", muted: true)?.handle, "james")
+        XCTAssertEqual(room.line(me: "james", muted: true), .muted)
+        room.take(["kind": "step", "id": "s1", "handle": "loupe", "text": "Read notes.md", "state": "start", "at": 100_000])
+        guard case .step(let s)? = room.line(me: "james", muted: true) else { return XCTFail("a lookup, over being muted") }
+        XCTAssertEqual(s.text, "Read notes.md")
+        room.take(["kind": "caption", "id": "c1", "handle": "loupe", "text": "Two checks", "final": false])
+        room.take(["kind": "speaking", "handle": "loupe", "on": true])
+        XCTAssertEqual(room.podFace(me: "james", muted: true)?.handle, "loupe", "who's talking, first")
+        guard case .caption(let c)? = room.line(me: "james", muted: true) else { return XCTFail("their words, while they talk") }
+        XCTAssertEqual(c.text, "Two checks")
+    }
+
+    /// Joining shows the pod and never brings the action view up; ✕ only puts it away; Leave takes it.
+    func testTheActionViewOnlyOpensWhenAskedAndClosingItKeepsTheCall() throws {
+        for stacked in [false, true] {
+            let name = "call-pod-\(UUID())", kept = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { kept.removePersistentDomain(forName: name) }
+            let tiles = TouchTiles(defaults: kept, key: "tiles")
+            tiles.stacked = stacked
+            tiles.callPodded = true
+            tiles.callOn = { $0 == "call_1" }
+            var away: [UUID] = []
+            tiles.railAway = { away.append($0) }
+            let before = tiles.focused
+            tiles.openCall(CallState(id: "call_1", channel: 7, machine: "mac-m4"))
+            let call = try XCTUnwrap(tiles.tree.leaves.first { $0.content?.call == "call_1" })
+            XCTAssertTrue(tiles.isAction(call))
+            XCTAssertEqual(tiles.focused, before)
+            XCTAssertFalse(tiles.stackShown)
+            tiles.showAction(call.id)
+            XCTAssertEqual(tiles.focused, call.id)
+            XCTAssertEqual(tiles.stackShown, stacked)
+            tiles.close(call.id)
+            XCTAssertNotNil(tiles.tree.panel(call.id), "put away, still in the call")
+            XCTAssertFalse(tiles.stackShown)
+            XCTAssertEqual(away, stacked ? [] : [call.id])
+            tiles.close(call.id, leaving: true)
+            XCTAssertNil(tiles.tree.panel(call.id))
+        }
+    }
+
+    func testThePaneBesideTheActionView() {
+        let a = UUID(), b = UUID()
+        var rail = RailState()
+        rail.reconcile([a, b], quiet: [b])                                    // top a, bottom b, not shown
+        XCTAssertEqual(rail.visible, [a], "the action view doesn't come up by itself")
+        rail.reconcile([a, b], quiet: [b])
+        XCTAssertEqual(rail.visible, [a])
+        rail.show(b)
+        XCTAssertEqual(rail.visible, [a, b])
+        XCTAssertEqual(rail.putAway(b), a)
+        XCTAssertEqual(rail.visible, [a])
+        XCTAssertNil(rail.beside(b), "each group has one")
+        rail.toggle(focused: b)
+        XCTAssertEqual(rail.visible, [b])
+        XCTAssertEqual(rail.putAway(b), a, "one pane: the other takes the room")
+        XCTAssertEqual(rail.visible, [a])
+        XCTAssertEqual(rail.beside(b), a)
+        XCTAssertEqual(rail.beside(a), b)
+        rail.reconcile([a])
+        XCTAssertNil(rail.beside(a))
+    }
+
+    func testThePodIsTheDuosAlone() {
+        XCTAssertEqual(CallStrip.fits(CGSize(width: 466, height: 678)), OneRailView.applies, "closed")
+        XCTAssertEqual(CallStrip.fits(CGSize(width: 951, height: 669)), OneRailView.applies, "open")
+        XCTAssertFalse(CallStrip.fits(CGSize(width: 678, height: 466)), "closed, on its side")
+        XCTAssertFalse(CallStrip.fits(CGSize(width: 440, height: 956)), "an iPhone Pro Max")
+        XCTAssertFalse(CallStrip.fits(CGSize(width: 956, height: 440)), "an iPhone on its side")
     }
 
     /// A live call's tile pulses, shown or not; not once the call has ended, nor under Reduce Motion.
