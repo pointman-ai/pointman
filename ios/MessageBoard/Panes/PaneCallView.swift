@@ -403,7 +403,8 @@ struct CallFace: View {
                 // one width, not at most: a row that scrolls measures its words on one line otherwise, and cuts Force Invite
                 // (VOICE-59). Not at the accessibility sizes, where the taller row would push Leave off the screen
                 CallBusyLine(busy: busy, handle: member.handle, compact: size < 52, force: force)
-                    .frame(minWidth: type.isAccessibilitySize ? nil : size + 72, maxWidth: size + 72)
+                    .frame(width: type.isAccessibilitySize ? nil : size + 72)
+                    .frame(maxWidth: size + 72)
             }
         }
         .accessibilityElement(children: busy == nil ? .combine : .contain)
