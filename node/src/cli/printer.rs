@@ -2,8 +2,8 @@
 //! text, from its response message alone, as core's MCP tools give it to agents (src/messageboard/typed/text.py, whose
 //! docstring has the rules; typesmcp, 5918 [19966]): a reference as Linked's summary of it, else its name and id
 //! (`@scene (mem_7)`; TYPES-20), an item as `field: value` lines, a list of flat items as a table, enums as the words
-//! inputs take, a block as its id and words. The one difference is the
-//! paging line: `more: --after <next>`. A test holds this equal to proto/tools/text.py over sample answers.
+//! inputs take, a block as its id and words. The differences are the paging line, `more: --after <next>`, and an empty
+//! list, `Nothing to list.` A test holds the rest equal to proto/tools/text.py over sample answers.
 
 use std::collections::HashMap;
 
@@ -20,7 +20,8 @@ const INDENT: &str = "  ";
 /// The answer `out` (standard JSON) to a call whose response message is `response`, as text: its fields but `linked`
 /// and `page`, then where the next page starts (`--after <next>`).
 pub fn readable(response: &str, out: &Value) -> Result<String> {
-    view(response, out, &|next| format!("more: --after {next}"))
+    let text = view(response, out, &|next| format!("more: --after {next}"))?;
+    Ok(if text == "None." { "Nothing to list.".into() } else { text })
 }
 
 /// The answer as text, its paging line as `more` says it (the CLI's `--after <next>`, the MCP tools' `after=<next>`).
@@ -518,8 +519,6 @@ mod tests {
             // its one field a map, whose entry is a message too (TYPES-18): shown as the field, as the other maps
             ("pointman.v1.RenameGithubRepoResponse", json!({"moved": {"github_follows": 2}})),
             ("pointman.v1.DeletePostResponse", json!({})),
-            ("pointman.v1.ListPostsResponse", json!({"linked": {}})),
-            ("pointman.v1.ListChannelsResponse", json!({"channels": [], "page": {}})),
         ]
     }
 
@@ -582,9 +581,14 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_none_or_done() {
+    fn an_empty_list_never_prints_none() {
         assert_eq!(readable("pointman.v1.DeletePostResponse", &json!({})).unwrap(), "Done.");
-        assert_eq!(readable("pointman.v1.ListPostsResponse", &json!({"linked": {}})).unwrap(), "None.");
+        for (response, empty) in [
+            ("pointman.v1.ListPostsResponse", json!({"linked": {}})),
+            ("pointman.v1.ListChannelsResponse", json!({"channels": [], "page": {}})),
+        ] {
+            assert_eq!(readable(response, &empty).unwrap(), "Nothing to list.");
+        }
     }
 
     #[test]

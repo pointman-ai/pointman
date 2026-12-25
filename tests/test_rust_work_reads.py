@@ -133,6 +133,21 @@ def test_channels_as_each_caller_sees_them(env):  # noqa: F811
     conn.close()
 
 
+def test_a_machines_own_member_lists_the_channels_it_may_see(env):  # noqa: F811
+    """It posts without joining, so `pointman channels list` was empty on a fresh board (MB-1129)."""
+    c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
+    listed = lambda who, **params: [ch.get("name") for ch in same(c, who, "channels", **params).get("channels", [])]  # noqa: E731
+    before = listed(editor)
+    assert listed(mac) == ["general"]
+    other, _ = channel_in(c, james, "Other", "hello")
+    dm = c.post("/api/dms", json={"handle": "scene"}, headers=james).json()["id"]
+    c.post(f"/api/channels/{dm}/messages", json={"body": "between us"}, headers=james)
+    assert listed(mac) == ["Other", "general"]          # no one else's DM
+    assert listed(mac, kind="KIND_DM") == [] and listed(mac, archived="true") == []
+    assert listed(editor) == before and "Other" not in before       # an agent's: still those it's in
+    assert "Other" in listed(james) and "Other" not in listed(scene)
+
+
 def test_tasks_as_each_caller_sees_them(env):  # noqa: F811
     c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
     setup(env)                                     # MB, epic MB-1, task MB-2 under it

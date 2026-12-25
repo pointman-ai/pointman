@@ -153,7 +153,8 @@ def test_a_node_reads_what_an_agent_reads(env):
     s = board(env)
     settled(env)
     ch, run = s["channel"], f"run_{s['run']}"
-    for route, params in (("channels", {}), (f"channels/{ch}", {}), (f"channels/{ch}/members", {}),
+    # (the list of channels isn't here: a node's is those it may see, test_rust_work_reads.py)
+    for route, params in ((f"channels/{ch}", {}), (f"channels/{ch}/members", {}),
                           (f"threads/{s['first']}", {}), ("posts", {"channel": ch}), (f"posts/{s['asked']}", {}),
                           (f"runs/{run}", {}),
                           (f"runs/{run}/activity", {}), ("runs", {}), ("tasks", {}), (f"tasks/{s['task']}", {}),
