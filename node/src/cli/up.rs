@@ -402,6 +402,7 @@ fn install(p: &Places, m: &mut dyn Machine, c: &CoreToml, out: &mut dyn Write) -
         let plist = setup::plist_xml(Plist::Dict(vec![
             ("Label".into(), s(LABEL)),
             ("ProgramArguments".into(), Plist::Array(vec![s(&exe), s("core"), s("run")])),
+            ("ProcessType".into(), s("Interactive")), // as the node's (setup.rs)
             ("RunAtLoad".into(), Plist::Bool(true)),
             ("KeepAlive".into(), Plist::Bool(true)),
             ("ThrottleInterval".into(), Plist::Int(5)),
@@ -766,6 +767,7 @@ mod tests {
             plist.contains(&format!("<string>{node}</string>\n\t\t<string>core</string>\n\t\t<string>run</string>"))
         );
         assert!(plist.contains("<key>KeepAlive</key>\n\t<true/>"));
+        assert!(plist.contains("<key>ProcessType</key>\n\t<string>Interactive</string>"));
         let boots: Vec<&Vec<String>> = m.ran.iter().filter(|a| a[..2] == ["launchctl", "bootstrap"]).collect();
         assert!(
             boots[0][3].ends_with("ai.pointman.core.plist")
