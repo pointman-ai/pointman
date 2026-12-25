@@ -1402,6 +1402,8 @@ final class CallRenderTests: XCTestCase {
                 if speaking, let pane = hub.session(slot) {
                     try await shoot("pane", PaneView(pane: pane).environment(model).environment(tiles), size: CGSize(width: 437, height: 669),
                                     dark: dark, largest: true)
+                    try await shoot("closed", PaneView(pane: pane).environment(model).environment(tiles), size: CGSize(width: 466, height: 678),
+                                    dark: dark)
                 }
             }
             let tiles = TouchTiles(defaults: UserDefaults(suiteName: "voice56-\(UUID())")!)
@@ -1460,6 +1462,15 @@ extension CallPaneTests {
             XCTAssertEqual(try XCTUnwrap(made.uiImage).size, CGSize(width: 24, height: 24), "\(type)")
         }
         XCTAssertLessThanOrEqual(0.68, CGFloat(0.5).squareRoot())
+    }
+
+    /// Faces that scroll are as tall as the same faces with room for all: a busy one's Force Invite shows whole (VOICE-59).
+    func testABusyFaceIsWholeInARowThatScrolls() {
+        let members = ["james", "loupe", "cairn"].map { CallRoom.Member(handle: $0, role: $0 == "james" ? .person : .agent) }
+        let busy = CallLook.Busy(handle: "scout", member: "mem_18", channel: 8, place: "Releases")
+        let row = UIHostingController(rootView: CallFaces(members: members, me: "james", muted: false, hand: false, busy: [busy]) { _ in })
+        func height(_ width: CGFloat) -> CGFloat { row.sizeThatFits(in: CGSize(width: width, height: 2000)).height }
+        for scrolls in [320, 390, 437, 466] as [CGFloat] { XCTAssertEqual(height(scrolls), height(900), accuracy: 0.5, "\(scrolls)") }
     }
 
     func testACallsPaneHasAPhone() {

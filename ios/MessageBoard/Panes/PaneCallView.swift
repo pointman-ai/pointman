@@ -399,8 +399,9 @@ struct CallFace: View {
             }
                 .frame(maxWidth: size + 24)
             if let busy {
+                // one width, not at most: a row that scrolls measures its words on one line otherwise, and cuts the last (VOICE-59)
                 CallBusyLine(busy: busy, handle: member.handle, compact: size < 52, force: force)
-                    .frame(maxWidth: size + 72)
+                    .frame(width: size + 72)
             }
         }
         .accessibilityElement(children: busy == nil ? .combine : .contain)
