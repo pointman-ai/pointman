@@ -342,7 +342,7 @@ struct CallRoom: Equatable {
                 if !text.isEmpty { steps[i].text = text }
                 steps[i].done = steps[i].done || done                       // a late start never undoes its end
             } else if !text.isEmpty {
-                let at = (event["at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date()
+                let at = (event["at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) } ?? Date()
                 let new = Step(id: id, handle: handle, text: text, done: done, at: at)
                 steps.append(new)
                 if steps.count > Self.mostSteps { steps.removeFirst(steps.count - Self.mostSteps) }

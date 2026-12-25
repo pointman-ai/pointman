@@ -226,9 +226,9 @@ final class CallPaneTests: XCTestCase {
     /// The action view's lines: a lookup's end replaces its start in place, among what's shown, in the order they came.
     func testStepsAndWhatIsShownKeepTheirOrder() {
         var room = CallRoom()
-        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "Read the build log", "state": "start", "at": 100])
+        room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "Read the build log", "state": "start", "at": 100_000])
         room.take(["kind": "block", "handle": "loupe", "block": ["id": "s1", "type": "stat", "label": "Calls", "value": "3"]])
-        room.take(["kind": "step", "id": "2", "handle": "loupe", "text": "Open the last check", "state": "start", "at": 104])
+        room.take(["kind": "step", "id": "2", "handle": "loupe", "text": "Open the last check", "state": "start", "at": 104_000])
         room.take(["kind": "step", "id": "1", "handle": "loupe", "text": "", "state": "end"])
         XCTAssertEqual(room.actions.map(\.id), ["step:1", "shown:s1", "step:2"])
         XCTAssertEqual(room.steps.map(\.done), [true, false])

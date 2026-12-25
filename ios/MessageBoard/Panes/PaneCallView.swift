@@ -593,6 +593,153 @@ struct CallShown: View {
     }
 }
 
+/// The action view (VOICE-62, James's pick in https://spacesheep.dev/@james/voice-57-call-screen-on-the-duo): what
+/// agents look up and do, with when, among what's shown, the newest at the bottom. A step still going has the loader
+/// and how long it has taken.
+struct CallActions: View {
+    let actions: [CallRoom.Action]
+    /// when the call began: each step's time is from there
+    let since: Date?
+    var me: String? = nil
+    @Environment(AppModel.self) private var model: AppModel?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    if actions.isEmpty {
+                        Text("What agents look up and show you comes here.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    ForEach(actions) { a in
+                        switch a {
+                        case .step(let s): step(s)
+                        case .shown(let s):
+                            PaneBlocksView(blocks: PaneBlocks.decode(.array([s.block])).blocks, enabled: true) { _ in }
+                                .environment(\.paneScrolls, false)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel(s.handle.map { "\($0 == me ? "You" : name($0)) showed" } ?? "Shown")
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Space.l)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: actions.last?.id) { _, last in
+                guard let last else { return }
+                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+            }
+        }
+        .accessibilityIdentifier("call-actions")
+    }
+
+    private func step(_ s: CallRoom.Step) -> some View {
+        HStack(spacing: Space.s) {
+            if let since {
+                Text(CallFeed.clock(s.at.timeIntervalSince(since))).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(minWidth: 34, alignment: .leading)
+            }
+            Group {
+                if s.done { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) } else { MarkLoader(height: 16) }
+            }
+            .frame(width: 20)
+            .accessibilityHidden(true)
+            Text(s.text).font(.callout.weight(.semibold))
+            Spacer(minLength: 0)
+            if !s.done { CallWait(since: s.at) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name(s.handle)): \(s.text), \(s.done ? "done" : "going on now")")
+    }
+
+    private func name(_ handle: String) -> String { TodayText.member(handle, in: model)?.name ?? handle }
+}
+
+/// How long something has gone on, counting: "0:08"
+private struct CallWait: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { t in
+            Text(CallFeed.clock(t.date.timeIntervalSince(since))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The call as one pod in the Duo's rail (VOICE-62): the phone, solid white on green while live, how long, who's talking,
+/// your mic, the other controls behind More, and Leave, a red phone on white set clear of them.
+struct CallPod<More: View>: View {
+    let feed: CallFeed
+    /// whose face shows: who's talking, else the agent
+    let face: CallRoom.Member?
+    let live: Bool
+    let show: () -> Void
+    let mute: () -> Void
+    let leave: () -> Void
+    @ViewBuilder let more: More
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Button(action: show) {
+                Image(systemName: feed.path == nil ? "phone" : "phone.fill").font(.system(size: 19))
+                    .frame(width: 46, height: 46)
+                    .background(feed.path == nil ? Color.white.opacity(0.2) : Tone.done, in: shape(14))
+            }
+            .accessibilityLabel(feed.path == nil ? "Call, connecting" : "Call, live")
+            .accessibilityIdentifier("call-pod-show")
+            if let since = feed.since {
+                TimelineView(.periodic(from: since, by: 1)) { t in
+                    Text(CallFeed.clock(t.date.timeIntervalSince(since))).font(.footnote.weight(.semibold).monospacedDigit())
+                }
+            }
+            if let face { CallPodFace(member: face) }
+            Button(action: mute) { key(feed.muted ? "mic.slash.fill" : "mic", lit: feed.muted) }
+                .disabled(!live)
+                .accessibilityLabel(feed.muted ? "Unmute" : "Mute")
+                .accessibilityIdentifier("call-pod-mute")
+            Menu { more } label: { key("ellipsis", lit: false) }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("call-pod-more")
+            Button(action: leave) { key("phone.down.fill", lit: true, tint: .red) }
+                .padding(.top, 9)                                   // 16 pt clear of More, so a miss doesn't hang up
+                .accessibilityLabel("Leave")
+                .accessibilityIdentifier("call-pod-leave")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .padding(.vertical, 9)
+        .frame(width: 74)
+        .background(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.18, alpha: 1) : .black }), in: shape(26))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Call")
+        .accessibilityIdentifier("call-pod")
+    }
+
+    private func shape(_ r: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: r, style: .continuous) }
+
+    private func key(_ symbol: String, lit: Bool, tint: Color? = nil) -> some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+            .foregroundStyle(tint ?? (lit ? .black : .white))
+            .frame(width: 52, height: 44)
+            .background(lit ? Color.white : Color.white.opacity(0.2), in: shape(15))
+            .contentShape(shape(15))
+    }
+}
+
+/// The pod's face, a white ring in its own shape while its voice plays.
+private struct CallPodFace: View {
+    let member: CallRoom.Member
+    @Environment(AppModel.self) private var model: AppModel?
+
+    var body: some View {
+        HandleAvatar(handle: member.handle, size: 50)
+            .background { FaceRing(member: TodayText.member(member.handle, in: model)).fill(.white).opacity(member.speaking ? 1 : 0) }
+            .padding(.vertical, 7)
+            .animation(.smooth(duration: 0.2), value: member.speaking)
+            .accessibilityLabel(member.speaking ? "\(member.handle), speaking" : member.handle)
+    }
+}
+
 /// Mute, raise hand, invite, leave and end for everyone (a built-in call's: `end` and `invite` nil for none).
 struct CallControls: View {
     let muted: Bool
