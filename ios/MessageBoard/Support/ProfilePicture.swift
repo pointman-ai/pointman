@@ -116,10 +116,13 @@ struct AvatarFace: View {
     let member: Member?
     let size: CGFloat
 
-    private var agent: Bool { member.map { $0.isAgent || $0.isRobot || $0.handle == "mac" } ?? false }
+    /// drawn as an agent's rounded square, not a person's circle
+    static func squared(_ member: Member?) -> Bool { member.map { $0.isAgent || $0.isRobot || $0.handle == "mac" } ?? false }
+    static let corner: CGFloat = 0.24
+    private var agent: Bool { Self.squared(member) }
 
     var body: some View {
-        let shape = agent ? AnyShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)) : AnyShape(Circle())
+        let shape = agent ? AnyShape(RoundedRectangle(cornerRadius: size * Self.corner, style: .continuous)) : AnyShape(Circle())
         shape.fill(agent ? AnyShapeStyle(Color.primary.opacity(0.1)) : AnyShapeStyle(Tone.highlight))
             .overlay { if agent { shape.stroke(LookEdge(), lineWidth: 1) } }
             .frame(width: size, height: size)
@@ -142,4 +145,52 @@ struct AvatarFace: View {
 
     /// an agent's two letters: its handle's first two, lower case ("sh" for shipwright)
     static func letters(_ member: Member?) -> String { member.map { String($0.handle.prefix(2)).lowercased() } ?? "?" }
+}
+
+/// A ring round a face, in the face's own shape (VOICE-56): `gap` outside it, broken round its harness logo, so it never
+/// crosses it. Drawn behind the face, in the face's frame.
+struct FaceRing: Shape {
+    let member: Member?
+    var gap: CGFloat = 2
+    var width: CGFloat = 3
+
+    func path(in face: CGRect) -> Path {
+        let out = gap + width / 2
+        let middle = face.insetBy(dx: -out, dy: -out)
+        let radius = AvatarFace.squared(member) ? face.width * AvatarFace.corner + out : middle.width / 2
+        let ring = Path(roundedRect: middle, cornerRadius: radius, style: AvatarFace.squared(member) ? .continuous : .circular)
+            .strokedPath(StrokeStyle(lineWidth: width))
+        guard HarnessBadge.harness(member) != nil else { return ring }
+        let badge = Avatar.badge(on: face).insetBy(dx: -gap, dy: -gap)
+        return ring.subtracting(Path(roundedRect: badge, cornerRadius: badge.width * HarnessBadge.corner, style: .continuous))
+    }
+}
+
+/// A small state on a face (busy, muted, a hand up): its symbol whole inside a round bubble, whatever the symbol's shape,
+/// at a corner of the face, over the edge as far as a harness logo is. It takes the top corner of a face with a harness
+/// logo, whose bottom corner the logo has (VOICE-56).
+struct FaceMark: ViewModifier {
+    let symbol: String?
+    let tint: Color
+    let member: Member?
+    let size: CGFloat
+
+    func body(content: Content) -> some View {
+        let top = HarnessBadge.harness(member) != nil
+        content.overlay(alignment: top ? .topTrailing : .bottomTrailing) {
+            if let symbol {
+                Self.bubble(symbol, tint, side: max(10, size * 0.36))
+                    .offset(x: size * Avatar.badgeOut, y: size * Avatar.badgeOut * (top ? -1 : 1))
+            }
+        }
+    }
+
+    /// the symbol's box, corners and all, is inside the circle: at most 1/√2 of it
+    static func bubble(_ symbol: String, _ tint: Color, side: CGFloat) -> some View {
+        Image(systemName: symbol).resizable().scaledToFit().fontWeight(.semibold).foregroundStyle(tint)
+            .frame(width: side * 0.68, height: side * 0.68)
+            .frame(width: side, height: side)
+            .background(.background, in: Circle())
+            .accessibilityHidden(true)
+    }
 }

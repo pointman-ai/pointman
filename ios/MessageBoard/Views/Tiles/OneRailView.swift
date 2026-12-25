@@ -405,12 +405,15 @@ private struct RailIcon: View {
         return (model.channels.first { $0.id == t }?.unread ?? 0) > 0
     }
 
+    /// its call is going on (VOICE-56): the phone pulses green
+    private var live: Bool { panel.content?.call.flatMap { model.calls.call($0) }?.live ?? false }
+
     var body: some View {
         Button {
             withAnimation(TilesView.spring) { rail.show(panel.id) }
             tiles.focus(panel.id)
         } label: {
-            RailTile(symbol: symbol, shown: shown, fresh: fresh)
+            RailTile(symbol: symbol, shown: shown, fresh: fresh, live: live)
                 .scaleEffect(fade.scale)
                 .opacity(fade.opacity)
                 .frame(width: OneRailView.icon, height: OneRailView.icon)
@@ -449,7 +452,7 @@ private struct RailIcon: View {
         }
         .accessibilityLabel(label)
         .accessibilityAddTraits(shown ? .isSelected : [])
-        .accessibilityValue(fresh ? "New" : "")
+        .accessibilityValue([live ? "Live" : nil, fresh ? "New" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(hint)
         .accessibilityActions {
             if group == .bottom {
@@ -480,24 +483,42 @@ private struct RailIcon: View {
     }
 }
 
-/// The icon's face: a filled tile while its pane shows.
-private struct RailTile: View {
+/// The icon's face: a filled tile while its pane shows. A live call's pulses green: the tile's fill while it shows, else
+/// its phone; under Reduce Motion a steady green.
+struct RailTile: View {
     let symbol: String
     let shown: Bool
     let fresh: Bool
+    var live = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+    private var pulses: Bool { live && !reduceMotion }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-        Image(systemName: symbol)
+        pulsing(Image(systemName: symbol), !shown)
             .font(.system(size: 19, weight: .regular))
-            .foregroundStyle(shown ? Color(uiColor: .systemBackground) : Color.secondary)
+            .foregroundStyle(shown ? Color(uiColor: .systemBackground) : live ? Tone.done : Color.secondary)
             .frame(width: OneRailView.icon, height: OneRailView.icon)
-            .background { if shown { shape.fill(Color.primary) } }
+            .background {
+                if shown {
+                    shape.fill(Color.primary)                          // under the green, so the phone reads as it dims
+                    if live { pulsing(shape.fill(Tone.done), true) }
+                }
+            }
+            .onChange(of: pulses, initial: true) { _, now in dim = now }
             .overlay(alignment: .topTrailing) {
                 if fresh {
                     Circle().fill(Tone.new).frame(width: 8, height: 8).padding(7)
                 }
             }
+    }
+
+    /// its opacity's animation alone, as SpawnLiveBadge's (MB-1199)
+    private func pulsing(_ view: some View, _ on: Bool) -> some View {
+        view.animation(pulses && on ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil) {
+            $0.opacity(pulses && on && dim ? 0.45 : 1)
+        }
     }
 }
 

@@ -182,8 +182,12 @@ struct PanelContent: Codable, Hashable {
     /// (Needs you, Machines), else its kind's.
     var label: String { root != nil ? Replies.threadTitle(by: nil) : roadmap == true ? "Roadmap" : shownList?.title ?? kind.title }
     var symbol: String {
-        root != nil ? Replies.threadSymbol : roadmap == true ? "chart.bar.doc.horizontal" : shownList?.symbol ?? kind.symbol
+        root != nil ? Replies.threadSymbol : roadmap == true ? "chart.bar.doc.horizontal" : call != nil ? "phone.fill"
+            : shownList?.symbol ?? kind.symbol
     }
+
+    /// The call a call's pane is on (`call_N`); nil for any other.
+    var call: String? { pane?.kind == "call" ? pane?.raw["call"]?.string : nil }
 }
 
 struct Panel: Codable, Hashable, Identifiable {
