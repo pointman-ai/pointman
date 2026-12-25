@@ -121,7 +121,7 @@ struct PaneCallView: View {
                 }
                 noteLine
                 CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: moves.mute, raise: moves.raise,
-                             leave: moves.leave, end: callID == nil ? nil : moves.endForAll,
+                             leave: moves.leave, end: callID == nil ? nil : { moves.endForAll() },
                              invite: callID == nil ? nil : { inviting.toggle() },
                              sharing: !myShares.isEmpty, share: moves.share, stopSharing: moves.stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }, ask: inviteAsk) }

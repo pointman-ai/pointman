@@ -120,7 +120,7 @@ struct SideCallPod: View {
         let me = model.me?.handle
         let live = pane.phase.takesInput
         CallPod(feed: feed, face: compact ? nil : feed.room.podFace(me: me, muted: feed.muted), live: live,
-                stopSharing: moves.shares.isEmpty ? nil : moves.stopSharing,
+                stopSharing: moves.shares.isEmpty ? nil : { moves.stopSharing() },
                 show: { withAnimation(TilesView.spring) { if open { tiles.putAway(panel) } else { tiles.showAction(panel) } } },
                 mute: moves.mute, leave: moves.leave) {
             Section("Transcribed into its channel") {
