@@ -100,6 +100,12 @@ class ServerTests(unittest.TestCase):
         greet = self.node.sent("agents.say")[0]["params"]
         self.assertEqual(greet["live"], {"id": "run_7"})
 
+    def test_a_tag_elsewhere_during_the_call_is_answered_out_loud_first(self):
+        self.start()
+        told = self.node.sent("agents.join")[0]["params"]["instructions"]
+        self.assertIn("tags you in a post anywhere, say so out loud as soon as you see it", told)
+        self.assertIn("your written reply there comes second", told)
+
     def test_the_mic_in_and_the_words_to_the_agent(self):
         self.start()
         opus = base64.b64encode(b"S").decode()
