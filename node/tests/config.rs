@@ -865,6 +865,7 @@ node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
 node.live_posts = true  (default)
+node.calls_warm = "installed"  (default)
 "#;
 
 const DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -945,6 +946,14 @@ node.keep_awake.session.why  (not set)
 #   takes:   true or false
 node.live_posts = true  (default)
 
+# When the calls' engine starts with the node, so the first call here needn't
+# wait for it: installed (when it has been downloaded here before), always
+# (downloading it first, several GB), or never. Else it starts at the first call
+# this node hosts. Read as the node starts.
+#
+#   takes:   installed | always | never
+node.calls_warm = "installed"  (default)
+
 "#;
 
 const DEFAULT_LIST: &str = r#"node.disk_warn_gb = 50
@@ -960,6 +969,7 @@ node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
 node.live_posts = true
+node.calls_warm = "installed"
 "#;
 
 const DEFAULT_DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1040,6 +1050,14 @@ node.keep_awake.session.why  (not set)
 #   takes:   true or false
 node.live_posts = true
 
+# When the calls' engine starts with the node, so the first call here needn't
+# wait for it: installed (when it has been downloaded here before), always
+# (downloading it first, several GB), or never. Else it starts at the first call
+# this node hosts. Read as the node starts.
+#
+#   takes:   installed | always | never
+node.calls_warm = "installed"
+
 "#;
 
 const LIST_SET: &str = r#"node.disk_warn_gb = 5000
@@ -1055,6 +1073,7 @@ node.keep_awake.session.until  (not set)
 node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
 node.live_posts = true  (default)
+node.calls_warm = "installed"  (default)
 "#;
 
 const DOCS_SET: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1136,5 +1155,13 @@ node.keep_awake.session.why  (not set)
 #
 #   takes:   true or false
 node.live_posts = true  (default)
+
+# When the calls' engine starts with the node, so the first call here needn't
+# wait for it: installed (when it has been downloaded here before), always
+# (downloading it first, several GB), or never. Else it starts at the first call
+# this node hosts. Read as the node starts.
+#
+#   takes:   installed | always | never
+node.calls_warm = "installed"  (default)
 
 "#;

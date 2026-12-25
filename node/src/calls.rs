@@ -36,10 +36,11 @@ use tracing::{debug, error, info, warn};
 
 use crate::call::{Call as CallPane, Shared};
 use crate::call_shares::{self, Asked, Frame, Put, ShareStore};
-use crate::extensions::wire;
+use crate::extensions::{engine, wire};
 use crate::extensions::BoxFuture;
 use crate::jobparams;
 use crate::jobs::Outcome;
+use crate::nodetoml::CallsWarm;
 use crate::proto::Command;
 use crate::types::pointman::v1 as pb;
 use buffa_types::google::protobuf::Timestamp;
@@ -79,25 +80,54 @@ pub trait Core: Send + Sync {
 /// Closes one of the node's panes, with why (panes.rs's close, which tells the app and core).
 pub type ClosePane = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
-/// The engine on its host (host.rs, engine.rs), kept running once started: with the node, on a node of its own config
-/// ([`HostEngine::start`]), else at the first call it hosts (a test's node never syncs its environment or loads its
-/// models unless it hosts one).
+/// The engine on its host (host.rs, engine.rs), kept running once started: with the node ([`HostEngine::start_with_node`]),
+/// else at the first call it hosts, so a node that hosts none never downloads its packages and models (MB-1211).
 pub struct HostEngine {
     host: Arc<crate::extensions::host::Host>,
     started: std::sync::atomic::AtomicBool,
+    /// GB free where a folder is ([`crate::reports::disk_free_gb`]).
+    free: fn(&std::path::Path) -> Option<f64>,
 }
 
 impl HostEngine {
     pub fn new(host: Arc<crate::extensions::host::Host>) -> HostEngine {
-        HostEngine { host, started: std::sync::atomic::AtomicBool::new(false) }
+        HostEngine { host, started: std::sync::atomic::AtomicBool::new(false), free: crate::reports::disk_free_gb }
+    }
+
+    /// As the node starts: started now when `warm` (node.toml's `calls_warm`) says so, by default when its
+    /// packages have been here before: a release's new ones are a small download, a first install's are GBs.
+    pub async fn start_with_node(&self, warm: CallsWarm) {
+        let now = match warm {
+            CallsWarm::Installed => !self.host.fetches_packages(),
+            CallsWarm::Always => true,
+            CallsWarm::Never => false,
+        };
+        if !now {
+            return info!("the calls' engine starts at the first call here");
+        }
+        if let Err(why) = self.start().await {
+            warn!("the calls' engine isn't started: {why}");
+        }
     }
 
     /// Started now, if it isn't: so its environment is synced and its models loaded before the first call
     /// (callprobe, 21420 [21656]: a cold engine took 47 s to its voices, and the agent's hello was lost).
-    pub fn start(&self) {
+    /// Err, and not started, when what it downloads first hasn't room on the disk: the next call looks again.
+    pub async fn start(&self) -> Result<(), String> {
+        if self.started.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        let packages = self.host.fetches_packages();
+        let models = !self.host.module_says_yes(engine::MODELS).await;
+        if packages || models {
+            let _ = std::fs::create_dir_all(&self.host.state_dir); // there to be measured
+            let fetching = engine::room(packages, models, (self.free)(&self.host.state_dir))?;
+            info!("the calls' engine: {fetching}");
+        }
         if !self.started.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.host.start();
         }
+        Ok(())
     }
 }
 
@@ -111,9 +141,12 @@ impl Engine for HostEngine {
             if !self.started.load(std::sync::atomic::Ordering::Relaxed) {
                 info!("the calls' engine starts, for the first call here");
             }
-            self.start();
+            self.start().await?;
             if !self.host.wait_ready(ENGINE_START).await {
-                let why = self.host.error().unwrap_or_else(|| "starting".into());
+                let why = self.host.error().unwrap_or_else(|| match self.host.fetches_packages() {
+                    true => "its packages are still downloading: call again in a few minutes".into(),
+                    false => "starting".into(),
+                });
                 return Err(format!("the calls' engine isn't running: {why}"));
             }
             // engine.start may wait for the models to warm (voicelab, 21420 [21659])
@@ -1254,6 +1287,117 @@ mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD as B64;
     use base64::Engine as _;
+
+    /// The engine on a real host, from a stand-in folder: `models` is what its models module exits with, `python` its
+    /// Python (None: an environment to sync from its uv.lock, by a uv this node hasn't), `free` the disk's room.
+    fn host_engine(
+        name: &str,
+        models: u8,
+        python: Option<&str>,
+        free: fn(&std::path::Path) -> Option<f64>,
+    ) -> HostEngine {
+        use crate::extensions::host::{Host, Launch, NodeMethods, Refusal};
+        use crate::extensions::wire::{Call, Reply};
+        struct Nothing;
+        impl NodeMethods for Nothing {
+            fn answer<'a>(
+                &'a self,
+                _: &'a crate::extensions::manifest::Manifest,
+                _: Call,
+            ) -> BoxFuture<'a, Result<Reply, Refusal>> {
+                Box::pin(async { Err("nothing here".into()) })
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mbn-warm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let package = dir.join("engine/pointman_voice_engine");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(dir.join("engine/uv.lock"), "").unwrap();
+        std::fs::write(dir.join("engine/pyproject.toml"), "").unwrap();
+        std::fs::write(package.join("__init__.py"), "").unwrap();
+        std::fs::write(package.join("models.py"), format!("raise SystemExit({models})")).unwrap();
+        let main = "import json, sys\nfor line in sys.stdin:\n    m = json.loads(line)\n    \
+                    print(json.dumps({'jsonrpc': '2.0', 'id': m.get('id'), 'result': {'protocol': 1}}), flush=True)\n";
+        std::fs::write(package.join("__main__.py"), main).unwrap();
+        let launch = Launch {
+            node: "studio".into(),
+            machine: "studio".into(),
+            settings: json!({}),
+            config_dir: dir.join("config"),
+            roots: vec![],
+            env: vec![],
+            python: python.map(Into::into),
+            sdk: None,
+            uv: crate::uv::Uv::none("none in tests"),
+        };
+        let host =
+            Host::new(dir.join("engine"), engine::manifest(), &dir.join("state"), launch, Arc::new(Nothing), None);
+        host.set_engine();
+        HostEngine { free, ..HostEngine::new(host) }
+    }
+
+    fn python3() -> Option<&'static str> {
+        [
+            "/usr/bin/python3",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/run/current-system/sw/bin/python3",
+        ]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+    }
+
+    fn started(e: &HostEngine) -> bool {
+        e.started.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// MB-1211: `installed`, the default, downloads nothing as the node starts.
+    #[tokio::test]
+    async fn a_fresh_node_starts_no_engine_until_a_call() {
+        let fresh = host_engine("fresh", 0, None, |_| Some(500.0));
+        fresh.start_with_node(CallsWarm::default()).await;
+        assert!(!started(&fresh), "its packages aren't here");
+        fresh.start_with_node(CallsWarm::Always).await;
+        assert!(started(&fresh), "always downloads them");
+        fresh.host.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installed_engine_starts_with_the_node() {
+        let Some(python) = python3() else { return };
+        // no room needed when there's nothing to download
+        let e = host_engine("installed", 0, Some(python), |_| Some(0.1));
+        e.start_with_node(CallsWarm::Never).await;
+        assert!(!started(&e));
+        e.start_with_node(CallsWarm::default()).await;
+        assert!(started(&e) && e.host.wait_ready(Duration::from_secs(20)).await, "{:?}", e.host.error());
+        e.host.stop();
+
+        // its environment made from an older release's uv.lock: started too, and updated as it starts
+        let old = host_engine("oldlock", 0, None, |_| Some(0.1));
+        let venv = old.host.state_dir.join("venv");
+        std::fs::create_dir_all(venv.join("bin")).unwrap();
+        std::os::unix::fs::symlink(python, venv.join("bin/python")).unwrap();
+        std::fs::write(venv.join(".pointman-synced"), "0123456789abcdef").unwrap();
+        old.start_with_node(CallsWarm::default()).await;
+        assert!(started(&old));
+        old.host.stop();
+    }
+
+    #[tokio::test]
+    async fn a_call_is_refused_at_once_when_the_disk_hasnt_room_for_the_engine() {
+        let e = Arc::new(host_engine("lowdisk", 1, None, |_| Some(3.0)));
+        let core = Arc::new(Core0::default());
+        let hosted = Hosted::with_alone(e.clone(), core.clone(), ALONE);
+        let out = tokio::time::timeout(Duration::from_secs(10), hosted.perform(&start_job())).await.expect("no hang");
+        assert_eq!(out.status, "failed");
+        assert!(out.message.contains("which has 3.0 GB: free some space, then call again"), "{}", out.message);
+        assert!(!started(&e), "nothing is fetched");
+        until("error", || core.of("CallService.CloseCall").len() == 1).await;
+        let close = &core.of("CallService.CloseCall")[0];
+        assert!(close["detail"].as_str().is_some_and(|d| d.contains("free some space")), "{close}");
+    }
 
     /// The engine's stand-in: what it was asked, in order; it answers {} (or refuses `fail`'s method).
     #[derive(Default)]

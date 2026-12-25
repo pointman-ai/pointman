@@ -109,6 +109,7 @@ fn setup(dir: &Scratch, phone: &Phone) {
     std::fs::create_dir_all(&engine).unwrap();
     std::fs::write(engine.join("__init__.py"), "").unwrap();
     std::fs::write(engine.join("__main__.py"), ENGINE).unwrap();
+    std::fs::write(engine.join("models.py"), "").unwrap(); // its models are here: nothing to fetch
     std::fs::write(
         dir.path("agent.toml"),
         format!("extensions = []\nextensions_dir = \"{}\"\n", dir.path("ext").display()),

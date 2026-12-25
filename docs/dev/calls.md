@@ -121,6 +121,9 @@ service CallsService {
   and the engine, so voicelab's engine moves over unchanged. The seam (voicelab, 21420 [21468], shipwright to
   answer): the extension protocol's JSON-RPC on stdio plus four `engine.*` requests; the node owns who's in the
   call, the engine owns the sound; the engine is a uv project in `node/engine/` (`pointman_voice_engine`).
+  It starts with the node only when its packages have been downloaded there before, else at the first call hosted there
+  (`node.calls_warm`; MB-1211). Before a first download (with the voice models about 6.7 GB on Linux, 3.3 GB on a Mac)
+  the node logs how much, and refuses the call when the disk hasn't room for them and 2 GB more.
 - **Agents** join as live sessions, as today (call.md, "Live sessions"), on `call.start` and `call.invite`: one
   on the call's own machine there, one on another machine through its own node (below).
 - **To core:** `UpdateCallState` when anyone joins or leaves, `AddCaptions` with each final caption, and

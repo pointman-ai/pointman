@@ -909,6 +909,7 @@ always, schedule). `pointman config set node.keep_awake.mode working`, each othe
 (MB-746): `pointman config set node.disk_warn_gb 30` on a small disk.
 `node.live_posts` (true) shows agents' posts as they write them (MB-1206): `pointman config set node.live_posts false`
 turns it off, from the next run on.
+`node.calls_warm` (installed) is when the calls' engine starts with the node: once it's downloaded, always or never (MB-1211).
 The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes new|check`

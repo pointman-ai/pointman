@@ -202,3 +202,7 @@ class Models:
                 return True
             time.sleep(0.2)
         return self.get(key).ready
+
+
+if __name__ == "__main__":   # the node asks whether they're all here (node/src/calls.rs): no network, nothing fetched
+    sys.exit(0 if all(local_snapshot(m) for m in models_here()) else 1)
