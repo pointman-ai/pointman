@@ -345,6 +345,33 @@ final class CallPaneTests: XCTestCase {
         XCTAssertNil(decoder.decode(Data()), "nothing isn't a packet")
     }
 
+    /// The mic's buffers through the ring as the sound card gives them, about 11 ms each: in order, none lost while the
+    /// queue keeps up, the newest dropped when it's full, and the encoder makes the same packets of them
+    func testTheMicsRing() throws {
+        let mic = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false))
+        let ring = try XCTUnwrap(MicRing(mic, slots: 4, most: 512)), encoder = try XCTUnwrap(OpusEncoder(from: mic, to: .init(rate: 16000)))
+        var times: [UInt64] = [], packets: [Data] = []
+        for n in 0..<94 {                                                 // a second
+            XCTAssertTrue(ring.put(Self.tone(mic, from: n * 512, count: 512).audioBufferList, frames: 512, at: UInt64(n)))
+            ring.drain { buffer, at in
+                times.append(at)
+                XCTAssertEqual(buffer.frameLength, 512)
+                packets += encoder.encode(buffer)
+            }
+        }
+        XCTAssertEqual(times, Array(0..<94))
+        XCTAssertTrue((45...51).contains(packets.count), "\(packets.count): about 50 packets a second")
+        let decoder = try XCTUnwrap(OpusDecoder(rate: 16000, channels: 1))
+        XCTAssertGreaterThan(packets.compactMap { decoder.decode($0) }.suffix(10).flatMap { $0 }.map(abs).max() ?? 0, 0.05, "the tone comes back")
+
+        let one = Self.tone(mic, from: 0, count: 512)
+        XCTAssertEqual((0..<5).map { ring.put(one.audioBufferList, frames: 512, at: UInt64($0)) }, [true, true, true, true, false], "full")
+        times = []
+        ring.drain { times.append($1) }
+        XCTAssertEqual(times, [0, 1, 2, 3])
+        XCTAssertFalse(ring.put(one.audioBufferList, frames: 513, at: 0), "more than a slot holds")
+    }
+
     /// Each packet's captured time: the buffer's clock, then 20 ms a packet, taken afresh when that's 200 ms out
     func testTheMicsClock() {
         var clock = MicClock()
