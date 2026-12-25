@@ -31,12 +31,13 @@ struct PresenceRow: View {
         HStack(spacing: 8) {
             HStack(spacing: -7) {
                 ForEach(here.prefix(n)) { p in
+                    let who = model.members.first { $0.handle == p.handle }
                     RefLink(Ref.member(p.handle)) {             // their profile (MB-610)
-                        Avatar(member: model.members.first { $0.handle == p.handle }, size: 24)
+                        Avatar(member: who, size: 24)
                             .opacity(p.isActive ? 1 : 0.4)
+                            .overlay { if p.isActive { FaceRing(member: who, gap: 1, width: 2).fill(Tone.done) } }
                             .padding(2)
-                            .overlay(Circle().stroke(p.isActive ? Tone.done : Color.clear, lineWidth: 2))
-                            .background(Circle().fill(.background))
+                            .background(.background, in: .rect(cornerRadius: AvatarFace.squared(who) ? 24 * AvatarFace.corner + 2 : 14))
                     }
                     .help(p.label)
                 }
