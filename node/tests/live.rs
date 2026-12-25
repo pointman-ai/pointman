@@ -138,12 +138,12 @@ def call(pid, t):
     ask("agents.say", live=live, text="James: hello")
     heard("agents.turn ")
     ask("agents.say", live=live, text="James: count to a thousand")
-    heard('agents.text {"live": %d, "seq": 5' % live)
+    heard('agents.text {"live": %d, "seq": 6' % live)
     if t.get("leave_mid"):
         ask("agents.leave", live=live)
         return
     ask("agents.interrupt", live=live)
-    heard('agents.turn {"live": %d, "seq": 6' % live)
+    heard('agents.turn {"interrupted": true, "live": %d' % live)
     if t.get("leave"):
         ask("agents.leave", live=live)
     ask("agents.say", live=12345, text="not mine")

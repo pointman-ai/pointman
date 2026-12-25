@@ -397,9 +397,9 @@ fn share_event(a: &Asked, on: bool) -> Value {
 /// An event to each of these panes, sealed onto its paths (or held for its next, call.rs).
 fn tell(sounds: &[Arc<CallPane>], e: &Value) {
     for s in sounds {
-        // a share event as its JSON is: through a Struct its `no` would be 7.0 (call.rs, send_as_is)
+        // as its JSON is: through a Struct a share's `no` would be 7.0, and a step's `at` a double (call.rs, send_as_is)
         let sent = match e["kind"].as_str() {
-            Some("share") => s.send_as_is(e),
+            Some("share" | "step") => s.send_as_is(e),
             _ => s.send_event(&event(&s.id, e)),
         };
         if let Err(why) = sent {
