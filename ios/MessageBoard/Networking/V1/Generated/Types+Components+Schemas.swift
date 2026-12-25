@@ -57,6 +57,10 @@ extension Components {
             internal var behaviors: [Components.Schemas.ExtensionRef]?
             /// - Remark: Generated from `#/components/schemas/Agent/description`.
             internal var description: Swift.String?
+            /// When it was despawned: only ListAgents' `all` lists such an agent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Agent/despawnedAt`.
+            internal var despawnedAt: Foundation.Date?
             /// Its project folder there: an absolute path, or ~/….
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/folder`.
@@ -136,6 +140,7 @@ extension Components {
             /// - Parameters:
             ///   - behaviors: The behaviours it's been given (extensions' ids): its node adds them to each wake's prompt.
             ///   - description:
+            ///   - despawnedAt: When it was despawned: only ListAgents' `all` lists such an agent.
             ///   - folder: Its project folder there: an absolute path, or ~/….
             ///   - handle: Its handle, without the @.
             ///   - harness: The harness it runs on.
@@ -159,6 +164,7 @@ extension Components {
             internal init(
                 behaviors: [Components.Schemas.ExtensionRef]? = nil,
                 description: Swift.String? = nil,
+                despawnedAt: Foundation.Date? = nil,
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
                 harness: Components.Schemas.ExtensionRef? = nil,
@@ -182,6 +188,7 @@ extension Components {
             ) {
                 self.behaviors = behaviors
                 self.description = description
+                self.despawnedAt = despawnedAt
                 self.folder = folder
                 self.handle = handle
                 self.harness = harness
@@ -206,6 +213,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case behaviors
                 case description
+                case despawnedAt
                 case folder
                 case handle
                 case harness
@@ -4002,6 +4010,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool`.
         internal struct CallRelayFrameTool: Codable, Hashable, Sendable {
+            /// The call's id, and what it does in a few words (AgentsToolRequest's id and text). Empty from an older node.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/id`.
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/seq`.
@@ -4010,25 +4022,35 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/state`.
             internal var state: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/text`.
+            internal var text: Swift.String?
             /// Creates a new `CallRelayFrameTool`.
             ///
             /// - Parameters:
+            ///   - id: The call's id, and what it does in a few words (AgentsToolRequest's id and text). Empty from an older node.
             ///   - name:
             ///   - seq:
             ///   - state: start or end.
+            ///   - text:
             internal init(
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 seq: Swift.String? = nil,
-                state: Swift.String? = nil
+                state: Swift.String? = nil,
+                text: Swift.String? = nil
             ) {
+                self.id = id
                 self.name = name
                 self.seq = seq
                 self.state = state
+                self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
+                case id
                 case name
                 case seq
                 case state
+                case text
             }
         }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameTurn`.
@@ -7200,6 +7222,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/split`.
             internal var split: Swift.Bool?
+            /// How long its asker waits for its end itself, as a node's tool call that answers with the job's result does (EXT-245): ending within it, the job posts no notice to its asker, who has the answer already. Left out: a notice as always. A wait that stops without its answer is said on the job's report (`unheard`), and the notice comes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateJobRequest/waitedFor`.
+            internal var waitedFor: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateJobRequest`.
@@ -7209,18 +7235,21 @@ extension Components {
             ///   - job: The job: its kind, what it's given, and the machine it's for.
             ///   - requestId: Send the same one again within a day and the job is made once: a retry gets the first answer.
             ///   - split: A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `channel`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
+            ///   - waitedFor: How long its asker waits for its end itself, as a node's tool call that answers with the job's result does (EXT-245): ending within it, the job posts no notice to its asker, who has the answer already. Left out: a notice as always. A wait that stops without its answer is said on the job's report (`unheard`), and the notice comes.
             ///   - workspace:
             internal init(
                 channel: Components.Schemas.ChannelRef? = nil,
                 job: Components.Schemas.Job,
                 requestId: Swift.String? = nil,
                 split: Swift.Bool? = nil,
+                waitedFor: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
                 self.job = job
                 self.requestId = requestId
                 self.split = split
+                self.waitedFor = waitedFor
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -7228,6 +7257,7 @@ extension Components {
                 case job
                 case requestId
                 case split
+                case waitedFor
                 case workspace
             }
         }
@@ -9735,6 +9765,161 @@ extension Components {
                 case space
                 case title
                 case url
+            }
+        }
+        /// A post an agent is writing, before it's a post (MB-1206; docs/dev/stream.md "Drafts"). Relayed from memory and never saved, so it wakes nobody and counts as nothing. From a node, core checks it all against the run: it must be going, on that node's machine, and its agent able to post there. To an app, core says the channel, the thread by its first post and the author, and only to someone who may read the channel now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DraftFrame`.
+        internal struct DraftFrame: Codable, Hashable, Sendable {
+            /// The run's agent: core's to say, ignored from a node.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/author`.
+            internal var author: Components.Schemas.MemberRef?
+            /// The create_post call's id: two posts at once are two drafts.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/call`.
+            internal var call: Swift.String?
+            /// Where it goes. A node's: as the agent gave it, one of the two. Core's: always the channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/end`.
+            internal var end: Components.Schemas.DraftFrameEnd?
+            /// A node's may be any post of the thread; core's is its first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/run`.
+            internal var run: Components.Schemas.RunRef
+            /// - Remark: Generated from `#/components/schemas/DraftFrame/words`.
+            internal var words: Components.Schemas.DraftFrameWords?
+            /// Creates a new `DraftFrame`.
+            ///
+            /// - Parameters:
+            ///   - author: The run's agent: core's to say, ignored from a node.
+            ///   - call: The create_post call's id: two posts at once are two drafts.
+            ///   - channel: Where it goes. A node's: as the agent gave it, one of the two. Core's: always the channel.
+            ///   - end:
+            ///   - inThread: A node's may be any post of the thread; core's is its first.
+            ///   - run:
+            ///   - words:
+            internal init(
+                author: Components.Schemas.MemberRef? = nil,
+                call: Swift.String? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
+                end: Components.Schemas.DraftFrameEnd? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
+                run: Components.Schemas.RunRef,
+                words: Components.Schemas.DraftFrameWords? = nil
+            ) {
+                self.author = author
+                self.call = call
+                self.channel = channel
+                self.end = end
+                self.inThread = inThread
+                self.run = run
+                self.words = words
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case author
+                case call
+                case channel
+                case end
+                case inThread
+                case run
+                case words
+            }
+        }
+        /// It's over.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DraftFrameEnd`.
+        internal struct DraftFrameEnd: Codable, Hashable, Sendable {
+            /// The post it became, core's to say, and sent before that post's event. Unset: no post came of it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFrameEnd/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// Creates a new `DraftFrameEnd`.
+            ///
+            /// - Parameters:
+            ///   - post: The post it became, core's to say, and sent before that post's event. Unset: no post came of it.
+            internal init(post: Components.Schemas.PostRef? = nil) {
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DraftFramePart`.
+        internal struct DraftFramePart: Codable, Hashable, Sendable {
+            /// A block not shown live, by its kind (chart, list, code), never what's in it. Empty: not known yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFramePart/other`.
+            internal var other: Swift.String?
+            /// A text block's words so far.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFramePart/text`.
+            internal var text: Swift.String?
+            /// Creates a new `DraftFramePart`.
+            ///
+            /// - Parameters:
+            ///   - other: A block not shown live, by its kind (chart, list, code), never what's in it. Empty: not known yet.
+            ///   - text: A text block's words so far.
+            internal init(
+                other: Swift.String? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.other = other
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case other
+                case text
+            }
+        }
+        /// The whole of it so far, its secrets hidden: the newest frame stands for all before it. Said again every 10 s while the call is open, so a quiet draft is one whose node is gone.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DraftFrameWords`.
+        internal struct DraftFrameWords: Codable, Hashable, Sendable {
+            /// Its blocks, in order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftFrameWords/parts`.
+            internal var parts: [Components.Schemas.DraftFramePart]?
+            /// Creates a new `DraftFrameWords`.
+            ///
+            /// - Parameters:
+            ///   - parts: Its blocks, in order.
+            internal init(parts: [Components.Schemas.DraftFramePart]? = nil) {
+                self.parts = parts
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case parts
+            }
+        }
+        /// What an app shows now, sent again whenever that changes and after each reconnect: core answers with the drafts being written there, then sends each as it grows. Empty: none.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DraftsHeldFrame`.
+        internal struct DraftsHeldFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DraftsHeldFrame/channels`.
+            internal var channels: [Components.Schemas.ChannelRef]?
+            /// Threads, by their first post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DraftsHeldFrame/threads`.
+            internal var threads: [Components.Schemas.PostRef]?
+            /// Creates a new `DraftsHeldFrame`.
+            ///
+            /// - Parameters:
+            ///   - channels:
+            ///   - threads: Threads, by their first post.
+            internal init(
+                channels: [Components.Schemas.ChannelRef]? = nil,
+                threads: [Components.Schemas.PostRef]? = nil
+            ) {
+                self.channels = channels
+                self.threads = threads
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channels
+                case threads
             }
         }
         /// - Remark: Generated from `#/components/schemas/Empty`.
@@ -13931,6 +14116,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/config`.
             internal var config: Components.Schemas.ConfigFrame?
+            /// node to core, core to app: a post an agent is writing (MB-1206).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/draft`.
+            internal var draft: Components.Schemas.DraftFrame?
+            /// app to core: the channels and threads it shows, whose drafts it wants.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/draftsHeld`.
+            internal var draftsHeld: Components.Schemas.DraftsHeldFrame?
             /// core → node or app: why core is about to close, or dropped a frame.
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/error`.
@@ -13943,6 +14136,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/gap`.
             internal var gap: Components.Schemas.GapFrame?
+            /// core → node: a job one of its agents asked for, on another machine, is over (EXT-238).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/jobEnded`.
+            internal var jobEnded: Components.Schemas.JobEndedFrame?
             /// node → core, first: who it is and what it takes.
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/nodeHello`.
@@ -14009,9 +14206,12 @@ extension Components {
             ///   - cancel: core → node: one of its jobs was cancelled.
             ///   - command: core → node: a job, now this node's.
             ///   - config: core → node: a person's settings changed; read them again.
+            ///   - draft: node to core, core to app: a post an agent is writing (MB-1206).
+            ///   - draftsHeld: app to core: the channels and threads it shows, whose drafts it wants.
             ///   - error: core → node or app: why core is about to close, or dropped a frame.
             ///   - event: core → app: something happened in its person's workspaces.
             ///   - gap: core → app: too far behind to replay; reload, then follow from here.
+            ///   - jobEnded: core → node: a job one of its agents asked for, on another machine, is over (EXT-238).
             ///   - nodeHello: node → core, first: who it is and what it takes.
             ///   - nodeWelcome: core → node: its hello is accepted.
             ///   - notes: core → node: notes on files in its workspaces changed; its extensions read them again.
@@ -14034,9 +14234,12 @@ extension Components {
                 cancel: Components.Schemas.CancelFrame? = nil,
                 command: Components.Schemas.CommandFrame? = nil,
                 config: Components.Schemas.ConfigFrame? = nil,
+                draft: Components.Schemas.DraftFrame? = nil,
+                draftsHeld: Components.Schemas.DraftsHeldFrame? = nil,
                 error: Components.Schemas.ErrorFrame? = nil,
                 event: Components.Schemas.EventFrame? = nil,
                 gap: Components.Schemas.GapFrame? = nil,
+                jobEnded: Components.Schemas.JobEndedFrame? = nil,
                 nodeHello: Components.Schemas.NodeHelloFrame? = nil,
                 nodeWelcome: Components.Schemas.NodeWelcomeFrame? = nil,
                 notes: Components.Schemas.NotesFrame? = nil,
@@ -14059,9 +14262,12 @@ extension Components {
                 self.cancel = cancel
                 self.command = command
                 self.config = config
+                self.draft = draft
+                self.draftsHeld = draftsHeld
                 self.error = error
                 self.event = event
                 self.gap = gap
+                self.jobEnded = jobEnded
                 self.nodeHello = nodeHello
                 self.nodeWelcome = nodeWelcome
                 self.notes = notes
@@ -14085,9 +14291,12 @@ extension Components {
                 case cancel
                 case command
                 case config
+                case draft
+                case draftsHeld
                 case error
                 case event
                 case gap
+                case jobEnded
                 case nodeHello
                 case nodeWelcome
                 case notes
@@ -16820,6 +17029,57 @@ extension Components {
                 case state
                 case takenBy
                 case updatedAt
+            }
+        }
+        /// A job that an agent on this node's machine asked for, and that ran on another machine, is done, failed or cancelled (EXT-238): what GetJob says of it, so a tool call waiting on it (an extension's `machine = true` tool) answers at once. Only to the nodes of the asker's machine whose token is bound to it. One can be missed (a dropped stream, an asker with no machine) and an older core sends none: the node then asks GetJob.
+        ///
+        /// - Remark: Generated from `#/components/schemas/JobEndedFrame`.
+        internal struct JobEndedFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JobEndedFrame/job`.
+            internal var job: Components.Schemas.JobRef?
+            /// Its kind, which its result is shaped by.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobEndedFrame/kind`.
+            internal var kind: Swift.String?
+            /// What it last said: why it failed, when it did.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobEndedFrame/message`.
+            internal var message: Swift.String?
+            /// What it gave back, when it gave something.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobEndedFrame/result`.
+            internal var result: Components.Schemas.JobResult?
+            /// STATE_DONE, STATE_FAILED or STATE_CANCELLED.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobEndedFrame/state`.
+            internal var state: Components.Schemas.JobState?
+            /// Creates a new `JobEndedFrame`.
+            ///
+            /// - Parameters:
+            ///   - job:
+            ///   - kind: Its kind, which its result is shaped by.
+            ///   - message: What it last said: why it failed, when it did.
+            ///   - result: What it gave back, when it gave something.
+            ///   - state: STATE_DONE, STATE_FAILED or STATE_CANCELLED.
+            internal init(
+                job: Components.Schemas.JobRef? = nil,
+                kind: Swift.String? = nil,
+                message: Swift.String? = nil,
+                result: Components.Schemas.JobResult? = nil,
+                state: Components.Schemas.JobState? = nil
+            ) {
+                self.job = job
+                self.kind = kind
+                self.message = message
+                self.result = result
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+                case kind
+                case message
+                case result
+                case state
             }
         }
         /// What a job is given, by its kind (TYPES-6): each built-in kind's own message, its name the kind's with dots as underscores (secret.reveal is secret_reveal). Until the switch (TYPES-12) the stream and /v1 carry today's JSON: the same fields under the same names, with ids, times and enums as `v1_form` and its defaults say.
@@ -22667,6 +22927,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NodeSettings`.
         internal struct NodeSettings: Codable, Hashable, Sendable {
+            /// When the calls' engine starts with the node, so the first call here needn't wait for it: installed (when it has been downloaded here before), always (downloading it first, several GB), or never. Else it starts at the first call this node hosts. Read as the node starts.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettings/callsWarm`.
+            internal var callsWarm: Components.Schemas.NodeSettingsCallsWarm?
             /// Under this much room left on home's disk, node health's `disk` part fails.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeSettings/diskFailGb`.
@@ -22679,27 +22943,43 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeSettings/keepAwake`.
             internal var keepAwake: Components.Schemas.KeepAwake?
+            /// Show agents' posts as they write them: a Claude Code run here sends each post's words so far to the apps showing its thread. People may read words it then changes or never posts; false turns it off.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettings/livePosts`.
+            internal var livePosts: Swift.Bool?
             /// Creates a new `NodeSettings`.
             ///
             /// - Parameters:
+            ///   - callsWarm: When the calls' engine starts with the node, so the first call here needn't wait for it: installed (when it has been downloaded here before), always (downloading it first, several GB), or never. Else it starts at the first call this node hosts. Read as the node starts.
             ///   - diskFailGb: Under this much room left on home's disk, node health's `disk` part fails.
             ///   - diskWarnGb: Under this much room left on home's disk, a Needs you card for this machine's person, which names the folders that grew most (node health's `disk`). It clears 2 GB over it.
             ///   - keepAwake: Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's `node/awake` says what it does now, and why.
+            ///   - livePosts: Show agents' posts as they write them: a Claude Code run here sends each post's words so far to the apps showing its thread. People may read words it then changes or never posts; false turns it off.
             internal init(
+                callsWarm: Components.Schemas.NodeSettingsCallsWarm? = nil,
                 diskFailGb: Swift.Double? = nil,
                 diskWarnGb: Swift.Double? = nil,
-                keepAwake: Components.Schemas.KeepAwake? = nil
+                keepAwake: Components.Schemas.KeepAwake? = nil,
+                livePosts: Swift.Bool? = nil
             ) {
+                self.callsWarm = callsWarm
                 self.diskFailGb = diskFailGb
                 self.diskWarnGb = diskWarnGb
                 self.keepAwake = keepAwake
+                self.livePosts = livePosts
             }
             internal enum CodingKeys: String, CodingKey {
+                case callsWarm
                 case diskFailGb
                 case diskWarnGb
                 case keepAwake
+                case livePosts
             }
         }
+        /// Known values: CALLS_WARM_UNSPECIFIED, CALLS_WARM_INSTALLED, CALLS_WARM_ALWAYS, CALLS_WARM_NEVER
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeSettingsCallsWarm`.
+        internal typealias NodeSettingsCallsWarm = Swift.String
         /// node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.
         ///
         /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateParams`.

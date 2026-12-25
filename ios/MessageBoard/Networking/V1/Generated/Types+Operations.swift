@@ -3121,17 +3121,52 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/agents/GET/query/limit`.
                 internal var limit: Swift.Int32?
+                /// Only those on this harness (claude, codex).
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/agents/GET/query/harness`.
+                internal var harness: Swift.String?
+                /// Only those on this model; default: those with none saved, on their harness's own.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/agents/GET/query/model`.
+                internal var model: Swift.String?
+                /// Only those whose node runs on this machine.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/agents/GET/query/machine`.
+                internal var machine: Swift.String?
+                /// Only those from this agent profile.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/agents/GET/query/profile`.
+                internal var profile: Swift.String?
+                /// Despawned agents too, each with when it was.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/agents/GET/query/all`.
+                internal var all: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
+                ///   - harness: Only those on this harness (claude, codex).
+                ///   - model: Only those on this model; default: those with none saved, on their harness's own.
+                ///   - machine: Only those whose node runs on this machine.
+                ///   - profile: Only those from this agent profile.
+                ///   - all: Despawned agents too, each with when it was.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.Int32? = nil
+                    limit: Swift.Int32? = nil,
+                    harness: Swift.String? = nil,
+                    model: Swift.String? = nil,
+                    machine: Swift.String? = nil,
+                    profile: Swift.String? = nil,
+                    all: Swift.Bool? = nil
                 ) {
                     self.after = after
                     self.limit = limit
+                    self.harness = harness
+                    self.model = model
+                    self.machine = machine
+                    self.profile = profile
+                    self.all = all
                 }
             }
             internal var query: Operations.ListAgents.Input.Query
