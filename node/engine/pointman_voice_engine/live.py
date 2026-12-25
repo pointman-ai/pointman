@@ -460,6 +460,7 @@ class Call:
     def _on_text(self, a: Agent, p: dict) -> None:
         if a.dropping:
             return
+        a.turn = True                       # one said while it answered the last: that one's end isn't this one's
         if not a.texted:
             a.texted = True
             self.timing(a.asked, "first_text", a, waiting=len(a.turns))
@@ -615,6 +616,11 @@ class Call:
             return
         words = text if len({l.person for l in self.listeners.values()}) < 2 else f"{person}: {text}"
         words = self.since_last_turn(a, person, text) + words
+        if self.speaker.busy:               # an older answer, spoken or still to be: it never comes before this one's
+            self.speaker.cut()
+            if a.turn and a.spoke and not a.dropping:
+                a.dropping = True
+                self._outbox(a).put(("", None))     # stopped before this turn's words go, so it's never them it stops
         a.turn = True
         a.turns.append(cid)
         self.timing(cid, "said", a)
@@ -654,6 +660,9 @@ class Call:
             if item is None:
                 return
             words, span = item
+            if not words:
+                self._interrupt(a)
+                continue
             try:
                 self.host.say(a.live, words, span)
             except Exception as e:  # noqa: BLE001
