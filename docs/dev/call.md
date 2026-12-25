@@ -152,6 +152,7 @@ voicelab, [20352]–[20359]). An app ignores a kind or a field it doesn't know.
 | `flush` | `through` (optional) | The node, at a barge-in | Nothing: it drops buffered sound |
 | `ended` | `reason`: `ended`, `error` or `shutdown`; `by` (a handle, with `ended`) | Once, before the node closes the pane | Why the call ended |
 | `block` | `handle`, `block`: one blocks-v2 block ([panes.md](panes.md#blocks-version-2)) with an `id` | An agent shows something mid-call, under 64 KiB | The block, under who showed it; the same `id` replaces it |
+| `step` | `id`, `handle`, `text`, `state` (`start` or `end`), `at` | The node, as an agent's tool runs, then once its result is back | What the agent does, at its time; the same `id` replaces it |
 | `floor` | `hands`: the handles with a hand up | A hand goes up or down, the person's own too | A hand on each of those faces; a person left out has theirs lowered |
 
 - **`id`** is a string, unique within the call. A caption with the same `id` replaces the last one; after
@@ -159,11 +160,15 @@ voicelab, [20352]–[20359]). An app ignores a kind or a field it doesn't know.
 - **An agent's captions follow its voice,** a sentence at a time as its sound is sent, never ahead of it.
   After a barge-in, the cut caption's final holds only what was heard, so it can end shorter than its last
   partial. That's the text the transcript keeps.
+- **A `step`'s `text`** is at most 80 characters, made by the node from the tool's name and its target only ("Read
+  build.log", "Ran a command", "Replied in a thread"; any other tool "Used <its name>"), never a command, a file's
+  contents, a post's words or a channel's name. `at` is when the tool started, Unix ms on the node's clock, on its `end`
+  too. A turn that's cut off, or its agent leaving, ends the steps still going. Nothing keeps them after the call.
 - **`ended`'s `reason`:** `ended` when someone ended it for everyone (`by` says who), `error`, or
   `shutdown` (the node or the extension stopping).
 - **`handle`** is the person's as core gives it in `pane.open`'s `viewer.person`, which the app matches to draw "you".
 - **A replay** comes on every `pane.viewers` 0 → 1 (a device that attaches late, or one whose path dropped and came back),
-  in this order: `members`, a `block` for each showing, `floor`, then `speaking {on: true}` for anyone talking then.
+  in this order: `members`, a `block` for each showing and each agent's newest 20 `step`s in the order they first came, `floor`, then `speaking {on: true}` for anyone talking then.
   `joined` and `left` go on as before between replays (voicelab, [20416]).
 
 ## Counts
@@ -270,7 +275,7 @@ put them in order whatever runs its handlers:
 | Method | Params |
 |---|---|
 | `agents.text` | `{live, seq, text}`: its words as they stream, never its thinking or a subagent's words |
-| `agents.tool` | `{live, seq, name, state: "start" \| "end"}`: a tool call begins, or its result comes back |
+| `agents.tool` | `{live, seq, name, state: "start" \| "end", id, text}`: a tool call begins (`start`), is whole and about to run (`start` again, with its `text`, as `step`'s), or its result comes back. `id` is the call's |
 | `agents.turn` | `{live, seq, text, interrupted}`: a turn ended, with what it said; `interrupted` when the node's interrupt (or a leave's) stopped it, saying nothing |
 | `agents.left` | `{live, seq, reason, error}`: it's gone, last; `reason` is `left`, `stopped` (Stop in the apps), `limit`, `error` or `ended` |
 

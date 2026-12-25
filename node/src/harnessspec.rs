@@ -243,10 +243,16 @@ pub enum Event {
 pub enum LiveEvent {
     /// Its words as they stream, never its thinking.
     Text(String),
-    /// A tool call began, or its result came back (by the call's id).
+    /// A tool call began, then is whole and about to run (what it does, in [`crate::runs::called_text`]'s words), or
+    /// its result came back: each by the call's id.
     ToolStart {
         id: String,
         name: String,
+    },
+    ToolRuns {
+        id: String,
+        name: String,
+        text: String,
     },
     ToolEnd {
         id: String,

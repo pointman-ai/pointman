@@ -6,6 +6,8 @@
     },
     "seq": "4",
     "name": "Bash",
-    "state": "STATE_START"
+    "state": "STATE_START",
+    "id": "toolu_1",
+    "text": "Ran a command"
   }
 }

@@ -111,7 +111,7 @@ fn engine() -> (LiveOut, Heard) {
                 "tool",
                 wire::run_number(&n.live).unwrap(),
                 n.seq,
-                format!("{} {:?}", n.name, n.state.as_known().unwrap()),
+                format!("{} {:?} {} {}", n.name, n.state.as_known().unwrap(), n.id, n.text).trim_end().to_string(),
             ),
             LiveNote::Turn(n) => {
                 ("turn", wire::run_number(&n.live).unwrap(), n.seq, format!("{} {}", n.text, n.interrupted))
@@ -188,7 +188,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
     relay.interrupt(812).await.unwrap();
     for f in [
         json!({"op": "text", "seq": 0, "text": "It passed, "}),
-        json!({"op": "tool", "seq": 1, "name": "get_run", "state": "start"}),
+        json!({"op": "tool", "seq": 1, "name": "get_run", "state": "start", "id": "t1", "text": "Used get_run"}),
         json!({"op": "tool", "seq": 2, "name": "get_run", "state": "end"}),
         json!({"op": "turn", "seq": 3, "text": "It passed, all 32.", "interrupted": true}),
     ] {
@@ -206,7 +206,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
         heard.lock().unwrap().clone(),
         [
             ("text".into(), 812, 0, "It passed, ".into()),
-            ("tool".into(), 812, 1, "get_run STATE_START".into()),
+            ("tool".into(), 812, 1, "get_run STATE_START t1 Used get_run".into()),
             ("tool".into(), 812, 2, "get_run STATE_END".into()),
             ("turn".into(), 812, 3, "It passed, all 32. true".into()),
             ("left".into(), 812, 4, "REASON_LEFT ".into()),
@@ -285,6 +285,8 @@ async fn the_agent_s_node_runs_the_session_and_relays_it() {
         seq: 1,
         name: "get_run".into(),
         state: agents_tool_request::State::STATE_END.into(),
+        id: "toolu_1".into(),
+        text: "Used get_run".into(),
         ..Default::default()
     }));
     out(LiveNote::Turn(AgentsTurnRequest {
@@ -308,6 +310,7 @@ async fn the_agent_s_node_runs_the_session_and_relays_it() {
         json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "op": "text", "seq": 0, "text": "On it."})
     );
     assert_eq!(sent[2]["state"], "end");
+    assert_eq!((&sent[2]["id"], &sent[2]["text"]), (&json!("toolu_1"), &json!("Used get_run")));
     assert_eq!((sent[3]["op"].clone(), sent[3]["interrupted"].clone()), (json!("turn"), json!(false)));
     assert_eq!(
         sent[4],

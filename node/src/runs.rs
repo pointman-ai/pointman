@@ -102,6 +102,51 @@ pub fn step_text(block: &Value) -> String {
     name.to_string()
 }
 
+/// The most of a tool call's words a call's devices are sent.
+const CALLED_MOST: usize = 80;
+
+/// A tool call as everyone in a voice call sees it (the `step` event, docs/dev/call.md): from the tool's name and its
+/// target only. Never [`step_text`]'s description, a command, a file's contents, a post's words or a channel's name:
+/// not everyone in the call may see those.
+pub fn called_text(name: &str, input: &Value) -> String {
+    let file = input["file_path"].as_str().or(input["notebook_path"].as_str());
+    let file = file.and_then(|f| Path::new(f).file_name()).map(|f| f.to_string_lossy());
+    let file = file.as_deref().unwrap_or("a file");
+    let board = name.strip_prefix("mcp__pointman__").or(name.strip_prefix("mcp__message-board__"));
+    let said = match board.unwrap_or(name) {
+        "Read" => format!("Read {file}"),
+        "Edit" | "MultiEdit" | "NotebookEdit" => format!("Edited {file}"),
+        "Write" => format!("Wrote {file}"),
+        "Bash" => "Ran a command".into(),
+        "Grep" | "Glob" => "Searched the code".into(),
+        "WebSearch" => "Searched the web".into(),
+        "WebFetch" => "Read a web page".into(),
+        "create_post" if board.is_some() => match input["in_thread"].is_null() && input["reply_to"].is_null() {
+            true => "Posted in a channel".into(),
+            false => "Replied in a thread".into(),
+        },
+        "get_channel" if board.is_some() => "Read a channel".into(),
+        "get_thread" if board.is_some() => "Read a thread".into(),
+        "get_post" if board.is_some() => "Read a post".into(),
+        "search_posts" if board.is_some() => "Searched the posts".into(),
+        "share_file" if board.is_some() => "Shared a file".into(),
+        // an MCP server's tool by its own name, without the server's
+        other => {
+            format!("Used {}", other.strip_prefix("mcp__").and_then(|o| o.split_once("__")).map_or(other, |(_, t)| t))
+        }
+    };
+    // one line, whatever a file is called
+    let said = said
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    match said.chars().count() > CALLED_MOST {
+        true => said.chars().take(CALLED_MOST - 1).chain(['…']).collect(),
+        false => said,
+    }
+}
+
 /// One user message, as stream-json takes it.
 pub fn user_line(text: &str) -> String {
     let mut line = json!({"type": "user", "message": {"role": "user", "content": text}}).to_string();
@@ -318,8 +363,13 @@ fn ended_with(
     }
 }
 
-fn tool_note(live: &wire::RunRef, seq: i64, name: String, state: agents_tool_request::State) -> AgentsToolRequest {
-    AgentsToolRequest { live: live.clone().into(), seq, name, state: state.into(), ..Default::default() }
+fn tool_note(
+    live: &wire::RunRef,
+    seq: i64,
+    (id, name, text): (String, String, String),
+    state: agents_tool_request::State,
+) -> AgentsToolRequest {
+    AgentsToolRequest { live: live.clone().into(), seq, name, state: state.into(), id, text, ..Default::default() }
 }
 
 /// What a live session says to the extension that joined it (`agents.text`, `agents.tool`, `agents.turn` and, last,
@@ -1861,12 +1911,18 @@ impl Runs {
                     LiveNote::Text(AgentsTextRequest { live: live.clone().into(), seq, text, ..Default::default() })
                 }),
                 LiveEvent::ToolStart { id, name } => {
-                    tools.insert(id, name.clone());
-                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, name, agents_tool_request::State::STATE_START)))
+                    tools.insert(id.clone(), name.clone());
+                    let call = (id, name, String::new());
+                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, call, agents_tool_request::State::STATE_START)))
+                }
+                LiveEvent::ToolRuns { id, name, text } => {
+                    let call = (id, name, text);
+                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, call, agents_tool_request::State::STATE_START)))
                 }
                 LiveEvent::ToolEnd { id } => {
                     let name = tools.remove(&id).unwrap_or_default();
-                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, name, agents_tool_request::State::STATE_END)))
+                    let call = (id, name, String::new());
+                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, call, agents_tool_request::State::STATE_END)))
                 }
                 LiveEvent::Turn { text, .. } => out.emit(|seq| {
                     LiveNote::Turn(AgentsTurnRequest {
@@ -2228,6 +2284,58 @@ mod tests {
         assert!(!seen.take(replay));
         assert!(seen.done() && seen.idle);
         assert_eq!(seen.steps, 0);
+    }
+
+    /// What everyone in a call sees of a tool call: its name and target, one line of at most 80 characters, and no
+    /// other word of its input.
+    #[test]
+    fn a_tool_call_says_what_it_does_and_nothing_it_was_given() {
+        let said = |name: &str, input: Value| called_text(name, &input);
+        assert_eq!(said("Read", json!({"file_path": "/Users/j/secret-plan/build.log"})), "Read build.log");
+        assert_eq!(said("Edit", json!({"file_path": "/x/a.rs", "old_string": "SECRET"})), "Edited a.rs");
+        assert_eq!(said("Read", json!({})), "Read a file");
+        assert_eq!(
+            said("mcp__pointman__create_post", json!({"channel": "ch_1", "blocks": ["SECRET"]})),
+            "Posted in a channel"
+        );
+        assert_eq!(
+            said("mcp__pointman__create_post", json!({"in_thread": "post_1", "blocks": ["SECRET"]})),
+            "Replied in a thread"
+        );
+        assert_eq!(said("mcp__pointman__take_inbox", json!({})), "Used take_inbox");
+        assert_eq!(said("mcp__linear__create_issue", json!({"title": "SECRET"})), "Used create_issue");
+        assert_eq!(said("Frobnicate", json!({"what": "SECRET"})), "Used Frobnicate");
+
+        // every other tool, given every field it might have: none of it gets out
+        let all = json!({"command": "SECRET", "description": "SECRET", "pattern": "SECRET", "path": "/SECRET", "url":
+            "https://SECRET", "query": "SECRET", "prompt": "SECRET", "content": "SECRET", "new_string": "SECRET",
+            "blocks": ["SECRET"], "channel": "SECRET", "in_thread": "SECRET", "file_path": "/SECRET/notes.md"});
+        for name in [
+            "Read",
+            "Edit",
+            "Write",
+            "Bash",
+            "Grep",
+            "Glob",
+            "WebSearch",
+            "WebFetch",
+            "Agent",
+            "Skill",
+            "ToolSearch",
+            "mcp__pointman__create_post",
+            "mcp__pointman__get_post",
+            "mcp__pointman__search_posts",
+            "mcp__pointman__share_file",
+            "mcp__x__y",
+        ] {
+            let text = said(name, all.clone());
+            assert!(!text.contains("SECRET") && !text.is_empty(), "{name}: {text}");
+        }
+
+        let long = said("Read", json!({"file_path": format!("/x/{}.md", "é".repeat(200))}));
+        assert_eq!((long.chars().count(), long.ends_with('…')), (80, true), "{long}");
+        assert_eq!(said(&"T".repeat(200), json!({})).chars().count(), 80);
+        assert_eq!(said("Read", json!({"file_path": "/x/two\nlines.md"})), "Read two lines.md");
     }
 
     #[test]

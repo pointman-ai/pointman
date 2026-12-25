@@ -180,7 +180,9 @@
     "op": "tool",
     "seq": 4,
     "name": "get_run",
-    "state": "start"
+    "state": "start",
+    "id": "toolu_1",
+    "text": "Used get_run"
    },
    "typed": {
     "callRelay": {
@@ -193,7 +195,9 @@
      "tool": {
       "seq": "4",
       "name": "get_run",
-      "state": "start"
+      "state": "start",
+      "id": "toolu_1",
+      "text": "Used get_run"
      }
     }
    }

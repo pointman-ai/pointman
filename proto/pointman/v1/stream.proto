@@ -721,6 +721,9 @@ message CallRelayFrame {
     string name = 2;
     // start or end.
     string state = 3 [(buf.validate.field).string.max_len = 16];
+    // The call's id, and what it does in a few words (AgentsToolRequest's id and text). Empty from an older node.
+    string id = 4;
+    string text = 5 [(buf.validate.field).string.max_len = 80];
   }
   message Turn {
     int64 seq = 1;

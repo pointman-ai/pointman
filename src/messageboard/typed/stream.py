@@ -634,6 +634,7 @@ def _call_relay(d: dict) -> Frame | None:
             m.interrupted = _bool(d.get("interrupted", False), "interrupted")
         if op == "tool":
             m.name, m.state = _str(d["name"], "name"), _str(d["state"], "state")
+            m.id, m.text = _str(d.get("id") or "", "id"), _str(d.get("text") or "", "text")
         if op == "left":
             m.reason = _str(d["reason"], "reason")
             if d.get("error") is not None:
@@ -975,6 +976,7 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
             out["interrupted"] = m.interrupted
         if op == "tool":
             out.update(name=m.name, state=m.state)
+            out.update({k: getattr(m, k) for k in ("id", "text") if getattr(m, k)})
         if op == "left":
             out["reason"] = m.reason
             if m.HasField("error"):

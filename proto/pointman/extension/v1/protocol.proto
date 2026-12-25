@@ -856,7 +856,13 @@ message AgentsToolRequest {
   int64 seq = 2;
   // The tool.
   string name = 3;
+  // STATE_START comes as the agent begins to write the call, and again, with its text, once the call is whole.
   State state = 4;
+  // The call's id: the same on its starts and its end.
+  string id = 5;
+  // What the call does, from the tool's name and its target only ("Read build.log"), at most 80 characters: never a
+  // command, a file's contents or a post's words. On the second start only.
+  string text = 6;
 
   enum State {
     STATE_UNSPECIFIED = 0;

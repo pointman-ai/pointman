@@ -753,14 +753,18 @@ class CallRelayFrame(_message.Message):
         text: str
         def __init__(self, seq: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
     class Tool(_message.Message):
-        __slots__ = ("seq", "name", "state")
+        __slots__ = ("seq", "name", "state", "id", "text")
         SEQ_FIELD_NUMBER: _ClassVar[int]
         NAME_FIELD_NUMBER: _ClassVar[int]
         STATE_FIELD_NUMBER: _ClassVar[int]
+        ID_FIELD_NUMBER: _ClassVar[int]
+        TEXT_FIELD_NUMBER: _ClassVar[int]
         seq: int
         name: str
         state: str
-        def __init__(self, seq: _Optional[int] = ..., name: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
+        id: str
+        text: str
+        def __init__(self, seq: _Optional[int] = ..., name: _Optional[str] = ..., state: _Optional[str] = ..., id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
     class Turn(_message.Message):
         __slots__ = ("seq", "text", "interrupted")
         SEQ_FIELD_NUMBER: _ClassVar[int]

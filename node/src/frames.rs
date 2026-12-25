@@ -1134,10 +1134,15 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
         "interrupt" => cr::Interrupt::default().into(),
         "leave" => cr::Leave::default().into(),
         "text" => cr::Text { seq: seq()?, text: text_or(d, "text", "")?, ..Default::default() }.into(),
-        "tool" => {
-            cr::Tool { seq: seq()?, name: text(d.get("name")?)?, state: text(d.get("state")?)?, ..Default::default() }
-                .into()
+        "tool" => cr::Tool {
+            seq: seq()?,
+            name: text(d.get("name")?)?,
+            state: text(d.get("state")?)?,
+            id: text_or(d, "id", "")?,
+            text: text_or(d, "text", "")?,
+            ..Default::default()
         }
+        .into(),
         "turn" => cr::Turn {
             seq: seq()?,
             text: text_or(d, "text", "")?,
@@ -1459,6 +1464,9 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
             out.insert("seq".into(), x.seq.into());
             out.insert("name".into(), x.name.clone().into());
             out.insert("state".into(), x.state.clone().into());
+            for (k, v) in [("id", &x.id), ("text", &x.text)].into_iter().filter(|(_, v)| !v.is_empty()) {
+                out.insert(k.into(), v.clone().into());
+            }
             "tool"
         }
         Op::Turn(x) => {

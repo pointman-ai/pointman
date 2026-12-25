@@ -2095,7 +2095,13 @@ class AgentsToolRequest(Message):
     seq: int = 0
     # The tool.
     name: str = ""
+    # STATE_START comes as the agent begins to write the call, and again, with its text, once the call is whole.
     state: AgentsToolRequest.State = 0
+    # The call's id: the same on its starts and its end.
+    id: str = ""
+    # What the call does, from the tool's name and its target only ("Read build.log"), at most 80 characters: never a
+    # command, a file's contents or a post's words. On the second start only.
+    text: str = ""
 
 
 @dataclass(kw_only=True)
@@ -2527,7 +2533,7 @@ AgentsInterruptResponse._SPEC = ()
 AgentsLeaveRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None),)
 AgentsLeaveResponse._SPEC = ()
 AgentsTextRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None))
-AgentsToolRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('name', 'name', 'string', None, 'one', None), ('state', 'state', 'enum', AgentsToolRequest.State, 'one', None))
+AgentsToolRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('name', 'name', 'string', None, 'one', None), ('state', 'state', 'enum', AgentsToolRequest.State, 'one', None), ('id', 'id', 'string', None, 'one', None), ('text', 'text', 'string', None, 'one', None))
 AgentsTurnRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('interrupted', 'interrupted', 'bool', None, 'one', None))
 AgentsLeftRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('reason', 'reason', 'enum', AgentsLeftRequest.Reason, 'one', None), ('error', 'error', 'string', None, 'opt', None))
 NotesChangedRequest._SPEC = ()

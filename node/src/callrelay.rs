@@ -394,6 +394,8 @@ impl Relay {
                     seq: t.seq,
                     name: t.name.clone(),
                     state: state.into(),
+                    id: t.id.clone(),
+                    text: t.text.clone(),
                     ..Default::default()
                 })
             }),
@@ -550,7 +552,8 @@ impl Relay {
                 LiveNote::Tool(n) => {
                     let end = n.state.as_known() == Some(agents_tool_request::State::STATE_END);
                     let state = if end { "end" } else { "start" };
-                    cr::Tool { seq: n.seq, name: n.name, state: state.into(), ..Default::default() }.into()
+                    let (id, text) = (n.id, n.text);
+                    cr::Tool { seq: n.seq, name: n.name, state: state.into(), id, text, ..Default::default() }.into()
                 }
                 LiveNote::Turn(n) => {
                     cr::Turn { seq: n.seq, text: n.text, interrupted: n.interrupted, ..Default::default() }.into()

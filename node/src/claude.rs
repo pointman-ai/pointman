@@ -247,6 +247,18 @@ impl HarnessSpec for Claude {
                     _ => Vec::new(),
                 }
             }
+            Some("assistant") => {
+                let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+                blocks
+                    .iter()
+                    .filter(|b| b["type"] == "tool_use")
+                    .map(|b| LiveEvent::ToolRuns {
+                        id: text(&b["id"]),
+                        name: text(&b["name"]),
+                        text: crate::runs::called_text(&text(&b["name"]), &b["input"]),
+                    })
+                    .collect()
+            }
             Some("user") => {
                 let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
                 blocks
@@ -777,6 +789,8 @@ mod tests {
             r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hi there!"}},"parent_tool_use_id":null}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01","name":"Bash","input":{}}},"parent_tool_use_id":null}"#,
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi there!"}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"command":"cat ~/.netrc","description":"Read the login"}}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_10","name":"Bash","input":{}}]},"parent_tool_use_id":"toolu_09"}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a subagent's"}},"parent_tool_use_id":"toolu_09"}"#,
             r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01","type":"tool_result","content":"done"}]},"parent_tool_use_id":null}"#,
             r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi there! Done.","stop_reason":"end_turn"}"#,
@@ -788,6 +802,7 @@ mod tests {
             [
                 LiveEvent::Text("Hi there!".into()),
                 LiveEvent::ToolStart { id: "toolu_01".into(), name: "Bash".into() },
+                LiveEvent::ToolRuns { id: "toolu_01".into(), name: "Bash".into(), text: "Ran a command".into() },
                 LiveEvent::ToolEnd { id: "toolu_01".into() },
                 LiveEvent::Turn { text: "Hi there! Done.".into(), error: false },
                 LiveEvent::Turn { text: "".into(), error: true },
