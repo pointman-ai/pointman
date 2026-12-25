@@ -188,6 +188,7 @@
 		72AC995E9BDB352F38B1D549 /* MediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1729E7A0B547518B82E16E36 /* MediaCache.swift */; };
 		72CF0B3D87D53123B183E29A /* GroupsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30BD621BADF1BEF00387C51 /* GroupsModel.swift */; };
 		73CDEECBF4C42DC03A9829DB /* PaneEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A88FE0CEEC7DF7069FF9DA2 /* PaneEdits.swift */; };
+		74468A683A9F298BE1152391 /* CallPod.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA01872037946E4B863A3B2F /* CallPod.swift */; };
 		74E40529B3119E3BA4F5A256 /* Timings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74341A11F8FD74F598C5EB0F /* Timings.swift */; };
 		750978050952706A4F496762 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 235B4DE30B534870862B427F /* Client.swift */; };
 		75FD6EEEFB49152266B06EFB /* CardDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66B17EB41CCF5B01E9F60889 /* CardDeck.swift */; };
@@ -760,6 +761,7 @@
 		D8B71161C8C3C7C41E8C6083 /* WorkflowsTouchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowsTouchTests.swift; sourceTree = "<group>"; };
 		D90E2B6DC06E216DAB2B10A4 /* CallShares.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallShares.swift; sourceTree = "<group>"; };
 		D96742E6325BEF044862B7B7 /* SignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignIn.swift; sourceTree = "<group>"; };
+		DA01872037946E4B863A3B2F /* CallPod.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPod.swift; sourceTree = "<group>"; };
 		DBC7C1EF67CB1625FFA52317 /* Types+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components.swift"; sourceTree = "<group>"; };
 		DC28E2C47A60D69D498B3837 /* ThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeTests.swift; sourceTree = "<group>"; };
 		DD09805B3F1E05C13BF651C1 /* SecretHandlesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretHandlesTests.swift; sourceTree = "<group>"; };
@@ -955,6 +957,7 @@
 				D19149D90221971959B6F900 /* CallCamera.swift */,
 				E277DE213DEADE496070ADC7 /* CallCameraShare.swift */,
 				B025FFA4EEB707FF484EF8AF /* CallCameraView.swift */,
+				DA01872037946E4B863A3B2F /* CallPod.swift */,
 				15DABABC6AEE92668092ACF0 /* CallSound.swift */,
 				1726CCC97BB47D012963C332 /* CallStageFit.swift */,
 				EA96106DD5E2AAE0FC2238F0 /* CodeBoxes.swift */,
@@ -1620,6 +1623,7 @@
 				387AB6C4E4030914DCD798A1 /* CallCameraShare.swift in Sources */,
 				DEA006A1B0B74F2AB1BF5133 /* CallCameraView.swift in Sources */,
 				176FED82A7052138EB5A6153 /* CallCard.swift in Sources */,
+				74468A683A9F298BE1152391 /* CallPod.swift in Sources */,
 				8681DFC724D3C5449DDFCE28 /* CallShares.swift in Sources */,
 				FBC32FD84C88A5112CB3701C /* CallSound.swift in Sources */,
 				D0CF0A43E1651D4B0E53681F /* CallStageFit.swift in Sources */,

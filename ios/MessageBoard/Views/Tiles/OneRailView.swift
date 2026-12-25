@@ -54,12 +54,18 @@ struct OneRailView: View {
             // the keyboard shortens `geo` and is in its bottom inset as well: count it once (MB-1163; James, its thread
             // went up too far in full screen, a 79 pt pane for 374 pt of room over the keyboard)
             let below = max(0, inset.bottom - max(0, whole - geo.size.height))
+            let call = tiles.podCall(model)
+            let captions = call == nil ? 0 : CallCaptionBar.height          // under the panes, never over one
             let room = CGRect(x: 0, y: inset.top, width: max(0, geo.size.width - Self.width),
-                              height: max(0, geo.size.height - inset.top - below))
+                              height: max(0, geo.size.height - inset.top - below - captions))
             let slots = Self.slots(rail, in: room)
             HStack(spacing: 0) {
-                panes(room: room, slots: slots)
-                    .frame(width: room.width)
+                VStack(spacing: 0) {
+                    panes(room: room, slots: slots)
+                    if let call { CallCaptionBar(feed: call.feed) }
+                }
+                .frame(width: room.width)
+                .frame(maxHeight: .infinity, alignment: .top)
                 // with two panes the Bottom group starts where the bottom pane does (mid-room while a group is empty)
                 OneRail(rail: $rail, target: $target, lifted: lifted, split: rail.two ? (slots.count > 1 ? slots[1].minY : room.midY) : nil)
                     .frame(width: Self.width)
@@ -89,8 +95,14 @@ struct OneRailView: View {
         }
         .onChange(of: tiles.focused) { _, id in withAnimation(TilesView.spring) { rail.show(id) } }
         .onChange(of: rail) { _, now in now.save(defaults) }
-        .onAppear { tiles.railKeys = { railKey($0) } }
-        .onDisappear { tiles.railKeys = nil }
+        .onAppear {
+            tiles.railKeys = { railKey($0) }
+            tiles.railAway = { putAway($0) }
+        }
+        .onDisappear {
+            tiles.railKeys = nil
+            tiles.railAway = nil
+        }
         .toolbar(.hidden, for: .navigationBar)
         .tileHaptics(hands)
         .accessibilityElement(children: .contain)
@@ -115,6 +127,13 @@ struct OneRailView: View {
             return true
         }
         return id.hasPrefix("panels.resize_")
+    }
+
+    /// The action view's place goes to the pane beside it in its group, else the other group's has the room, else a new one.
+    private func putAway(_ id: UUID) {
+        if let to = rail.beside(id) { tiles.focus(to); rail.show(to) }
+        else if rail.two, let other = rail.visible.first(where: { $0 != id }) { tiles.focus(other); rail.toggle(focused: other) }
+        else { tiles.open(nil) }
     }
 
     /// Every pane, each at its group's slot, so none reloads when it shows: the shown ones on top, the rest unseen.
@@ -200,11 +219,16 @@ private struct OneRail: View {
     let split: CGFloat?
 
     var body: some View {
+        let call = tiles.podCall(model)
         VStack(spacing: 0) {
+            if let call {
+                SideCallPod(panel: call.panel, pane: call.pane, feed: call.feed, open: rail.visible.contains(call.panel), compact: split != nil)
+                    .padding(.top, OneRailView.statusClear).padding(.bottom, Space.s)
+            }
             if let split {
                 RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted)
-                    .padding(.top, OneRailView.statusClear)
-                    .frame(height: max(OneRailView.statusClear, split), alignment: .top)
+                    .padding(.top, call == nil ? OneRailView.statusClear : 0)
+                    .frame(height: call == nil ? max(OneRailView.statusClear, split) : nil, alignment: .top)
                 Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
                 RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted)
                     .padding(.top, 2)
@@ -212,7 +236,7 @@ private struct OneRail: View {
             } else {
                 RailGroup(title: nil, ids: rail.top + rail.bottom, group: nil,
                           rail: $rail, target: $target, lifted: lifted)
-                    .padding(.top, OneRailView.statusClear)
+                    .padding(.top, call == nil ? OneRailView.statusClear : 0)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             add
@@ -396,17 +420,20 @@ private struct RailIcon: View {
     let fade: (scale: CGFloat, opacity: CGFloat)
     @Binding var rail: RailState
 
-    private var title: String { TileTitles.title(panel.content, model: model) }
-    private var symbol: String { panel.content?.symbol ?? "plus.square.dashed" }
+    /// the call's in the pod, and this is its action view
+    private var action: Bool { tiles.isAction(panel) }
+    private var title: String { action ? CallActions.title : TileTitles.title(panel.content, model: model) }
+    private var symbol: String { action ? CallActions.symbol : panel.content?.symbol ?? "plus.square.dashed" }
     /// an agent opened it and you haven't looked yet, or its channel has posts you haven't read
     private var fresh: Bool {
         if tiles.waiting[panel.id] != nil { return true }
+        if action { return !shown && model.paneHub?.session(panel.id)?.call?.freshAction == true }
         guard let c = panel.content, c.kind == .channel, c.root == nil, let t = c.channel else { return false }
         return (model.channels.first { $0.id == t }?.unread ?? 0) > 0
     }
 
     /// its call is going on (VOICE-56): the phone pulses green
-    private var live: Bool { panel.content?.call.flatMap { model.calls.call($0) }?.live ?? false }
+    private var live: Bool { !action && panel.content?.call.flatMap { model.calls.call($0) }?.live ?? false }
 
     var body: some View {
         Button {

@@ -312,9 +312,9 @@ struct PaneTile: View {
                 trace.view
             } else if let session {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
-                    .environment(\.paneLeave, { [tiles, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { tiles.close(id) } })
+                    .environment(\.paneLeave, { [tiles, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { tiles.close(id, leaving: true) } })
                     // a call on the iPhone has the screen: no tab bar under it (the strip still goes back to the Board)
-                    .toolbar(session.format == .call && tiles.stacked ? .hidden : .automatic, for: .tabBar)
+                    .toolbar(session.format == .call && tiles.stacked && !tiles.callPodded ? .hidden : .automatic, for: .tabBar)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let by = session.openedBy, by != model.me?.handle {
                             HStack(spacing: 0) {            // who opened it: their profile (MB-660)

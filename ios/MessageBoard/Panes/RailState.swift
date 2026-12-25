@@ -49,6 +49,13 @@ struct RailState: Codable, Equatable {
         top.contains(id) ? .top : bottom.contains(id) ? .bottom : nil
     }
 
+    /// The pane next to this one in its list: the group's with two panes, else the whole rail's.
+    func beside(_ id: UUID) -> UUID? {
+        let ids = two ? (bottom.contains(id) ? bottom : top) : top + bottom
+        guard let i = ids.firstIndex(of: id) else { return nil }
+        return i > 0 ? ids[i - 1] : ids.dropFirst().first
+    }
+
     /// The panes on screen now, top first: one, or each group's (a group with none leaves the other the room).
     var visible: [UUID] {
         if !two { return [single].compactMap { $0 } }

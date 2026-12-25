@@ -587,16 +587,17 @@ extension View {
     /// that, the banner goes over the tabs. A call you're in takes the place while it's on (VOICE-16; loupe,
     /// 21420 [21512]): only one fits.
     @ViewBuilder
-    func terminalAccessory(_ model: AppModel) -> some View {
+    /// `podded`: the call has its pod down the side (VOICE-62), so not here too
+    func terminalAccessory(_ model: AppModel, podded: Bool = false) -> some View {
         if #available(iOS 26.1, *) {
-            let call = CallBar.showing(model)
+            let call = CallBar.showing(model) && !podded
             tabViewBottomAccessory(isEnabled: call || (model.terminal != nil && !model.terminalShown)) {
                 if call { CallBar(place: .accessory) } else { TerminalAccessoryBar() }
             }
         } else {
             safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                    if CallBar.showing(model) { CallBar(place: .accessory).padding(.vertical, Space.s).background(.bar) }
+                    if CallBar.showing(model), !podded { CallBar(place: .accessory).padding(.vertical, Space.s).background(.bar) }
                     TerminalBannerInset()
                 }
             }

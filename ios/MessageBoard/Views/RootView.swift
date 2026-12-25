@@ -177,6 +177,9 @@ struct MainTabs: View {
         (pad || heightClass == .regular) && !usesStack(sizeClass: sizeClass, typeSize: typeSize)
     }
 
+    /// room for the call's strip (CallStrip)
+    @State private var closedDuo = false
+
     private var wantsColumns: Bool {
         Self.wantsColumns(pad: UIDevice.current.userInterfaceIdiom == .pad, sizeClass: sizeClass,
                           heightClass: heightClass, typeSize: typeSize)
@@ -188,13 +191,23 @@ struct MainTabs: View {
                 SplitView().safeAreaInset(edge: .top, spacing: 0) { TerminalBannerInset() }
                     .overlay(alignment: .bottomLeading) { HideKeyboardKey() }
             } else {
-                tabs.terminalAccessory(model)
+                let call = tiles.podCall(model)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        tabs.terminalAccessory(model, podded: call != nil)
+                        if let call { CallCaptionBar(feed: call.feed) }
+                    }
+                    if let call { CallStrip(panel: call.panel, pane: call.pane, feed: call.feed).ignoresSafeArea(.keyboard) }
+                }
             }
         }
         .onChange(of: wantsColumns, initial: true) { old, on in
             model.unfolded = on && !old && !model.columns
             model.useColumns(on)
         }
+        // the keyboard's room counted in, so the pod stays as you type
+        .background { Color.clear.onGeometryChange(for: Bool.self) { CallStrip.fits($0.size) } action: { closedDuo = $0 }.ignoresSafeArea() }
+        .onChange(of: model.columns ? OneRailView.applies : closedDuo, initial: true) { _, on in tiles.callPodded = on }
         // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
         .onChange(of: model.columns, initial: true) { _, on in
             tiles.stacked = !on
@@ -202,6 +215,7 @@ struct MainTabs: View {
         }
         .task {
             tiles.connect(model)
+            tiles.callOn = { [weak model] in model?.calls.mayOpen($0) ?? false }
             // with no layout in core yet, only the iPad's tiles become it, and only with something in them
             await tiles.sync(model).start(seeding: model.columns && !(tiles.isSingle && tiles.focusedPanel?.content == nil))
         }

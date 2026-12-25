@@ -217,7 +217,8 @@ struct PaneDeck<Board: View>: View {
     /// and little to keep (a channel's posts, a list, a task), so a pill tapped shows its pane in the next frame,
     /// as it was left, instead of building it from nothing (about 200 ms on the closed Duo; MB-1164). Behind,
     /// they're hidden, untouchable and `underCards`, so they don't load or mark anything read. A pane that plays or
-    /// streams (a video, a page, a terminal, a call) still goes when it's left, as before.
+    /// streams (a video, a page, a terminal) still goes when it's left, as before; a call's stays, so joining one opens
+    /// it with nothing brought to the front (VOICE-62).
     private var drawn: [UUID] { PaneKeeping.drawn(tiles.order, shown: shown, visited: visited) }
 }
 
@@ -230,7 +231,7 @@ enum PaneKeeping {
     static func drawn(_ order: [Panel], shown: [UUID], visited: [UUID]) -> [UUID] {
         let kinds = Dictionary(order.map { ($0.id, $0.content?.kind) }, uniquingKeysWith: { a, _ in a })
         let recent = Set(visited.filter { kinds[$0].map(kept) ?? false }.suffix(keep))
-        return order.compactMap { p in shown.contains(p.id) || recent.contains(p.id) ? p.id : nil }
+        return order.compactMap { p in shown.contains(p.id) || recent.contains(p.id) || p.content?.call != nil ? p.id : nil }
     }
 
     /// `visited` with the panes now on screen moved to its end, the latest last; at most 20 kept

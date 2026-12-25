@@ -556,6 +556,9 @@ final class CallFeed {
     private(set) var since: Date?
     /// this person's handle, as the call names them (`viewer.person`): a `floor` without it lowers their hand
     var me: String?
+    /// the last action seen in the action view, by id: one after it is new
+    var seenAction: String?
+    var freshAction: Bool { room.actions.last.map { $0.id != seenAction } ?? false }
     /// the newest picture of each share, by its `no` (call-video.md): someone else's, from direction 7. The stage draws
     /// those the call's `share` events name.
     private(set) var frames: [UInt16: CallShareFrame] = [:]

@@ -51,6 +51,12 @@ final class TouchTiles: TileTree {
     /// One Rail's own way with the panel keys (OneRailView, MB-1150): true when it took the key. Its panes stand one
     /// over the other whatever the tree's shape, so focus, swap and resize go by what's on screen, not by the tree.
     @ObservationIgnored var railKeys: ((String) -> Bool)?
+    /// the Duo: a call here has its pod, and its pane is the action view (CallPod.swift, VOICE-62)
+    var callPodded = false
+    /// this device is in this call, and it's on
+    @ObservationIgnored var callOn: ((String) -> Bool)?
+    /// the rail's: the action view gives its place to another pane
+    @ObservationIgnored var railAway: ((UUID) -> Void)?
     /// between two tiles
     static let gap: CGFloat = 8
     /// who's signed in, and whether you're in this agent's channel now (`beside`: the channel its pane
@@ -321,9 +327,24 @@ final class TouchTiles: TileTree {
         if let there = tree.leaves.first(where: { $0.content?.pane?.raw["call"]?.string == call.id }) {
             focus(there.id)
         } else {
+            // the Duo's pod comes up by itself; its action view never does (James, 125019)
+            let was = focused
+            defer { if callPodded { focus(was) } }
             open(PanelContent(kind: .pane, pane: .call(call)), from: tree.leaves.first { $0.content?.isChannel(call.channel) == true }?.id)
+            if callPodded { return }
         }
         if stacked { stackShown = true }
+    }
+
+    /// The action view, from the pod or its icon.
+    func showAction(_ id: UUID) {
+        focus(id)
+        if stacked { stackShown = true }
+    }
+
+    /// The action view goes from sight; the call goes on.
+    func putAway(_ id: UUID) {
+        if stacked { stackShown = false } else { railAway?(id) }
     }
 
     // MARK: splitting, closing, moving
@@ -373,12 +394,15 @@ final class TouchTiles: TileTree {
 
     /// ⌘W: the panel goes, and the one beside it grows into its room. The last one stays. The thread inside the
     /// focused tile goes first while it has the keys.
-    func close(_ id: UUID? = nil) {
+    ///
+    /// The action view is only put away: the call's pane goes when you leave the call (`leaving`).
+    func close(_ id: UUID? = nil, leaving: Bool = false) {
         if id == nil, threads.onThread(focused) {
             closeThread()
             return
         }
         let id = id ?? focused
+        if !leaving, let panel = tree.panel(id), isAction(panel) { return putAway(id) }
         let neighbours = PanelDirection.allCases.compactMap { tree.neighbour(of: id, $0) }
         let index = order.firstIndex { $0.id == id }
         guard let gone = tree.close(id) else { return }

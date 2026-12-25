@@ -17,6 +17,7 @@ struct PaneCallView: View {
     let pane: PaneSession
     let feed: CallFeed
     @Environment(AppModel.self) private var model: AppModel?
+    @Environment(TouchTiles.self) private var tiles: TouchTiles?
     @Environment(\.paneLeave) private var closePanel
 
     @State private var inviting = false
@@ -36,12 +37,45 @@ struct PaneCallView: View {
     private var closed: Bool { if case .closed = pane.phase { true } else { false } }
 
     var body: some View {
+        Group { if podded { actionView } else { whole } }
+            .background(.background)
+            .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
+            .onAppear {
+                feed.me = me
+                if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
+            }
+            .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
+            // its pane let go from the other side (you switched to another device, or left from one): not in it here
+            .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
+            .accessibilityIdentifier("call")
+    }
+
+    /// What's shared, who's finishing a run first, then what agents do and show.
+    private var actionView: some View {
+        GeometryReader { geo in
+            let fit = CallStageFit.fit(geo.size, aspect: stageAspect)
+            VStack(spacing: 0) {
+                if staged {
+                    CallStage(feed: feed, layout: fit.layout, stop: stopOne, busy: busy, selected: selectedFace, force: askForce)
+                        .frame(height: min(fit.height, geo.size.height * 0.6))
+                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                } else if !busy.isEmpty {
+                    CallFaces(members: [], me: me, muted: false, hand: false, busy: busy, selected: selectedFace, force: askForce)
+                        .padding(.vertical, Space.m)
+                }
+                CallActions(actions: feed.room.actions, since: feed.since, me: me)
+                noteLine
+            }
+        }
+    }
+
+    private var whole: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && !feed.room.shown.isEmpty
             // something's shared: it large, the faces beside or under it, as the room allows (CallStageFit, VOICE-36)
             let fit = CallStageFit.fit(geo.size, aspect: stageAspect)
             VStack(spacing: 0) {
-                CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: stopSharing)
+                CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: moves.stopSharing)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
                 if staged, fit.captionsBeside {              // a phone on its side: the stage the whole height, captions beside
                     HStack(alignment: .top, spacing: 0) {
@@ -85,33 +119,22 @@ struct PaneCallView: View {
                         }
                     }
                 }
-                if let note {
-                    Text(RefLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity).padding(.vertical, Space.xs).padding(.horizontal, Space.l)
-                        .accessibilityIdentifier("call-note")
-                }
-                CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: mute, raise: raise,
-                             leave: leave, end: callID == nil ? nil : endForAll,
+                noteLine
+                CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: moves.mute, raise: moves.raise,
+                             leave: moves.leave, end: callID == nil ? nil : moves.endForAll,
                              invite: callID == nil ? nil : { inviting.toggle() },
-                             sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
+                             sharing: !myShares.isEmpty, share: moves.share, stopSharing: moves.stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }, ask: inviteAsk) }
                     .padding(Space.m)
             }
         }
-        .background(.background)
-        .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
-        .onAppear {
-            feed.me = me
-            if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
-        }
-        .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
-        // its pane let go from the other side (you switched to another device, or left from one): not in it here
-        .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
-        .accessibilityIdentifier("call")
     }
 
-    /// this pane is this device's call: what it shares goes up it
-    private var mine: Bool { callID != nil && callID == model?.calls.mine?.id }
+    /// what you can do in it, the pod's too
+    private var moves: CallMoves { CallMoves(pane: pane, feed: feed, model: model, close: closePanel) }
+    private var mine: Bool { moves.mine }
+    /// the Duo's: its pod has the controls and its bar the captions, so this is the action view (VOICE-62)
+    private var podded: Bool { model.flatMap { tiles?.podCall($0) }?.feed === feed }
 
     /// the agents asked in that are finishing a run, not among the faces yet (VOICE-40); none once it has ended
     private var busy: [CallLook.Busy] {
@@ -135,8 +158,7 @@ struct PaneCallView: View {
         return nil
     }
 
-    /// what this device shares in this call
-    private var myShares: [CallShare] { mine ? model?.calls.myShares ?? [] : [] }
+    private var myShares: [CallShare] { moves.shares }
 
     /// something's shared in the call, and it hasn't ended: the stage
     private var staged: Bool { !feed.room.shares.isEmpty && !feed.ended }
@@ -146,16 +168,6 @@ struct PaneCallView: View {
         guard let share = feed.stageShare, let f = feed.frames[share.no], f.width > 0, f.height > 0 else { return nil }
         return CGFloat(f.width) / CGFloat(f.height)
     }
-
-    /// Share: the Mac's picker; on the iPhone and iPad, the camera (VOICE-36's)
-    private var shareAction: (() -> Void)? {
-        guard mine else { return nil }
-        // the camera, once: while it's shared, Stop Sharing takes its place
-        return CallCameraShare.sharing(model) ? nil : { Task { await CallCameraShare.start(model) } }
-    }
-
-    /// Stop Sharing: everything of yours, at once
-    private func stopSharing() { model?.calls.stopAllShares() }
 
     /// one share of yours, from its card on the stage
     private func stopOne(_ id: String) {
@@ -181,6 +193,14 @@ struct PaneCallView: View {
         return nil
     }
 
+    @ViewBuilder private var noteLine: some View {
+        if let note {
+            Text(RefLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity).padding(.vertical, Space.xs).padding(.horizontal, Space.l)
+                .accessibilityIdentifier("call-note")
+        }
+    }
+
     /// the people in it and its machine, as its note names them, each opening its own (MB-660)
     private var named: [(name: String, url: URL?)] {
         var out: [(name: String, url: URL?)] = faces.map { m in
@@ -190,42 +210,10 @@ struct PaneCallView: View {
         return out
     }
 
-    /// Mute and hand: on the direct path at once (the node hears it first), and on core (UpdateCallMember), so every
-    /// device and the call's card know.
-    private func mute() {
-        feed.setMuted(!feed.muted)
-        let on = feed.muted
-        Task { await model?.calls.mute(on) }
-    }
-
-    private func raise() {
-        feed.setHand(!feed.hand)
-        let up = feed.hand
-        Task { await model?.calls.hand(up) }
-    }
-
-    /// Leave: its panel goes first, so the hub closes the pane on core both ways (the stream, and over HTTP should the
-    /// stream be down), then the pane here: the mic stops at once either way. Then LeaveCall: the call goes on without
-    /// you, and ends once no person is left in it.
-    private func leave() {
-        closePanel?()
-        pane.close()
-        if let callID, model?.calls.mine?.id == callID { Task { await model?.calls.leave() } }
-    }
-
     /// The call's card in its channel (its transcript once it has ended), when core has said which post it is.
     private var openCard: (() -> Void)? {
         guard let call, let post = call.post, let url = URL(string: PostActions.channel(call.channel, post: post)) else { return nil }
         return { openURL(url) }
-    }
-
-    /// End for All (EndCall): everyone's panes close as the node ends it, this one with them.
-    private func endForAll() {
-        Task {
-            do { try await model?.calls.endForEveryone() } catch {
-                model?.calls.failure = LoadFailure.line("Couldn't end the call", error)
-            }
-        }
     }
 }
 
@@ -597,6 +585,8 @@ struct CallShown: View {
 /// agents look up and do, with when, among what's shown, the newest at the bottom. A step still going has the loader
 /// and how long it has taken.
 struct CallActions: View {
+    static let symbol = "checklist"
+    static let title = "Action view"
     let actions: [CallRoom.Action]
     /// when the call began: each step's time is from there
     let since: Date?
@@ -656,87 +646,13 @@ struct CallActions: View {
 }
 
 /// How long something has gone on, counting: "0:08"
-private struct CallWait: View {
+struct CallWait: View {
     let since: Date
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { t in
             Text(CallFeed.clock(t.date.timeIntervalSince(since))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
         }
-    }
-}
-
-/// The call as one pod in the Duo's rail (VOICE-62): the phone, solid white on green while live, how long, who's talking,
-/// your mic, the other controls behind More, and Leave, a red phone on white set clear of them.
-struct CallPod<More: View>: View {
-    let feed: CallFeed
-    /// whose face shows: who's talking, else the agent
-    let face: CallRoom.Member?
-    let live: Bool
-    let show: () -> Void
-    let mute: () -> Void
-    let leave: () -> Void
-    @ViewBuilder let more: More
-
-    var body: some View {
-        VStack(spacing: 7) {
-            Button(action: show) {
-                Image(systemName: feed.path == nil ? "phone" : "phone.fill").font(.system(size: 19))
-                    .frame(width: 46, height: 46)
-                    .background(feed.path == nil ? Color.white.opacity(0.2) : Tone.done, in: shape(14))
-            }
-            .accessibilityLabel(feed.path == nil ? "Call, connecting" : "Call, live")
-            .accessibilityIdentifier("call-pod-show")
-            if let since = feed.since {
-                TimelineView(.periodic(from: since, by: 1)) { t in
-                    Text(CallFeed.clock(t.date.timeIntervalSince(since))).font(.footnote.weight(.semibold).monospacedDigit())
-                }
-            }
-            if let face { CallPodFace(member: face) }
-            Button(action: mute) { key(feed.muted ? "mic.slash.fill" : "mic", lit: feed.muted) }
-                .disabled(!live)
-                .accessibilityLabel(feed.muted ? "Unmute" : "Mute")
-                .accessibilityIdentifier("call-pod-mute")
-            Menu { more } label: { key("ellipsis", lit: false) }
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("call-pod-more")
-            Button(action: leave) { key("phone.down.fill", lit: true, tint: .red) }
-                .padding(.top, 9)                                   // 16 pt clear of More, so a miss doesn't hang up
-                .accessibilityLabel("Leave")
-                .accessibilityIdentifier("call-pod-leave")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.white)
-        .padding(.vertical, 9)
-        .frame(width: 74)
-        .background(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.18, alpha: 1) : .black }), in: shape(26))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Call")
-        .accessibilityIdentifier("call-pod")
-    }
-
-    private func shape(_ r: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: r, style: .continuous) }
-
-    private func key(_ symbol: String, lit: Bool, tint: Color? = nil) -> some View {
-        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-            .foregroundStyle(tint ?? (lit ? .black : .white))
-            .frame(width: 52, height: 44)
-            .background(lit ? Color.white : Color.white.opacity(0.2), in: shape(15))
-            .contentShape(shape(15))
-    }
-}
-
-/// The pod's face, a white ring in its own shape while its voice plays.
-private struct CallPodFace: View {
-    let member: CallRoom.Member
-    @Environment(AppModel.self) private var model: AppModel?
-
-    var body: some View {
-        HandleAvatar(handle: member.handle, size: 50)
-            .background { FaceRing(member: TodayText.member(member.handle, in: model)).fill(.white).opacity(member.speaking ? 1 : 0) }
-            .padding(.vertical, 7)
-            .animation(.smooth(duration: 0.2), value: member.speaking)
-            .accessibilityLabel(member.speaking ? "\(member.handle), speaking" : member.handle)
     }
 }
 
