@@ -293,6 +293,52 @@ class EngineTests(unittest.TestCase):
         self.assertGreater(host.audio_n.get("p", 0), 0)
         self.assertTrue(wait(lambda: host.interrupts == ["run_research"]))
 
+    def test_a_new_turn_drops_an_older_answer_whose_voice_hasnt_started(self):
+        host, made = FakeHost(), []
+        slow = lambda t, v, s: (made.append(t), time.sleep(0.4), np.zeros(480 * 5, dtype=np.int16))[2]
+        eng = Engine(host, {}, tts=slow, stt=lambda a: ("and the other one?", 1.0), vad=Vad, decoder=Decoder,
+                     encoder=Encoder())
+        eng.start("c", "t", ["research"])
+        eng.seat("c", "p", "james")
+        self.assertTrue(wait(lambda: host.said))
+        for n in range(8):                               # a long answer, its voice still being made
+            eng.agents_event("run_research", n, "text", {"text": f"Old sentence {n}. "})
+        for packet in [b"S"] * 20 + [b"."] * 35:         # said whole before a sound of it
+            eng.mic("p", packet)
+        self.assertTrue(wait(lambda: len(host.said) == 2))
+        self.assertEqual((host.audio_n.get("p", 0), host.interrupts), (0, ["run_research"]))
+        eng.agents_event("run_research", 8, "text", {"text": "Old and late. "})
+        eng.agents_event("run_research", 9, "turn", {"text": "", "interrupted": True})
+        eng.agents_event("run_research", 10, "text", {"text": "The new answer."})
+        eng.agents_event("run_research", 11, "turn", {"text": "", "interrupted": False})
+        self.assertTrue(wait(lambda: any(e["final"] and e["handle"] == "research" for e in host.kinds("caption"))))
+        spoken = {e["text"] for e in host.kinds("caption") if e["handle"] == "research"}
+        self.assertEqual(spoken, {"The new answer."})
+        self.assertLessEqual(len(made), 2)               # the one being made then, and the new one
+
+    def test_talking_over_an_answer_said_for_during_the_last_one_stops_it_too(self):
+        call = self.engine.calls["call-1"]
+        self.engine.tts = lambda text, voice, speed: np.zeros(480 * 100, dtype=np.int16)
+        call.said("james", "and the other one?", "james-t9")   # while the greeting's answer is still to come
+        seq = self.agent("Hi.")
+        self.assertTrue(wait(lambda: not call.speaker.busy))
+        seq = self.agent("A long answer.", turn=False, start=seq)
+        self.assertTrue(wait(lambda: call.speaker.playing))
+        self.talk(0.4)
+        self.assertTrue(wait(lambda: self.host.interrupts == ["run_research"]))
+        self.agent("The rest of it.", start=seq)
+        self.assertFalse(wait(lambda: call.speaker.busy, timeout=0.2))
+
+    def test_words_said_while_an_agent_works_unheard_dont_stop_its_work(self):
+        seq = self.agent("Hi James.")
+        self.assertTrue(wait(lambda: not self.engine.calls["call-1"].speaker.busy))
+        for _ in range(2):
+            self.talk(0.8)
+            self.talk(0.7, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 3))
+        self.assertEqual(self.host.interrupts, [])
+        del seq
+
     def test_a_tool_with_nothing_said_gets_a_set_line(self):
         self.engine.agents_event("run_research", 0, "tool", {"name": "list_tasks", "state": "start"})
         self.assertTrue(wait(lambda: any(e["handle"] == "research" for e in self.host.kinds("caption"))))
