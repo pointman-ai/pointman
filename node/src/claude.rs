@@ -216,6 +216,9 @@ impl HarnessSpec for Claude {
         if let Some(e) = effort {
             a.extend(["--effort".into(), e.to_string()]);
         }
+        if let Some(f) = system_file {
+            a = quick_turns(a, &crate::moves::claude_dir().join("settings.json"), &f.with_extension("json"));
+        }
         Some(a)
     }
 
@@ -286,6 +289,49 @@ fn without_system_file(argv: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The hooks a turn waits for before it asks the model, and before the next turn can start.
+const TURN_HOOKS: [&str; 3] = ["SessionStart", "UserPromptSubmit", "Stop"];
+
+/// A call's command line with no hook to wait for at each turn (VOICE-54: 3.2 s of a 4.3 s first word): the node's
+/// own run in the background, and the person's aren't loaded. Claude Code can't leave out some of a file's hooks, so
+/// when `person` (their settings.json) has any, all the rest of it goes in `file` with the node's settings, and their
+/// own source is off (their skills and CLAUDE.md with it). Their other hooks stay: one may be a guard on tools.
+fn quick_turns(argv: Vec<String>, person: &Path, file: &Path) -> Vec<String> {
+    let mut a = argv;
+    let Some(at) = a.iter().position(|x| x == "--settings").map(|i| i + 1) else { return a };
+    let Some(mut ours) = a.get(at).and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return a };
+    for event in TURN_HOOKS {
+        let groups = ours.pointer_mut(&format!("/hooks/{event}")).and_then(Value::as_array_mut);
+        for group in groups.into_iter().flatten() {
+            for hook in group["hooks"].as_array_mut().into_iter().flatten() {
+                hook["async"] = json!(true);
+            }
+        }
+    }
+    let theirs = std::fs::read(person).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    a[at] = ours.to_string();
+    let Some(mut all) = theirs.filter(|t| TURN_HOOKS.iter().any(|e| t["hooks"].get(e).is_some())) else { return a };
+    if let Some(hooks) = all["hooks"].as_object_mut() {
+        hooks.retain(|event, _| !TURN_HOOKS.contains(&event.as_str()));
+    }
+    for (key, value) in ours.as_object().into_iter().flatten().filter(|(k, _)| *k != "hooks") {
+        all[key] = value.clone();
+    }
+    for (event, groups) in ours["hooks"].as_object().into_iter().flatten() {
+        let mut both = all["hooks"][event].as_array().cloned().unwrap_or_default();
+        both.extend(groups.as_array().cloned().unwrap_or_default());
+        all["hooks"][event] = json!(both);
+    }
+    match write_private(file, &all.to_string()) {
+        Ok(()) => {
+            a[at] = file.to_string_lossy().into_owned();
+            a.extend(["--setting-sources".into(), "project,local".into()]);
+        }
+        Err(e) => tracing::warn!("a call's settings: {e}: its turns wait for the person's hooks"),
+    }
+    a
+}
+
 /// Whether this `claude` takes [`system_file_args`]: 2.1.299 on do; 2.1.250 refuses `--system-prompt-snapshot` and
 /// doesn't start. From its `--help`, once per binary (again when it's replaced).
 pub fn takes_guidance_file(bin: &Path) -> bool {
@@ -306,22 +352,38 @@ pub fn takes_guidance_file(bin: &Path) -> bool {
     takes
 }
 
-/// The agent's guidance, owner-only (its notes are the workspace's): `<state>/guidance/<handle>.md`, written whole
-/// before it's renamed into place, so a session starting meanwhile never reads half of it.
+/// The agent's guidance, owner-only (its notes are the workspace's): `<state>/guidance/<handle>.md`.
 #[cfg(unix)]
 fn write_guidance(state_dir: &Path, handle: &str, text: &str) -> Result<PathBuf, String> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let dir = state_dir.join("guidance");
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{handle}.md"));
-    let tmp = dir.join(format!(".{handle}.{}.md", std::process::id()));
-    let said = |e: std::io::Error| format!("writing @{handle}'s guidance: {e}");
-    let mut f =
-        std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(said)?;
-    f.write_all(text.as_bytes()).map_err(said)?;
-    std::fs::rename(&tmp, &path).map_err(said)?;
+    write_private(&path, text).map_err(|e| format!("writing @{handle}'s guidance: {e}"))?;
     Ok(path)
+}
+
+/// An owner-only file, written whole before it's renamed into place, so a session starting meanwhile never reads half
+/// of it.
+#[cfg(unix)]
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}", std::process::id()));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn write_private(_: &Path, _: &str) -> Result<(), String> {
+    Err("owner-only files aren't there on Windows yet".into())
 }
 
 /// Windows: owner-only files aren't there yet (MB-361), so its guidance stays after the prompt.
@@ -467,6 +529,45 @@ mod tests {
         let call = ["claude", "-p", "--resume", "3b64", "--include-partial-messages", "--system-prompt-snapshot"];
         let call = a(&[&call[..], &["off", "--append-system-prompt-file", "/l/run-7.system.md"]].concat());
         assert_eq!(live, call, "only the last file is read (2.1.346): one, the call's");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_calls_turns_wait_for_no_hook_and_keep_the_persons_guards() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("voice54-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (person, file) = (dir.join("settings.json"), dir.join("run-7.system.json"));
+        let hook = |c: &str| json!([{"hooks": [{"type": "command", "command": c}]}]);
+        let ours = json!({"allowedMcpServers": [{"serverName": "pointman"}],
+                          "hooks": {"Stop": hook("node"), "PreToolUse": hook("node")}});
+        let argv = a(&["claude", "-p", "--settings", &ours.to_string()]);
+        let quick = json!([{"hooks": [{"type": "command", "command": "node", "async": true}]}]);
+
+        // no settings of theirs, or none with a turn's hooks: theirs load as ever, and ours don't hold a turn
+        for theirs in [None, Some(json!({"hooks": {"PreToolUse": hook("guard")}}))] {
+            if let Some(t) = theirs {
+                std::fs::write(&person, t.to_string()).unwrap();
+            }
+            let got = quick_turns(argv.clone(), &person, &file);
+            let set: Value = serde_json::from_str(&got[3]).unwrap();
+            assert_eq!((got.len(), &set["hooks"]["Stop"], file.exists()), (4, &quick, false));
+        }
+
+        let theirs = json!({"model": "opus", "env": {"KEY": "secret"}, "allowedMcpServers": [],
+                            "hooks": {"UserPromptSubmit": hook("slow"), "Stop": hook("slow"), "PreToolUse": hook("guard")}});
+        std::fs::write(&person, theirs.to_string()).unwrap();
+        let got = quick_turns(argv, &person, &file);
+        assert_eq!(got[3..], a(&[file.to_str().unwrap(), "--setting-sources", "project,local"]));
+        let set: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let tools = json!([hook("guard")[0], hook("node")[0]]);
+        assert_eq!(
+            set,
+            json!({"model": "opus", "env": {"KEY": "secret"}, "allowedMcpServers": [{"serverName": "pointman"}],
+                   "hooks": {"Stop": quick, "PreToolUse": tools}})
+        );
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "it may hold their keys");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// MB-897: a resident session's size, from its transcript's end: the session's own last call, not a subagent's

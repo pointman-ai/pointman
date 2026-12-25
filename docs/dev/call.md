@@ -250,6 +250,11 @@ The voice extension asks its node, with `agents = true` in its permissions, as `
   recorded, whatever a later launch passes, so the call's addition goes in only with `--system-prompt-snapshot off`
   (with `--append-system-prompt-file`). Measured on mac-m4, Claude Code 2.1.306: "NONE" without it, the added word
   with it. Off records nothing, so the agent's next run resumes as before.
+- **No turn waits for a hook** (VOICE-54: they held each answer 1.2 to 3.5 s on mac-m4). The node's own hooks for a
+  session's start, its prompts and its turns' ends run in the background. A person's hooks for those three aren't run in
+  a call: when their `~/.claude/settings.json` has any, the rest of it (their tool hooks and permissions too) goes in
+  the run's own owner-only settings file, with `--setting-sources project,local`. Their own skills and `CLAUDE.md`
+  aren't loaded in that call then.
 - **Words mid-turn.** A `say` while the agent runs a tool reaches it at that tool's result, in the same turn; one
   while it only writes waits for its turn's end, then has a turn of its own (measured, haiku, one run each).
 - **Only the extension that joined it** speaks to it, interrupts it or takes it out.
