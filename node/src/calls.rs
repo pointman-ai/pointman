@@ -118,7 +118,8 @@ impl HostEngine {
             return Ok(());
         }
         let packages = self.host.fetches_packages();
-        let models = !self.host.module_says_yes(engine::MODELS).await;
+        // no answer, on a machine that has its packages, isn't "not here": no call is refused for that (MB-1217)
+        let models = self.host.module_says(engine::MODELS).await.map_or(packages, |here| !here);
         if packages || models {
             let _ = std::fs::create_dir_all(&self.host.state_dir); // there to be measured
             let fetching = engine::room(packages, models, (self.free)(&self.host.state_dir))?;
@@ -1397,6 +1398,27 @@ mod tests {
         until("error", || core.of("CallService.CloseCall").len() == 1).await;
         let close = &core.of("CallService.CloseCall")[0];
         assert!(close["detail"].as_str().is_some_and(|d| d.contains("free some space")), "{close}");
+    }
+
+    /// MB-1217: a busy machine's models check can time out, which says nothing about what's on its disk.
+    #[tokio::test(start_paused = true)] // the check's minute passes at once
+    async fn a_models_check_with_no_answer_refuses_no_call() {
+        let Some(python) = python3() else { return };
+        let slow = host_engine("slowcheck", 0, Some(python), |_| Some(0.1));
+        let models = slow.host.root.join("pointman_voice_engine/models.py");
+        std::fs::write(models, "import time\ntime.sleep(600)").unwrap();
+        assert_eq!(slow.start().await, Ok(()));
+        assert!(started(&slow));
+        slow.host.stop();
+    }
+
+    #[tokio::test]
+    async fn models_that_arent_here_need_room() {
+        let Some(python) = python3() else { return };
+        let e = host_engine("nomodels", 3, Some(python), |_| Some(0.1));
+        let why = e.start().await.unwrap_err();
+        assert!(why.starts_with("its voice models need"), "{why}");
+        assert!(!started(&e));
     }
 
     /// The engine's stand-in: what it was asked, in order; it answers {} (or refuses `fail`'s method).

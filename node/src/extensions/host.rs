@@ -370,14 +370,18 @@ impl Host {
             && !pyenv::made(&self.state_dir.join("venv"))
     }
 
-    /// Whether `python -m <module>` of its own says yes (exits 0), run as its process is, in the environment it has;
-    /// no when it has none yet, or no answer comes in a minute.
-    pub async fn module_says_yes(&self, module: &str) -> bool {
+    /// What `python -m <module>` of its own says, run as its process is, in the environment it has: yes (exits 0) or
+    /// no (exits 3). None when it has no environment yet, fails, or gives no answer in a minute (a busy machine).
+    pub async fn module_says(&self, module: &str) -> Option<bool> {
         let python = self.launch.python.clone().unwrap_or_else(|| self.state_dir.join("venv/bin/python"));
         let mut cmd = tokio::process::Command::new(python);
         cmd.args(["-m", module]).current_dir(&self.root).env_clear().envs(self.env()).kill_on_drop(true);
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        matches!(tokio::time::timeout(Duration::from_secs(60), cmd.status()).await, Ok(Ok(s)) if s.success())
+        match tokio::time::timeout(Duration::from_secs(60), cmd.status()).await.ok()?.ok()?.code()? {
+            0 => Some(true),
+            3 => Some(false),
+            _ => None,
+        }
     }
 
     /// The Python it runs on, when it's a Python extension: the node's own for tests, else uv's for it
