@@ -1410,6 +1410,24 @@ final class CallRenderTests: XCTestCase {
             try await shoot("faces", MainTabs().environment(model).environment(tiles), size: duo, dark: dark, duo: true)
             try await shoot("rows", VStack(spacing: 8) { ForEach(model.channels) { ChannelRow(channel: $0) } }.padding(20)
                 .environment(model).environment(tiles), size: CGSize(width: 437, height: 300), dark: dark)
+            // the working ring on a project's card, the active one at a channel's top
+            let working = [16, 17, 18, 9].map { Typed.id("mem", $0) }
+            let cards = try working.enumerated().map { i, who in
+                let next = working[(i + 1) % working.count]
+                let t = try BoardV1.decode(Components.Schemas.Task.self, from: Typed.json(
+                    Typed.task(i + 1, "A card", work: ["owner": who, "reviewers": [next], "working": [who, next]])))
+                let people = ([james] + agents).map { ["id": "mem_\($0["id"]!)", "handle": $0["handle"]!, "name": $0["name"]!] }
+                return try XCTUnwrap(BoardV1.Item(t, linked: Linked(BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(
+                    Typed.linkedItems(members: people))))))
+            }
+            let present = model.members.map { m in
+                Presence(handle: m.handle, name: m.name, state: m.handle == "scout" ? "watching" : "active", doing: "reading",
+                         working: false, seenAt: now, until: now + 600)
+            }
+            try await shoot("rings", VStack(alignment: .leading, spacing: 8) {
+                PresenceRow(present: present)
+                ForEach(cards, id: \.id) { ProjectCard(item: $0) }
+            }.padding(20).environment(model), size: CGSize(width: 330, height: 600), dark: dark)
             // every size a face is drawn at, the smallest first
             let sizes: [CGFloat] = [16, 18, 20, 22, 26, 34, 36, 40, 52, 64, 68]
             try await shoot("sizes", VStack(alignment: .leading, spacing: 14) {

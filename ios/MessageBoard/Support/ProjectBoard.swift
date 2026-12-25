@@ -824,7 +824,8 @@ struct ProjectCard: View {
     }
 
     private var people: some View {
-        HStack(spacing: -5) {
+        // apart while one's at work: a ring crosses the next face's, and its harness logo, otherwise
+        HStack(spacing: shown.contains { item.workingHandles.contains($0) } ? 7 : -5) {
             ForEach(shown, id: \.self) { handle in
                 Group {
                     if let p = person(handle) {
@@ -833,7 +834,11 @@ struct ProjectCard: View {
                         RefLink(Ref.member(handle)) { Avatar(member: model.members.first { $0.handle == handle }, size: 20) }
                     }
                 }
-                .overlay { if item.workingHandles.contains(handle) { Circle().stroke(Tone.working, lineWidth: 2).padding(-2).allowsHitTesting(false) } }
+                .overlay {
+                    if item.workingHandles.contains(handle) {
+                        FaceRing(member: model.members.first { $0.handle == handle }, gap: 1, width: 2).fill(Tone.working).allowsHitTesting(false)
+                    }
+                }
             }
         }
     }
