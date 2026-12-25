@@ -173,7 +173,8 @@ def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     # a node's token reads as its machine's member, an agent (MB-549)
     node = ok(c.get(f"{BASE}/launch", headers=env["mac"]))["launch"]
     assert {e["part"] for e in node["errors"]} == set(refused)
-    assert node["me"]["me"]["handle"] == "mac" and not node.get("channels", {}).get("channels")  # (it's in none)
+    assert node["me"]["me"]["handle"] == "mac"
+    assert [ch["name"] for ch in node["channels"]["channels"]] == ["Relight", "general"]     # (those it may see)
 
 
 @pytest.mark.both_cores
