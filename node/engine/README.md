@@ -76,9 +76,14 @@ frame) never holds up listening, or another agent's turn.
 
 ## Timings
 
-Each turn logs `timing {...}` lines on stderr: `said` (the person's turn went to the agent, with `stt_ms` and
-`since_end_ms` from the end of their speech), then for the agent `first_text`, `first_sound` (with the voice's
-`took_ms`) and `turn_end`, each with `since_said_ms`.
+Each moment of a turn is one line on stderr: `timing {"call", "agent", "turn", "mark", "at", "took_ms"}`. `at` is Unix ms
+on this machine, `turn` the person's turn being answered (its caption's id, or `greeting`), `took_ms` only on `stt_done`
+and `tts_done`. The marks, in order: `speech_end` (the last voiced sound), `turn_committed`, `stt_start`, `stt_done`,
+`said` (on its way to the agent), `first_text` (`waiting`: how many turns it hadn't answered), `first_sentence`,
+`tts_start` and `tts_done` (each sentence), `first_sound` (the first packet sent), `turn_end`; and `filler` for a set
+line. `agent` is there from `said` on. No line has any words.
+
+`scripts/call_timings.py [call_27]` turns a call's log into a table, a row a turn, its stages' medians slowest first.
 
 ## Tests
 

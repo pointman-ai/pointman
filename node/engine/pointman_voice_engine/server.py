@@ -172,7 +172,8 @@ class NodeHost:
         pass
 
     def log(self, line):
-        print(line, file=sys.stderr, flush=True)
+        sys.stderr.write(line + "\n")   # in one write: print's two let threads' lines run together
+        sys.stderr.flush()
 
 
 class Server:
