@@ -325,6 +325,7 @@ struct CallFaces: View {
         ViewThatFits(in: .horizontal) {                               // centred while they fit, else a row that scrolls
             row
             ScrollView(.horizontal, showsIndicators: false) { row }
+                .scrollClipDisabled()                                 // a ring's glow and a mark go past the row's edge
         }
         .animation(.smooth(duration: 0.25), value: members)
         .animation(.smooth(duration: 0.25), value: busy)
