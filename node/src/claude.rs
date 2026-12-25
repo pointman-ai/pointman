@@ -316,7 +316,14 @@ fn quick_turns(argv: Vec<String>, person: &Path, file: &Path) -> Vec<String> {
         hooks.retain(|event, _| !TURN_HOOKS.contains(&event.as_str()));
     }
     for (key, value) in ours.as_object().into_iter().flatten().filter(|(k, _)| *k != "hooks") {
-        all[key] = value.clone();
+        // (their MCP servers allowed and denied, joined with ours as Claude Code joins its sources' lists)
+        match (all.get_mut(key).and_then(Value::as_array_mut), value.as_array()) {
+            (Some(both), Some(more)) => {
+                let new: Vec<Value> = more.iter().filter(|v| !both.contains(v)).cloned().collect();
+                both.extend(new);
+            }
+            _ => all[key] = value.clone(),
+        }
     }
     for (event, groups) in ours["hooks"].as_object().into_iter().flatten() {
         let mut both = all["hooks"][event].as_array().cloned().unwrap_or_default();
@@ -563,7 +570,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (person, file) = (dir.join("settings.json"), dir.join("run-7.system.json"));
         let hook = |c: &str| json!([{"hooks": [{"type": "command", "command": c}]}]);
-        let ours = json!({"allowedMcpServers": [{"serverName": "pointman"}],
+        let server = |n: &str| json!({"serverName": n});
+        let ours = json!({"allowedMcpServers": [server("pointman")], "deniedMcpServers": [server("a"), server("b")],
                           "hooks": {"Stop": hook("node"), "PreToolUse": hook("node")}});
         let argv = a(&["claude", "-p", "--settings", &ours.to_string()]);
         let quick = json!([{"hooks": [{"type": "command", "command": "node", "async": true}]}]);
@@ -578,7 +586,7 @@ mod tests {
             assert_eq!((got.len(), &set["hooks"]["Stop"], file.exists()), (4, &quick, false));
         }
 
-        let theirs = json!({"model": "opus", "env": {"KEY": "secret"}, "allowedMcpServers": [],
+        let theirs = json!({"model": "opus", "env": {"KEY": "secret"}, "deniedMcpServers": [server("theirs"), server("a")],
                             "hooks": {"UserPromptSubmit": hook("slow"), "Stop": hook("slow"), "PreToolUse": hook("guard")}});
         std::fs::write(&person, theirs.to_string()).unwrap();
         let got = quick_turns(argv.clone(), &person, &file);
@@ -594,7 +602,8 @@ mod tests {
         let tools = json!([hook("guard")[0], hook("node")[0]]);
         assert_eq!(
             set,
-            json!({"model": "opus", "env": {"KEY": "secret"}, "allowedMcpServers": [{"serverName": "pointman"}],
+            json!({"model": "opus", "env": {"KEY": "secret"}, "allowedMcpServers": [server("pointman")],
+                   "deniedMcpServers": [server("theirs"), server("a"), server("b")],
                    "hooks": {"Stop": quick, "PreToolUse": tools}})
         );
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "it may hold their keys");
