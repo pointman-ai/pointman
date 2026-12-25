@@ -551,13 +551,37 @@ def _claim(conn, member_id: int, items: list[dict]) -> bool:
     return not board.channel_in_hand(conn, member_id, [i["id"] for i in items])
 
 
+def tags_in_call(conn, member_id: int, run: int, items: list[dict]) -> list[dict]:
+    """Those of an agent's waiting posts its call's live session is told of (VOICE-55): ones that tag it, by a person
+    who's in a live call with it now, each once. They stay in its inbox, as all its posts do until the call ends."""
+    people = {r[0] for r in conn.execute("""SELECT p.handle FROM call_members a JOIN calls c ON c.id = a.call_id
+                                            JOIN call_members o ON o.call_id = c.id AND NOT o.agent
+                                            JOIN members p ON p.id = o.member_id
+                                            WHERE a.member_id = ? AND c.state = 'live'""", (member_id,))}
+    tags = [i for i in items if i.get("why") == "mention" and i["author"] in people]
+    told = {r[0] for r in conn.execute("""SELECT post_id FROM requests WHERE member_id = ? AND kind = 'agent.prompt'
+                                          AND CAST(params AS json)->>'run_id' = ?""", (member_id, str(run)))} if tags else ()
+    return [i for i in tags if i["id"] not in told]
+
+
+def answered_in_call(conn, member_id: int, post: dict) -> bool:
+    """Whether the agent was told of this tag in a call and has replied in its thread since: the end of the call doesn't
+    wake it for that one again. A post elsewhere doesn't count: a tag never answered is worse than a second wake."""
+    return conn.execute("""SELECT 1 FROM requests q JOIN messages t ON t.id = q.post_id
+                           JOIN agent_runs r ON r.id = CAST(CAST(q.params AS json)->>'run_id' AS bigint)
+                           WHERE q.member_id = ? AND q.post_id = ? AND q.kind = 'agent.prompt' AND q.status = 'done'
+                           AND r.call_pane IS NOT NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.author_id = q.member_id
+                           AND m.in_thread = COALESCE(t.in_thread, t.id) AND m.id > t.id AND m.deleted = 0) LIMIT 1""",
+                        (member_id, post["id"])).fetchone() is not None
+
+
 def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
          recheck: list[float] | None = None) -> list[tuple[str, str, int]]:
     """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
     it queued: (handle, kind, request id). `recheck` gets when a post held for a channel (held) can go. `daemons`:
     the machines' own members (@mac, @linux: a node token's), whose posts wake as anyone's do and aren't counted
     by the loop guard. They were skipped: @editor never heard @linux's deliveries or @mac's job notices (PFE-20)."""
-    from .wake_prompts import PROMPT_ITEMS, prompt_v4, resident_prompt
+    from .wake_prompts import PROMPT_ITEMS, call_tag, prompt_v4, resident_prompt
 
     done: list[tuple[str, str, int]] = []
     now = time.time()
@@ -580,6 +604,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             if recheck is not None:
                 recheck.append(until)
         waiting = [{**i, "skip": True} if i["id"] in offered else i for i in waiting]    # (only confirmed are left)
+        waiting = [{**i, "skip": True} if i.get("why") == "mention" and answered_in_call(conn, m["id"], i) else i
+                   for i in waiting]
         if row is None:
             # first sight: a backlog doesn't wake it, but what was posted for it since it was made does: a
             # /spawn's hello with its task is posted as it's set up, before core has seen it (MB-349: the
@@ -624,6 +650,14 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             # one run at a time: posts from every thread go into the one going. One being stopped gets
             # nothing more: what's new waits for its next run. Nor does a live session's, in a voice call
             # (VOICE-6; James, 17032 [17048]): the call is its person's, and what's new wakes it once the call ends
+            # Only that someone in the call with it tagged it goes in, as one line (VOICE-55)
+            if running["status"] == "running" and running["call_pane"]:
+                for i in tags_in_call(conn, m["id"], running["id"], items):
+                    # (its inbox and place don't move: a node that refuses it changes nothing)
+                    rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
+                                                        "channel": i["channel_id"], "text": call_tag(i),
+                                                        "person": person_of(i)}, a.get("machine"), m["id"], i["id"])
+                    done.append((handle, "agent.prompt", rid))
             if running["status"] != "running" or running["call_pane"]:
                 continue
             with db.transaction(conn):

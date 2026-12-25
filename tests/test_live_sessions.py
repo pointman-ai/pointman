@@ -10,6 +10,7 @@ from messageboard.server import board, db, names, spawning
 from messageboard.typed import jobparams
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  (world is a fixture)
+from tests.test_board import call as call_tool
 from tests.test_harnesses import FULL
 from tests.test_server import make_token
 
@@ -345,6 +346,51 @@ def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
     assert {k: wake[k] for k in same} == {k: call[k] for k in same}
     node.finish(wake["run_id"])
     node.quiet()                                            # each post woke it once
+
+
+def test_a_tag_by_someone_in_the_call_goes_into_it_and_nothing_else_does(world):
+    """VOICE-55: one line, to the call's own run, for a tag by a person who's in the call; a tag by anyone else, and
+    any other post of theirs, waits for the call's end. One the agent answered in its thread doesn't wake it again;
+    one it was told of but didn't answer does, whatever else it posted in the channel."""
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    olive = make_token(data, "olive", "member", "human")
+    scene = make_token(data, "scene", "member", "agent")
+    ch = general(http, james)
+    call = live(http, mac, "scene", call_pane(data), ch).json()
+    early = post(http, james, ch, "@scene before the call has him in it")
+    node.quiet()
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
+                        for h in ("james", "scene"))
+            cid = conn.execute(f"""INSERT INTO calls (workspace_id, channel_id, machine_id, state, started_by,
+                                                     started_at, updated_at, agents)
+                                  VALUES (1, ?, {names.machine_number(conn, 'studio')}, 'live', ?, ?, ?, '[]') RETURNING id""",
+                               (ch, mid, time.time(), time.time())).fetchone()[0]
+            for member, agent in ((mid, False), (sid, True)):
+                conn.execute("INSERT INTO call_members (call_id, member_id, agent, joined_at, muted, hand) "
+                             f"VALUES (?, ?, {agent}, ?, false, false)", (cid, member, time.time()))
+    finally:
+        conn.close()
+    held = post(http, olive, ch, "@scene from someone who isn't in the call")
+    told = node.take("agent.prompt")["params"]          # the tag that waited: he's in the call now
+    assert (told["run_id"], told["handle"], told["person"]) == (call["run_id"], "scene", "james")
+    assert f"pointman://post/{early['id']}" in told["text"] and "before the call" not in told["text"]
+    tag = post(http, james, ch, "@scene the barn's light")
+    assert f"@james, who's in this call, just tagged you in “general” (channel {ch}): pointman://post/{tag['id']}" \
+        in node.take("agent.prompt")["params"]["text"]
+    plain = post(http, james, ch, "no tag in this one")
+    node.quiet()                                            # each tag once; olive's, and the plain post, wait
+    assert not call_tool(http, scene, "create_post", in_thread=f"post_{tag['id']}", blocks=["The barn's light is on"])[1]
+    assert not call_tool(http, scene, "create_post", channel=ch, blocks=["Something else"])[1]
+    node.finish(call["run_id"])
+    wake = node.take("agent.wake")["params"]
+    woken = [i for i in (early, held, tag) if f"[{i['id']}] mention" in wake["prompt"]]
+    assert woken == [early, held], wake["prompt"]
+    assert plain["id"] > tag["id"]
+    node.finish(wake["run_id"])
+    node.quiet()
 
 
 def test_a_person_stops_a_call_as_any_run(world):

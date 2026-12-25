@@ -225,12 +225,18 @@ oldest first, each with its thread so far (thanks alone left out; the last 5,000
  "voice": "af_heart", "voice_speed": 1.0, "prompt": "You are @scene on Pointman … joining a voice call. …"}
 ```
 
-**The waker** (James's pick 6, [17048]): nothing goes into a call. While an agent's running run has a
-`call_pane`, its new posts wait: no `agent.prompt`, no new run. The node ends the run as any run (`PATCH
+**The waker** (James's pick 6, [17048]): nothing goes into a call but one line for a tag by a person who's in it
+(below). While an agent's running run has a `call_pane`, its new posts wait: no other `agent.prompt`, no new run. The node ends the run as any run (`PATCH
 …/runs/{id}`), and what waited then wakes the agent as usual, in the same session. A person's Stop
 (`…/runs/{run}/stop`) sends `agent.stop` to its node as for any run; another call waits until the stop is done.
 - A live run that fails doesn't drop a freshly spawned agent that hasn't posted (`spawning.never_started`): in a
   call it speaks rather than posts, so a failure there isn't one that never got going.
+
+**A tag during the call** (VOICE-55): when a person in the live call with the agent @mentions it in any channel, core
+sends one `agent.prompt` naming the call's own run: who tagged it, the channel and the post's link, never its words. The
+node says it to the live session as people's words are said. Everyone else's tags, and every other post, DMs and replies
+too, wait for the call's end. A tag stays in the inbox as well, and wakes the agent after the call unless the agent
+has replied in the tag's own thread; a post elsewhere in the channel doesn't count.
 
 ### On the node: what the extension calls
 
