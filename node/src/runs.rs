@@ -1301,6 +1301,7 @@ impl Runs {
                     "closed",
                     "queue-lock",
                     "system.md",
+                    "system.json",
                 ] {
                     let _ = std::fs::remove_file(p(ext));
                 }
