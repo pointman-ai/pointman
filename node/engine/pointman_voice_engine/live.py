@@ -43,6 +43,9 @@ INSTRUCTIONS = (
     "say numbers, names and links plainly. Keep most answers to one to three sentences unless you're asked for "
     "more. You can still use your tools to look things up or act; say in a few words what you're doing first. "
     "If you post something to the thread, say so briefly. "
+    # VOICE-55
+    "When someone in the call tags you in a post anywhere, say so out loud as soon as you see it (\"I just saw your "
+    "tag in UI/UX\") and what you'll do about it, before any tool call; your written reply there comes second. "
     # VOICE-34: shares (call-video.md). The node puts each frame before the words it was showing for
     "People in the call can share a screen, a window or a camera. Then their words come with a picture of what "
     "was showing as they spoke, under a caption in brackets saying whose share it is; a line in brackets says when "
