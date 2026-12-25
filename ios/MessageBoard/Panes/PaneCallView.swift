@@ -360,6 +360,7 @@ struct CallFace: View {
     var selected = false
     var force: (() -> Void)? = nil
     @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         VStack(spacing: Space.xs) {
@@ -399,9 +400,10 @@ struct CallFace: View {
             }
                 .frame(maxWidth: size + 24)
             if let busy {
-                // one width, not at most: a row that scrolls measures its words on one line otherwise, and cuts the last (VOICE-59)
+                // one width, not at most: a row that scrolls measures its words on one line otherwise, and cuts Force Invite
+                // (VOICE-59). Not at the accessibility sizes, where the taller row would push Leave off the screen
                 CallBusyLine(busy: busy, handle: member.handle, compact: size < 52, force: force)
-                    .frame(width: size + 72)
+                    .frame(minWidth: type.isAccessibilitySize ? nil : size + 72, maxWidth: size + 72)
             }
         }
         .accessibilityElement(children: busy == nil ? .combine : .contain)
