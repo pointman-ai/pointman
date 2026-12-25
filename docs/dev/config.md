@@ -5,7 +5,7 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml                     each machine's: node.keep_awake.* (MB-577, MB-781), node.disk_warn_gb and node.disk_fail_gb (MB-746), node.live_posts (MB-1206); node.terminal.default, the allowlist (MB-368)
+node.toml                     each machine's: node.keep_awake.* (MB-577, MB-781), node.disk_warn_gb and node.disk_fail_gb (MB-746), node.live_posts (MB-1206), node.calls_warm (MB-1211); node.terminal.default, the allowlist (MB-368)
 extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
@@ -230,6 +230,7 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 | `node.keep_awake.display` | true, false | false | Keep the display awake too |
 | `node.keep_awake.session.*` | `awake`, `until`, `by`, `why` | none | Over the mode for a while: `awake = true` holds, `false` lets it sleep, until `until` (a TOML date and time), when the node removes it |
 | `node.live_posts` | true, false | true | A Claude Code run here sends the words of each post it's writing to the apps showing that thread ([stream.md](stream.md#drafts), MB-1206); `pointman config set node.live_posts false` turns it off, from the next run on |
+| `node.calls_warm` | installed, always, never | installed | When the calls' engine starts with the node, so the first call here needn't wait for it: when it has been downloaded here before; always, downloading it first (several GB); or never. Else it starts at the first call this node hosts. Read as the node starts (MB-1211, [calls.md](calls.md)) |
 
 - **Defined in proto:** the keys are NodeSettings's fields (`proto/pointman/v1/node_settings.proto`, MB-780): each
   one's comment is its notes in the file and in `pointman config list --docs`, `(pointman.v1.setting).default` its

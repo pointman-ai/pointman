@@ -1472,9 +1472,12 @@ async fn run(a: RunArgs) -> Result<()> {
         // and agents join voice calls through it (VOICE-6), those on other machines through core (VOICE-23)
         x.set_live(call_relay.clone());
         x.set_sight(sight.clone());
-        // and it hosts calls, with the engine built into it (VOICE-16), warm from the start on a node of its own
-        // config (a test's starts it at its first call)
-        x.start_calls(own_config);
+        // and it hosts calls, with the engine built into it (VOICE-16), started with the node as node.toml's
+        // `calls_warm` says on a node of its own config (a test's starts it at its first call)
+        x.start_calls(match own_config {
+            true => nodetoml::read(&nodetoml::path()).ok().and_then(|t| t.calls_warm).unwrap_or_default(),
+            false => nodetoml::CallsWarm::Never,
+        });
         x.start();
         // the seals of the vault it keeps, in step with core, and their uses journalled to it (MB-730)
         x.follow_vault(vault_stop);

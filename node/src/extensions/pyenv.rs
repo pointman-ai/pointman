@@ -20,6 +20,12 @@ fn version(runtime: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("runtime {runtime:?} isn't python3.x"))
 }
 
+/// Whether `env_dir` is an environment made here before, from this lockfile or an older one (whose sync downloads only
+/// what changed).
+pub fn made(env_dir: &Path) -> bool {
+    env_dir.join("bin/python").is_file() && env_dir.join(SYNCED).is_file()
+}
+
 /// The Python an extension in `root` runs on: with a lockfile, `env_dir`, synced from it when it isn't
 /// already (the stamp in it says which lockfile it was made from), else uv's for its version. uv runs in
 /// `scratch`, a folder of the node's, so it never takes up a project or environment it happens to be in.
