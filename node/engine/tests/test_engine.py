@@ -4,6 +4,7 @@ A mic packet is 20 ms: b"S" is speech, b"." silence. Speech to text answers what
 Each 480 samples of an agent's voice is one packet down.
 """
 
+import json
 import threading
 import time
 import unittest
@@ -133,6 +134,35 @@ class EngineTests(unittest.TestCase):
         self.assertIn({"kind": "speaking", "handle": "james", "on": True}, self.host.kinds("speaking"))
         self.assertTrue(any('"mark": "said"' in l for l in self.host.lines))
         del seq
+
+    def test_a_turns_every_moment_is_logged_in_order_without_its_words(self):
+        def marks(turn):
+            got = [json.loads(l.removeprefix("timing ")) for l in list(self.host.lines) if l.startswith("timing ")]
+            return [r for r in got if r["turn"] == turn]
+        seq = self.agent("Hi James.")
+        self.assertTrue(wait(lambda: "first_sound" in [r["mark"] for r in marks("greeting")]))
+        self.talk(0.8)
+        self.talk(0.7, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        self.agent("Three things are open.", start=seq)
+        want = ["speech_end", "turn_committed", "stt_start", "stt_done", "said", "first_text", "first_sentence",
+                "tts_start", "tts_done", "first_sound"]
+        self.assertTrue(wait(lambda: set(want) <= {r["mark"] for r in marks("james-t1")}))
+        at = {r["mark"]: r["at"] for r in marks("james-t1")}
+        self.assertEqual([at[m] for m in want], sorted(at[m] for m in want))
+        self.assertIn("turn_end", at)
+        lines = " ".join(l for l in self.host.lines if l.startswith("timing "))
+        self.assertNotIn(self.spoken, lines)
+        self.assertNotIn("Three things", lines)
+
+    def test_words_said_while_it_answers_are_timed_as_their_own_turn(self):
+        call = self.engine.calls["call-1"]
+        a = call.agents["run_research"]
+        self.agent("Hi.", turn=False)
+        call.said("james", "and another thing", "james-t7")
+        self.assertEqual(a.asked, "greeting")
+        self.engine.agents_event("run_research", 1, "turn", {"text": "", "interrupted": False})
+        self.assertEqual(a.asked, "james-t7")
 
     def test_an_agent_invited_into_a_seated_call_joins_now_and_is_greeted(self):
         self.engine.invite("call-1", ["research", "design"])
