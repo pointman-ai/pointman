@@ -1408,6 +1408,8 @@ final class CallRenderTests: XCTestCase {
             tiles.show(channel: 7)
             model.paths[.board] = []
             try await shoot("faces", MainTabs().environment(model).environment(tiles), size: duo, dark: dark, duo: true)
+            try await shoot("rows", VStack(spacing: 8) { ForEach(model.channels) { ChannelRow(channel: $0) } }.padding(20)
+                .environment(model).environment(tiles), size: CGSize(width: 437, height: 300), dark: dark)
             // every size a face is drawn at, the smallest first
             let sizes: [CGFloat] = [16, 18, 20, 22, 26, 34, 36, 40, 52, 64, 68]
             try await shoot("sizes", VStack(alignment: .leading, spacing: 14) {
