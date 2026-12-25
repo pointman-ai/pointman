@@ -38,7 +38,7 @@ node and an extension do (call.md meanings and shapes): a pane or a live session
 |---|---|
 | `pane.mic` | `{pane, seq, capturedMs, opus}`: one 16 kHz Opus packet, base64. `capturedMs` is the device's clock: the engine maps it onto this machine's by the smallest arrival-minus-captured seen on that pane |
 | `agents.text` | `{live, seq, text}` |
-| `agents.tool` | `{live, seq, name, state: "STATE_START" \| "STATE_END"}` |
+| `agents.tool` | `{live, seq, name, state: "STATE_START" \| "STATE_END", id, text}`: a second start, with `text`, comes once the call is whole. The engine uses `name` and `state` only |
 | `agents.turn` | `{live, seq, text, interrupted}` |
 | `agents.left` | `{live, seq, reason, error}` |
 

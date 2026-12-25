@@ -862,7 +862,7 @@ class AgentsTextRequest(_message.Message):
     def __init__(self, live: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AgentsToolRequest(_message.Message):
-    __slots__ = ("live", "seq", "name", "state")
+    __slots__ = ("live", "seq", "name", "state", "id", "text")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[AgentsToolRequest.State]
@@ -875,11 +875,15 @@ class AgentsToolRequest(_message.Message):
     SEQ_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
     live: _refs_pb2.RunRef
     seq: int
     name: str
     state: AgentsToolRequest.State
-    def __init__(self, live: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., name: _Optional[str] = ..., state: _Optional[_Union[AgentsToolRequest.State, str]] = ...) -> None: ...
+    id: str
+    text: str
+    def __init__(self, live: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., name: _Optional[str] = ..., state: _Optional[_Union[AgentsToolRequest.State, str]] = ..., id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AgentsTurnRequest(_message.Message):
     __slots__ = ("live", "seq", "text", "interrupted")

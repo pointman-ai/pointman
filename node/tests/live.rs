@@ -102,6 +102,8 @@ def old(meth, p):
     if meth == "agents.tool":
         o["name"] = p.get("name", "")
         o["state"] = p.get("state", "").replace("STATE_", "").lower()
+        o["id"] = p.get("id", "")
+        if p.get("text"): o["text"] = p["text"]
     if meth == "agents.turn":
         o["text"] = p.get("text", "")
         o["interrupted"] = bool(p.get("interrupted"))
@@ -508,6 +510,7 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
             ("agents.text", json!("Hi ")),
             ("agents.text", json!("James.")),
             ("agents.tool", json!("Read")),
+            ("agents.tool", json!("Read notes.md")),
             ("agents.tool", json!("Read")),
             ("agents.turn", json!("Hi James.")),
             ("agents.text", json!("One, ")),
@@ -520,8 +523,10 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     let seqs: Vec<u64> = said.iter().map(|(_, p)| p["seq"].as_u64().unwrap()).collect();
     assert_eq!(seqs[..3], [0, 1, 2]);
     assert!(said.iter().all(|(_, p)| p["live"] == 77));
-    assert_eq!((said[2].1["state"].as_str(), said[3].1["state"].as_str()), (Some("start"), Some("end")));
-    assert_eq!((said[4].1["interrupted"].as_bool(), said[6].1["interrupted"].as_bool()), (Some(false), Some(true)));
+    let states: Vec<Option<&str>> = said[2..5].iter().map(|(_, p)| p["state"].as_str()).collect();
+    assert_eq!(states, [Some("start"), Some("start"), Some("end")], "as it's written, once it runs, its result");
+    assert!(said[2..5].iter().all(|(_, p)| p["name"] == "Read" && p["id"] == "toolu_1"), "{said:?}");
+    assert_eq!((said[5].1["interrupted"].as_bool(), said[7].1["interrupted"].as_bool()), (Some(false), Some(true)));
     // what went into its input: no first message, then the says and the interrupt
     let input = std::fs::read_to_string(bin.join("input")).unwrap();
     let lines: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();

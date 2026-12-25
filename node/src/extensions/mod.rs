@@ -900,17 +900,33 @@ impl Extensions {
         let left_call = hosted.as_ref().map(|(h, _)| Arc::downgrade(h));
         let out: crate::runs::LiveOut = Arc::new(move |note: crate::runs::LiveNote| {
             use crate::runs::LiveNote;
+            use crate::types::pointman::extension::v1::agents_tool_request;
+            let call = left_call.as_ref().and_then(|h| h.upgrade());
             match note {
                 LiveNote::Text(n) => host.notify(&n),
-                LiveNote::Tool(n) => host.notify(&n),
-                LiveNote::Turn(n) => host.notify(&n),
+                LiveNote::Tool(n) => {
+                    if let (Some(h), Some(live)) = (&call, wire::run_number(&n.live)) {
+                        match n.state.as_known() {
+                            Some(agents_tool_request::State::STATE_END) => h.agent_stepped(live, Some(&n.id)),
+                            _ => h.agent_steps(live, &n.id, &n.text),
+                        }
+                    }
+                    host.notify(&n)
+                }
+                LiveNote::Turn(n) => {
+                    // a turn cut off may leave a tool with no result
+                    if let (Some(h), Some(live)) = (&call, wire::run_number(&n.live)) {
+                        h.agent_stepped(live, None);
+                    }
+                    host.notify(&n)
+                }
                 LiveNote::Left(n) => {
                     if let Some(live) = wire::run_number(&n.live) {
                         lives.lock().unwrap().remove(&live);
                         if let Some(s) = &sight {
                             s.left(live);
                         }
-                        if let Some(h) = left_call.as_ref().and_then(|h| h.upgrade()) {
+                        if let Some(h) = &call {
                             h.agent_left(live);
                         }
                     }

@@ -17,8 +17,9 @@
 //!   over and the first closes ("Switch here", [21491]). Agents stay in when the pane they joined on goes; they leave
 //!   when the call ends.
 //! - **The devices** hear the node's events (call.md): `joined` and `left`, `floor`, `block` and `ended`, and on each
-//!   pane's first path (and every path after none) a replay: `members`, each `block` showing, `floor`, then `speaking`
-//!   for anyone talking. Captions and `speaking` are the engine's.
+//!   pane's first path (and every path after none) a replay: `members`, each `block` showing and each agent's
+//!   newest `step`s (what its tools do, in a few words) in the order they first came, `floor`, then `speaking` for
+//!   anyone talking. Captions and `speaking` are the engine's.
 //! - **To core**, in order, one call at a time: ReportCall with everyone in at each change (the first, with nobody,
 //!   makes the call live), CaptionCall with each final caption once (the engine sends one to every seat), and
 //!   CloseCall with EMPTY when its last person goes or none has come by call.start's `wait_for_people` (60 s unset;
@@ -61,6 +62,8 @@ pub const SHARE_WITHIN: Duration = Duration::from_secs(15);
 const ENGINE_WAIT: Duration = Duration::from_secs(30);
 /// Blocks kept for a replay, the newest (each replaces one with its id).
 const SHOWN_KEPT: usize = 32;
+/// Each agent's steps kept for a replay, the newest.
+const STEPS_KEPT: usize = 20;
 /// A call pane's sound (call.md): the voices down at 24 kHz, the mic up at 16 kHz, Opus, mono.
 pub fn shape() -> Value {
     json!({"down": {"codec": "opus", "rate": 24000, "channels": 1}, "up": {"codec": "opus", "rate": 16000, "channels": 1}})
@@ -253,8 +256,12 @@ struct Hosting {
     agents: BTreeMap<String, Agent>,
     /// raised hands, in the order they went up
     hands: Vec<String>,
-    /// the blocks showing, oldest first: (its id, its `block` event)
-    shown: Vec<(String, Value)>,
+    /// the blocks showing: (when it first came, by `came`; its id; its `block` event)
+    shown: Vec<(u64, String, Value)>,
+    /// each agent's newest steps, oldest first: (when it came, by `came`; its `step` event). In memory only
+    steps: Vec<(u64, Value)>,
+    /// counts the blocks and steps, so a replay has them in the order they came
+    came: u64,
     speaking: BTreeSet<String>,
     /// final captions sent to core, by id
     captioned: HashSet<String>,
@@ -306,6 +313,30 @@ impl Hosting {
 
     fn floor_event(&self) -> Value {
         json!({"kind": "floor", "hands": self.hands})
+    }
+
+    /// The place of the next block or step.
+    fn next(&mut self) -> u64 {
+        self.came += 1;
+        self.came
+    }
+
+    /// An agent's steps still going (one, by its id, or all) end: their `step` events.
+    fn end_steps(&mut self, handle: &str, id: Option<&str>) -> Vec<Value> {
+        let going =
+            |e: &&mut Value| e["handle"] == handle && e["state"] == "start" && id.is_none_or(|id| e["id"] == id);
+        let ended = self.steps.iter_mut().map(|(_, e)| e).filter(going);
+        ended
+            .map(|e| {
+                e["state"] = json!("end");
+                e.clone()
+            })
+            .collect()
+    }
+
+    /// The agent whose live session is `live`.
+    fn agent_of(&self, live: i64) -> Option<String> {
+        self.agents.iter().find(|(_, a)| a.live == live).map(|(h, _)| h.clone())
     }
 
     /// Every seat's sound, for an event to all of them.
@@ -510,6 +541,8 @@ impl Hosted {
                     agents: BTreeMap::new(),
                     hands: vec![],
                     shown: vec![],
+                    steps: vec![],
+                    came: 0,
                     speaking: BTreeSet::new(),
                     captioned: HashSet::new(),
                     ever: false,
@@ -596,8 +629,13 @@ impl Hosted {
                 }
             };
             let e = json!({"kind": "block", "handle": by, "block": block, "post": post});
-            c.shown.retain(|(b, _)| *b != bid);
-            c.shown.push((bid, e.clone()));
+            match c.shown.iter_mut().find(|(_, b, _)| *b == bid) {
+                Some(was) => was.2 = e.clone(),
+                None => {
+                    let n = c.next();
+                    c.shown.push((n, bid, e.clone()));
+                }
+            }
             events.push(e);
         }
         let over = c.shown.len().saturating_sub(SHOWN_KEPT);
@@ -857,7 +895,10 @@ impl Hosted {
         let shown = c.shares.newest_of_each();
         let mut replay = vec![c.members_event()];
         replay.extend(shown.iter().map(|(a, _)| share_event(a, true)));
-        replay.extend(c.shown.iter().map(|(_, e)| e.clone()));
+        let mut came: Vec<(u64, &Value)> = c.shown.iter().map(|(n, _, e)| (*n, e)).collect();
+        came.extend(c.steps.iter().map(|(n, e)| (*n, e)));
+        came.sort_by_key(|(n, _)| *n);
+        replay.extend(came.into_iter().map(|(_, e)| e.clone()));
         replay.push(c.floor_event());
         replay.extend(c.speaking.iter().map(|h| json!({"kind": "speaking", "handle": h, "on": true})));
         drop(calls);
@@ -961,13 +1002,50 @@ impl Hosted {
         let Some((call, c)) = calls.iter_mut().find(|(_, c)| c.agents.values().any(|a| a.live == live)) else {
             return;
         };
-        let Some(handle) = c.agents.iter().find(|(_, a)| a.live == live).map(|(h, _)| h.clone()) else { return };
+        let Some(handle) = c.agent_of(live) else { return };
         c.agents.remove(&handle);
+        let ended = c.end_steps(&handle, None);
         let _ = c.reports.send(Report::State);
         let (call, sounds) = (call.clone(), c.sounds());
         drop(calls);
         info!("call {call}: @{handle} left (live {live})");
+        for e in &ended {
+            tell(&sounds, e);
+        }
         tell(&sounds, &json!({"kind": "left", "handle": handle, "role": "agent"}));
+    }
+
+    /// An agent's tool runs: every device hears its `step`. A call still being written has no `text` yet, and isn't one.
+    pub fn agent_steps(&self, live: i64, id: &str, text: &str) {
+        if id.is_empty() || text.is_empty() {
+            return;
+        }
+        let mut calls = self.calls.lock().unwrap();
+        let Some((c, handle)) = calls.values_mut().find_map(|c| c.agent_of(live).map(|h| (c, h))) else { return };
+        let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let e = json!({"kind": "step", "id": id, "handle": handle, "text": text, "state": "start", "at": at});
+        let n = c.next();
+        c.steps.push((n, e.clone()));
+        if c.steps.iter().filter(|(_, s)| s["handle"] == handle).count() > STEPS_KEPT {
+            if let Some(oldest) = c.steps.iter().position(|(_, s)| s["handle"] == handle) {
+                c.steps.remove(oldest);
+            }
+        }
+        let sounds = c.sounds();
+        drop(calls);
+        tell(&sounds, &e);
+    }
+
+    /// An agent's tool is done (`id`), or its turn is, so any of its still going are: each `step` again, ended.
+    pub fn agent_stepped(&self, live: i64, id: Option<&str>) {
+        let mut calls = self.calls.lock().unwrap();
+        let Some((c, handle)) = calls.values_mut().find_map(|c| c.agent_of(live).map(|h| (c, h))) else { return };
+        let ended = c.end_steps(&handle, id);
+        let sounds = c.sounds();
+        drop(calls);
+        for e in &ended {
+            tell(&sounds, e);
+        }
     }
 
     /// One of the engine's events on a hosted call's pane, after its paths: a final caption goes to core once (the
@@ -1681,6 +1759,86 @@ mod tests {
         // and a job for a call it no longer hosts
         let out = r.hosted.perform(&job("call.show", json!({"call": {"id": "call_7"}, "blocks": []}))).await;
         assert_eq!(out.status, "failed");
+    }
+
+    /// An agent's tools show on every device as they run and end; one that joins late gets the newest 20 of each
+    /// agent's among the blocks, in the order they came.
+    #[tokio::test]
+    async fn an_agents_steps_show_as_they_go_and_replay_among_the_blocks() {
+        let r = rig(ALONE);
+        r.hosted.perform(&start_job()).await;
+        let (p1, p2) = (pane("pane_1"), pane("pane_2"));
+        r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
+        r.hosted.viewers("pane_1", 1);
+        r.hosted.opened("call_7", "pane_2", "cairn", p2.clone()).unwrap();
+        r.hosted.viewers("pane_2", 1);
+        r.hosted.agent_joined("pane_1", "scout", 41);
+        r.hosted.agent_joined("pane_1", "design", 42);
+        let steps = |p: &Arc<CallPane>| -> Vec<Value> {
+            p.held_for_test().into_iter().filter(|e| e["kind"] == "step").collect()
+        };
+
+        r.hosted.agent_steps(41, "t1", ""); // still being written
+        r.hosted.agent_steps(99, "t1", "Read a file"); // nobody's here
+        assert!(steps(&p1).is_empty());
+        r.hosted.agent_steps(41, "t1", "Read build.log");
+        r.hosted.agent_stepped(41, Some("t1"));
+        r.hosted.agent_stepped(41, Some("t1")); // ended already: said once
+        for p in [&p1, &p2] {
+            let got = steps(p);
+            assert_eq!(got.len(), 2, "{got:?}");
+            let at = got[0]["at"].as_u64().unwrap();
+            assert!(at > 1_700_000_000_000, "Unix time in ms: {at}");
+            let step = |state: &str| json!({"kind": "step", "id": "t1", "handle": "scout", "text": "Read build.log", "state": state, "at": at});
+            assert_eq!(got, [step("start"), step("end")], "its end has its start's time");
+        }
+
+        let show = |id: &str| {
+            job(
+                "call.show",
+                json!({"call": {"id": "call_7"}, "post": {"id": "post_12"}, "by": {"name": "scout"},
+                "blocks": [{"id": id, "text": {"markdown": "the plan"}}]}),
+            )
+        };
+        r.hosted.perform(&show("block_1")).await;
+        r.hosted.agent_steps(42, "d1", "Ran a command");
+        r.hosted.perform(&show("block_2")).await;
+        r.hosted.perform(&show("block_1")).await; // replaced where it was
+
+        // a turn cut off ends what the agent had going, and only that agent's
+        r.hosted.agent_steps(41, "t2", "Searched the code");
+        r.hosted.agent_stepped(41, None);
+        let last = steps(&p1).pop().unwrap();
+        assert_eq!((&last["id"], &last["state"]), (&json!("t2"), &json!("end")));
+
+        let late = |name: &str| {
+            let p = pane(name);
+            r.hosted.opened("call_7", name, "james", p.clone()).unwrap();
+            r.hosted.viewers(name, 1);
+            let ids = |e: &Value| e["block"]["id"].as_str().or(e["id"].as_str()).map(str::to_string);
+            let kept: Vec<Value> =
+                p.held_for_test().into_iter().filter(|e| e["kind"] == "step" || e["kind"] == "block").collect();
+            (kept.iter().filter_map(ids).collect::<Vec<_>>(), kept)
+        };
+        let (ids, kept) = late("pane_3");
+        assert_eq!(ids, ["t1", "block_1", "d1", "block_2", "t2"]);
+        let states: Vec<&str> = kept.iter().filter_map(|e| e["state"].as_str()).collect();
+        assert_eq!(states, ["end", "start", "end"], "each once, as it is now");
+
+        for n in 0..25 {
+            r.hosted.agent_steps(41, &format!("m{n}"), "Ran a command");
+        }
+        let (ids, _) = late("pane_4");
+        assert_eq!(ids.iter().filter(|i| i.starts_with('m')).count(), 20);
+        assert!(
+            ids.contains(&"d1".to_string()) && !ids.contains(&"t1".to_string()) && !ids.contains(&"m4".to_string()),
+            "{ids:?}"
+        );
+
+        // an agent that leaves mid-tool has nothing still going
+        r.hosted.agent_left(42);
+        let (_, kept) = late("pane_5");
+        assert!(kept.iter().any(|e| e["id"] == "d1" && e["state"] == "end"), "{kept:?}");
     }
 
     #[tokio::test]
