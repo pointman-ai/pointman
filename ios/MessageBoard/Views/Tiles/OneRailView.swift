@@ -35,8 +35,12 @@ struct OneRailView: View {
     static let statusClear: CGFloat = 116
     /// where the icons start: below what iOS covers at the top of the rail, which grows while music plays (MB-1202)
     static func statusClear(_ rail: GeometryProxy, before: CGFloat = statusClear) -> CGFloat {
-        guard #available(iOS 27.1, *) else { return before }
-        return statusClear(covered: rail.reservedRegions(kind: .occlusion).map(\.frame), in: rail.size, before: before)
+        #if compiler(>=6.4)                         // Xcode 27's SDK: GitHub's app tests build with 26.6, which hasn't the call
+        if #available(iOS 27.1, *) {
+            return statusClear(covered: rail.reservedRegions(kind: .occlusion).map(\.frame), in: rail.size, before: before)
+        }
+        #endif
+        return before
     }
     /// the lowest edge of the regions over the rail's top half (another at its foot leaves the icons be)
     static func statusClear(covered: [CGRect], in rail: CGSize, before: CGFloat = statusClear) -> CGFloat {
