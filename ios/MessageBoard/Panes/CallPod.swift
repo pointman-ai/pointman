@@ -312,7 +312,7 @@ struct CallStrip: View {
     let feed: CallFeed
     @Environment(TouchTiles.self) private var tiles
 
-    /// the pod starts here, clear of the camera, time and status ring iOS draws down that edge
+    /// where the pod starts when iOS doesn't say what it covers there (before 27.1): its camera, time and status ring
     static let statusClear: CGFloat = 178
     /// iOS's own strip, a safe area inset down the right edge
     static let width: CGFloat = 84
@@ -324,6 +324,18 @@ struct CallStrip: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            let clear = OneRailView.statusClear(geo, before: Self.statusClear)
+            column(clear: clear).animation(TilesView.spring, value: clear)
+        }
+        .frame(width: Self.width)
+        .ignoresSafeArea(edges: .top)
+        .background { Rectangle().fill(.bar).ignoresSafeArea() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("call-strip")
+    }
+
+    @ViewBuilder private func column(clear: CGFloat) -> some View {
         let open = tiles.front == .pane(panel)
         VStack(spacing: Space.m) {
             SideCallPod(panel: panel, pane: pane, feed: feed, open: open)
@@ -337,12 +349,8 @@ struct CallStrip: View {
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("call-strip-actions")
         }
-        .padding(.top, Self.statusClear)
+        .padding(.top, clear)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea(edges: .top)
-        .background { Rectangle().fill(.bar).ignoresSafeArea() }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("call-strip")
     }
 }

@@ -8,7 +8,8 @@ import UniformTypeIdentifiers
 // and a phone in tabs keep the tiles and the stack.
 //
 // The rail: with two panes a Top group beside the top pane and a Bottom group from the bottom pane's top edge; with
-// one, one list. Its icons start below the system's time and status ring, which iOS draws at the top of this edge.
+// one, one list. Its icons start below what iOS draws at the top of this edge, and follow it: the time and status ring,
+// longer while music plays (MB-1202).
 // A tap shows that pane in its group's slot; a hold gives its menu (Move to Top or Bottom with two panes, and Close), and a drag moves it
 // to the other group. Each group scrolls on its own, an icon at a time, and its icons shrink and fade towards an end
 // with more beyond. The foot key switches between one pane and two (⌘\).
@@ -30,9 +31,22 @@ struct OneRailView: View {
     static var applies: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     static let width: CGFloat = 96
-    /// where the icons start: below the time and status ring iOS draws at the top of the right edge (duo-design
-    /// v0.2.2's frame, from James's Duo: 30–102 pt down, centred 24 pt in)
+    /// where the icons start when iOS doesn't say what it covers (before 27.1): below its time and status ring
     static let statusClear: CGFloat = 116
+    /// where the icons start: below what iOS covers at the top of the rail, which grows while music plays (MB-1202)
+    static func statusClear(_ rail: GeometryProxy, before: CGFloat = statusClear) -> CGFloat {
+        #if compiler(>=6.4)                         // Xcode 27's SDK: GitHub's app tests build with 26.6, which hasn't the call
+        if #available(iOS 27.1, *) {
+            return statusClear(covered: rail.reservedRegions(kind: .occlusion).map(\.frame), in: rail.size, before: before)
+        }
+        #endif
+        return before
+    }
+    /// the lowest edge of the regions over the rail's top half (another at its foot leaves the icons be)
+    static func statusClear(covered: [CGRect], in rail: CGSize, before: CGFloat = statusClear) -> CGFloat {
+        covered.filter { $0.minX < rail.width && $0.maxX > 0 && $0.minY < rail.height / 2 && $0.maxY > 0 }
+            .map(\.maxY).max() ?? before
+    }
     static let icon: CGFloat = 44
     static let iconGap: CGFloat = 4
     /// the icons' fade towards an end with more beyond: over this far, down to these
@@ -217,24 +231,32 @@ private struct OneRail: View {
     let split: CGFloat?
 
     var body: some View {
+        GeometryReader { geo in
+            let clear = OneRailView.statusClear(geo)
+            column(clear: clear, tight: geo.size.height - clear < 500).animation(TilesView.spring, value: clear)
+        }
+    }
+
+    /// tight: a call and two groups leave no room for the groups' labels (music playing), only for an icon each
+    @ViewBuilder private func column(clear: CGFloat, tight: Bool) -> some View {
         let call = tiles.podCall(model)
         VStack(spacing: 0) {
             if let call {
                 SideCallPod(panel: call.panel, pane: call.pane, feed: call.feed, open: rail.visible.contains(call.panel), compact: split != nil)
-                    .padding(.top, OneRailView.statusClear).padding(.bottom, Space.s)
+                    .padding(.top, clear).padding(.bottom, Space.s)
             }
             if let split {
-                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted)
-                    .padding(.top, call == nil ? OneRailView.statusClear : 0)
-                    .frame(height: call == nil ? max(OneRailView.statusClear, split) : nil, alignment: .top)
+                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted, labelled: call == nil || !tight)
+                    .padding(.top, call == nil ? clear : 0)
+                    .frame(height: call == nil ? max(clear, split) : nil, alignment: .top)
                 Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted)
+                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted, labelled: call == nil || !tight)
                     .padding(.top, 2)
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 RailGroup(title: nil, ids: rail.top + rail.bottom, group: nil,
                           rail: $rail, target: $target, lifted: lifted)
-                    .padding(.top, call == nil ? OneRailView.statusClear : 0)
+                    .padding(.top, call == nil ? clear : 0)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             add
@@ -297,12 +319,13 @@ private struct RailGroup: View {
     @Binding var rail: RailState
     @Binding var target: RailState.Group?
     let lifted: UUID?
+    var labelled = true
     @State private var scroll = RailScroll()
 
     var body: some View {
         let targeted = group != nil && target == group
         VStack(spacing: 0) {
-            if let title {
+            if labelled, let title {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.8)
