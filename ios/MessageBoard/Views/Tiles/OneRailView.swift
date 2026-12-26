@@ -297,7 +297,7 @@ struct OpenPanes: View {
         }
         .buttonStyle(.plain)
         .padding(Space.s)
-        .frame(width: 320)
+        .frame(width: 340)
         .presentationBackground(.regularMaterial)               // the pane under it doesn't show through its words
         .onChange(of: tiles.tree.leaves.map(\.content)) { was, now in if now.count >= was.count { dismiss() } }    // New Pane's
     }
@@ -310,8 +310,7 @@ struct OpenPanes: View {
             Button { go(p.id) { rail.pick(p.id, focused: tiles.focused) } } label: {
                 HStack(spacing: Space.m) {
                     Image(systemName: tiles.symbol(p)).frame(width: 24)
-                    Text(title).lineLimit(2).multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
+                    Text(title).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     if let place { Text(place).font(.footnote).foregroundStyle(.secondary) }
                     if fresh { Circle().fill(Tone.new).frame(width: 8, height: 8) }
                 }
