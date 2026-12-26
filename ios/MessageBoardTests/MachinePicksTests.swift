@@ -87,10 +87,15 @@ final class MachinePicksTests: XCTestCase {
     func testAFormVerbOpensItsFormWithTheLabel() throws {
         let login = CredentialForm(id: "login", title: "Test login", item: "browser.{label}", open: true)
         let forms = [ExtensionForm(ext: "browser", machine: "mac-m4", form: login)]
-        let found = try XCTUnwrap(ExtensionForms.ready("/browser add spacesheep ", forms: forms, commands: menu()))
+        let found = try XCTUnwrap(ExtensionForms.parse("/browser add spacesheep", forms: forms, commands: menu()))
         XCTAssertEqual(found.form.id, "login")
         XCTAssertTrue(found.form.isOpen)
         XCTAssertEqual(ExtensionForms.label("/browser add spacesheep", commands: menu()), "spacesheep")
+        // before the "/" menu is in, the form still opens with its label, never posted (EXT-271)
+        XCTAssertEqual(ExtensionForms.parse("/browser add spacesheep", forms: forms)?.form.id, "login")
+        XCTAssertEqual(ExtensionForms.label("/browser add spacesheep", forms: forms, commands: []), "spacesheep")
+        XCTAssertEqual(ExtensionForms.parse("/browser add login", forms: forms)?.form.id, "login")
+        XCTAssertNil(ExtensionForms.label("/browser add login", forms: forms, commands: []), "it names the form")
         XCTAssertNil(MachinePick.needed("/browser add spacesheep", commands: menu(), nodes: nodes))
     }
 

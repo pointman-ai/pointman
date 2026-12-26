@@ -105,3 +105,78 @@ final class SignInUITests: XCTestCase {
         shot("10-link-not-in")
     }
 }
+
+/// A form verb typed in a reply box (EXT-271), against a board whose browser extension has its login form:
+///   TEST_RUNNER_DAILIES_SERVER, TEST_RUNNER_DAILIES_TOKEN and TEST_RUNNER_DAILIES_FORM_CHANNEL (a channel's number)
+final class FormVerbUITests: XCTestCase {
+    /// `/browser add youtube-studio`, then Send: the form opens with that label, and nothing's left in the box.
+    func testAFormVerbTakesItsLabelFromTheBox() throws {
+        let (app, box) = try open()
+        box.typeText("/browser add youtube-studio")
+        shot(app, "1-typed")
+        let label = app.textFields["credential-label"].firstMatch
+        XCTAssertFalse(label.waitForExistence(timeout: 2), "the form waits for Send")
+        app.buttons["send"].firstMatch.tap()
+        XCTAssertTrue(label.waitForExistence(timeout: 10), "the form opened")
+        shot(app, "2-form")
+        XCTAssertEqual(label.value as? String, "youtube-studio")
+        let page = app.textFields["sign-in-page"].firstMatch
+        XCTAssertTrue(page.exists, "Sign in yourself asks for its page")
+        page.tap()
+        page.typeText("https://studio.youtube.com")
+        shot(app, "3-page")
+        XCTAssertTrue(app.buttons["sign-in-start"].firstMatch.isEnabled)
+        app.buttons["sign-in-start"].firstMatch.tap()
+        sleep(2)
+        shot(app, "4-starting")
+        app.buttons["secret-cancel"].firstMatch.tap()
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        XCTAssertFalse(((box.value as? String) ?? "").contains("youtube"), "nothing's left in the box")
+    }
+
+    /// `/browser add` alone: the form asks for the label, and Sign in yourself without one says so.
+    func testAFormVerbWithNoLabelSaysItNeedsOne() throws {
+        let (app, box) = try open()
+        box.typeText("/browser add ")
+        app.buttons["send"].firstMatch.tap()
+        let page = app.textFields["sign-in-page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "the form opened")
+        page.tap()
+        page.typeText("https://studio.youtube.com")
+        app.buttons["sign-in-start"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["It needs a label, like work."].waitForExistence(timeout: 5))
+        shot(app, "5-needs-label")
+        let label = app.textFields["credential-label"].firstMatch
+        label.tap()
+        label.typeText("work")
+        XCTAssertFalse(app.staticTexts["It needs a label, like work."].exists, "gone once there's one")
+        app.buttons["secret-cancel"].firstMatch.tap()
+    }
+
+    /// The board on the channel, the keys in its reply box.
+    private func open() throws -> (XCUIApplication, XCUIElement) {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"], let channel = env["DAILIES_FORM_CHANNEL"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER, _TOKEN and _FORM_CHANNEL")
+        }
+        setSidebarItems(testedTabs, server: server, token: token)
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "board", "-DailiesChannel", channel]
+        app.launch()
+        let box = app.textFields["composer"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 20))
+        sleep(3)                                          // the machines and their forms are in
+        box.tap()
+        if let left = box.value as? String, left != box.placeholderValue {      // a draft an earlier run left
+            box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
+        }
+        return (app, box)
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}

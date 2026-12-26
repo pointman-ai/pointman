@@ -936,15 +936,15 @@ struct SignInSection: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         .focused($startFocused)
-                        .onSubmit { if startOK && labelOK && !busy { Task { await begin() } } }
-                        .onChange(of: start) { _, typed in kept?.start = typed }
+                        .onSubmit { Task { await begin() } }
+                        .onChange(of: start) { _, typed in kept?.start = typed; problem = nil }
                         .accessibilityIdentifier("sign-in-page")
                 }
                 Button { Task { await begin() } } label: {
                     Label(yourself ? (now == nil ? "Sign in yourself" : "Start again") : (now == nil ? "Sign in" : "Start again"),
                           systemImage: "person.badge.key")
                 }
-                .disabled(busy || !labelOK || !startOK)
+                .disabled(busy)
                 .accessibilityIdentifier("sign-in-start")
             }
         } header: {
@@ -954,7 +954,7 @@ struct SignInSection: View {
                 if let trouble = problem ?? (now?.state == "failed" ? now?.error ?? "The sign-in didn't finish." : nil) {
                     Text(trouble).foregroundStyle(Tone.needsYou)
                 }
-                if yourself && !start.isEmpty && !startOK {
+                if yourself && !start.isEmpty && !startOK && problem == nil {
                     Text("The sign-in page is an https:// link.").foregroundStyle(Tone.needsYou)
                 }
                 if now?.state == "code" && now?.pane != nil {
@@ -976,6 +976,7 @@ struct SignInSection: View {
             }
         }
         .task(id: now?.id) { await follow() }
+        .onChange(of: label) { _, _ in problem = nil }
         .onChange(of: go) { _, _ in
             guard (now == nil || now?.state == "failed") && !busy && labelOK else { return }
             if yourself && start.isEmpty { startFocused = true } else if startOK { Task { await begin() } }   // Return in the label
@@ -993,7 +994,11 @@ struct SignInSection: View {
         }
     }
 
+    /// What's missing is said, as the Mac does, rather than a button that does nothing (EXT-271).
     private func begin() async {
+        guard !busy else { return }
+        guard labelOK else { problem = label.isEmpty ? "It needs a label, like work." : form.form.labelRule; return }
+        guard startOK else { problem = "The sign-in page is an https:// link."; startFocused = true; return }
         guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         busy = true
         problem = nil
@@ -1271,13 +1276,14 @@ struct SecretRequestCard: View {
 }
 
 extension View {
-    /// The reply box's side of /secrets and an extension's `/rota add`: once the name's typed, the box
+    /// The reply box's side of /secrets and an extension's `/rota add`. /secrets: once the name's typed, the box
     /// empties and the form opens; a value typed with it (pasted whole) is sealed and stored at once, never
-    /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box. `kept`: the open
-    /// form kept outside the box (the Mac), which it's made again from.
-    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, channel: Int?, thread: Int? = nil, kept: KeptSecretForm? = nil,
-                        opening: Binding<Bool>? = nil, post: @escaping (String) -> Void) -> some View {
-        modifier(SecretCommands(text: text, draft: draft, channel: channel, thread: thread, kept: kept, opening: opening, post: post))
+    /// posted. An extension's opens on Send, so its label can be typed first, as on the Mac (EXT-271). Once a secret's
+    /// in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box. `kept`: the open form kept outside the
+    /// box (the Mac), which it's made again from.
+    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, kept: KeptSecretForm? = nil,
+                        post: @escaping (String) -> Void) -> some View {
+        modifier(SecretCommands(text: text, draft: draft, kept: kept, post: post))
     }
 }
 
@@ -1285,12 +1291,7 @@ private struct SecretCommands: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     @Binding var draft: SecretDraft?
-    let channel: Int?
-    /// the thread the box is in (MB-1190): a form's command leaves its card there
-    var thread: Int? = nil
     let kept: KeptSecretForm?
-    /// the box's send button, a spinner while a form's command waits on a slow core (MB-1190)
-    var opening: Binding<Bool>? = nil
     let post: (String) -> Void
 
     func body(content: Content) -> some View {
@@ -1299,13 +1300,6 @@ private struct SecretCommands: ViewModifier {
                 if let found = SecretCommand.ready(now) {
                     text = ""
                     draft = SecretDraft(name: found.name, value: found.value ?? "")
-                } else if let form = ExtensionForms.ready(now, forms: model.extensionForms, commands: model.boardCommands) {
-                    text = ""
-                    var d = SecretDraft(form: form)
-                    if let label = ExtensionForms.label(now, commands: model.boardCommands) { d.label = label }
-                    d.channel = channel
-                    // its card first, where it's typed, then the form (MB-1190)
-                    CommandCard.open(d, typed: now, thread: thread, model: model, text: $text, draft: $draft, opening: opening)
                 }
             }
             .onChange(of: draft?.id) { _, _ in
@@ -1388,7 +1382,7 @@ extension SecretDraft {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let found = SecretCommand.parse(t) { return SecretDraft(name: found.name, value: found.value ?? "") }
         var d = ExtensionForms.parse(t, forms: model.extensionForms, commands: model.boardCommands).map(SecretDraft.init(form:))
-        if let label = ExtensionForms.label(t, commands: model.boardCommands) { d?.label = label }
+        if let label = ExtensionForms.label(t, forms: model.extensionForms, commands: model.boardCommands) { d?.label = label }
         d?.channel = channel
         return d
     }

@@ -303,8 +303,15 @@ enum ExtensionForms {
         let theirs = forms.filter { $0.ext == ext }
         if let form = formVerb(ext, verb, commands) { return theirs.first { $0.form.id == form } }   // a third word is a label
         guard verb == "add" else { return nil }
-        if let named = m.3.map(String.init) { return theirs.first { $0.form.id == named } }
+        if let named = m.3.map(String.init) {
+            if let one = theirs.first(where: { $0.form.id == named }) { return one }
+            if inMenu(ext, commands) { return nil }          // before the "/" menu is in, a label: never posted (EXT-271)
+        }
         return theirs.count == 1 ? theirs[0] : theirs.first { $0.form.missing } ?? theirs.first
+    }
+
+    private static func inMenu(_ ext: String, _ commands: [BoardCommand]) -> Bool {
+        commands.contains { $0.name == ext && $0.extensionID != nil }
     }
 
     /// The form an extension's verb opens, from core's "/" menu (nil: the verb is posted).
@@ -315,11 +322,14 @@ enum ExtensionForms {
     /// "/rota add work": with a verb that names its form, the word after it is the new item's label
     /// (patchbay, 1018 [4486]), put in the sheet for you; a fixed item's too ("/grok add work", EXT-115), lowercased
     /// as the label field would, since that form has no field to fix it in. An agent's handle as shown, in quotes
-    /// as /spawn takes it (`/grokbot add "Atlas [Grokbot]"`), is its handle's label: atlas-grokbot (MB-948).
-    static func label(_ text: String, commands: [BoardCommand]) -> String? {
+    /// as /spawn takes it (`/grokbot add "Atlas [Grokbot]"`), is its handle's label: atlas-grokbot (MB-948). Before the
+    /// "/" menu is in, `add`'s too, unless it names one of `forms`.
+    static func label(_ text: String, forms: [ExtensionForm] = [], commands: [BoardCommand]) -> String? {
         guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")/),
-              formVerb(String(m.1), String(m.2), commands) != nil else { return nil }
+              formVerb(String(m.1), String(m.2), commands) != nil
+                || (m.2 == "add" && !inMenu(String(m.1), commands)
+                    && forms.contains { $0.ext == m.1 } && !forms.contains { $0.ext == m.1 && $0.form.id == m.3 }) else { return nil }
         let slug = String(m.3).lowercased().replacing(/[\[\]()"]/, with: "").replacing(/[^a-z0-9_]+/, with: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return slug.isEmpty ? nil : slug
@@ -343,16 +353,6 @@ enum ExtensionForms {
                }
            }) { return nil }
         return "Put the key in the form, not here: /\(ext) \(verb) \(m.3)"
-    }
-
-    /// The command as you type it: the box hands over once it names a form (an only one counts) and
-    /// a space follows, so nothing after it is posted.
-    static func ready(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
-        guard text.hasSuffix(" ") || text.hasSuffix("\n"), let found = parse(text, forms: forms, commands: commands) else { return nil }
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
-        let named = words.count == 3 || label(text, commands: commands) != nil
-            || (words.count == 2 && formVerb(found.ext, String(words[1]), commands) != nil)
-        return named || forms.filter({ $0.ext == found.ext }).count == 1 ? found : nil
     }
 
     /// "/rota add": the app's own command for each extension with forms, never posted.
