@@ -147,8 +147,8 @@ final class FormVerbUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["It needs a label, like work."].waitForExistence(timeout: 5))
         shot(app, "5-needs-label")
         let label = app.textFields["credential-label"].firstMatch
-        label.tap()
-        label.typeText("work")
+        app.typeText("work")                              // the cursor's in the label already
+        XCTAssertEqual(label.value as? String, "work")
         XCTAssertFalse(app.staticTexts["It needs a label, like work."].exists, "gone once there's one")
         app.buttons["secret-cancel"].firstMatch.tap()
     }
