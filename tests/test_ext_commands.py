@@ -682,6 +682,84 @@ def test_a_harness_command_runs_its_program_on_its_machine(tally):
     assert rows_of(tally, "SELECT kind FROM requests WHERE kind = 'aider.version'") == []
 
 
+CODEX_IMAGE = """
+[extension]
+id = "codex"
+name = "Codex CLI"
+version = "0.5.0"
+publisher = "aurelio"
+summary = "OpenAI's coding agent."
+[harness]
+binaries = ["codex"]
+protocol = "codex-exec"
+[harness.install]
+from = "release"
+repo = "openai/codex"
+asset = "codex-{triple}.tar.gz"
+[[commands]]
+kind = "codex.image"
+title = "Make or edit an image"
+slash = "image"
+makes = "image"
+outputs = ["image"]
+[commands.params]
+type = "object"
+required = ["prompt"]
+additionalProperties = false
+[commands.params.properties]
+file = { type = "string" }
+shape = { type = "string", enum = ["auto", "square"] }
+prompt = { type = "string", format = "pointman-words" }
+"""
+
+
+def test_a_harness_command_makes_a_picture_and_its_post_has_it(tally):
+    """EXT-274: `/codex image <prompt>` is a harness.command its node does itself: every word is the prompt but a named
+    param, and the picture its job published is on the answer's post. A version another job published never is."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": CODEX_IMAGE})
+    r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/codex", "kind": "harness", "name": "Codex CLI", "version": "0.180.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+
+    def ask(own: bool) -> dict:
+        p = ok(say(tally, counts(tally), "/codex image a fox asleep shape=square in snow"), 201)["post"]
+        c = tally["client"]
+        job = c.post("/api/requests/claim", json={"kinds": ["harness.command"], "machine": "studio"},
+                     headers=tally["mac"]).json()
+        assert job["params"] == {"harness": "codex", "command": "codex.image", "makes": "image",
+                                 "params": {"shape": "square", "prompt": "a fox asleep in snow"}}
+        conn = db.connect(tally["data"] / "board.db")
+        try:
+            with db.transaction(conn):
+                ws = conn.execute("SELECT workspace_id FROM requests WHERE id = ?", (job["id"],)).fetchone()[0]
+                project = conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at, workspace_id)
+                                          VALUES (?, 'Codex', 1, 1, ?) RETURNING id""", (f"c{job['id']}", ws)).fetchone()[0]
+                asset = conn.execute("""INSERT INTO assets (project_id, path, title, kind, created_at, updated_at)
+                                        VALUES (?, 'fox.png', 'fox.png', 'image', 1, 1) RETURNING id""",
+                                     (project,)).fetchone()[0]
+                version = conn.execute("""INSERT INTO versions (asset_id, number, created_at, source, meta, fingerprint)
+                                          VALUES (?, 1, 1, ?, '{}', 'x') RETURNING id""",
+                                       (asset, db.dumps({"request": job["id"] if own else 0}))).fetchone()[0]
+        finally:
+            conn.close()
+        done = {"status": "done", "result": {"text": "Made.", "asset_id": asset, "version_id": version}}
+        assert c.patch(f"/api/requests/{job['id']}", json=done, headers=tally["mac"]).status_code == 200
+        assert words(got(tally, p["id"])["post"]) == "Made."
+        return rows_of(tally, f"SELECT asset_id FROM message_attachments WHERE message_id = {p['id'].split('_')[1]}"), asset
+
+    rows, asset = ask(own=True)
+    assert [r[0] for r in rows] == [asset]
+    assert ask(own=False)[0] == []
+
+
+def test_a_harness_makes_only_what_its_node_has_code_for(tmp_path):
+    for bad, why in ((CODEX_IMAGE.replace('makes = "image"', 'makes = "video"'), "makes"),
+                     (CODEX_IMAGE.replace("prompt", "words"), "makes takes a prompt param"),
+                     (AIDER + CODEX_IMAGE[CODEX_IMAGE.index("[[commands]]"):].replace("codex.", "aider."), "Codex CLI only")):
+        with pytest.raises((manifest.ManifestError, ValueError), match=why):
+            load(bad, tmp_path)
+
+
 def test_only_a_harness_command_has_args(tmp_path):
     """`args` runs a harness's program, which has no process of its own: an extension's commands are its process's,
     and a harness's command takes no params or form, so nothing typed reaches its program."""

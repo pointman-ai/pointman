@@ -1078,20 +1078,28 @@ class ExtensionRemoveParams(_message.Message):
     def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ...) -> None: ...
 
 class HarnessCommandParams(_message.Message):
-    __slots__ = ("harness", "command", "args")
+    __slots__ = ("harness", "command", "args", "makes", "params")
     HARNESS_FIELD_NUMBER: _ClassVar[int]
     COMMAND_FIELD_NUMBER: _ClassVar[int]
     ARGS_FIELD_NUMBER: _ClassVar[int]
+    MAKES_FIELD_NUMBER: _ClassVar[int]
+    PARAMS_FIELD_NUMBER: _ClassVar[int]
     harness: _refs_pb2.ExtensionRef
     command: str
     args: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ...) -> None: ...
+    makes: str
+    params: _struct_pb2.Struct
+    def __init__(self, harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ..., makes: _Optional[str] = ..., params: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class HarnessCommandResult(_message.Message):
-    __slots__ = ("text",)
+    __slots__ = ("text", "file", "version")
     TEXT_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
     text: str
-    def __init__(self, text: _Optional[str] = ...) -> None: ...
+    file: _refs_pb2.FileRef
+    version: _refs_pb2.FileVersionRef
+    def __init__(self, text: _Optional[str] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ...) -> None: ...
 
 class OauthStartParams(_message.Message):
     __slots__ = ("extension", "person", "started_by")

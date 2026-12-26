@@ -82,11 +82,12 @@ def kinds(registry, conn, workspace_id: int) -> set[str]:
 
 def job(m, cmd, params: dict) -> tuple[str, dict]:
     """The job a command is, as its node takes it: a harness's command (`args`) is a `harness.command` job, its program
-    run with the manifest's words (a harness has no process: AGC-99); any other is its own kind with its params."""
-    if cmd.args is None:
+    run with the manifest's words (a harness has no process: AGC-99), or what it `makes` made there from the params
+    (EXT-274); any other is its own kind with its params."""
+    if not cmd.harnessed:
         return cmd.kind, params
-    return HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": m.extension.id, "command": cmd.kind,
-                                                               "args": cmd.args})
+    does = {"makes": cmd.makes, "params": params} if cmd.makes else {"args": cmd.args}
+    return HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": m.extension.id, "command": cmd.kind, **does})
 
 
 def command_of(registry, conn, workspace_id: int, kind: str):
@@ -280,7 +281,8 @@ def parse(text: str) -> tuple[str, list[str]] | None:
 
 def _params(ext_id: str, cmd, words: list[str]) -> dict:
     """Words as the command's params: `name=value`, or in the order its schema lists them (the last
-    takes the rest). Numbers and booleans as the schema says."""
+    takes the rest); one with `format = "pointman-words"` (a picture's prompt) takes every word that names no
+    param. Numbers and booleans as the schema says."""
     props = cmd.params.get("properties") or {}
     names, params, loose = list(props), {}, []
     for w in words:
@@ -290,6 +292,7 @@ def _params(ext_id: str, cmd, words: list[str]) -> dict:
         else:
             loose.append(w)
     free = [n for n in names if n not in params]
+    free = [n for n in free if props[n].get("format") == "pointman-words"] or free
     for i, w in enumerate(loose):
         if i >= len(free):
             raise board.BoardError(f"/{ext_id} {cmd.slash} takes {', '.join(names) or 'nothing'}: "
@@ -636,6 +639,13 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
         ext["status"], ext["error"] = "failed", why
         if not ext.get("tapped"):   # a first answer that failed; a failed tap keeps what was there
             body, shown = f"{ext.get('name')} couldn't do `/{ext.get('id')} …`: {why}", []
+    if status == "done" and isinstance(result, dict) and isinstance(result.get("version_id"), int):
+        # the file its job published (its version says which job), on the post: a picture it made (EXT-274)
+        conn.execute("""INSERT INTO message_attachments (message_id, position, asset_id, version_id)
+                        SELECT ?, 0, v.asset_id, v.id FROM versions v
+                        WHERE v.id = ? AND v.source::jsonb ->> 'request' = ? AND NOT EXISTS
+                              (SELECT 1 FROM message_attachments WHERE message_id = ?)""",
+                     (row["id"], result["version_id"], str(request["id"]), row["id"]))
     meta["extension"] = ext
     # an answer with a chart is a chart post (James, thread 649 [3985]: /rota usage as a chart today)
     kind = row["kind"] if shown is None else "chart" if any(b["type"] == "chart" for b in shown) else "message"
