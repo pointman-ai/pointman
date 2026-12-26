@@ -130,7 +130,7 @@ struct SideCallPod: View {
         })
         let me = model.me?.handle
         let live = pane.phase.takesInput
-        CallPod(feed: feed, face: feed.room.podFace(me: me, muted: feed.muted), live: live, edge: edge,
+        CallPod(feed: feed, face: feed.room.podFace(me: me, muted: feed.muted), live: live, open: open, edge: edge,
                 stopSharing: moves.shares.isEmpty ? nil : { moves.stopSharing() },
                 show: { withAnimation(TilesView.spring) { if open { tiles.putAway(panel) } else { tiles.showAction(panel) } } },
                 mute: moves.mute, leave: moves.leave) {
@@ -156,6 +156,8 @@ struct CallPod<More: View>: View {
     /// whose face shows: who's talking, else the agent
     let face: CallRoom.Member?
     let live: Bool
+    /// the action view shows now
+    let open: Bool
     /// on a black edge: no box of its own, and the face in the phone's place
     var edge = false
     /// you share something: a red key in the face's place stops it (on the edge, under the time)
@@ -179,7 +181,7 @@ struct CallPod<More: View>: View {
             }
             .hoverEffect(.highlight)
             .accessibilityLabel(feed.path == nil ? "Call, connecting" : "Call, live")
-            .accessibilityHint("Shows or hides the action view")
+            .accessibilityHint(open ? "Hides the action view" : "Shows the action view")
             .accessibilityIdentifier("call-pod-show")
             if let since = feed.since {
                 TimelineView(.periodic(from: since, by: 1)) { t in
