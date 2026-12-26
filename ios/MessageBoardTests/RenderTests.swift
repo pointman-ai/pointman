@@ -1728,11 +1728,11 @@ extension RenderTests {
     }
 }
 
-// MB-1188 (James: "The new pane button needs to be moved into the right side bar"): on iPhone Duo's open screen (951 ×
-// 669, regular both ways) the rail's foot has a + above the one/two key, and the left page's + has no panes. The
-// groups end above the +, thirteen panes too. `DUO_STILLS_DIR` keeps a still of each (`DUO_PLUS_LOOK`: light or dark).
+// MB-1222: on iPhone Duo's open screen (951 × 669, regular both ways) the black edge has one key, which lists every
+// pane by name, thirteen panes too, with New Pane at its foot (MB-1188); the left page's + has no panes.
+// `DUO_STILLS_DIR` keeps a still of each, the list closed and open (`DUO_PLUS_LOOK`: light or dark).
 extension RenderTests {
-    func testTheOpenDuosRailHasTheNewPaneButtonAndTheLeftPlusNone() async throws {
+    func testTheOpenDuosEdgeHasOneKeyThatListsEveryPane() async throws {
         let model = try model()
         model.channels = try ["UI/UX", "pointman-duo", "Releases"].enumerated().map { i, t in
             try decode(Channel.self, ["id": 649 + i, "kind": "channel", "title": t, "created_at": now - 86_400,
@@ -1766,7 +1766,7 @@ extension RenderTests {
             for c in children { found += element(id, in: c, depth: depth + 1) }
             return found
         }
-        for name in ["one", "two", "thirteen-one", "thirteen-two", "menu", "left-menu"] {
+        for name in ["one", "two", "thirteen-one", "thirteen-two"] {
             let tiles = TouchTiles(defaults: UserDefaults(suiteName: "mb1188-\(UUID())")!)
             tiles.show(channel: 649)
             let more = name.hasPrefix("thirteen") ? 12 : name == "one" ? 0 : 1
@@ -1802,53 +1802,24 @@ extension RenderTests {
                 }
                 try XCTUnwrap(image.pngData()).write(to: dir.appending(path: "plus-\(look)-\(name)\(suffix).png"))
             }
-            if name != "menu" && name != "left-menu" { try still() }
-
+            try still()
             XCTAssertTrue(model.columns, "\(name): the open screen's columns")
-            let plus = try XCTUnwrap(element("rail-new-pane", in: window).first, "\(name): the rail's +")
-            let foot = try XCTUnwrap(element("one-rail-foot", in: window).first, "\(name): the one/two key")
-            XCTAssertEqual(plus.accessibilityLabel, "New pane")
-            XCTAssertGreaterThanOrEqual(plus.accessibilityFrame.minX, 951 - OneRailView.width, "\(name): the + is in the rail")
-            XCTAssertLessThanOrEqual(plus.accessibilityFrame.maxY, foot.accessibilityFrame.minY + 1, "\(name): the + is above the key")
-            XCTAssertEqual(plus.accessibilityFrame.midX, foot.accessibilityFrame.midX, accuracy: 1, "\(name): in line with the key")
-            // the groups scroll above it: no icon under the +
-            func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
-            let groups = all(window).compactMap { $0 as? UIScrollView }.filter { $0.convert($0.bounds, to: nil).minX >= 951 - OneRailView.width - 1 }
-            XCTAssertFalse(groups.isEmpty, "\(name): the rail's groups")
-            for g in groups {
-                XCTAssertLessThanOrEqual(g.convert(g.bounds, to: nil).maxY, plus.accessibilityFrame.minY + 1, "\(name): a group ends above the +")
-            }
-            let icons = (1...ids.count).filter { !element("rail-icon-\($0)", in: window).isEmpty }
-            XCTAssertEqual(icons.count, ids.count, "\(name): an icon for each pane")
+            let key = try XCTUnwrap(element("rail-panes", in: window).first, "\(name): the edge's key")
+            XCTAssertGreaterThanOrEqual(key.accessibilityFrame.minX, 951 - OneRailView.width, "\(name): the key is on the edge")
+            XCTAssertLessThanOrEqual(key.accessibilityFrame.maxY, 669, "\(name): all of it")
             // the left page's +: New message, no panes
             let adds = element("board-add", in: window)
             XCTAssertFalse(adds.isEmpty, "\(name): the left page's +")
             for add in adds { XCTAssertFalse(add.accessibilityLabel?.contains("pane") ?? true, "\(name): \(add.accessibilityLabel ?? "")") }
-            XCTAssertTrue(element("new-pane", in: window).isEmpty, "\(name): no New pane menu on the left")
 
-            if name == "menu" || name == "left-menu" {
-                let opener = try XCTUnwrap(name == "menu" ? plus : adds.first)
-                opener.accessibilityActivate()
-                try await Task.sleep(for: .milliseconds(1500))
-                try still()
-                // what the open menu offers, by label, in every window over the app
-                func labels(_ o: NSObject, depth: Int = 0) -> [String] {
-                    guard depth < 80 else { return [] }
-                    var kids = (o.accessibilityElements as? [NSObject]) ?? []
-                    let n = o.accessibilityElementCount()
-                    if kids.isEmpty, n != NSNotFound, n > 0 { kids = (0..<n).compactMap { o.accessibilityElement(at: $0) as? NSObject } }
-                    if let v = o as? UIView { kids += v.subviews.filter { v in !kids.contains { $0 === v } } }
-                    return [o.accessibilityLabel ?? ""] + kids.flatMap { labels($0, depth: depth + 1) }
-                }
-                let offered = Set(scene.windows.filter { !$0.isHidden }.flatMap { labels($0) })
-                if name == "menu" {                     // the panes, but no channel: channels open on the left (MB-1187)
-                    XCTAssertTrue(offered.contains("Terminal"), "the rail's menu is open: \(offered.sorted())")
-                    XCTAssertFalse(offered.contains("Channel"), "the rail's menu has no Channel")
-                } else {
-                    XCTAssertTrue(offered.contains("New Message"), "the left menu is open: \(offered.sorted())")
-                    XCTAssertTrue(offered.isDisjoint(with: ["Terminal", "Traces", "Workflows"]), "the left menu has no panes: \(offered.sorted())")
-                }
-            }
+            XCTAssertTrue(key.accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(1200))
+            try still("-list")
+            func listed(_ id: String) -> NSObject? { scene.windows.filter { !$0.isHidden }.lazy.compactMap { element(id, in: $0).first }.first }
+            for i in 1...ids.count { XCTAssertNotNil(listed("pane-row-\(i)"), "\(name): pane \(i) by name") }
+            XCTAssertNotNil(listed("rail-new-pane"), "\(name): New Pane")
+            XCTAssertEqual(listed("one-rail-foot") != nil, !name.hasSuffix("one"), "\(name): Show one pane, with two on screen")
+            XCTAssertEqual(listed("pane-below-1") != nil, ids.count > 1, "\(name): Show below, with another to put over it")
         }
     }
 }
