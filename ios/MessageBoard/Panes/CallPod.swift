@@ -164,7 +164,7 @@ struct CallPod<More: View>: View {
         VStack(spacing: 7) {
             Button(action: show) {
                 if edge, feed.path != nil, let face {
-                    CallPodFace(member: face)
+                    CallPodFace(member: face, rest: 0.3)
                 } else {
                     Image(systemName: feed.path == nil ? "phone" : "phone.fill").font(.system(size: 19))
                         .frame(width: 46, height: 46)
@@ -240,12 +240,14 @@ struct PodPress: ButtonStyle {
 /// The pod's face, a white ring in its own shape while its voice plays.
 private struct CallPodFace: View {
     let member: CallRoom.Member
+    /// the ring's opacity while it's quiet: a dark face shows on a black edge
+    var rest = 0.0
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         let who = TodayText.member(member.handle, in: model)
         HandleAvatar(handle: member.handle, size: 50)
-            .background { FaceRing(member: who).fill(.white).opacity(member.speaking ? 1 : 0) }
+            .background { FaceRing(member: who).fill(.white).opacity(member.speaking ? 1 : rest) }
             .padding(.vertical, 7)
             .animation(.smooth(duration: 0.2), value: member.speaking)
             .accessibilityLabel((who?.name ?? member.handle) + (member.speaking ? ", speaking" : ""))

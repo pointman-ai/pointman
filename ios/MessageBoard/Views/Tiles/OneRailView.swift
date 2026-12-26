@@ -267,42 +267,45 @@ struct OpenPanes: View {
     @Binding var rail: RailState
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                HStack(spacing: Space.xs) {
-                    Text("Panes").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    if rail.two { side("rectangle", "Show one pane", "one-rail-foot") { rail.toggle(focused: tiles.focused) } }
-                }
-                .frame(minHeight: OneRailView.icon)
-                .padding(.leading, Space.m)
-                ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in row(p, i + 1) }
-                Menu {
-                    NewPaneItems(channels: false)               // channels open on the left (MB-1187)
-                } label: {
-                    HStack(spacing: Space.m) {
-                        Image(systemName: "plus").frame(width: 24)
-                        Text("New Pane")
-                        Spacer()
-                        if let key = Keys.shared.menuKey("panels.new") { Text(key.symbol).foregroundStyle(.secondary) }
-                    }
-                    .modifier(Line())
-                }
-                .accessibilityLabel("New pane")
-                .accessibilityIdentifier("rail-new-pane")
+        VStack(spacing: 0) {
+            HStack(spacing: Space.xs) {
+                Text("Panes").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if rail.visible.count > 1 { side("rectangle", "Show one pane", "one-rail-foot") { rail.toggle(focused: tiles.focused) } }
             }
-            .buttonStyle(.plain)
-            .padding(Space.s)
+            .frame(minHeight: OneRailView.icon)
+            .padding(.leading, Space.m)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in row(p, i + 1) }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            Menu {
+                NewPaneItems(channels: false)               // channels open on the left (MB-1187)
+            } label: {
+                HStack(spacing: Space.m) {
+                    Image(systemName: "plus").frame(width: 24)
+                    Text("New Pane")
+                    Spacer()
+                    if let key = Keys.shared.menuKey("panels.new") { Text(key.symbol).foregroundStyle(.secondary) }
+                }
+                .modifier(Line())
+            }
+            .accessibilityLabel("New pane")
+            .accessibilityIdentifier("rail-new-pane")
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .buttonStyle(.plain)
+        .padding(Space.s)
         .frame(width: 320)
-        .onChange(of: tiles.tree.leaves.map(\.id)) { was, now in if now.count > was.count { dismiss() } }
+        .presentationBackground(.regularMaterial)               // the pane under it doesn't show through its words
+        .onChange(of: tiles.tree.leaves.map(\.content)) { was, now in if now.count >= was.count { dismiss() } }    // New Pane's
     }
 
     private func row(_ p: Panel, _ n: Int) -> some View {
         let at = rail.visible.firstIndex(of: p.id), title = tiles.title(p, model: model)
         let fresh = at == nil && tiles.fresh(p, model: model)
-        let place = at.map { !rail.two ? "Showing" : $0 == 0 ? "Top" : "Bottom" }
+        let place = at.map { rail.visible.count < 2 ? "Showing" : $0 == 0 ? "Top" : "Bottom" }
         return HStack(spacing: Space.xs) {
             Button { go(p.id) { rail.pick(p.id, focused: tiles.focused) } } label: {
                 HStack(spacing: Space.m) {
