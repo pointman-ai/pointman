@@ -275,12 +275,15 @@ struct OpenPanes: View {
             }
             .frame(minHeight: OneRailView.icon)
             .padding(.leading, Space.m)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in row(p, i + 1) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in row(p, i + 1) }
+                    }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .onAppear { proxy.scrollTo(tiles.focused) }
             }
-            .scrollBounceBehavior(.basedOnSize)
             Menu {
                 NewPaneItems(channels: false)               // channels open on the left (MB-1187)
             } label: {
