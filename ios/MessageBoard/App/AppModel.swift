@@ -2005,7 +2005,8 @@ final class AppModel {
             let carried = paths[from] ?? []
             paths = Self.noPaths
             listSheet = nil
-            sidebarPick = SidebarPick(from) ?? sidebarPick
+            // Inbox and You have no left page: the open Duo shows your channels there, not Today (MB-1223)
+            sidebarPick = SidebarPick(from) ?? (OneRailView.applies ? .board : sidebarPick)
             if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
             if stacksLeft {                          // the phone's stack is the left page's (MB-1187)

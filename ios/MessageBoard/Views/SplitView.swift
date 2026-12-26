@@ -64,6 +64,8 @@ struct SplitView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: Self.book(width: width)) { _, book in visibility = book ? .doubleColumn : .all }
         .onChange(of: visibility) { _, now in
+            // the open Duo's right page has no bar, so no button to bring a hidden left page back: it stays (MB-1223)
+            if now == .detailOnly && model.stacksLeft { visibility = .doubleColumn }
             if let book = bookGuard.shown(now, book: Self.book(width: width)) { visibility = book }
         }
         .onAppear { bookGuard.armed = model.unfolded; model.unfolded = false }
