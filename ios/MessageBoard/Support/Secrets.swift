@@ -474,7 +474,7 @@ struct SecretSheet: View {
                 Section { labelField } footer: { labelProblem(f) }
             }
             SignInSection(form: f, label: draft.label, post: draft.post, go: signInGo, save: signInSave, kept: kept, beforeLink: beforeLink,
-                          onPane: { showPane($0) }) { signedIn($0, f) }
+                          onLabel: { labelFocused = true }, onPane: { showPane($0) }) { signedIn($0, f) }
         }
         if f.form.isOpen {
             if f.form.asksLabel && !signs { Section { labelField } footer: { labelProblem(f) } }
@@ -841,6 +841,8 @@ struct SignInSection: View {
     let kept: KeptSecretForm?
     /// what a link in it does first (its form's: the iPhone's sheet goes)
     var beforeLink: () -> Void = {}
+    /// Sign in needs a label, or a better one: the cursor goes to the form's label field
+    var onLabel: () -> Void = {}
     /// Sign in yourself's pane to show beside the form, once its sign-in answers with one; nil once it's over (EXT-156)
     var onPane: (PaneRequest?) -> Void = { _ in }
     var onDone: (ExtensionSignIn.State) -> Void
@@ -858,8 +860,8 @@ struct SignInSection: View {
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
     init(form: ExtensionForm, label: String, post: Int? = nil, go: Int = 0, save: Int = 0, now: ExtensionSignIn.State? = nil,
-         kept: KeptSecretForm? = nil, beforeLink: @escaping () -> Void = {}, onPane: @escaping (PaneRequest?) -> Void = { _ in },
-         onDone: @escaping (ExtensionSignIn.State) -> Void) {
+         kept: KeptSecretForm? = nil, beforeLink: @escaping () -> Void = {}, onLabel: @escaping () -> Void = {},
+         onPane: @escaping (PaneRequest?) -> Void = { _ in }, onDone: @escaping (ExtensionSignIn.State) -> Void) {
         self.form = form
         self.label = label
         self.post = post
@@ -867,6 +869,7 @@ struct SignInSection: View {
         self.save = save
         self.kept = kept
         self.beforeLink = beforeLink
+        self.onLabel = onLabel
         self.onPane = onPane
         self.onDone = onDone
         _now = State(initialValue: kept?.signIn ?? now)
@@ -997,7 +1000,7 @@ struct SignInSection: View {
     /// What's missing is said, as the Mac does, rather than a button that does nothing (EXT-271).
     private func begin() async {
         guard !busy else { return }
-        guard labelOK else { problem = label.isEmpty ? "It needs a label, like work." : form.form.labelRule; return }
+        guard labelOK else { problem = label.isEmpty ? "It needs a label, like work." : form.form.labelRule; onLabel(); return }
         guard startOK else { problem = "The sign-in page is an https:// link."; startFocused = true; return }
         guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         busy = true
