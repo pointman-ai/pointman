@@ -752,6 +752,42 @@ def test_a_harness_command_makes_a_picture_and_its_post_has_it(tally):
     assert ask(own=False)[0] == []
 
 
+def test_a_prompt_is_kept_as_typed(tally):
+    """loupe's review of EXT-274 [125731]: quotes, apostrophes and lines stay in a `pointman-words` param; a named
+    param is still taken out, with the quotes around its value."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": CODEX_IMAGE})
+    r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/codex", "kind": "harness", "name": "Codex CLI", "version": "0.180.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    for typed, params in (
+            ('a sign that says "Open late"', {"prompt": 'a sign that says "Open late"'}),
+            ("the dog's and cat's bed", {"prompt": "the dog's and cat's bed"}),
+            ("a dog's bed\n\nin  snow studio", {"prompt": "a dog's bed\n\nin  snow"}),
+            ('shape="square" a "red" fox', {"shape": "square", "prompt": 'a "red" fox'}),
+            ('prompt="a red fox" shape=square', {"prompt": "a red fox", "shape": "square"})):
+        ok(say(tally, counts(tally), f"/codex image {typed}"), 201)
+        job = tally["client"].post("/api/requests/claim", json={"kinds": ["harness.command"], "machine": "studio"},
+                                   headers=tally["mac"]).json()
+        assert job["params"]["params"] == params, typed
+
+
+def test_an_agent_is_told_its_picture_is_ready(tally):
+    """loupe's review of EXT-274 [125731]: create_job(kind="codex.image") is a harness.command job, whose end is said
+    to the agent that asked, as any other command's is."""
+    from tests.test_board import call
+
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": CODEX_IMAGE})
+    r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/codex", "kind": "harness", "name": "Codex CLI", "version": "0.180.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    text, err = call(tally["client"], tally["scene"], "create_job", kind="codex.image", machine="studio",
+                     params={"extension": {"prompt": "a fox"}})
+    assert not err, text
+    job = claim_and_finish(tally, "harness.command", status="done", result={"text": "Made."})
+    told = [r[0] for r in rows_of(tally, "SELECT body FROM messages WHERE body LIKE '@scene harness.command%'")]
+    assert len(told) == 1 and f"(job {job['id']}) is done" in told[0] and "Made." in told[0], told
+
+
 def test_a_harness_makes_only_what_its_node_has_code_for(tmp_path):
     for bad, why in ((CODEX_IMAGE.replace('makes = "image"', 'makes = "video"'), "makes"),
                      (CODEX_IMAGE.replace("prompt", "words"), "makes takes a prompt param"),
