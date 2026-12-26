@@ -229,11 +229,12 @@ private struct OneRail: View {
     var body: some View {
         GeometryReader { geo in
             let clear = OneRailView.statusClear(geo)
-            column(clear: clear).animation(TilesView.spring, value: clear)
+            column(clear: clear, tight: geo.size.height - clear < 500).animation(TilesView.spring, value: clear)
         }
     }
 
-    @ViewBuilder private func column(clear: CGFloat) -> some View {
+    /// tight: a call and two groups leave no room for the groups' labels (music playing), only for an icon each
+    @ViewBuilder private func column(clear: CGFloat, tight: Bool) -> some View {
         let call = tiles.podCall(model)
         VStack(spacing: 0) {
             if let call {
@@ -241,11 +242,11 @@ private struct OneRail: View {
                     .padding(.top, clear).padding(.bottom, Space.s)
             }
             if let split {
-                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted)
+                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted, labelled: call == nil || !tight)
                     .padding(.top, call == nil ? clear : 0)
                     .frame(height: call == nil ? max(clear, split) : nil, alignment: .top)
                 Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted)
+                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted, labelled: call == nil || !tight)
                     .padding(.top, 2)
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
@@ -314,12 +315,13 @@ private struct RailGroup: View {
     @Binding var rail: RailState
     @Binding var target: RailState.Group?
     let lifted: UUID?
+    var labelled = true
     @State private var scroll = RailScroll()
 
     var body: some View {
         let targeted = group != nil && target == group
         VStack(spacing: 0) {
-            if let title {
+            if labelled, let title {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.8)
