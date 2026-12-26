@@ -186,6 +186,16 @@ struct PanelContent: Codable, Hashable {
             : shownList?.symbol ?? kind.symbol
     }
 
+    /// The extension whose logo is its icon (EXT-272): its pane's, or the one whose service a page is on; nil for the app's own.
+    var ext: String? {
+        switch kind {
+        case .pane: pane?.raw["extension"]?.string
+        case .accounts: "rota"
+        case .page: url.flatMap { ExtensionLinks.ext(on: $0) }
+        default: nil
+        }
+    }
+
     /// The call a call's pane is on (`call_N`); nil for any other.
     var call: String? { pane?.kind == "call" ? pane?.raw["call"]?.string : nil }
 }

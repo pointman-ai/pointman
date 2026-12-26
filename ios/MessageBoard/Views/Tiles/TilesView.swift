@@ -173,7 +173,7 @@ struct TilePanel: View {
                 .tileMenu(TileMenuItems.offered(panel)) {
                     TileMenuItems(panel: panel, number: number, closes: chrome)
                 } preview: {
-                    TileMenuPreview(number: number, symbol: panel.content?.symbol ?? "plus.square.dashed",
+                    TileMenuPreview(number: number, mark: tiles.mark(panel, size: 20),
                                     title: TileTitles.title(panel.content, model: model))
                 }
                 // a page without the focus: a cover takes its touches, as Safari's own process gets them and the app
@@ -229,7 +229,7 @@ struct TilePanel: View {
     /// Its kind and name: hold it for the panel's menu.
     private var name: some View {
         HStack(spacing: Space.xs) {
-            Image(systemName: tiles.symbol(panel)).foregroundStyle(.secondary)
+            tiles.mark(panel, size: 20).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 0) {
                 Text(tiles.title(panel, model: model)).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if !tiles.isAction(panel), let sub = TileTitles.subtitle(panel.content, model: model) {
@@ -243,7 +243,7 @@ struct TilePanel: View {
         .tileMenu(true) {
             TileMenuItems(panel: panel, number: number, closes: chrome)
         } preview: {
-            TileMenuPreview(number: number, symbol: panel.content?.symbol ?? "plus.square.dashed",
+            TileMenuPreview(number: number, mark: tiles.mark(panel, size: 20),
                             title: TileTitles.title(panel.content, model: model))
         }
         .accessibilityIdentifier("tile-name-\(number)")
@@ -420,7 +420,7 @@ private struct TileMenuItems: View {
 /// panel. Plain values: a menu's preview is drawn outside the app's environment (reading AppModel there crashed).
 private struct TileMenuPreview: View {
     let number: Int
-    let symbol: String
+    let mark: PaneMark
     let title: String
 
     var body: some View {
@@ -430,7 +430,7 @@ private struct TileMenuPreview: View {
                 .foregroundStyle(Tone.ink)
                 .frame(minWidth: 26, minHeight: 26)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Tone.working))
-            Image(systemName: symbol).foregroundStyle(.secondary)
+            mark.foregroundStyle(.secondary)
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)

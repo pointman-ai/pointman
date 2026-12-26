@@ -235,7 +235,7 @@ private struct OneRail: View {
             VStack(spacing: 7) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, p in
                     if i > 0 { Rectangle().fill(.black.opacity(0.25)).frame(width: 24, height: 1.5) }
-                    Image(systemName: tiles.symbol(p)).font(.system(size: 20, weight: .medium)).frame(height: 24)
+                    tiles.mark(p, size: 28).font(.system(size: 20, weight: .medium)).frame(height: 28)
                 }
             }
             .foregroundStyle(.black)
@@ -312,7 +312,7 @@ struct OpenPanes: View {
         return HStack(spacing: Space.xs) {
             Button { go(p.id) { rail.pick(p.id, focused: tiles.focused) } } label: {
                 HStack(spacing: Space.m) {
-                    Image(systemName: tiles.symbol(p)).frame(width: 24)
+                    tiles.mark(p, size: 24).frame(width: 24)
                     Text(title).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     if let place { Text(place).font(.footnote).foregroundStyle(.secondary) }
                     if fresh { Circle().fill(Tone.new).frame(width: 8, height: 8) }

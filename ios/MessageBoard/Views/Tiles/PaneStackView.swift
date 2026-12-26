@@ -407,13 +407,13 @@ struct PaneStrip: View {
         let on = card == nearest
         let panel: Panel? = if case .pane(let id) = card { tiles.tree.panel(id) } else { nil }
         let title = panel.map { tiles.title($0, model: model) } ?? model.tab.name   // the Board's pill: its tab, as the tab bar says
-        let symbol = panel.map(tiles.symbol) ?? model.tab.symbol
+        let mark = panel.map { tiles.mark($0, size: 18) } ?? PaneMark(ext: nil, symbol: model.tab.symbol, size: 18)
         let waiting = panel.flatMap { tiles.waiting[$0.id] }
         return Button {
             motion.show(card, tiles: tiles)
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol)
+                mark
                 Text(title).lineLimit(1).frame(maxWidth: 120)
             }
             .font(.footnote.weight(.medium))

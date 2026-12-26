@@ -507,6 +507,15 @@ enum ExtensionLinks {
         }
     }
 
+    /// The extension whose service `url` is on, by its site alone: any page of it.
+    static func ext(on url: String, rules: [Rule] = ExtensionLinks.rules) -> String? {
+        guard let host = URL(string: url)?.host()?.lowercased() else { return nil }
+        let sites = [("github.com", "github")] + rules.compactMap { r in
+            r.match.components(separatedBy: "/").dropFirst(2).first.map { ($0.lowercased(), r.ext) }
+        }
+        return sites.first { host == $0.0 || host.hasSuffix("." + $0.0) }?.1
+    }
+
     /// What a link to an extension's service says on its pill, or nil when it isn't one.
     static func parse(_ url: String, rules: [Rule] = ExtensionLinks.rules) -> Link? {
         for rule in rules {
