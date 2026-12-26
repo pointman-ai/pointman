@@ -1227,13 +1227,9 @@ impl View {
     }
 
     fn bottom(&self, f: &mut Frame, area: Rect) {
-        let hint = if self.only {
-            " j/k move  ? keys"
-        } else if self.screen == Screen::Chat {
-            " tab/⇧tab screens  j/k move  enter open  ? keys  q quit"
-        } else {
-            " tab/⇧tab screens  j/k move  ? keys  q quit"
-        };
+        let tabs = if self.only { "" } else { "tab/⇧tab screens  " };
+        let open = if self.screen == Screen::Chat { "enter open  " } else { "" };
+        let hint = format!(" {tabs}j/k move  {open}? keys  q quit");
         let hint = Line::from(hint).style(Style::new().fg(Color::Gray));
         let news = match &self.news {
             Ok(n) => Line::from(format!("{n} ")).style(Style::new().fg(Color::Gray)),
@@ -2273,7 +2269,9 @@ pub fn run(only: Option<Screen>) -> Result<()> {
     std::thread::spawn(move || follow_local(to_local));
     let node = crate::config::default_socket();
     let mut term = ratatui::try_init()?;
-    if only.is_some() {
+    // not on Chat: an open session would get the mouse's reports as typing
+    let mouse = only.is_some_and(|s| s != Screen::Chat);
+    if mouse {
         ratatui::crossterm::execute!(std::io::stdout(), event::EnableMouseCapture)?;
     }
     let mut view = View::new(&here, only);
@@ -2306,7 +2304,7 @@ pub fn run(only: Option<Screen>) -> Result<()> {
             }
         }
     })();
-    if only.is_some() {
+    if mouse {
         let _ = ratatui::crossterm::execute!(std::io::stdout(), event::DisableMouseCapture);
     }
     ratatui::restore();
