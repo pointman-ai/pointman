@@ -195,6 +195,79 @@ final class ExtensionsPageTests: XCTestCase {
         return HarnessBadgeImages(session: URLSession(configuration: config))
     }
 
+    // MARK: panes' icons (EXT-272)
+
+    private static let sheep = ExtensionLinks.Rule(ext: "spacesheep", name: "Spacesheep", kind: "page",
+                                                   match: "https://spacesheep.dev/@{owner}/{space}", show: ["title"])
+
+    func testAPanesExtensionIsItsOwnOrItsPagesService() {
+        for (url, ext) in [("https://github.com/pointman-ai/pointman/pull/9", "github"), ("https://www.github.com/", "github"),
+                           ("https://spacesheep.dev/settings", "spacesheep"), ("https://notgithub.com/a", nil),
+                           ("https://github.com.example.com/", nil), ("https://example.com/github.com", nil)] {
+            XCTAssertEqual(ExtensionLinks.ext(on: url, rules: [Self.sheep]), ext, url)
+        }
+        XCTAssertEqual(PanelContent(kind: .pane, pane: .ext("github", open: "pr", target: .object([:]))).ext, "github")
+        XCTAssertEqual(PanelContent(kind: .page, url: "https://github.com/pointman-ai").ext, "github")
+        for own in [PanelContent.channel(1), .list(.inbox), .project("MB"), PanelContent(kind: .pane, pane: .channel(nil))] {
+            XCTAssertNil(own.ext, own.label)
+        }
+    }
+
+    /// The logo of an installed extension, by its card; none for a harness of that id, or one that isn't installed.
+    /// With CLIENTLOGO_RENDER_DIR (and CLIENTLOGO_ICONS_DIR for real logos), the edge, its list and the phone's pills too.
+    func testAPanesIconIsItsExtensionsLogo() async throws {
+        let ids = ["github", "spacesheep", "screen", "browser"]
+        HarnessBadgeCatalogue.shared = HarnessBadgeCatalogue(cards: Self.harnessesMarketplace(ids + ["claude", "linear"]))
+        HarnessBadgeImages.shared = Self.standInImages()
+        let model = try Self.renderModel()
+        model.extensions = (model.extensions ?? []) + (try Typed.extensions("{\"extensions\": [" + ids.map {
+            """
+            {"id": "\($0)", "name": "\($0)", "version": "0.3.1", "source": {"repo": "pointman-ai/pointman-\($0)"}, "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}
+            """
+        }.joined(separator: ",") + "]}"))
+        for id in ids + ["claude", "linear"] { await HarnessBadgeCatalogue.shared.loadLogo(id, model) }
+        XCTAssertEqual(Set(HarnessBadgeCatalogue.shared.logos.keys), Set(ids))
+
+        guard let dir = ProcessInfo.processInfo.environment["CLIENTLOGO_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else { return }
+        let rules = ExtensionLinks.rules
+        ExtensionLinks.rules = [Self.sheep]
+        defer { ExtensionLinks.rules = rules; UserDefaults.standard.removeObject(forKey: RailState.key) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "touch-panelogo"))
+        kept.removePersistentDomain(forName: "touch-panelogo")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.connect(model)
+        tiles.set(tiles.tree.leaves[0].id, content: PanelContent(kind: .page, url: "https://spacesheep.dev/@james/plan"))
+        for id in ["github", "screen", "browser"] { tiles.newPane(PanelContent(kind: .pane, pane: .ext(id, open: "live", target: .object([:])))) }
+        tiles.newPane(.list(.inbox))
+        let all = tiles.tree.leaves.map(\.id)
+        var rail = RailState()
+        rail.reconcile(all)
+        rail.pick(all[0], focused: nil)
+        rail.below(all[1])
+        tiles.focus(all[0])
+        for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            let views: [(String, CGSize?, AnyView)] = [
+                ("edge", CGSize(width: 951, height: 669), AnyView(NavigationStack { OneRailView(state: rail) })),
+                ("list", CGSize(width: 340, height: 420), AnyView(OpenPanes(rail: .constant(rail)))),
+                ("app", nil, AnyView(MainTabs()))]
+            for (name, size, view) in views {
+                let window = UIWindow(windowScene: scene)
+                if let size { window.frame = CGRect(origin: .zero, size: size) }
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: view.environment(model).environment(tiles))
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(2))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                try XCTUnwrap(image.pngData()).write(to: dir.appendingPathComponent("panelogo-\(name)-\(look).png"))
+            }
+        }
+    }
+
     func testHarnessBadgesUseExtensionIdsOnlyForAgents() {
         for harness in ["claude", "codex", "gemini", "grok", "zcode", "custom-harness"] {
             func member(_ kind: String) -> Member {

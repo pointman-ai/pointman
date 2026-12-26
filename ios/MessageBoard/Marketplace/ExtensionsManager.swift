@@ -808,6 +808,27 @@ extension HarnessBadge where Star == EmptyView {
     }
 }
 
+/// A pane's icon: its extension's logo (EXT-272; James, channel 84733 [125603]), its symbol until there's one.
+struct PaneMark: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    let ext: String?
+    let symbol: String
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            if let logo = ext.flatMap({ HarnessBadgeCatalogue.shared.logos[$0] }) {
+                logo.resizable().interpolation(.high).frame(width: size, height: size)
+            } else {
+                Image(systemName: symbol)
+            }
+        }
+        .task(id: HarnessBadgeCatalogue.Key(harness: ext, extensions: ext == nil ? nil : model?.extensions)) {
+            if let ext, let model { await HarnessBadgeCatalogue.shared.loadLogo(ext, model) }
+        }
+    }
+}
+
 /// Where the harness logo's chain stops (member.harness → the workspace's harness extension → its publisher's cards →
 /// the card's icon → its image), in the log under category harness-badge, each once a launch:
 /// `log show --last 1h --predicate 'category == "harness-badge"'`.
@@ -836,6 +857,9 @@ enum HarnessBadgeLog {
     /// logos drawn already, by their whole URL: a face that scrolls in draws its logo at once, not the empty circle
     @ObservationIgnored var drawn: [URL: Image] = [:]
 
+    /// extensions' logos for their panes' icons, by id
+    private(set) var logos: [String: Image] = [:]
+
     init(cards: MarketplaceStore? = nil) { self.cards = cards ?? MarketplaceStore() }
     @ObservationIgnored private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
 
@@ -844,12 +868,22 @@ enum HarnessBadgeLog {
         return cards.card(for: ext)?.icon
     }
 
+    /// The logo of an extension that isn't a harness, once.
+    func loadLogo(_ id: String, _ model: AppModel) async {
+        guard logos[id] == nil else { return }
+        await load(model)
+        guard let ext = model.extensions?.first(where: { $0.id == id && $0.kind != "harness" }),
+              let url = HarnessBadge.url(cards.card(for: ext)?.icon),
+              let image = await HarnessBadgeImages.shared.data(url).flatMap({ UIImage(data: $0) }) else { return }
+        logos[id] = Image(uiImage: image)
+    }
+
     func load(_ model: AppModel) async {
         let key = ObjectIdentifier(model)
         if let task = loading[key] { await task.value; return }
         let task = Task {
             if model.extensions == nil { await model.refreshExtensions() }
-            let sources = Set((model.extensions ?? []).filter { $0.kind == "harness" }.map {
+            let sources = Set((model.extensions ?? []).map {
                 "\($0.id)|\($0.version)|\($0.source?.repo ?? "")|\($0.source?.tag ?? "")"
             })
             if sources != sourceKey { cards.refresh(); sourceKey = sources }

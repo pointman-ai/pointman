@@ -72,6 +72,11 @@ extension TouchTiles {
 
     func symbol(_ panel: Panel) -> String { isAction(panel) ? CallActions.symbol : panel.content?.symbol ?? "plus.square.dashed" }
 
+    /// Its icon: its extension's logo, else its symbol.
+    func mark(_ panel: Panel, size: CGFloat) -> PaneMark {
+        PaneMark(ext: isAction(panel) ? nil : panel.content?.ext, symbol: symbol(panel), size: size)
+    }
+
     /// The call in the pod: its pane, once it's open.
     func podCall(_ model: AppModel) -> (panel: UUID, pane: PaneSession, feed: CallFeed)? {
         for p in order where isAction(p) {
