@@ -1562,6 +1562,7 @@
     "core run",
     "approve",
     "pair",
-    "join"
+    "join",
+    "view"
   ]
 }

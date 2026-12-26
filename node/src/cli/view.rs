@@ -22,17 +22,20 @@
 //! mention for a run that ends with its turn, so a node's sessions are only its resident agents'. Despawned ones are
 //! left out, and those not active in a week fold into one line till `a` shows them (shipwright's review, [28142]).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap};
@@ -50,6 +53,9 @@ pub const OFF: (&str, &str) = ("POINTMAN_VIEW", "off");
 
 /// Free disk under this shows red: builds and renders start failing (thread 1018, 19 Oct).
 const LOW_DISK_GB: f64 = 20.0;
+
+/// Under this many columns a list goes above its details, not beside them.
+const NARROW: u16 = 70;
 
 /// How often the machines are asked for again.
 const EVERY: Duration = Duration::from_secs(5);
@@ -118,7 +124,7 @@ pub fn here() -> bool {
     wanted(&args, std::io::stdin().is_terminal(), std::io::stdout().is_terminal(), std::env::var_os(OFF.0).as_deref())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Screen {
     Overview,
     Agents,
@@ -752,6 +758,10 @@ fn memory(mb: f64) -> String {
 /// What the view shows, and what it's on: the machines from the last ask, and the screen and line picked.
 pub struct View {
     screen: Screen,
+    /// Just its one screen, with no tabs (`pointman view runs`, EXT-276).
+    only: bool,
+    /// Where the list drew last, so a click finds its line.
+    list: Cell<Rect>,
     machines: Vec<Machine>,
     picked: usize,
     keys: bool,
@@ -784,9 +794,12 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(here: &str) -> View {
+    /// Every screen, from Overview; or `only` one.
+    pub fn new(here: &str, only: Option<Screen>) -> View {
         View {
-            screen: Screen::Overview,
+            screen: only.unwrap_or(Screen::Overview),
+            only: only.is_some(),
+            list: Cell::default(),
             machines: vec![],
             picked: 0,
             keys: false,
@@ -814,12 +827,12 @@ impl View {
         self.screen.shows_agents()
     }
 
-    /// The screen showing, as its place in [`SCREENS`]: what [`follow`] and [`follow_board`] ask for goes by it.
+    /// The screen showing, as its place in [`SCREENS`]: what [`follow`] and [`follow_feed`] ask for goes by it.
     pub fn on(&self) -> usize {
         self.screen.at()
     }
 
-    /// What [`follow_board`] got for a screen (PT-6). A failed ask keeps what it showed, and says why on it.
+    /// What [`follow_feed`] got for a screen (PT-6). A failed ask keeps what it showed, and says why on it.
     pub fn took_feed(&mut self, feed: Feed, got: Result<Value, String>) {
         let picked = self.picked_key();
         let answer = match got {
@@ -919,7 +932,7 @@ impl View {
     }
 
     /// What the last ask got ([`follow`]'s: ListNodes' answer, with the registry's `agents` and what core says each
-    /// is up to, `available`; or why those couldn't be read, `unread`), at `at` (HH:MM). A failed ask keeps everything
+    /// is up to, `available`; why those couldn't be read, `unread`; or that they're still to come, `asking`), at `at` (HH:MM). A failed ask keeps everything
     /// from before.
     pub fn took(&mut self, got: Result<Value, String>, at: &str) {
         let picked = self.picked_key();
@@ -929,6 +942,7 @@ impl View {
                 // the agents from before when they couldn't be read this time, and why
                 self.news = match answer["unread"].as_str() {
                     Some(why) => Err(why.to_string()),
+                    None if answer["asking"] == true => Ok("asking for the agents…".into()),
                     None => {
                         self.agents = list(&answer["agents"]).iter().map(Agent::from).collect();
                         self.seen = list(&answer["available"]).iter().map(Seen::from).collect();
@@ -1122,6 +1136,7 @@ impl View {
             KeyCode::Char('q') => return false,
             KeyCode::Char('?') => self.keys = !self.keys,
             KeyCode::Esc => self.keys = false,
+            KeyCode::Tab | KeyCode::BackTab if self.only => {}
             KeyCode::Tab => self.go(self.screen.step(1)),
             KeyCode::BackTab => self.go(self.screen.step(-1)),
             KeyCode::Char('j') | KeyCode::Down => self.picked = (self.picked + 1).min(self.lines().saturating_sub(1)),
@@ -1143,25 +1158,48 @@ impl View {
         true
     }
 
+    /// A click picks its line, the wheel moves the pick (one screen alone: elsewhere the terminal's own mouse selects).
+    pub fn mouse(&mut self, m: MouseEvent) {
+        let last = self.lines().saturating_sub(1);
+        match m.kind {
+            MouseEventKind::ScrollDown => self.picked = (self.picked + 1).min(last),
+            MouseEventKind::ScrollUp => self.picked = self.picked.saturating_sub(1),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let rows = self.list.get().inner(Margin::new(1, 1));
+                if rows.contains((m.column, m.row).into()) {
+                    // each draw scrolls from the top, only as far as shows the pick
+                    let first = (self.picked + 1).saturating_sub(rows.height.into());
+                    let line = first + usize::from(m.row - rows.y);
+                    if line <= last {
+                        self.picked = line;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn go(&mut self, screen: Screen) {
         self.screen = screen;
         self.picked = 0;
     }
 
     pub fn draw(&self, f: &mut Frame) {
+        let head = Constraint::Length(if self.only { 0 } else { 1 });
         let [top, tabs, body, bottom] =
-            Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
-                .areas(f.area());
-        self.top(f, top);
-        let names: Vec<&str> = SCREENS.iter().map(|s| s.name()).collect();
-        f.render_widget(
-            Tabs::new(names)
-                .select(self.screen.at())
-                .divider(" ")
-                .style(Style::new().fg(Color::Gray))
-                .highlight_style(Style::new().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
-            tabs,
-        );
+            Layout::vertical([head, head, Constraint::Min(3), Constraint::Length(1)]).areas(f.area());
+        if !self.only {
+            self.top(f, top);
+            let names: Vec<&str> = SCREENS.iter().map(|s| s.name()).collect();
+            f.render_widget(
+                Tabs::new(names)
+                    .select(self.screen.at())
+                    .divider(" ")
+                    .style(Style::new().fg(Color::Gray))
+                    .highlight_style(Style::new().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                tabs,
+            );
+        }
         match self.screen {
             Screen::Overview => self.overview(f, body),
             Screen::Agents => self.agents(f, body),
@@ -1190,11 +1228,9 @@ impl View {
     }
 
     fn bottom(&self, f: &mut Frame, area: Rect) {
-        let hint = if self.screen == Screen::Chat {
-            " tab/⇧tab screens  j/k move  enter open  ? keys  q quit"
-        } else {
-            " tab/⇧tab screens  j/k move  ? keys  q quit"
-        };
+        let tabs = if self.only { "" } else { "tab/⇧tab screens  " };
+        let open = if self.screen == Screen::Chat { "enter open  " } else { "" };
+        let hint = format!(" {tabs}j/k move  {open}? keys  q quit");
         let hint = Line::from(hint).style(Style::new().fg(Color::Gray));
         let news = match &self.news {
             Ok(n) => Line::from(format!("{n} ")).style(Style::new().fg(Color::Gray)),
@@ -1208,7 +1244,7 @@ impl View {
     }
 
     fn overview(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(area);
+        let [left, right] = halves(area, 50);
         let [machines, agents] =
             Layout::vertical([Constraint::Length(self.machines.len() as u16 + 2), Constraint::Min(3)]).areas(left);
         let [needs, runs, activity] =
@@ -1248,6 +1284,16 @@ impl View {
         f.render_widget(Paragraph::new(lines).block(boxed("Activity")), activity);
     }
 
+    /// A list with its picked line lit; none lit when it has nothing to pick (a fold line alone).
+    fn picked_list(&self, f: &mut Frame, area: Rect, title: &str, items: Vec<ListItem>, picked: Option<usize>) {
+        self.list.set(area);
+        let mut state = ListState::default().with_selected(picked);
+        let list = List::new(items)
+            .block(boxed(title))
+            .highlight_style(Style::new().bg(Color::DarkGray).add_modifier(Modifier::BOLD));
+        f.render_stateful_widget(list, area, &mut state);
+    }
+
     /// What an empty feed says: still asking, why it couldn't be read, or `none`.
     fn feed_line(&self, feed: Feed, none: &str) -> String {
         match self.feed_news.get(&feed) {
@@ -1259,11 +1305,11 @@ impl View {
 
     /// Every run at work, then the newest; the picked one's what, where and how it went beside them (PT-6).
     fn runs(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
+        let [left, right] = halves(area, 45);
         let items: Vec<ListItem> = self.runs.iter().map(|r| ListItem::new(run_line(r))).collect();
         let running = self.runs.iter().filter(|r| r.running()).count();
         let title = format!("Runs · {running} at work");
-        picked_list(f, left, &title, items, (!self.runs.is_empty()).then_some(self.picked));
+        self.picked_list(f, left, &title, items, (!self.runs.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let now = (self.clock)();
         let mut lines = vec![];
@@ -1326,14 +1372,14 @@ impl View {
     /// What waits on you, newest first: decisions, questions and requests for you, runs your posts woke that are
     /// stuck, and what agents and workflows raised for you; the picked one's words whole beside them (PT-6).
     fn needs(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(area);
+        let [left, right] = halves(area, 55);
         let now = (self.clock)();
         let dim = Style::new().fg(Color::DarkGray);
         let mut items: Vec<ListItem> = self.needs.iter().map(|n| ListItem::new(need_line(n, now))).collect();
         if items.is_empty() {
             items.push(ListItem::new(Line::from(self.feed_line(Feed::Needs, "Nothing waits on you.")).style(dim)));
         }
-        picked_list(f, left, &self.needs_title(), items, (!self.needs.is_empty()).then_some(self.picked));
+        self.picked_list(f, left, &self.needs_title(), items, (!self.needs.is_empty()).then_some(self.picked));
         let mut lines = vec![];
         if let Some(n) = self.needs.get(self.picked) {
             lines.push(Line::from(vec![
@@ -1361,12 +1407,12 @@ impl View {
             Some(e) if !self.happened.is_empty() => format!("Activity · newest first · {}", one_line(e)),
             _ => "Activity · newest first".to_string(),
         };
-        picked_list(f, area, &title, items, (!self.happened.is_empty()).then_some(self.picked));
+        self.picked_list(f, area, &title, items, (!self.happened.is_empty()).then_some(self.picked));
     }
 
     /// Each project with work open, and the picked one's tasks in review and in progress beside them (PT-6).
     fn projects(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(area);
+        let [left, right] = halves(area, 40);
         let open = self.open_projects();
         let items: Vec<ListItem> = open
             .iter()
@@ -1374,7 +1420,7 @@ impl View {
             .map(|(key, name, tasks)| ListItem::new(format!("{key:<6} {:>3}  {name}", tasks.len())))
             .collect();
         let title = format!("Projects · {} with work open", open.len());
-        picked_list(f, left, &title, items, (!open.is_empty()).then_some(self.picked));
+        self.picked_list(f, left, &title, items, (!open.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
         match open.get(self.picked) {
@@ -1410,12 +1456,12 @@ impl View {
 
     fn agents(&self, f: &mut Frame, area: Rect) {
         // half, as on Overview: at 80 columns its title and a line's machine fit
-        let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(area);
+        let [left, right] = halves(area, 50);
         let rows = self.rows();
         let now = (self.clock)();
         let items: Vec<ListItem> =
             rows.iter().map(|r| ListItem::new(row_line(r, now))).chain(self.fold_line().map(ListItem::new)).collect();
-        picked_list(f, left, &self.agents_title(&rows), items, (!rows.is_empty()).then_some(self.picked));
+        self.picked_list(f, left, &self.agents_title(&rows), items, (!rows.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
         if let Some(r) = rows.get(self.picked) {
@@ -1437,7 +1483,7 @@ impl View {
     /// This machine's agents: its sessions, from its node alone, which Enter opens; then the agents a mention wakes,
     /// from the board, which have none to open.
     fn chat(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
+        let [left, right] = halves(area, 45);
         let talks = self.talks();
         let now = (self.clock)();
         let room = usize::from(left.width.saturating_sub(2));
@@ -1450,7 +1496,7 @@ impl View {
             .chain(self.fold_line().map(ListItem::new))
             .collect();
         let title = self.folded(format!("Agents on {}", self.here));
-        picked_list(f, left, &title, items, (!talks.is_empty()).then_some(self.picked));
+        self.picked_list(f, left, &title, items, (!talks.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
         match talks.get(self.picked) {
@@ -1498,10 +1544,10 @@ impl View {
     }
 
     fn machines(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)]).areas(area);
+        let [left, right] = halves(area, 38);
         let items: Vec<ListItem> = self.machines.iter().map(|m| ListItem::new(machine_name(m))).collect();
         let picked = (!items.is_empty()).then_some(self.picked);
-        picked_list(f, left, "Machines", items, picked);
+        self.picked_list(f, left, "Machines", items, picked);
         let Some(m) = self.machines.get(self.picked) else {
             f.render_widget(Paragraph::new("No machines yet.").block(boxed("")), right);
             return;
@@ -1569,6 +1615,12 @@ impl View {
     }
 }
 
+/// Side by side, the left `percent` of it; one above the other on a phone's width (EXT-276), where half cuts every line.
+fn halves(area: Rect, percent: u16) -> [Rect; 2] {
+    let both = [Constraint::Percentage(percent), Constraint::Percentage(100 - percent)];
+    if area.width < NARROW { Layout::vertical(both) } else { Layout::horizontal(both) }.areas(area)
+}
+
 fn boxed(title: &str) -> Block<'_> {
     let b = Block::bordered().border_style(Style::new().fg(Color::DarkGray));
     if title.is_empty() {
@@ -1576,15 +1628,6 @@ fn boxed(title: &str) -> Block<'_> {
     } else {
         b.title(format!(" {title} "))
     }
-}
-
-/// A list with its picked line lit; none lit when it has nothing to pick (a fold line alone).
-fn picked_list(f: &mut Frame, area: Rect, title: &str, items: Vec<ListItem>, picked: Option<usize>) {
-    let mut state = ListState::default().with_selected(picked);
-    let list = List::new(items)
-        .block(boxed(title))
-        .highlight_style(Style::new().bg(Color::DarkGray).add_modifier(Modifier::BOLD));
-    f.render_stateful_widget(list, area, &mut state);
 }
 
 /// ● name version, green when it's up.
@@ -1830,19 +1873,35 @@ impl Slow {
     }
 }
 
+/// The workspace, asked for once by whichever ask is first: the others wait for its answer.
+type Workspace = Arc<Mutex<Option<String>>>;
+
+fn workspace(known: &Workspace, core: &api::Core) -> Result<String> {
+    let mut known = known.lock().unwrap();
+    if known.is_none() {
+        *known = Some(api::workspace(core)?);
+    }
+    Ok(known.clone().unwrap_or_default())
+}
+
+/// Two asks side by side: each waits on core, not on the other.
+fn both<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
+    std::thread::scope(|s| {
+        let a = s.spawn(a);
+        let b = b();
+        (a.join().expect("an ask panicked"), b)
+    })
+}
+
 /// Asks for the machines every few seconds, as this machine's node, while the view is open; and, while a screen shows
 /// the agents (`on`: the screen showing), the registry's each minute and what core says each is up to every 30 s.
-fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
-    let mut ws: Option<String> = None;
+fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>, ws: Workspace) {
     let (mut agents, mut seen) = (Slow::default(), Slow::default());
     loop {
         let got = (|| -> Result<Value> {
             let board = super::board()?;
             let core = api::Core::with_timeout(&board.server, &board.token, Duration::from_secs(10))?;
-            let ws = match &ws {
-                Some(ws) => ws.clone(),
-                None => ws.insert(api::workspace(&core)?).clone(),
-            };
+            let ws = workspace(&ws, &core)?;
             // a page holds 200, more machines than a workspace has
             let req = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
             let mut answer = super::typed::call(&core, "NodeService.ListNodes", req.clone())?;
@@ -1850,8 +1909,17 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
             // resident agents' (PT-13). Not reading them is said, and the machines still show.
             if SCREENS[on.load(Ordering::Relaxed) % SCREENS.len()].shows_agents() {
                 use super::typed::every;
-                agents.ask(AGENTS_EVERY, || every(&core, "AgentService.ListAgents", req.clone(), "agents"));
-                seen.ask(SEEN_EVERY, || every(&core, "AvailableService.ListAvailable", req, "available"));
+                if agents.asked.is_none() {
+                    // the machines show meanwhile
+                    let mut first = answer.clone();
+                    first["asking"] = json!(true);
+                    let _ = tx.send(Ok(first));
+                }
+                let all = |method: &str, list: &str| every(&core, method, req.clone(), list);
+                both(
+                    || agents.ask(AGENTS_EVERY, || all("AgentService.ListAgents", "agents")),
+                    || seen.ask(SEEN_EVERY, || all("AvailableService.ListAvailable", "available")),
+                );
             }
             (answer["agents"], answer["available"]) = (json!(agents.got), json!(seen.got));
             if let Some(e) = agents.failed.as_ref().or(seen.failed.as_ref()) {
@@ -1866,29 +1934,22 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
     }
 }
 
-/// Asks for what the board's screens show (PT-6), as this machine's node, as an agent reads it (PT-3): each feed only
-/// while a screen shows it (`on`), at most every [`Feed::every`]. Its own thread, so a slow answer doesn't hold up the
-/// machines'.
-fn follow_board(tx: mpsc::Sender<(Feed, Result<Value, String>)>, on: Arc<AtomicUsize>) {
-    let mut ws: Option<String> = None;
-    let mut asked: HashMap<Feed, Instant> = HashMap::new();
+/// Asks for one of the feeds the board's screens show (PT-6), as this machine's node, as an agent reads it (PT-3):
+/// only while a screen shows it (`on`), at most every [`Feed::every`]. A thread each, so a slow answer holds up
+/// nothing else's.
+fn follow_feed(feed: Feed, tx: mpsc::Sender<(Feed, Result<Value, String>)>, on: Arc<AtomicUsize>, ws: Workspace) {
+    let mut asked: Option<Instant> = None;
     // Activity's cursor, and when it last moved on
     let mut cursor: Option<(String, Instant)> = None;
     loop {
         let screen = SCREENS[on.load(Ordering::Relaxed) % SCREENS.len()];
-        for feed in Feed::ALL {
-            if !feed.on(screen) || asked.get(&feed).is_some_and(|t| t.elapsed() < feed.every()) {
-                continue;
-            }
-            asked.insert(feed, Instant::now());
+        if feed.on(screen) && asked.is_none_or(|t| t.elapsed() >= feed.every()) {
+            asked = Some(Instant::now());
             let got = (|| -> Result<Value> {
                 let board = super::board()?;
                 // a page of runs took core 5–17 s on 30 Oct
                 let core = api::Core::with_timeout(&board.server, &board.token, Duration::from_secs(30))?;
-                let ws = json!({"id": match &ws {
-                    Some(ws) => ws.clone(),
-                    None => ws.insert(api::workspace(&core)?).clone(),
-                }});
+                let ws = json!({"id": workspace(&ws, &core)?});
                 match feed {
                     Feed::Runs => runs_now(&core, &ws),
                     // yours, read as this machine's owner with no card (James, thread 4555 [28663])
@@ -1922,8 +1983,11 @@ fn merged(a: &Value, b: &Value) -> Value {
 /// The runs at work, and the newest few: a page each (a day's runs were 7 pages and over a minute, 30 Oct).
 fn runs_now(core: &api::Core, ws: &Value) -> Result<Value> {
     let call = |req: Value| super::typed::call(core, "RunService.ListRuns", req);
-    let active = call(json!({"workspace": ws, "active": true, "page": {"limit": 100}}))?;
-    let recent = call(json!({"workspace": ws, "page": {"limit": 30}}))?;
+    let (active, recent) = both(
+        || call(json!({"workspace": ws, "active": true, "page": {"limit": 100}})),
+        || call(json!({"workspace": ws, "page": {"limit": 30}})),
+    );
+    let (active, recent) = (active?, recent?);
     Ok(
         json!({"active": active["runs"], "recent": recent["runs"], "linked": merged(&active["linked"], &recent["linked"])}),
     )
@@ -1931,8 +1995,11 @@ fn runs_now(core: &api::Core, ws: &Value) -> Result<Value> {
 
 /// What waits on this machine's owner, as `owner` reads it: their Needs you's posts, and the records raised for them.
 fn needs_now(owner: &api::Core, ws: &Value) -> Result<Value> {
-    let items = super::typed::call(owner, "NeedsYouService.ListNeedsYou", json!({"workspace": ws}))?;
-    let records = super::typed::call(owner, "NeedsYouService.ListNeedRecords", json!({"workspace": ws}))?;
+    let (items, records) = both(
+        || super::typed::call(owner, "NeedsYouService.ListNeedsYou", json!({"workspace": ws})),
+        || super::typed::call(owner, "NeedsYouService.ListNeedRecords", json!({"workspace": ws})),
+    );
+    let (items, records) = (items?, records?);
     Ok(json!({"items": items["items"], "records": records["needRecords"],
               "linked": merged(&items["linked"], &records["linked"])}))
 }
@@ -1976,12 +2043,16 @@ fn happened_since(core: &api::Core, ws: &Value, cursor: &mut Option<(String, Ins
 
 /// The projects, and every task in progress or in review.
 fn open_work(core: &api::Core, ws: &Value) -> Result<Value> {
-    let projects = super::typed::call(core, "ProjectService.ListProjects", json!({"workspace": ws}))?;
-    let mut tasks = vec![];
-    for category in ["CATEGORY_ACTIVE", "CATEGORY_REVIEW"] {
+    let open = |category: &str| {
         let req = json!({"workspace": ws, "category": category, "page": {"limit": 200}});
-        tasks.extend(super::typed::every(core, "TaskService.ListTasks", req, "tasks")?);
-    }
+        super::typed::every(core, "TaskService.ListTasks", req, "tasks")
+    };
+    let (projects, (tasks, review)) = both(
+        || super::typed::call(core, "ProjectService.ListProjects", json!({"workspace": ws})),
+        || both(|| open("CATEGORY_ACTIVE"), || open("CATEGORY_REVIEW")),
+    );
+    let (projects, mut tasks) = (projects?, tasks?);
+    tasks.extend(review?);
     Ok(json!({"projects": projects["projects"], "tasks": tasks}))
 }
 
@@ -2213,20 +2284,30 @@ fn hint_for(who: &str, theirs: (u64, u64), size: (u16, u16)) -> String {
 }
 
 /// The view, till its person quits: the terminal as it was afterwards, whatever happened.
-pub fn run() -> Result<()> {
+pub fn run(only: Option<Screen>) -> Result<()> {
+    anyhow::ensure!(std::io::stdout().is_terminal(), "the view draws on a terminal: run it in one");
     let here = super::board().map(|b| b.name).unwrap_or_else(|_| crate::config::short_hostname().unwrap_or_default());
+    let mut view = View::new(&here, only);
     let (tx, rx) = mpsc::channel();
-    let on = Arc::new(AtomicUsize::new(0));
-    let asks = on.clone();
-    std::thread::spawn(move || follow(tx, asks));
+    // the screen it opens on, so nothing is asked for one that isn't shown
+    let on = Arc::new(AtomicUsize::new(view.on()));
+    let ws = Workspace::default();
+    let (asks, known) = (on.clone(), ws.clone());
+    std::thread::spawn(move || follow(tx, asks, known));
     let (to_view, board) = mpsc::channel();
-    let asks = on.clone();
-    std::thread::spawn(move || follow_board(to_view, asks));
+    for feed in Feed::ALL {
+        let (to_view, asks, known) = (to_view.clone(), on.clone(), ws.clone());
+        std::thread::spawn(move || follow_feed(feed, to_view, asks, known));
+    }
     let (to_local, local) = mpsc::channel();
     std::thread::spawn(move || follow_local(to_local));
     let node = crate::config::default_socket();
     let mut term = ratatui::try_init()?;
-    let mut view = View::new(&here);
+    // not on Chat: an open session would get the mouse's reports as typing
+    let mouse = only.is_some_and(|s| s != Screen::Chat);
+    if mouse {
+        ratatui::crossterm::execute!(std::io::stdout(), event::EnableMouseCapture)?;
+    }
     let ran = (|| -> Result<()> {
         loop {
             while let Ok(got) = rx.try_recv() {
@@ -2241,10 +2322,10 @@ pub fn run() -> Result<()> {
             on.store(view.on(), Ordering::Relaxed);
             term.draw(|f| view.draw(f))?;
             if event::poll(Duration::from_millis(200))? {
-                if let Event::Key(k) = event::read()? {
-                    if !view.key(k) {
-                        return Ok(());
-                    }
+                match event::read()? {
+                    Event::Key(k) if !view.key(k) => return Ok(()),
+                    Event::Mouse(m) => view.mouse(m),
+                    _ => {}
                 }
             }
             if let Some((pane, who)) = view.take_open() {
@@ -2256,6 +2337,9 @@ pub fn run() -> Result<()> {
             }
         }
     })();
+    if mouse {
+        let _ = ratatui::crossterm::execute!(std::io::stdout(), event::DisableMouseCapture);
+    }
     ratatui::restore();
     ran
 }
@@ -2288,7 +2372,7 @@ mod tests {
 
     #[test]
     fn tab_and_shift_tab_go_round_the_screens() {
-        let mut v = View::new("studio");
+        let mut v = View::new("studio", None);
         assert_eq!(v.screen(), Screen::Overview);
         assert!(v.key(key(KeyCode::Tab)));
         assert_eq!(v.screen(), Screen::Agents);
@@ -2305,6 +2389,27 @@ mod tests {
         assert_eq!(v.screen(), Screen::Overview);
         assert!(!v.key(key(KeyCode::Char('q'))));
         assert!(!v.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    }
+
+    #[test]
+    fn one_screen_alone_has_no_tabs_and_a_click_picks_its_line() {
+        let mut v = View::new("studio", Some(Screen::Machines));
+        v.took(Ok(nodes()), "14:00");
+        let at = |kind, row| MouseEvent { kind, column: 3, row, modifiers: KeyModifiers::NONE };
+        v.key(key(KeyCode::Tab));
+        assert_eq!(v.screen(), Screen::Machines, "it stays on its screen");
+        for (cols, below) in [(100, false), (44, true)] {
+            v.picked = 0;
+            let lines = drawn_at(&v, cols, 30);
+            assert!(lines[0].contains("Machines") && !has(&lines, "Overview"), "{lines:?}");
+            assert_eq!(v.list.get().width == cols, below, "at {cols} columns the details are below: {below}");
+            v.mouse(at(MouseEventKind::Down(MouseButton::Left), 2));
+            assert_eq!(v.picked, 1);
+        }
+        v.mouse(at(MouseEventKind::Down(MouseButton::Left), 9));
+        assert_eq!(v.picked, 1, "no line there");
+        v.mouse(at(MouseEventKind::ScrollUp, 2));
+        assert_eq!(v.picked, 0);
     }
 
     /// ListNodes' answer.
@@ -2826,7 +2931,7 @@ mod tests {
 
     /// A view on mac-m4 at 10:40 UTC on 30 Oct, as the board's times in [`board`] are.
     fn view() -> View {
-        let mut v = View::new("mac-m4");
+        let mut v = View::new("mac-m4", None);
         v.clock = || epoch("2026-10-30T10:40:00Z").unwrap_or(0);
         v
     }
@@ -3128,6 +3233,12 @@ mod tests {
         let lines = drawn(&v);
         assert!(has(&lines, "● mac-m4") && has(&lines, "@macnet"), "{lines:#?}");
         assert!(lines[29].contains("the agents: server: forbidden"), "{}", lines[29]);
+        // the machines come first when it opens: the agents are still to come, not none
+        let (mut v, mut first) = (view(), nodes());
+        first["asking"] = json!(true);
+        v.took(Ok(first), "10:38");
+        let lines = drawn(&v);
+        assert!(has(&lines, "● mac-m4") && lines[29].contains("asking for the agents…"), "{lines:#?}");
     }
 
     #[test]
