@@ -79,7 +79,7 @@ struct RailState: Codable, Equatable {
     /// The pane one pane shows.
     var single: UUID? { one ?? shownTop ?? shownBottom }
 
-    /// An icon tapped, or a pane taking the focus elsewhere (a channel picked in the list, a terminal placed): that pane
+    /// A pane taking the focus elsewhere (a channel picked in the list, a terminal placed): that pane
     /// shows in its group's slot, and in the one pane.
     mutating func show(_ id: UUID) {
         switch group(of: id) {
@@ -90,7 +90,22 @@ struct RailState: Codable, Equatable {
         one = id
     }
 
-    /// The foot key (⌘\): one pane or two. Going to one keeps the pane you were in (`focused`); going back to two
+    /// A name picked in the pane list: it shows where you are, in the focused pane's slot. One on screen stays where it is.
+    mutating func pick(_ id: UUID, focused: UUID?) {
+        if two, !visible.contains(id), let f = focused, let g = group(of: f) { move(id, to: g) }
+        show(id)
+    }
+
+    /// The button beside a name: that pane below, over it what's on screen (else the one beside it in its list).
+    mutating func below(_ id: UUID) {
+        guard let over = visible.first(where: { $0 != id }) ?? beside(id) else { return }
+        two = true
+        move(over, to: .top)
+        move(id, to: .bottom)
+        (shownTop, shownBottom, one) = (over, id, id)
+    }
+
+    /// ⌘\, or the list's Show one pane: one pane or two. Going to one keeps the pane you were in (`focused`); going back to two
     /// brings both groups back as they were, the one pane's in its own group's slot.
     mutating func toggle(focused: UUID?) {
         if two {
@@ -136,7 +151,7 @@ struct RailState: Codable, Equatable {
         return true
     }
 
-    /// A pane held and dragged to the other group, or its menu's Move to Top or Move to Bottom: it joins that group at
+    /// A pane goes to the other group: it joins that group at
     /// `index` (its start when none) and shows there. The group it left shows its next pane, or the one before.
     mutating func move(_ id: UUID, to g: Group, at index: Int? = nil) {
         guard let from = group(of: id) else { return }

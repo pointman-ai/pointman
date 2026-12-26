@@ -197,22 +197,33 @@ final class RailStateTests: XCTestCase {
         XCTAssertEqual(RailState.load(defaults, key: "none"), RailState())
     }
 
-    func testIconsFadeOnlyTowardsAnEndWithMoreBeyond() {
-        let step = OneRailView.icon + OneRailView.iconGap
-        // fits: nothing fades
-        let fits = RailScroll(offset: 0, viewport: 400, content: 3 * step)
-        XCTAssertEqual(fits.fade(2).scale, 1)
-        // more below only: the top is whole, the icon at the bottom edge smallest
-        let atTop = RailScroll(offset: 0, viewport: 10 * step - OneRailView.iconGap, content: 13 * step)
-        XCTAssertEqual(atTop.fade(0).scale, 1)
-        XCTAssertEqual(atTop.fade(9).scale, OneRailView.leastScale, accuracy: 0.001)
-        XCTAssertEqual(atTop.fade(9).opacity, OneRailView.leastOpacity, accuracy: 0.001)
-        // scrolled on: the top edge's icon fades too
-        let middle = RailScroll(offset: 2 * step, viewport: 6 * step, content: 13 * step)
-        XCTAssertEqual(middle.fade(2).scale, OneRailView.leastScale, accuracy: 0.001)
-        // 144 pt from the top edge, 100 from the bottom one (with more below): 100/120 of the way back
-        XCTAssertEqual(middle.fade(5).scale, 0.4 + 0.6 * 100 / 120, accuracy: 0.001)
-        XCTAssertEqual(middle.fade(5).opacity, 0.2 + 0.8 * 100 / 120, accuracy: 0.001)
+    /// MB-1222: a name in the pane list shows where you are; one on screen already stays where it is.
+    func testANameShowsWhereYouAre() {
+        var rail = RailState()
+        rail.reconcile([a, b, c, d])                                   // a and b on top, c and d below
+        rail.pick(b, focused: c)
+        XCTAssertEqual(rail.visible, [a, b], "b took c's slot")
+        rail.pick(a, focused: b)
+        XCTAssertEqual(rail.visible, [a, b], "both there already")
+        rail.toggle(focused: a)
+        rail.pick(d, focused: a)
+        XCTAssertEqual(rail.visible, [d], "one pane")
+    }
+
+    /// MB-1222: the button beside a name shows it below, whatever was there.
+    func testTheButtonBesideANameShowsItBelow() {
+        for (id, over, two) in [(a, c, true), (b, a, true), (c, a, true), (d, a, true), (a, b, false), (b, a, false), (d, a, false)] {
+            var rail = RailState()
+            rail.reconcile([a, b, c, d])
+            if !two { rail.toggle(focused: a) }
+            rail.below(id)
+            XCTAssertEqual(rail.visible, [over, id])
+            XCTAssertEqual(Set(rail.top + rail.bottom), [a, b, c, d], "none lost")
+        }
+        var alone = RailState()
+        alone.reconcile([a])
+        alone.below(a)
+        XCTAssertEqual(alone.visible, [a], "nothing to put over it")
     }
 
     /// MB-1202: iOS's own icons take more of the rail's top while music plays; the regions are the Duo simulator's, in

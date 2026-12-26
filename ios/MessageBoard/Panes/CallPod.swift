@@ -113,8 +113,8 @@ struct SideCallPod: View {
     let feed: CallFeed
     /// the action view is on screen
     let open: Bool
-    /// little room (two panes): no face
-    var compact = false
+    /// on the open Duo's black edge (MB-1222)
+    var edge = false
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @State private var inviting = false
@@ -125,7 +125,7 @@ struct SideCallPod: View {
         })
         let me = model.me?.handle
         let live = pane.phase.takesInput
-        CallPod(feed: feed, face: compact ? nil : feed.room.podFace(me: me, muted: feed.muted), live: live,
+        CallPod(feed: feed, face: feed.room.podFace(me: me, muted: feed.muted), live: live, edge: edge,
                 stopSharing: moves.shares.isEmpty ? nil : { moves.stopSharing() },
                 show: { withAnimation(TilesView.spring) { if open { tiles.putAway(panel) } else { tiles.showAction(panel) } } },
                 mute: moves.mute, leave: moves.leave) {
@@ -151,7 +151,9 @@ struct CallPod<More: View>: View {
     /// whose face shows: who's talking, else the agent
     let face: CallRoom.Member?
     let live: Bool
-    /// you share something: a red key in the face's place stops it
+    /// on a black edge: no box of its own, and the face in the phone's place
+    var edge = false
+    /// you share something: a red key in the face's place stops it (on the edge, under the time)
     var stopSharing: (() -> Void)? = nil
     let show: () -> Void
     let mute: () -> Void
@@ -161,10 +163,14 @@ struct CallPod<More: View>: View {
     var body: some View {
         VStack(spacing: 7) {
             Button(action: show) {
-                Image(systemName: feed.path == nil ? "phone" : "phone.fill").font(.system(size: 19))
-                    .frame(width: 46, height: 46)
-                    .background(feed.path == nil ? Color.white.opacity(0.2) : Tone.done, in: shape(14))
-                    .contentShape(shape(14))
+                if edge, feed.path != nil, let face {
+                    CallPodFace(member: face, rest: 0.3)
+                } else {
+                    Image(systemName: feed.path == nil ? "phone" : "phone.fill").font(.system(size: 19))
+                        .frame(width: 46, height: 46)
+                        .background(feed.path == nil ? Color.white.opacity(0.2) : Tone.done, in: shape(14))
+                        .contentShape(shape(14))
+                }
             }
             .hoverEffect(.highlight)
             .accessibilityLabel(feed.path == nil ? "Call, connecting" : "Call, live")
@@ -184,7 +190,7 @@ struct CallPod<More: View>: View {
                 Button(action: stopSharing) { key("video.slash.fill", fill: .red) }
                     .accessibilityLabel("Stop Sharing")
                     .accessibilityIdentifier("call-pod-stop-sharing")
-            } else if let face {
+            } else if !edge, let face {
                 CallPodFace(member: face)
             }
             Button(action: mute) { key(feed.muted ? "mic.slash.fill" : "mic", tint: feed.muted ? .black : .white, fill: feed.muted ? .white : nil) }
@@ -203,7 +209,7 @@ struct CallPod<More: View>: View {
         .foregroundStyle(.white)
         .padding(.vertical, 9)
         .frame(width: 74)
-        .background(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.18, alpha: 1) : .black }), in: shape(26))
+        .background(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.18, alpha: 1) : .black }).opacity(edge ? 0 : 1), in: shape(26))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Call")
         .accessibilityIdentifier("call-pod")
@@ -215,14 +221,14 @@ struct CallPod<More: View>: View {
         Image(systemName: symbol).font(.system(size: 18, weight: .medium))
             .foregroundStyle(tint)
             .frame(width: 52, height: 44)
-            .background(fill ?? .white.opacity(0.2), in: shape(15))
+            .background(fill ?? .white.opacity(edge ? 0 : 0.2), in: shape(15))
             .contentShape(shape(15))
             .hoverEffect(.highlight)
     }
 }
 
-/// A pod key held down: smaller and dimmed.
-private struct PodPress: ButtonStyle {
+/// A pod key, or the edge's, held down: smaller and dimmed.
+struct PodPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.6 : 1)
@@ -234,12 +240,14 @@ private struct PodPress: ButtonStyle {
 /// The pod's face, a white ring in its own shape while its voice plays.
 private struct CallPodFace: View {
     let member: CallRoom.Member
+    /// the ring's opacity while it's quiet: a dark face shows on a black edge
+    var rest = 0.0
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         let who = TodayText.member(member.handle, in: model)
         HandleAvatar(handle: member.handle, size: 50)
-            .background { FaceRing(member: who).fill(.white).opacity(member.speaking ? 1 : 0) }
+            .background { FaceRing(member: who).fill(.white).opacity(member.speaking ? 1 : rest) }
             .padding(.vertical, 7)
             .animation(.smooth(duration: 0.2), value: member.speaking)
             .accessibilityLabel((who?.name ?? member.handle) + (member.speaking ? ", speaking" : ""))

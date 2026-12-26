@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // One Rail (MB-1150, James's pick in https://spacesheep.dev/@james/mb-1150-duo-panes): the right half of a phone
 // with columns (iPhone Duo's open screen) as one pane, or two stacked half and half, with a 96 pt rail of the open
@@ -7,22 +6,17 @@ import UniformTypeIdentifiers
 // its strip, menu and close; which group each sits in and which one shows is this phone's own (RailState). The iPad
 // and a phone in tabs keep the tiles and the stack.
 //
-// The rail: with two panes a Top group beside the top pane and a Bottom group from the bottom pane's top edge; with
-// one, one list. Its icons start below what iOS draws at the top of this edge, and follow it: the time and status ring,
-// longer while music plays (MB-1202).
-// A tap shows that pane in its group's slot; a hold gives its menu (Move to Top or Bottom with two panes, and Close), and a drag moves it
-// to the other group. Each group scrolls on its own, an icon at a time, and its icons shrink and fade towards an end
-// with more beyond. The foot key switches between one pane and two (⌘\).
+// The rail (MB-1222, James's pick in https://spacesheep.dev/@james/duo-sidebar): a black edge beside the page, holding
+// the call you're in and one key at your thumb, which shows the one or two panes on screen. The key opens every pane by
+// name (OpenPanes): a name shows where you are, the button beside it shows it below, and the list's top goes back to one
+// pane. What's on the edge starts below what iOS draws at its top, and follows it: longer while music plays (MB-1202).
+// ⌘\ switches between one pane and two.
 
 struct OneRailView: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @State private var rail: RailState
     @State private var hands = TileHands()
-    /// a pane being dragged over a group or a pane: the group it would join
-    @State private var target: RailState.Group?
-    /// a still's pane held over a group: drawn lifted there, as iOS draws a dragged icon under the finger
-    private let lifted: UUID?
     private let defaults: UserDefaults
     /// the window's height, the keyboard's room in it too (MB-1163)
     @State private var whole: CGFloat = 0
@@ -47,19 +41,14 @@ struct OneRailView: View {
         covered.filter { $0.minX < rail.width && $0.maxX > 0 && $0.minY < rail.height / 2 && $0.maxY > 0 }
             .map(\.maxY).max() ?? before
     }
+    /// the icon of a tile on a black edge (the closed Duo's action view)
     static let icon: CGFloat = 44
-    static let iconGap: CGFloat = 4
-    /// the icons' fade towards an end with more beyond: over this far, down to these
-    static let fadeOver: CGFloat = 120
-    static let leastScale: CGFloat = 0.4
-    static let leastOpacity: CGFloat = 0.2
+    /// the page's corners where it meets the edge
+    static let corner: CGFloat = 34
 
-    /// `moving`: a still's (RenderTests), a pane held over a group
-    init(defaults: UserDefaults = .standard, state: RailState? = nil, moving: (panel: UUID, to: RailState.Group)? = nil) {
+    init(defaults: UserDefaults = .standard, state: RailState? = nil) {
         self.defaults = defaults
         _rail = State(initialValue: state ?? RailState.load(defaults))
-        _target = State(initialValue: moving?.to)
-        lifted = moving?.panel
     }
 
     var body: some View {
@@ -80,8 +69,8 @@ struct OneRailView: View {
                 }
                 .frame(width: room.width)
                 .frame(maxHeight: .infinity, alignment: .top)
-                // with two panes the Bottom group starts where the bottom pane does (mid-room while a group is empty)
-                OneRail(rail: $rail, target: $target, lifted: lifted, split: rail.two ? (slots.count > 1 ? slots[1].minY : room.midY) : nil)
+                .overlay { PageCorners().fill(.black, style: FillStyle(eoFill: true)).allowsHitTesting(false) }
+                OneRail(rail: $rail)
                     .frame(width: Self.width)
             }
             .onChange(of: [room.width, room.height, slots[0].height], initial: true) { _, _ in
@@ -173,13 +162,6 @@ struct OneRailView: View {
                     .allowsHitTesting(false)
                     .zIndex(2)
             }
-            // a pane dragged over a group in the rail: the pane it would show in
-            if let target, let slot = Self.slot(of: target, rail, slots: slots) {
-                RailDropTarget()
-                    .frame(width: slot.width, height: slot.height)
-                    .offset(x: slot.minX, y: slot.minY)
-                    .zIndex(3)
-            }
             if let ring = hands.ring {
                 TileRingView(items: ring.items, lit: ring.lit)
                     .position(ring.center)
@@ -207,328 +189,188 @@ struct OneRailView: View {
         return rail.group(of: id) == .bottom ? slots[1] : slots[0]
     }
 
-    static func slot(of group: RailState.Group, _ rail: RailState, slots: [CGRect]) -> CGRect? {
-        guard slots.count > 1 else { return slots.first }
-        return group == .bottom ? slots[1] : slots[0]
+}
+
+/// What's left of the page's box outside its rounded right corners.
+private struct PageCorners: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path(rect)
+        p.addPath(UnevenRoundedRectangle(bottomTrailingRadius: OneRailView.corner, topTrailingRadius: OneRailView.corner, style: .continuous).path(in: rect))
+        return p
     }
 }
 
-/// What a pane's icon carries when it's dragged: its id, as text only this app reads.
-enum RailDrag {
-    static let prefix = "pointman-pane:"
-    static func payload(_ id: UUID) -> String { prefix + id.uuidString }
-    static func panel(_ s: String) -> UUID? { s.hasPrefix(prefix) ? UUID(uuidString: String(s.dropFirst(prefix.count))) : nil }
-}
-
-/// The rail: the groups' icons and the foot key, on the pane strip's bar with a hairline at its left.
+/// The edge: black by day and by night, the call at its top and the panes' key at its foot.
 private struct OneRail: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @Binding var rail: RailState
-    @Binding var target: RailState.Group?
-    let lifted: UUID?
-    /// with two panes, where the bottom one starts (the rail's own space is the screen's): the Bottom group's top
-    let split: CGFloat?
+    @State private var listing = false
 
     var body: some View {
         GeometryReader { geo in
             let clear = OneRailView.statusClear(geo)
-            column(clear: clear, tight: geo.size.height - clear < 500).animation(TilesView.spring, value: clear)
-        }
-    }
-
-    /// tight: a call and two groups leave no room for the groups' labels (music playing), only for an icon each
-    @ViewBuilder private func column(clear: CGFloat, tight: Bool) -> some View {
-        let call = tiles.podCall(model)
-        VStack(spacing: 0) {
-            if let call {
-                SideCallPod(panel: call.panel, pane: call.pane, feed: call.feed, open: rail.visible.contains(call.panel), compact: split != nil)
-                    .padding(.top, clear).padding(.bottom, Space.s)
+            VStack(spacing: 0) {
+                if let call = tiles.podCall(model) {
+                    SideCallPod(panel: call.panel, pane: call.pane, feed: call.feed, open: rail.visible.contains(call.panel), edge: true)
+                        .padding(.top, clear)
+                }
+                Spacer(minLength: 0)
+                key.padding(.bottom, Space.l)
             }
-            if let split {
-                RailGroup(title: "Top", ids: rail.top, group: .top, rail: $rail, target: $target, lifted: lifted, labelled: call == nil || !tight)
-                    .padding(.top, call == nil ? clear : 0)
-                    .frame(height: call == nil ? max(clear, split) : nil, alignment: .top)
-                Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-                RailGroup(title: "Bottom", ids: rail.bottom, group: .bottom, rail: $rail, target: $target, lifted: lifted, labelled: call == nil || !tight)
-                    .padding(.top, 2)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            } else {
-                RailGroup(title: nil, ids: rail.top + rail.bottom, group: nil,
-                          rail: $rail, target: $target, lifted: lifted)
-                    .padding(.top, call == nil ? clear : 0)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            }
-            add
-            foot
-                .padding(.bottom, 10)
+            .frame(maxWidth: .infinity)
+            .animation(TilesView.spring, value: clear)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // the pane strip's surface, as its own layer: `.background(.bar)` would make the shown tiles' fills vibrant
-        .background { Rectangle().fill(.bar) }
-        .overlay(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1) }
+        .background(.black)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Panes")
         .accessibilityIdentifier("one-rail-bar")
     }
 
-    /// New pane (MB-1188): the left page's + had it. Its key, New Panel's (⌘D), heads the menu. No channel: those open
-    /// on the left.
-    private var add: some View {
-        Menu {
-            Section(Keys.shared.menuKey("panels.new").map { "New Pane  \($0.symbol)" } ?? "New Pane") { NewPaneItems(channels: false) }
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 20))
-                .foregroundStyle(.secondary)
-                .frame(width: OneRailView.icon, height: OneRailView.icon)
-                .contentShape(Rectangle())
+    /// What's on screen, top first; its dot: a pane that isn't has something new.
+    private var key: some View {
+        let shown = rail.visible.compactMap(tiles.tree.panel)
+        let fresh = tiles.tree.leaves.contains { !rail.visible.contains($0.id) && tiles.fresh($0, model: model) }
+        return Button { listing = true } label: {
+            VStack(spacing: 7) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, p in
+                    if i > 0 { Rectangle().fill(.black.opacity(0.25)).frame(width: 24, height: 1.5) }
+                    Image(systemName: tiles.symbol(p)).font(.system(size: 20, weight: .medium)).frame(height: 24)
+                }
+            }
+            .foregroundStyle(.black)
+            .frame(width: 64, height: shown.count > 1 ? 88 : 64)
+            .background(.white, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if fresh { Circle().fill(.white).stroke(.black, lineWidth: 3).frame(width: 16, height: 16).offset(x: 3, y: -3) }
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("New pane")
-        .accessibilityIdentifier("rail-new-pane")
-    }
-
-    /// One pane or two: it shows what it switches to.
-    private var foot: some View {
-        let toTwo = !rail.two
-        return Button {
-            withAnimation(TilesView.spring) { rail.toggle(focused: tiles.focused) }
-        } label: {
-            Image(systemName: toTwo ? "rectangle.split.1x2" : "rectangle")
-                .font(.system(size: 20))
-                .foregroundStyle(.secondary)
-                .frame(width: OneRailView.icon, height: OneRailView.icon)
-                .contentShape(Rectangle())
+        .buttonStyle(PodPress())
+        .hoverEffect(.lift)
+        .accessibilityLabel("Panes")
+        .accessibilityValue(shown.map { tiles.title($0, model: model) }.joined(separator: ", ") + (fresh ? ", new in another" : ""))
+        .accessibilityHint("Lists every pane")
+        .accessibilityIdentifier("rail-panes")
+        .popover(isPresented: $listing, arrowEdge: .trailing) {
+            OpenPanes(rail: $rail).presentationCompactAdaptation(.popover)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(toTwo ? "Show two panes" : "Show one pane")
-        .accessibilityIdentifier("one-rail-foot")
     }
 }
 
-/// One group's icons, or the one list: scrolls on its own, an icon at a time, and fades at an end with more beyond.
-private struct RailGroup: View {
+/// Every open pane by name, from the edge's key: a name shows it where you are, the button beside it below what's there;
+/// a hold closes it. A new one from its foot.
+struct OpenPanes: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
-    /// nil: the one list (one pane), no label
-    let title: String?
-    let ids: [UUID]
-    /// the group a drop here joins (nil: the one list, where a drop only shows it)
-    let group: RailState.Group?
+    @Environment(\.dismiss) private var dismiss
     @Binding var rail: RailState
-    @Binding var target: RailState.Group?
-    let lifted: UUID?
-    var labelled = true
-    @State private var scroll = RailScroll()
 
     var body: some View {
-        let targeted = group != nil && target == group
         VStack(spacing: 0) {
-            if labelled, let title {
-                Text(title.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 8).padding(.bottom, 4)
-                    .accessibilityHidden(true)
+            HStack(spacing: Space.xs) {
+                Text("Panes").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if rail.visible.count > 1 { side("rectangle", "Show one pane", "one-rail-foot") { rail.toggle(focused: tiles.focused) } }
             }
-            if targeted {                                       // where it lands: the group's start
-                Capsule().fill(Tone.working).frame(width: 40, height: 3).padding(.vertical, 2)
-                    .transition(.opacity)
-            }
+            .frame(minHeight: OneRailView.icon)
+            .padding(.leading, Space.m)
             ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: OneRailView.iconGap) {
-                        ForEach(Array(ids.enumerated()), id: \.element) { i, id in
-                            if let panel = tiles.tree.panel(id) {
-                                // the shown one stays whole wherever it is, and in view
-                                RailIcon(panel: panel, number: (tiles.order.firstIndex { $0.id == id } ?? 0) + 1,
-                                         shown: shown(id), group: title == nil ? nil : rail.group(of: id),
-                                         fade: shown(id) ? (1, 1) : scroll.fade(i), rail: $rail)
-                            }
-                        }
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in row(p, i + 1) }
                     }
-                    .scrollTargetLayout()
-                    .frame(maxWidth: .infinity)
                 }
-                .onChange(of: ids.first(where: shown), initial: true) { _, id in
-                    if let id { withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
+                .scrollBounceBehavior(.basedOnSize)
+                .onAppear { proxy.scrollTo(tiles.focused) }
+            }
+            Menu {
+                NewPaneItems(channels: false)               // channels open on the left (MB-1187)
+            } label: {
+                HStack(spacing: Space.m) {
+                    Image(systemName: "plus").frame(width: 24)
+                    Text("New Pane")
+                    Spacer()
+                    if let key = Keys.shared.menuKey("panels.new") { Text(key.symbol).foregroundStyle(.secondary) }
+                }
+                .modifier(Line())
+            }
+            .accessibilityLabel("New pane")
+            .accessibilityIdentifier("rail-new-pane")
+        }
+        .buttonStyle(.plain)
+        .padding(Space.s)
+        .frame(width: 340)
+        .presentationBackground(.regularMaterial)               // the pane under it doesn't show through its words
+        .onChange(of: tiles.tree.leaves.map(\.content)) { was, now in if now.count >= was.count { dismiss() } }    // New Pane's
+    }
+
+    private func row(_ p: Panel, _ n: Int) -> some View {
+        let at = rail.visible.firstIndex(of: p.id), title = tiles.title(p, model: model)
+        let fresh = at == nil && tiles.fresh(p, model: model)
+        let place = at.map { rail.visible.count < 2 ? "Showing" : $0 == 0 ? "Top" : "Bottom" }
+        return HStack(spacing: Space.xs) {
+            Button { go(p.id) { rail.pick(p.id, focused: tiles.focused) } } label: {
+                HStack(spacing: Space.m) {
+                    Image(systemName: tiles.symbol(p)).frame(width: 24)
+                    Text(title).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    if let place { Text(place).font(.footnote).foregroundStyle(.secondary) }
+                    if fresh { Circle().fill(Tone.new).frame(width: 8, height: 8) }
+                }
+                .fontWeight(p.id == tiles.focused ? .semibold : .regular)
+                .modifier(Line(on: p.id == tiles.focused))
+            }
+            .contextMenu {
+                if tiles.count > 1 {
+                    Button("Close Pane", systemImage: "xmark", role: .destructive) { withAnimation(TilesView.spring) { tiles.close(p.id) } }
                 }
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: RailScroll.self) { g in
-                RailScroll(offset: g.contentOffset.y + g.contentInsets.top, viewport: g.containerSize.height,
-                           content: g.contentSize.height)
-            } action: { _, now in scroll = now }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(title.map { "\($0) panes" } ?? "Panes")
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .contentShape(Rectangle())
-        .overlay(alignment: .topLeading) {
-            // to the rail's left, over the pane it would show in
-            if targeted, let title {
-                Text("Drop under \(title) to show it there")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .systemBackground))
-                    .padding(.horizontal, Space.m).padding(.vertical, 6)
-                    .background(Capsule().fill(Color.primary))
-                    .fixedSize()
-                    .frame(width: 0, alignment: .trailing)
-                    .offset(x: -Space.l, y: 2)
-                    .allowsHitTesting(false)
+            .accessibilityLabel(title)
+            .accessibilityValue([place, fresh ? "New" : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityAddTraits(at == nil ? [] : .isSelected)
+            .accessibilityIdentifier("pane-row-\(n)")
+            if tiles.count > 1 {
+                side("rectangle.split.1x2", "Show \(title) below", "pane-below-\(n)") { go(p.id) { rail.below(p.id) } }
             }
-        }
-        .overlay(alignment: .top) {
-            if targeted, let lifted, let panel = tiles.tree.panel(lifted) {
-                RailTile(symbol: panel.content?.symbol ?? "plus.square.dashed", shown: true, fresh: false)
-                    .frame(width: 48, height: 48)
-                    .rotationEffect(.degrees(-4))
-                    .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
-                    .offset(x: 18, y: 30)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: String.self) { items, _ in
-            defer { target = nil }
-            guard let group, let id = items.first.flatMap(RailDrag.panel), rail.group(of: id) != group else { return false }
-            withAnimation(TilesView.spring) { rail.move(id, to: group) }
-            tiles.focus(id)
-            return true
-        } isTargeted: { on in
-            guard let group else { return }
-            withAnimation(.snappy(duration: 0.15)) { if on { target = group } else if target == group { target = nil } }
         }
     }
 
-    private func shown(_ id: UUID) -> Bool {
-        rail.two ? rail.visible.contains(id) : rail.single == id
+    private func go(_ id: UUID, _ change: () -> Void) {
+        withAnimation(TilesView.spring) { change() }
+        tiles.focus(id)
+        dismiss()
+    }
+
+    private func side(_ symbol: String, _ label: String, _ id: String, _ act: @escaping () -> Void) -> some View {
+        Button { withAnimation(TilesView.spring) { act() }; dismiss() } label: {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+                .frame(width: OneRailView.icon, height: OneRailView.icon).contentShape(Rectangle())
+        }
+        .hoverEffect(.highlight)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private struct Line: ViewModifier {
+        var on = false
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+            content.padding(.horizontal, Space.m).frame(maxWidth: .infinity, minHeight: OneRailView.icon, alignment: .leading)
+                .background { if on { shape.fill(.quaternary) } }
+                .contentShape(shape)
+                .hoverEffect(.highlight)
+        }
     }
 }
 
-/// How far a group has scrolled, for its icons' fade.
-struct RailScroll: Equatable {
-    var offset: CGFloat = 0
-    var viewport: CGFloat = 0
-    var content: CGFloat = 0
-
-    /// Icon `i`'s scale and opacity: smaller and fainter within `fadeOver` of an end that has more beyond it.
-    func fade(_ i: Int) -> (scale: CGFloat, opacity: CGFloat) {
-        guard viewport > 0, content > viewport + 0.5 else { return (1, 1) }      // not laid out yet, or all of it shows
-        let step = OneRailView.icon + OneRailView.iconGap
-        let top = CGFloat(i) * step - offset                       // its top edge, from the viewport's
-        let bottom = viewport - (top + OneRailView.icon)           // its bottom edge, from the viewport's
-        var t: CGFloat = 1
-        if offset > 0.5 { t = min(t, max(0, top) / OneRailView.fadeOver) }
-        if offset + viewport < content - 0.5 { t = min(t, max(0, bottom) / OneRailView.fadeOver) }
-        t = min(1, max(0, t))
-        return (OneRailView.leastScale + (1 - OneRailView.leastScale) * t,
-                OneRailView.leastOpacity + (1 - OneRailView.leastOpacity) * t)
-    }
-}
-
-/// A pane's icon: its kind's symbol, a filled tile while it shows, the accent dot while it has something new.
-private struct RailIcon: View {
-    @Environment(AppModel.self) private var model
-    @Environment(TouchTiles.self) private var tiles
-    let panel: Panel
-    let number: Int
-    let shown: Bool
-    /// the group it's in, with two panes (nil: the one list)
-    let group: RailState.Group?
-    let fade: (scale: CGFloat, opacity: CGFloat)
-    @Binding var rail: RailState
-
-    /// the call's in the pod, and this is its action view
-    private var action: Bool { tiles.isAction(panel) }
-    private var title: String { tiles.title(panel, model: model) }
-    private var symbol: String { tiles.symbol(panel) }
-    /// an agent opened it and you haven't looked yet, or its channel has posts you haven't read
-    private var fresh: Bool {
-        if tiles.waiting[panel.id] != nil { return true }
-        if action { return !shown && model.paneHub?.session(panel.id)?.call?.freshAction == true }
+extension TouchTiles {
+    /// An agent opened it and you haven't looked yet, its call has something new to show, or its channel has posts you
+    /// haven't read.
+    func fresh(_ panel: Panel, model: AppModel) -> Bool {
+        if waiting[panel.id] != nil { return true }
+        if isAction(panel) { return model.paneHub?.session(panel.id)?.call?.freshAction == true }
         guard let c = panel.content, c.kind == .channel, c.root == nil, let t = c.channel else { return false }
         return (model.channels.first { $0.id == t }?.unread ?? 0) > 0
-    }
-
-    /// its call is going on (VOICE-56): the phone pulses green
-    private var live: Bool { !action && panel.content?.call.flatMap { model.calls.call($0) }?.live ?? false }
-
-    var body: some View {
-        Button {
-            withAnimation(TilesView.spring) { rail.show(panel.id) }
-            tiles.focus(panel.id)
-        } label: {
-            RailTile(symbol: symbol, shown: shown, fresh: fresh, live: live)
-                .scaleEffect(fade.scale)
-                .opacity(fade.opacity)
-                .frame(width: OneRailView.icon, height: OneRailView.icon)
-                .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .frame(width: OneRailView.icon, height: OneRailView.icon)
-        .contextMenu {
-            // the one list has no groups: only Close
-            if group == .bottom {
-                Button { withAnimation(TilesView.spring) { rail.move(panel.id, to: .top) }; tiles.focus(panel.id) } label: {
-                    Label("Move to Top", systemImage: "arrow.up.square")
-                }
-            }
-            if group == .top {
-                Button { withAnimation(TilesView.spring) { rail.move(panel.id, to: .bottom) }; tiles.focus(panel.id) } label: {
-                    Label("Move to Bottom", systemImage: "arrow.down.square")
-                }
-            }
-            if tiles.count > 1 {
-                if group != nil { Divider() }
-                Button(role: .destructive) { withAnimation(TilesView.spring) { tiles.close(panel.id) } } label: {
-                    Label("Close Pane", systemImage: "xmark")
-                }
-            }
-        } preview: {
-            HStack(spacing: Space.s) {
-                Image(systemName: symbol).foregroundStyle(.secondary)
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-            }
-            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-            .frame(minWidth: 200, alignment: .leading)
-        }
-        .draggable(RailDrag.payload(panel.id)) {
-            RailTile(symbol: symbol, shown: true, fresh: false).frame(width: 48, height: 48)
-        }
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(shown ? .isSelected : [])
-        .accessibilityValue([live ? "Live" : nil, fresh ? "New" : nil].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityHint(hint)
-        .accessibilityActions {
-            if group == .bottom {
-                Button("Move to Top") { rail.move(panel.id, to: .top); tiles.focus(panel.id) }
-            }
-            if group == .top {
-                Button("Move to Bottom") { rail.move(panel.id, to: .bottom); tiles.focus(panel.id) }
-            }
-        }
-        .accessibilityIdentifier("rail-icon-\(number)")
-    }
-
-    /// the one list has no groups, so no move
-    private var hint: String {
-        switch group {
-        case .top?: "Shows it. Hold for Move to Bottom."
-        case .bottom?: "Shows it. Hold for Move to Top."
-        case nil: "Shows it."
-        }
-    }
-
-    private var label: String {
-        switch group {
-        case .top?: "\(title) in the top pane"
-        case .bottom?: "\(title) in the bottom pane"
-        case nil: title
-        }
     }
 }
 
@@ -568,14 +410,6 @@ struct RailTile: View {
         view.animation(pulses && on ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil) {
             $0.opacity(pulses && on && dim ? 0.45 : 1)
         }
-    }
-}
-
-/// A pane a dragged icon would show in: the tiles' own drop look, so a drop reads the same in both (the rail's pill
-/// says where it goes).
-private struct RailDropTarget: View {
-    var body: some View {
-        TileDropLook().allowsHitTesting(false)
     }
 }
 
