@@ -929,6 +929,29 @@ final class UnfoldBookTests: XCTestCase {
         XCTAssertNotEqual(split.displayMode, .twoOverSecondary, "no sidebar over them")
     }
 
+    /// MB-1223: hidden, the left page had no way back.
+    func testTheOpenDuosLeftPageNeverStaysHidden() async throws {
+        try XCTSkipUnless(OneRailView.applies, "the iPad's right column has the button")
+        let (window, host, _) = try await unfold()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1500))
+        let split = try XCTUnwrap(Self.split(in: host))
+        split.preferredDisplayMode = .secondaryOnly
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(split.displayMode, .oneBesideSecondary, "the list is back beside the panes")
+    }
+
+    /// MB-1223: unfolded from Inbox or You, which have no left page, it's your channels, not Today.
+    func testUnfoldingFromATabWithNoLeftPageShowsTheChannels() throws {
+        try XCTSkipUnless(OneRailView.applies, "the iPad keeps its sidebar's pick")
+        for tab in [MessageBoard.Tab.inbox, .you] {
+            let model = AppModel(api: API(baseURL: URL(string: "https://book.example")!, token: "mb_test"))
+            model.tab = tab
+            model.useColumns(true)
+            XCTAssertEqual(model.sidebarPick, .board, "from \(tab)")
+        }
+    }
+
     /// The sidebar's button straight after unfolding can't be undone: UIKit's putting back of all three comes before
     /// the columns can be touched, so the guard is done by then (and after it, all three are yours: the test above). A
     /// hosted test can't press the button itself: SwiftUI's split has no action on `displayModeButtonItem`, and
