@@ -214,6 +214,18 @@ final class RailStateTests: XCTestCase {
         XCTAssertEqual(middle.fade(5).scale, 0.4 + 0.6 * 100 / 120, accuracy: 0.001)
         XCTAssertEqual(middle.fade(5).opacity, 0.2 + 0.8 * 100 / 120, accuracy: 0.001)
     }
+
+    /// MB-1202: iOS's own icons take more of the rail's top while music plays; the regions are the Duo simulator's, in
+    /// the rail's space (it starts at x 855 of 951).
+    func testTheIconsStartBelowWhatIOSCovers() {
+        let rail = CGSize(width: 96, height: 669)
+        let camera = CGRect(x: -177.7, y: 21, width: 58, height: 37)
+        let clear = { (covered: [CGRect]) in OneRailView.statusClear(covered: covered, in: rail) }
+        XCTAssertEqual(clear([camera, CGRect(x: 12, y: 0, width: 84, height: 124)]), 124)
+        XCTAssertEqual(clear([camera, CGRect(x: 12, y: 0, width: 84, height: 208.7)]), 208.7, "music playing")
+        XCTAssertEqual(clear([camera]), OneRailView.statusClear, "nothing over the rail: the fixed start")
+        XCTAssertEqual(clear([CGRect(x: 0, y: 600, width: 96, height: 69)]), OneRailView.statusClear, "one at its foot")
+    }
 }
 
 /// The panel keys in One Rail itself: the Mac's layout (three panes side by side) in a phone's columns, where the tree's
