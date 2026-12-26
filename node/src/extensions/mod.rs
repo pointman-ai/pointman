@@ -38,6 +38,7 @@ pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
 pub mod board_files; // MB-817
+mod codex_image; // EXT-274
 pub mod content; // TYPES-9
 pub mod engine; // VOICE-16
 pub mod outputs; // MB-353
@@ -2072,7 +2073,7 @@ impl Extensions {
             self.patch(&path, json!({"message": what})).await;
             // Blender's .zip is a .blend and its textures; anything else's is a file like any other
             let unpack = splits::UNPACKS.contains(&kind.as_str());
-            match self.fetch(cmd.id, &links, &host, unpack).await {
+            match self.fetch(cmd.id, &links, &host.state_dir, unpack).await {
                 Ok(paths) => {
                     for (l, local) in links.iter().zip(paths) {
                         if let Some(v) = params.pointer_mut(&l.pointer) {
@@ -2203,7 +2204,7 @@ impl Extensions {
         &self,
         job: i64,
         links: &[board_files::Link],
-        host: &Host,
+        state_dir: &Path,
         unpack: bool,
     ) -> anyhow::Result<Vec<PathBuf>> {
         let files = self.files.lock().unwrap().clone();
@@ -2227,13 +2228,13 @@ impl Extensions {
         let mut need = HashMap::new();
         for (l, (asset, query)) in links.iter().zip(&assets) {
             // a pin to no version of it, or one with no original, fails here, before anything is downloaded
-            let (sha, size) = splits::to_fetch(asset, query, &host.state_dir)
+            let (sha, size) = splits::to_fetch(asset, query, state_dir)
                 .map_err(|e| anyhow::anyhow!("couldn't get board file {}: {e:#}", l.link))?;
             need.insert(sha, size);
         }
         let need: u64 = need.values().sum();
         if need > 0 {
-            let dir = host.state_dir.join("files");
+            let dir = state_dir.join("files");
             std::fs::create_dir_all(&dir).map_err(|e| anyhow::anyhow!("making {}: {e}", dir.display()))?;
             let free = crate::health::disk::free(&dir).map_err(anyhow::Error::msg)?;
             if need > free {
@@ -2246,7 +2247,7 @@ impl Extensions {
         }
         let mut paths = Vec::with_capacity(assets.len());
         for (asset, query) in &assets {
-            paths.push(splits::fetch(files.as_ref(), asset, query, &host.state_dir, unpack).await?);
+            paths.push(splits::fetch(files.as_ref(), asset, query, state_dir, unpack).await?);
         }
         Ok(paths)
     }
@@ -4471,7 +4472,7 @@ for line in sys.stdin:
         std::fs::write(root.join("demo.py"), PY).unwrap();
     }
 
-    fn demo_node(dir: &Path, py: &str) -> Arc<Extensions> {
+    pub(super) fn demo_node(dir: &Path, py: &str) -> Arc<Extensions> {
         demo_node_with(dir, py, "")
     }
 

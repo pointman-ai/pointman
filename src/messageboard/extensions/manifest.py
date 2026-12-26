@@ -218,6 +218,9 @@ class Command(_Strict):
     args: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(
         default=None, max_length=8, description="a harness's command: what its program runs with on the machine, its "
                                                 "output the answer (`claude update`); it takes no params")
+    # or one the node has code for (EXT-274): it does this itself with the harness's program, from the params
+    makes: Literal["image"] | None = Field(default=None, description="a harness's command its node does itself with "
+                                                                     "the program: image, a picture of its `prompt`")
 
     @field_validator("params")
     @classmethod
@@ -228,7 +231,14 @@ class Command(_Strict):
     def _args(self) -> Command:
         if self.args is not None and (self.form or (self.params.get("properties") or {})):
             raise ValueError(f"commands {self.kind}: args runs its harness's program as it is: no form or params")
+        if self.makes and (self.args is not None or self.form or "prompt" not in (self.params.get("properties") or {})):
+            raise ValueError(f"commands {self.kind}: makes takes a prompt param, and no args or form")
         return self
+
+    @property
+    def harnessed(self) -> bool:
+        """A harness's own command: its node runs it, with no process of the extension's."""
+        return self.args is not None or self.makes is not None
 
 
 class Panel(_Strict):
@@ -1029,10 +1039,12 @@ class Manifest(_Strict):
     def _names(self) -> Manifest:
         ext = self.extension.id
         keyed = self.harness is not None and self.harness.key is not None
-        harness_forms = (self.harness is not None and all(c.args is not None or keyed and c.form for c in self.commands)
+        harness_forms = (self.harness is not None and all(c.harnessed or keyed and c.form for c in self.commands)
                          and (keyed or not self.credentials) and all(not c.sign_in for c in self.credentials))
-        if self.harness is None and any(c.args is not None for c in self.commands):
+        if self.harness is None and any(c.harnessed for c in self.commands):
             raise ValueError("commands: args is a harness's command, which runs its program: a process has its own")
+        if ext != "codex" and any(c.makes for c in self.commands):
+            raise ValueError("commands: makes is what the node has code for, with Codex CLI only")
         process_commands = self.commands and not harness_forms
         process_credentials = self.credentials and not harness_forms
         if self.run is None and (process_commands or self.tools or self.events or self.mcp or self.sessions

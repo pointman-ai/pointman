@@ -2116,7 +2116,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def job_kinds(conn, r) -> set[str]:
         """Work an agent asks a machine for (waking.job_ended): core's request kinds but a ping, the extensions'
         commands in the asker's workspace, and a split render's join."""
-        return (REQUEST_KINDS - {"node_ping"}) | {splits.JOIN} | ext_commands.kinds(
+        return (REQUEST_KINDS - {"node_ping"}) | {splits.JOIN, ext_commands.HARNESS_COMMAND} | ext_commands.kinds(
             ctx.registry, conn, audit.workspace_of(conn, r["member_id"]))
 
     @app.patch("/api/requests/{rid}")

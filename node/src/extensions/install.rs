@@ -177,7 +177,7 @@ impl Extensions {
         *self.harnesses.lock().unwrap() = Some(search);
     }
 
-    fn harness_search(&self) -> crate::harnesses::Search {
+    pub(super) fn harness_search(&self) -> crate::harnesses::Search {
         self.harnesses.lock().unwrap().clone().unwrap_or_else(|| crate::harnesses::Search::here(None))
     }
 
@@ -206,6 +206,9 @@ impl Extensions {
 
     /// [`harness_command`] with where this node looks for harnesses. What a sign-in by a device code prints goes to core as the job's message, in order, as it comes (AGC-104).
     pub(super) async fn harness_command(&self, cmd: &Command) -> Outcome {
+        if let Some(makes) = jobparams::params::<HarnessCommandParams>(&cmd.params).ok().and_then(|p| p.makes) {
+            return self.harness_makes(cmd, &makes).await;
+        }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let (stream, path) = (self.stream.clone(), format!("/v1/node/requests/{}", cmd.id));
         let reporter = tokio::spawn(async move {

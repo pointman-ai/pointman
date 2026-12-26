@@ -82,11 +82,12 @@ def kinds(registry, conn, workspace_id: int) -> set[str]:
 
 def job(m, cmd, params: dict) -> tuple[str, dict]:
     """The job a command is, as its node takes it: a harness's command (`args`) is a `harness.command` job, its program
-    run with the manifest's words (a harness has no process: AGC-99); any other is its own kind with its params."""
-    if cmd.args is None:
+    run with the manifest's words (a harness has no process: AGC-99), or what it `makes` made there from the params
+    (EXT-274); any other is its own kind with its params."""
+    if not cmd.harnessed:
         return cmd.kind, params
-    return HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": m.extension.id, "command": cmd.kind,
-                                                               "args": cmd.args})
+    does = {"makes": cmd.makes, "params": params} if cmd.makes else {"args": cmd.args}
+    return HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": m.extension.id, "command": cmd.kind, **does})
 
 
 def command_of(registry, conn, workspace_id: int, kind: str):
@@ -278,9 +279,22 @@ def parse(text: str) -> tuple[str, list[str]] | None:
     return m.group(1), words
 
 
-def _params(ext_id: str, cmd, words: list[str]) -> dict:
+def _typed(cmd, text: str) -> list[str] | None:
+    """The words after a command's verb exactly as typed, quotes and the space after each kept, when it has a
+    `pointman-words` param (a picture's prompt: `a sign that says "Open late"`); None for any other command. Only a
+    named param's value loses the quotes around it."""
+    props = cmd.params.get("properties") or {}
+    if not any(s.get("format") == "pointman-words" for s in props.values()):
+        return None
+    named = rf"""({'|'.join(map(re.escape, props))})=(?:"([^"]*)"|'([^']*)'|(\S*))(?!\S)\s*"""
+    return [f"{w[1]}={w[2] or w[3] or w[4] or ''}" if w[1] else w[0]
+            for w in re.finditer(rf"{named}|\S+\s*", (text.strip().split(None, 2) + ["", ""])[2])]
+
+
+def _params(ext_id: str, cmd, words: list[str], typed: bool = False) -> dict:
     """Words as the command's params: `name=value`, or in the order its schema lists them (the last
-    takes the rest). Numbers and booleans as the schema says."""
+    takes the rest); one with `format = "pointman-words"` (a picture's prompt) takes every word that names no
+    param, as typed (`typed`: words from _typed). Numbers and booleans as the schema says."""
     props = cmd.params.get("properties") or {}
     names, params, loose = list(props), {}, []
     for w in words:
@@ -290,11 +304,12 @@ def _params(ext_id: str, cmd, words: list[str]) -> dict:
         else:
             loose.append(w)
     free = [n for n in names if n not in params]
+    free = [n for n in free if props[n].get("format") == "pointman-words"] or free
     for i, w in enumerate(loose):
         if i >= len(free):
             raise board.BoardError(f"/{ext_id} {cmd.slash} takes {', '.join(names) or 'nothing'}: "
                                    f"{' '.join(loose[i:])!r} is extra")
-        params[free[i]] = " ".join(loose[i:]) if i == len(free) - 1 else w
+        params[free[i]] = ("" if typed else " ").join(loose[i:]).strip() if i == len(free) - 1 else w
         if i == len(free) - 1:
             break
     for name, value in list(params.items()):
@@ -359,6 +374,8 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     if not words or m.slash(words[0]) is None:
         raise board.BoardError(f"/{ext_id} takes one of: {', '.join([*core, *verbs])}")
     cmd, rest = m.slash(words[0]), words[1:]
+    if (typed := _typed(cmd, text)) is not None:
+        rest = typed
     machines = machines_with(conn, workspace_id, ext_id)
     if not machines:
         raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
@@ -374,8 +391,8 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     machine = rest.pop() if rest and rest[-1] in machines else \
         machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
-        raise board.BoardError(_which(conn, ext_id, words, machines))
-    kind, params = job(m, cmd, _params(ext_id, cmd, rest))
+        raise board.BoardError(_which(conn, ext_id, words, machines, None if typed is None else text.strip()))
+    kind, params = job(m, cmd, _params(ext_id, cmd, rest, typed is not None))
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
                           "asked_by": p.handle, "status": "running", "text": text.strip()[:300],
@@ -430,11 +447,11 @@ def _key_shaped(m, form: str, word: str) -> bool:
     return any(re.fullmatch(k, word) for k in keys)
 
 
-def _which(conn, ext_id: str, words: list[str], machines: list[str]) -> str:
+def _which(conn, ext_id: str, words: list[str], machines: list[str], line: str | None = None) -> str:
     """Which machine, for a command typed without one on an extension that's on several: the line to run with one
-    named, the first online (EXT-197; the apps ask with a picker instead)."""
+    named, the first online (EXT-197; the apps ask with a picker instead). `line`: the command as typed, to keep it so."""
     return (f"/{ext_id} {words[0]}: which machine? It's on {', '.join(machines)}. Run it with one: "
-            f"/{ext_id} {shlex.join([*words, first_online(conn, machines)])}")
+            f"{line or f'/{ext_id} {shlex.join(words)}'} {shlex.quote(first_online(conn, machines))}")
 
 
 def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
@@ -636,6 +653,13 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
         ext["status"], ext["error"] = "failed", why
         if not ext.get("tapped"):   # a first answer that failed; a failed tap keeps what was there
             body, shown = f"{ext.get('name')} couldn't do `/{ext.get('id')} …`: {why}", []
+    if status == "done" and isinstance(result, dict) and isinstance(result.get("version_id"), int):
+        # the file its job published (its version says which job), on the post: a picture it made (EXT-274)
+        conn.execute("""INSERT INTO message_attachments (message_id, position, asset_id, version_id)
+                        SELECT ?, 0, v.asset_id, v.id FROM versions v
+                        WHERE v.id = ? AND v.source::jsonb ->> 'request' = ? AND NOT EXISTS
+                              (SELECT 1 FROM message_attachments WHERE message_id = ?)""",
+                     (row["id"], result["version_id"], str(request["id"]), row["id"]))
     meta["extension"] = ext
     # an answer with a chart is a chart post (James, thread 649 [3985]: /rota usage as a chart today)
     kind = row["kind"] if shown is None else "chart" if any(b["type"] == "chart" for b in shown) else "message"

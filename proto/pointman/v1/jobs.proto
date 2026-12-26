@@ -790,17 +790,24 @@ message ExtensionRemoveParams {
 }
 
 // harness.command (AGC-99): one of a harness's own [[commands]] (/claude update). A harness has no process of its own,
-// so the node runs its program here with the command's `args` from its manifest, never through a shell.
+// so the node runs its program here with the command's `args` from its manifest, never through a shell. One that `makes`
+// something (/codex image) the node does itself with that program, from the asker's params (EXT-274).
 message HarnessCommandParams {
   ExtensionRef harness = 1 [(buf.validate.field).required = true];
   // The command's kind, as its manifest has it (claude.update).
   string command = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   // What follows the program: its manifest's `args`.
   repeated string args = 3 [(buf.validate.field).repeated = {max_items: 8, items: {string: {max_len: 200}}}];
+  // What it makes, as its manifest says (image), in place of `args`.
+  optional string makes = 4 [(buf.validate.field).string.max_len = 32];
+  // What was asked for, as its manifest's params say: only with `makes`.
+  google.protobuf.Struct params = 5;
 }
-// What the program printed, its output and errors, as the answer's text.
+// What the program printed, its output and errors, as the answer's text; and the file it made, for one that makes one.
 message HarnessCommandResult {
   string text = 1;
+  optional FileRef file = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
 }
 
 // oauth_start: a person signs in to an MCP server's OAuth: the node starts it.
