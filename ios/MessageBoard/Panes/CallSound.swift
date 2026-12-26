@@ -135,21 +135,73 @@ struct MicClock {
 private final class MicWork: @unchecked Sendable {
     let encoder: OpusEncoder
     var clock = MicClock()
-    /// the tap's buffer size last logged
+    /// the largest of the mic's buffers logged so far
     private var frames: AVAudioFrameCount = 0
     static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "call")
 
     init(_ encoder: OpusEncoder) { self.encoder = encoder }
 
-    /// How big the tap's buffers come, and so how many packets go up at once: logged when it changes. The tap asks for
-    /// 20 ms, but AVAudioNode.h allows 100 to 400 ms; past 20 ms the mic goes up in bursts (cairn, 17032 [20412]), which a
-    /// real call measures here ("CALL mic …" in the log).
-    func measure(_ buffer: AVAudioPCMBuffer, packets: Int) {
-        guard buffer.frameLength != frames, buffer.format.sampleRate > 0 else { return }
+    /// How big the mic's buffers come: logged when a larger one does. The sound card's own step is about 10 to 25 ms.
+    func measure(_ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > frames, buffer.format.sampleRate > 0 else { return }
         frames = buffer.frameLength
         let n = Int(buffer.frameLength), rate = Int(buffer.format.sampleRate)
         let ms = Int((Double(n) / buffer.format.sampleRate * 1000).rounded())
-        Self.log.notice("CALL mic \(n, privacy: .public)-frame buffers (\(ms, privacy: .public) ms) at \(rate, privacy: .public) Hz: \(packets, privacy: .public) packets went up together")
+        Self.log.notice("CALL mic \(n, privacy: .public)-frame buffers (\(ms, privacy: .public) ms) at \(rate, privacy: .public) Hz")
+    }
+}
+
+/// The mic's buffers on their way from the sound card's thread to the mic's queue: slots made up front, so the sound
+/// card's thread copies its samples and allocates nothing. One thread puts and one queue takes. Full (the queue stalled
+/// for half a second or more), the newest is dropped.
+final class MicRing: @unchecked Sendable {
+    private let slots: [AVAudioPCMBuffer]
+    private let lists: [UnsafeMutableAudioBufferListPointer]
+    private let filled: UnsafeMutablePointer<(frames: AVAudioFrameCount, at: UInt64)>
+    private let bytesPerFrame: Int
+    private let most: AVAudioFrameCount
+    private let count = OSAllocatedUnfairLock(initialState: (put: 0, taken: 0))
+
+    /// `most`: the frames one of the sound card's steps can hold (4096 with the screen locked)
+    init?(_ format: AVAudioFormat, slots n: Int = 50, most: AVAudioFrameCount = 4096) {
+        let made = (0..<n).compactMap { _ in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: most) }
+        guard n > 0, made.count == n else { return nil }
+        slots = made
+        lists = made.map { UnsafeMutableAudioBufferListPointer($0.mutableAudioBufferList) }
+        filled = .allocate(capacity: n)
+        filled.initialize(repeating: (0, 0), count: n)
+        bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
+        self.most = most
+    }
+
+    deinit { filled.deallocate() }
+
+    /// On the sound card's thread: false when it was dropped.
+    func put(_ from: UnsafePointer<AudioBufferList>, frames: AVAudioFrameCount, at: UInt64) -> Bool {
+        let now = count.withLock { $0 }
+        guard frames > 0, frames <= most, now.put - now.taken < slots.count else { return false }
+        let i = now.put % slots.count
+        let given = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: from))
+        guard given.count == lists[i].count else { return false }
+        for b in 0..<given.count {
+            guard let to = lists[i][b].mData, let samples = given[b].mData else { return false }
+            memcpy(to, samples, Int(frames) * bytesPerFrame)
+        }
+        filled[i] = (frames, at)
+        count.withLock { $0.put += 1 }
+        return true
+    }
+
+    /// On the mic's queue: each buffer waiting, oldest first; it's the ring's again once `each` returns.
+    func drain(_ each: (AVAudioPCMBuffer, UInt64) -> Void) {
+        while true {
+            let now = count.withLock { $0 }
+            guard now.taken < now.put else { return }
+            let i = now.taken % slots.count
+            slots[i].frameLength = filled[i].frames
+            each(slots[i], filled[i].at)
+            count.withLock { $0.taken += 1 }
+        }
     }
 }
 
@@ -162,8 +214,11 @@ final class CallSound: CallSoundIO {
     private let ends: CallSoundEnds
     private let engine = AVAudioEngine()
     private var source: AVAudioSourceNode?
-    private var tapped = false
-    /// the microphone was allowed: the input is tapped, now and after a device change
+    /// where the mic's sound goes, while it's recorded
+    private var sink: AVAudioSinkNode?
+    /// what wakes the mic's queue for it
+    private var came: DispatchSourceUserDataAdd?
+    /// the microphone was allowed: it's recorded, now and after a device change
     private var mic = false
     private let micQueue = DispatchQueue(label: "ai.aurelio.messageboard.call.mic", qos: .userInteractive)
     private var started = false
@@ -199,6 +254,7 @@ final class CallSound: CallSoundIO {
 
     private func run(mic: Bool) {
         let session = AVAudioSession.sharedInstance()
+        let began = ContinuousClock.now
         do {
             try session.setCategory(mic ? .playAndRecord : .playback, mode: mic ? .voiceChat : .spokenAudio,
                                     options: mic ? [.defaultToSpeaker, .allowBluetooth] : [])
@@ -208,6 +264,7 @@ final class CallSound: CallSoundIO {
             return
         }
         self.mic = mic
+        let active = ContinuousClock.now
         let failure = CallSoundStart.tried(mic: mic, build: build, unbuild: unbuild) { step, error in
             MicWork.log.error("CALL sound: \(step, privacy: .public) failed with echo cancelling on: \(String(describing: error), privacy: .public); starting once more without it")
         }
@@ -215,6 +272,10 @@ final class CallSound: CallSoundIO {
             startFailed(failure.step, failure.error)
             return
         }
+        // this device's own share of a call's wait, which only a real one can say (VOICE-61)
+        let ms = { (d: Duration) in Int(CallFeed.seconds(d) * 1000) }
+        let card = [session.ioBufferDuration, session.inputLatency, session.outputLatency].map { Int(($0 * 1000).rounded()) }
+        MicWork.log.notice("CALL sound: session on in \(ms(active - began), privacy: .public) ms, engine in \(ms(.now - active), privacy: .public) ms; a step \(card[0], privacy: .public) ms, mic \(card[1], privacy: .public) ms, speaker \(card[2], privacy: .public) ms")
         watch()
     }
 
@@ -234,10 +295,7 @@ final class CallSound: CallSoundIO {
     /// What a start that failed had built, taken off again, so the second one begins clean.
     private func unbuild() {
         engine.stop()
-        if tapped {
-            engine.inputNode.removeTap(onBus: 0)
-            tapped = false
-        }
+        unrecord()
         if let source {
             engine.detach(source)
             self.source = nil
@@ -273,33 +331,53 @@ final class CallSound: CallSoundIO {
         }
     }
 
-    /// The mic: tapped as the input gives it (voice processed), encoded on its own queue, each packet timed.
+    /// The mic, as the input gives it (voice processed), each step of the sound card as it comes; encoded on its own
+    /// queue, each packet timed. Not a tap: a tap hands over 100 ms at a time whatever it's asked for (VOICE-61).
     private func record() throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, let encoder = OpusEncoder(from: format, to: info.up) else {
+        guard format.sampleRate > 0, let encoder = OpusEncoder(from: format, to: info.up), let ring = MicRing(format) else {
             throw CallSoundProblem("the microphone's sound can't be made into Opus at \(info.up.rate) Hz")
         }
-        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 50), format: format,
-                         block: Self.tap(MicWork(encoder), queue: micQueue, muted: mutedNow, ends: ends))
-        tapped = true
+        let (node, came) = Self.mic(MicWork(encoder), ring, queue: micQueue, muted: mutedNow, ends: ends)
+        self.came = came
+        engine.attach(node)
+        engine.connect(input, to: node, format: format)
+        sink = node
     }
 
-    /// The mic tap's block, made off the main actor: each buffer copied, then encoded and sent on the mic's queue.
-    nonisolated private static func tap(_ work: MicWork, queue: DispatchQueue, muted: OSAllocatedUnfairLock<Bool>,
-                                        ends: CallSoundEnds) -> AVAudioNodeTapBlock {
-        { buffer, when in
-            let lag = when.isHostTimeValid ? max(0, ProcessInfo.processInfo.systemUptime - AVAudioTime.seconds(forHostTime: when.hostTime)) : 0
-            let at = UInt64(max(0, (Date().timeIntervalSince1970 - lag) * 1000))
-            guard let copy = buffer.copy() as? AVAudioPCMBuffer else { return }
-            queue.async {
-                let packets = work.encoder.encode(copy)
+    /// The mic's node taken off, with the engine stopped: the next `record` makes another for the input there is then.
+    private func unrecord() {
+        guard let sink else { return }
+        engine.detach(sink)
+        self.sink = nil
+        came?.cancel()
+        came = nil
+    }
+
+    /// The mic's node, made off the main actor: the sound card's thread copies each buffer into the ring, and the mic's
+    /// queue encodes and sends it.
+    nonisolated private static func mic(_ work: MicWork, _ ring: MicRing, queue: DispatchQueue, muted: OSAllocatedUnfairLock<Bool>,
+                                        ends: CallSoundEnds) -> (AVAudioSinkNode, DispatchSourceUserDataAdd) {
+        let came = DispatchSource.makeUserDataAddSource(queue: queue)
+        came.setEventHandler {
+            ring.drain { buffer, at in
+                let packets = work.encoder.encode(buffer)
                 let times = work.clock.times(packets.count, buffer: at)
-                work.measure(copy, packets: packets.count)
+                work.measure(buffer)
                 guard !muted.withLock({ $0 }) else { return }               // muted: nothing goes up, no seq is spent
                 for (packet, t) in zip(packets, times) { ends.mic(packet, t) }
             }
         }
+        came.activate()
+        let node = AVAudioSinkNode { when, frames, list -> OSStatus in
+            let lag = when.pointee.mFlags.contains(.hostTimeValid)
+                ? max(0, ProcessInfo.processInfo.systemUptime - AVAudioTime.seconds(forHostTime: when.pointee.mHostTime)) : 0
+            let at = UInt64(max(0, (Date().timeIntervalSince1970 - lag) * 1000))
+            if ring.put(list, frames: frames, at: at) { came.add(data: 1) }
+            return noErr
+        }
+        return (node, came)
     }
 
     /// The device changing under it (AirPods, headphones in, another input or output) or an interruption ending (iOS):
@@ -320,15 +398,13 @@ final class CallSound: CallSoundIO {
     }
 
     /// After a configuration change the engine has stopped, and the input chain follows the hardware's rate now
-    /// (AVAudioEngine.h), so the old tap and its encoder are for a format that's gone: the tap comes off, the input's
+    /// (AVAudioEngine.h), so the old mic node and its encoder are for a format that's gone: the node comes off, the input's
     /// format is read again with a new encoder for it, and the engine starts again. One that won't start is said, not
     /// left silent (cairn, 17032 [20412]).
     private func rebuild() {
         guard !stopped, started else { return }
-        if tapped {
-            engine.inputNode.removeTap(onBus: 0)
-            tapped = false
-        }
+        engine.stop()
+        unrecord()
         do {
             if mic { try record() }
             engine.prepare()
@@ -344,8 +420,8 @@ final class CallSound: CallSoundIO {
         for w in watching { NotificationCenter.default.removeObserver(w) }
         watching = []
         guard started else { return }
-        if tapped { engine.inputNode.removeTap(onBus: 0) }
         engine.stop()
+        unrecord()
         // back to what the app plays with otherwise (AppDelegate: review audio, past the silent switch)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
