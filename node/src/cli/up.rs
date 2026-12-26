@@ -331,7 +331,8 @@ pub fn up(a: &Up, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: s
             bail!("the node is set up, but a device wasn't trusted");
         }
     }
-    writeln!(out, "the board: {} (its data: {}); `pointman down` stops it", c.server, c.data.display())?;
+    writeln!(out, "the board is running (its data: {}); `pointman down` stops it", c.data.display())?;
+    writeln!(out, "the CLI and the apps reach it at {}: there is no web page to open there", c.server)?;
     Ok(())
 }
 
@@ -790,7 +791,10 @@ mod tests {
             "{agent}"
         );
         assert!(agent.contains("name = \"box1\""), "{agent}");
-        assert!(said.contains(&format!("the board: {} (its data: {})", c.server, data.display())), "{said}");
+        assert!(said.contains(&format!("the board is running (its data: {})", data.display())), "{said}");
+        // its address isn't a page to open, and the last line says so
+        let last = format!("the CLI and the apps reach it at {}: there is no web page to open there\n", c.server);
+        assert!(said.ends_with(&last), "{said}");
 
         // again, with nothing missing: the same ports and file, no second start, agent.toml as it was, and core's
         // job left running (Loaded: `launchctl print` finds it)
