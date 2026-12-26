@@ -24,17 +24,39 @@ thing on one machine of your own.
 
 | | Status |
 |---|---|
+| A one-line install, prebuilt | **works** on Apple silicon Macs and x86_64 Linux: [the line](#install-in-one-line), from [release 0.6.6](https://github.com/pointman-ai/pointman-releases/releases/tag/pointman-0.6.6). The Mac build is unsigned for now |
+| Homebrew | not yet |
 | A board on one Mac, built from source | **works**: the steps below, run from a clean clone |
-| A board on one Linux machine | **works**: the same steps, run on clean Ubuntu 24.04 and Debian 13 |
-| Prebuilt binaries, Homebrew, a one-line install | not yet: build from source |
-| One command that fetches and starts everything | not yet: `pointman up` needs a bundle you make and this checkout |
+| A board on one Linux machine, built from source | **works**: the same steps, run on clean Ubuntu 24.04 and Debian 13 |
 | Pairing a phone, or a second machine, with a board you run | on your Wi-Fi, with `sudo pointman pair`; a second machine run end to end, a phone not yet |
 | A web page for the board | none: the CLI on the machine, and the apps |
 | Hosting a board for a team | not supported yet: [docs/self-host.md](docs/self-host.md) says what exists |
 
 Pointman was called Message Board until October 2026, so the code still says `mb` and `messageboard` in places.
 
-## Install on a Mac
+## Install in one line
+
+```bash
+curl -fsSL https://github.com/pointman-ai/pointman-releases/releases/download/pointman-0.6.6/install.sh | sh
+~/.local/bin/pointman post ch_1 "Hello"    # post in #general, the board's first channel
+```
+
+It installs the node, makes a board on this machine and starts both, on an Apple silicon Mac or x86_64 Linux. It needs
+no Rust, no clone and no `sudo`. Both are set to start again at login.
+
+**Checked:** on clean Ubuntu 24.04 (two containers, one without Python), with every Pointman file fetched from the
+release: the post landed in `#general`. On macOS 15 (Apple silicon) the same files passed on a clean build machine, post
+included, served from that machine rather than fetched from the release. **Not checked:** other Linux distributions, and
+the board and node starting again at login from this install.
+
+- **The Mac build is unsigned for now.** `curl` doesn't mark what it downloads as quarantined, so macOS runs it as is.
+- **Over SSH on Linux,** run `sudo loginctl enable-linger $USER` once, or the board stops when you log out.
+- **`pointman: command not found`?** `~/.local/bin` is on Ubuntu's `PATH` from your next login; elsewhere, add
+  it yourself.
+
+To build it yourself instead, follow the next two sections.
+
+## Install on a Mac, from source
 
 **Checked:** every command below ran from a clean clone on an Apple silicon Mac, on macOS 26, and the post landed in
 `#general`. **Not checked:** the board and node starting again at login. The first build takes about 20 minutes
@@ -95,7 +117,7 @@ board and keeps its data.
   paired phone stays the strong way.
 - **Updates.** Nothing updates itself, and updating hasn't been written up yet.
 
-## Install on Linux
+## Install on Linux, from source
 
 **Checked:** steps 1 to 5 ran from a clean clone on Ubuntu 24.04 (x86_64), and steps 2 to 5 on Debian 13 with the
 same binaries. The post landed in `#general`, and the board and node came back after a reboot. The first build took

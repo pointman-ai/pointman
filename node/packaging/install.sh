@@ -47,8 +47,28 @@ echo "installed $bin/pointman-node ($version)"
 root=${POINTMAN_ROOT:-$HOME/pointman}
 mkdir -p "$root"
 [ -n "${POINTMAN_NODE_ONLY:-}" ] || POINTMAN_RELEASES=$releases "$bin/pointman" up --root "$root" </dev/null
-case ":$PATH:" in *":$bin:"*) ;; *) echo "add $bin to your PATH to run \`pointman\`" ;; esac
+# bash's login reads ~/.profile unless one of the other two is there, and Ubuntu's puts ~/.local/bin on the PATH once
+# that folder exists
+later=
+case "${SHELL:-}" in
+    */bash)
+        [ -e "$HOME/.bash_profile" ] || [ -e "$HOME/.bash_login" ] \
+            || ! grep -qs '^[^#]*PATH=.*\.local/bin' "$HOME/.profile" || later=1 ;;
+esac
+case ":$PATH:" in
+    *":$bin:"*) ;;
+    *)
+        if [ -n "$later" ]; then
+            echo "\`pointman\` is on your PATH from your next login. To use it in this terminal now:"
+        else
+            echo "add $bin to your PATH to run \`pointman\`. For this terminal:"
+        fi
+        echo "  export PATH=\"$bin:\$PATH\"" ;;
+esac
 if [ -n "${POINTMAN_NODE_ONLY:-}" ]; then
     echo "no board made here. \`sudo ~/.local/bin/pointman pair --machine\` on your board's machine prints a link; then, here:"
     echo "  $bin/pointman join '<link>'"
+else
+    echo "try it: post in #general, whose id is ch_1"
+    echo "  $bin/pointman post ch_1 \"Hello\""
 fi
