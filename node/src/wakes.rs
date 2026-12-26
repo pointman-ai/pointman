@@ -2374,6 +2374,14 @@ impl Waker {
             return Err("the text is over 20,000 characters".into());
         }
         self.note_person(&handle, &person_of(params.person.as_option()));
+        if let Some(call) = self.runs.live_session(&handle).filter(|call| run_id == Some(*call)) {
+            // core names a call's own run only for a tag by someone in the call (VOICE-55): said to it as their words are
+            if let Err(why) = self.runs.say(call, text, &[]).await {
+                return Err(self.ending(&handle, call, why).await);
+            }
+            info!("agent.prompt: @{handle}: a tag, into its call (run {call})");
+            return Ok((format!("told @{handle} in its call"), prompted("working")));
+        }
         if let Some(going) = self.runs.has(&handle) {
             // a `claude -p` run going on: the posts reach it at its next step
             let run = match self.runs.prompt(&handle, text).await {

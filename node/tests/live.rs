@@ -382,6 +382,8 @@ async fn ready(dir: &Scratch, phone: &Phone, live: Vec<(u16, Value)>, real: Opti
     let (claude_json, agents) = (dir.path("claude.json"), dir.path("agents"));
     let args = [
         "--extensions",
+        "--kinds",
+        "node_ping,agent.prompt",
         "--config",
         config.to_str().unwrap(),
         "--allow-file",
@@ -594,6 +596,28 @@ async fn a_call_that_ends_takes_its_agents_and_cores_refusal_is_said() {
         (Some("done"), Some("Hi James.")),
         "{end}"
     );
+}
+
+/// A tag by someone in the call (VOICE-55): core's prompt naming the call's own run goes into its session as the
+/// call's words do; one naming another run is refused, and none of it reaches the session.
+#[tokio::test]
+async fn a_tag_naming_the_calls_run_goes_into_its_session() {
+    let dir = Scratch::new("livetag");
+    let phone = Phone::new(7);
+    let answers = vec![live_answer(80, &dir.path("scene"))];
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, answers, None).await;
+    ctl.send(Ctl::Send(open_call(&dir, &phone, 1121, "pane_84", 84, json!({"agent": "scene"})))).unwrap();
+    heard(&dir, "agents.turn ", 2).await;
+
+    for (id, run, text, status) in [(1122, 80, "a tag in the call", "done"), (1123, 81, "held", "failed")] {
+        let params = json!({"run_id": run, "handle": "scene", "text": text});
+        ctl.send(Ctl::Send(json!({"t": "command", "id": id, "kind": "agent.prompt", "params": params}))).unwrap();
+        let told = core.call(10.0, |f| f["path"] == format!("/v1/node/requests/{id}")).await.expect("its report");
+        assert_eq!(told["body"]["status"], status, "{told}\n{}", node.log_text());
+    }
+    heard(&dir, "agents.turn ", 3).await;
+    let input = std::fs::read_to_string(bin.join("input")).unwrap();
+    assert!(input.contains("a tag in the call") && !input.contains("held"), "{input}");
 }
 
 /// The same through the real Claude Code (`POINTMAN_REAL_CLAUDE`, on haiku), resuming the agent's own session: its

@@ -203,6 +203,13 @@ def call_primer(handle: str, items: list[dict]) -> str:
     return "\n".join(lines).rstrip()
 
 
+def call_tag(i: dict) -> str:
+    """A tag by someone in a call with the agent, as its live session is told of it (VOICE-55): who, where and the
+    link, never the post's words."""
+    return (f"[@{i['author']}, who's in this call, just tagged you in {where(i)}: pointman://post/{i['id']}. Say so out "
+            f"loud now, and what you'll do about it. Then read it with get_post({i['id']}) and reply in its thread.]")
+
+
 def resident_prompt(items: list[dict]) -> str:
     """New posts for an agent's session, as one short typed line: which posts, from whom, in which
     channel and thread. The session reads them itself (get_post), as it would posts someone points it
