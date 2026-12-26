@@ -28,7 +28,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -827,12 +827,12 @@ impl View {
         self.screen.shows_agents()
     }
 
-    /// The screen showing, as its place in [`SCREENS`]: what [`follow`] and [`follow_board`] ask for goes by it.
+    /// The screen showing, as its place in [`SCREENS`]: what [`follow`] and [`follow_feed`] ask for goes by it.
     pub fn on(&self) -> usize {
         self.screen.at()
     }
 
-    /// What [`follow_board`] got for a screen (PT-6). A failed ask keeps what it showed, and says why on it.
+    /// What [`follow_feed`] got for a screen (PT-6). A failed ask keeps what it showed, and says why on it.
     pub fn took_feed(&mut self, feed: Feed, got: Result<Value, String>) {
         let picked = self.picked_key();
         let answer = match got {
@@ -932,7 +932,7 @@ impl View {
     }
 
     /// What the last ask got ([`follow`]'s: ListNodes' answer, with the registry's `agents` and what core says each
-    /// is up to, `available`; or why those couldn't be read, `unread`), at `at` (HH:MM). A failed ask keeps everything
+    /// is up to, `available`; why those couldn't be read, `unread`; or that they're still to come, `asking`), at `at` (HH:MM). A failed ask keeps everything
     /// from before.
     pub fn took(&mut self, got: Result<Value, String>, at: &str) {
         let picked = self.picked_key();
@@ -942,6 +942,7 @@ impl View {
                 // the agents from before when they couldn't be read this time, and why
                 self.news = match answer["unread"].as_str() {
                     Some(why) => Err(why.to_string()),
+                    None if answer["asking"] == true => Ok("asking for the agents…".into()),
                     None => {
                         self.agents = list(&answer["agents"]).iter().map(Agent::from).collect();
                         self.seen = list(&answer["available"]).iter().map(Seen::from).collect();
@@ -1872,19 +1873,35 @@ impl Slow {
     }
 }
 
+/// The workspace, asked for once by whichever ask is first: the others wait for its answer.
+type Workspace = Arc<Mutex<Option<String>>>;
+
+fn workspace(known: &Workspace, core: &api::Core) -> Result<String> {
+    let mut known = known.lock().unwrap();
+    if known.is_none() {
+        *known = Some(api::workspace(core)?);
+    }
+    Ok(known.clone().unwrap_or_default())
+}
+
+/// Two asks side by side: each waits on core, not on the other.
+fn both<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
+    std::thread::scope(|s| {
+        let a = s.spawn(a);
+        let b = b();
+        (a.join().expect("an ask panicked"), b)
+    })
+}
+
 /// Asks for the machines every few seconds, as this machine's node, while the view is open; and, while a screen shows
 /// the agents (`on`: the screen showing), the registry's each minute and what core says each is up to every 30 s.
-fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
-    let mut ws: Option<String> = None;
+fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>, ws: Workspace) {
     let (mut agents, mut seen) = (Slow::default(), Slow::default());
     loop {
         let got = (|| -> Result<Value> {
             let board = super::board()?;
             let core = api::Core::with_timeout(&board.server, &board.token, Duration::from_secs(10))?;
-            let ws = match &ws {
-                Some(ws) => ws.clone(),
-                None => ws.insert(api::workspace(&core)?).clone(),
-            };
+            let ws = workspace(&ws, &core)?;
             // a page holds 200, more machines than a workspace has
             let req = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
             let mut answer = super::typed::call(&core, "NodeService.ListNodes", req.clone())?;
@@ -1892,8 +1909,17 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
             // resident agents' (PT-13). Not reading them is said, and the machines still show.
             if SCREENS[on.load(Ordering::Relaxed) % SCREENS.len()].shows_agents() {
                 use super::typed::every;
-                agents.ask(AGENTS_EVERY, || every(&core, "AgentService.ListAgents", req.clone(), "agents"));
-                seen.ask(SEEN_EVERY, || every(&core, "AvailableService.ListAvailable", req, "available"));
+                if agents.asked.is_none() {
+                    // the machines show meanwhile
+                    let mut first = answer.clone();
+                    first["asking"] = json!(true);
+                    let _ = tx.send(Ok(first));
+                }
+                let all = |method: &str, list: &str| every(&core, method, req.clone(), list);
+                both(
+                    || agents.ask(AGENTS_EVERY, || all("AgentService.ListAgents", "agents")),
+                    || seen.ask(SEEN_EVERY, || all("AvailableService.ListAvailable", "available")),
+                );
             }
             (answer["agents"], answer["available"]) = (json!(agents.got), json!(seen.got));
             if let Some(e) = agents.failed.as_ref().or(seen.failed.as_ref()) {
@@ -1908,29 +1934,22 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
     }
 }
 
-/// Asks for what the board's screens show (PT-6), as this machine's node, as an agent reads it (PT-3): each feed only
-/// while a screen shows it (`on`), at most every [`Feed::every`]. Its own thread, so a slow answer doesn't hold up the
-/// machines'.
-fn follow_board(tx: mpsc::Sender<(Feed, Result<Value, String>)>, on: Arc<AtomicUsize>) {
-    let mut ws: Option<String> = None;
-    let mut asked: HashMap<Feed, Instant> = HashMap::new();
+/// Asks for one of the feeds the board's screens show (PT-6), as this machine's node, as an agent reads it (PT-3):
+/// only while a screen shows it (`on`), at most every [`Feed::every`]. A thread each, so a slow answer holds up
+/// nothing else's.
+fn follow_feed(feed: Feed, tx: mpsc::Sender<(Feed, Result<Value, String>)>, on: Arc<AtomicUsize>, ws: Workspace) {
+    let mut asked: Option<Instant> = None;
     // Activity's cursor, and when it last moved on
     let mut cursor: Option<(String, Instant)> = None;
     loop {
         let screen = SCREENS[on.load(Ordering::Relaxed) % SCREENS.len()];
-        for feed in Feed::ALL {
-            if !feed.on(screen) || asked.get(&feed).is_some_and(|t| t.elapsed() < feed.every()) {
-                continue;
-            }
-            asked.insert(feed, Instant::now());
+        if feed.on(screen) && asked.is_none_or(|t| t.elapsed() >= feed.every()) {
+            asked = Some(Instant::now());
             let got = (|| -> Result<Value> {
                 let board = super::board()?;
                 // a page of runs took core 5–17 s on 30 Oct
                 let core = api::Core::with_timeout(&board.server, &board.token, Duration::from_secs(30))?;
-                let ws = json!({"id": match &ws {
-                    Some(ws) => ws.clone(),
-                    None => ws.insert(api::workspace(&core)?).clone(),
-                }});
+                let ws = json!({"id": workspace(&ws, &core)?});
                 match feed {
                     Feed::Runs => runs_now(&core, &ws),
                     // yours, read as this machine's owner with no card (James, thread 4555 [28663])
@@ -1964,8 +1983,11 @@ fn merged(a: &Value, b: &Value) -> Value {
 /// The runs at work, and the newest few: a page each (a day's runs were 7 pages and over a minute, 30 Oct).
 fn runs_now(core: &api::Core, ws: &Value) -> Result<Value> {
     let call = |req: Value| super::typed::call(core, "RunService.ListRuns", req);
-    let active = call(json!({"workspace": ws, "active": true, "page": {"limit": 100}}))?;
-    let recent = call(json!({"workspace": ws, "page": {"limit": 30}}))?;
+    let (active, recent) = both(
+        || call(json!({"workspace": ws, "active": true, "page": {"limit": 100}})),
+        || call(json!({"workspace": ws, "page": {"limit": 30}})),
+    );
+    let (active, recent) = (active?, recent?);
     Ok(
         json!({"active": active["runs"], "recent": recent["runs"], "linked": merged(&active["linked"], &recent["linked"])}),
     )
@@ -1973,8 +1995,11 @@ fn runs_now(core: &api::Core, ws: &Value) -> Result<Value> {
 
 /// What waits on this machine's owner, as `owner` reads it: their Needs you's posts, and the records raised for them.
 fn needs_now(owner: &api::Core, ws: &Value) -> Result<Value> {
-    let items = super::typed::call(owner, "NeedsYouService.ListNeedsYou", json!({"workspace": ws}))?;
-    let records = super::typed::call(owner, "NeedsYouService.ListNeedRecords", json!({"workspace": ws}))?;
+    let (items, records) = both(
+        || super::typed::call(owner, "NeedsYouService.ListNeedsYou", json!({"workspace": ws})),
+        || super::typed::call(owner, "NeedsYouService.ListNeedRecords", json!({"workspace": ws})),
+    );
+    let (items, records) = (items?, records?);
     Ok(json!({"items": items["items"], "records": records["needRecords"],
               "linked": merged(&items["linked"], &records["linked"])}))
 }
@@ -2018,12 +2043,16 @@ fn happened_since(core: &api::Core, ws: &Value, cursor: &mut Option<(String, Ins
 
 /// The projects, and every task in progress or in review.
 fn open_work(core: &api::Core, ws: &Value) -> Result<Value> {
-    let projects = super::typed::call(core, "ProjectService.ListProjects", json!({"workspace": ws}))?;
-    let mut tasks = vec![];
-    for category in ["CATEGORY_ACTIVE", "CATEGORY_REVIEW"] {
+    let open = |category: &str| {
         let req = json!({"workspace": ws, "category": category, "page": {"limit": 200}});
-        tasks.extend(super::typed::every(core, "TaskService.ListTasks", req, "tasks")?);
-    }
+        super::typed::every(core, "TaskService.ListTasks", req, "tasks")
+    };
+    let (projects, (tasks, review)) = both(
+        || super::typed::call(core, "ProjectService.ListProjects", json!({"workspace": ws})),
+        || both(|| open("CATEGORY_ACTIVE"), || open("CATEGORY_REVIEW")),
+    );
+    let (projects, mut tasks) = (projects?, tasks?);
+    tasks.extend(review?);
     Ok(json!({"projects": projects["projects"], "tasks": tasks}))
 }
 
@@ -2258,13 +2287,18 @@ fn hint_for(who: &str, theirs: (u64, u64), size: (u16, u16)) -> String {
 pub fn run(only: Option<Screen>) -> Result<()> {
     anyhow::ensure!(std::io::stdout().is_terminal(), "the view draws on a terminal: run it in one");
     let here = super::board().map(|b| b.name).unwrap_or_else(|_| crate::config::short_hostname().unwrap_or_default());
+    let mut view = View::new(&here, only);
     let (tx, rx) = mpsc::channel();
-    let on = Arc::new(AtomicUsize::new(0));
-    let asks = on.clone();
-    std::thread::spawn(move || follow(tx, asks));
+    // the screen it opens on, so nothing is asked for one that isn't shown
+    let on = Arc::new(AtomicUsize::new(view.on()));
+    let ws = Workspace::default();
+    let (asks, known) = (on.clone(), ws.clone());
+    std::thread::spawn(move || follow(tx, asks, known));
     let (to_view, board) = mpsc::channel();
-    let asks = on.clone();
-    std::thread::spawn(move || follow_board(to_view, asks));
+    for feed in Feed::ALL {
+        let (to_view, asks, known) = (to_view.clone(), on.clone(), ws.clone());
+        std::thread::spawn(move || follow_feed(feed, to_view, asks, known));
+    }
     let (to_local, local) = mpsc::channel();
     std::thread::spawn(move || follow_local(to_local));
     let node = crate::config::default_socket();
@@ -2274,7 +2308,6 @@ pub fn run(only: Option<Screen>) -> Result<()> {
     if mouse {
         ratatui::crossterm::execute!(std::io::stdout(), event::EnableMouseCapture)?;
     }
-    let mut view = View::new(&here, only);
     let ran = (|| -> Result<()> {
         loop {
             while let Ok(got) = rx.try_recv() {
@@ -3200,6 +3233,12 @@ mod tests {
         let lines = drawn(&v);
         assert!(has(&lines, "● mac-m4") && has(&lines, "@macnet"), "{lines:#?}");
         assert!(lines[29].contains("the agents: server: forbidden"), "{}", lines[29]);
+        // the machines come first when it opens: the agents are still to come, not none
+        let (mut v, mut first) = (view(), nodes());
+        first["asking"] = json!(true);
+        v.took(Ok(first), "10:38");
+        let lines = drawn(&v);
+        assert!(has(&lines, "● mac-m4") && lines[29].contains("asking for the agents…"), "{lines:#?}");
     }
 
     #[test]
