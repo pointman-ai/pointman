@@ -914,7 +914,7 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
-        .secretCommands($text, draft: $secret, channel: mentions.channel, thread: mentions.thread, opening: $opening) { line in
+        .secretCommands($text, draft: $secret) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()
