@@ -328,6 +328,11 @@ enum Cmd {
     },
     /// Agents: restart this node's sessions, export one; this node's wake.toml: add, remove
     Agents(AgentsArgs),
+    /// One screen of the view plain `pm` opens, live and alone in this terminal: `pointman view runs`
+    View {
+        #[arg(value_enum)]
+        screen: cli::view::Screen,
+    },
     /// This node: connected?, its agents and runs, the queue (--nodes: others', or all)
     Status {
         #[command(flatten)]
@@ -918,7 +923,7 @@ fn main() -> Result<()> {
     types::install_registry(); // TYPES-6: an Any (a Custom block's value) reads and writes in the standard JSON
     // PT-4: plain `pm` on a terminal opens the view (cli/view.rs); anywhere else it prints help, as before
     if cli::view::here() {
-        return cli::view::run();
+        return cli::view::run(None);
     }
     // P2 (MB-331): `run --node` names this machine's node (cli/setup.rs)
     let here = || cli::setup::node_here(&config::default_config_path());
@@ -1055,6 +1060,7 @@ fn main() -> Result<()> {
         Cmd::Traces(TracesArgs { cmd: TracesCmd::Backfill { since, pause_ms } }) => backfill_here(since, pause_ms),
         Cmd::Connect { url } => cli::setup::connect_here(&url),
         Cmd::Restart { nodes } => cli::setup::restart_here(&nodes.nodes),
+        Cmd::View { screen } => cli::view::run(Some(screen)),
         Cmd::Status { nodes } => cli::setup::status_here(&nodes.nodes),
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Export { name, folder, publisher, id } }) => {
             cli::profile::export(&name, folder.as_deref(), publisher.as_deref(), id.as_deref())

@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.7"    # a harness's command that makes an image (EXT-274)
+version = "0.6.8"    # one screen of the view alone, for the TUI panes (EXT-276)
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.91"
