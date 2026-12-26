@@ -11,7 +11,7 @@ import unittest
 
 import numpy as np
 
-from pointman_voice_engine.live import Engine, sentences, speakable
+from pointman_voice_engine.live import Engine, join, sentences, speakable
 
 
 class FakeHost:
@@ -520,6 +520,24 @@ class TextTests(unittest.TestCase):
         self.assertEqual(sentences(counting, done=False, first=True), ([], counting))   # short so far: wait
         self.assertEqual(sentences(counting + ", ten, eleven", done=False, first=True),
                          (["One, two, three, four,"], " five, six, seven, eight, nine, ten, eleven"))
+
+    def test_a_first_long_sentence_with_no_comma_goes_before_a_joining_word(self):
+        a, b = "I looked at the release notes and the build finished", "about ten minutes ago without any errors."
+        self.assertEqual(sentences(f"{a} {b} More", done=False, first=True), ([a, b], "More"))
+        self.assertEqual(sentences(f"{a} {b[:20]}", done=False, first=True), ([a], f" {b[:20]}"))   # still streaming
+        self.assertEqual(sentences(f"{a} {b}", done=False)[0], [f"{a} {b}"])            # later sentences go whole
+        a, b = "Your calendar is clear tomorrow until about two in the afternoon", "when the design review starts."
+        self.assertEqual(sentences(f"{a} {b}", done=False, first=True)[0], [a, b])      # not inside "until about"
+        plain = "Yesterday everybody finally finished reviewing those enormous documents."
+        self.assertEqual(sentences(plain, done=False, first=True), ([plain], ""))       # no joining word: whole
+
+    def test_a_sentences_pieces_lose_the_silence_between_them(self):
+        quiet, voice = np.zeros(4800, dtype=np.int16), np.full(2400, 9000, dtype=np.int16)
+        pcm = np.concatenate([quiet, voice, quiet])
+        self.assertEqual(len(join(pcm, head=False, tail=True)), 4800 + 2400 + 720)
+        self.assertEqual(len(join(pcm, head=True, tail=False)), 480 + 2400 + 4800)
+        self.assertEqual(len(join(pcm, head=False, tail=False)), len(pcm))
+        self.assertEqual(len(join(quiet, head=True, tail=True)), len(quiet))
 
     def test_markdown_and_links_are_spoken_plainly(self):
         self.assertEqual(speakable("**Done**: see [the PR](https://x.y/1) or https://x.y/2 `ok`"),
