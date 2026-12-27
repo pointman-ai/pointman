@@ -49,3 +49,10 @@ def test_one_answer_to_two_turns_leaves_later_answers_with_their_own_turn():
     rows = ct.turns(lines)[1]
     assert [t["note"] for t in rows] == ["overlap", "overlap", "", "", ""]
     assert [t["total"] for t in rows] == [None, 900, 900, 900, 900]
+
+
+def test_a_greeting_never_answers_a_turn_left_unanswered():
+    greeting = [l for l in turn("greeting", 5000) if json.loads(l[7:])["mark"] in (*ct.MARKS[5:], "turn_end")]
+    rows = ct.turns(turn("james-t1", 1000)[:5] + greeting)[1]
+    assert [(t["turn"], t["note"], t["total"]) for t in rows] == [
+        ("james-t1", "no sound", None), ("greeting", "no words", None)]

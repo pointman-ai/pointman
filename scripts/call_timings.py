@@ -44,7 +44,7 @@ def turns(lines, call=None):
             if agent in answering:
                 t["note"] = "overlap"
         elif agent:
-            if mark in ("filler", "first_text"):
+            if mark in ("filler", "first_text") and r["turn"] != "greeting":
                 answers[agent, r["turn"]] = newest.get(agent, t)
             t = answers.get((agent, r["turn"]), t)
             if mark == "first_text":
