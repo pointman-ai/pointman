@@ -6,6 +6,9 @@
 The newest call in the log when none is named. The stages add up to the total: from the person's last voiced sound
 to the first packet of the answer. A turn asked while another was being answered (overlap), or answered first by a
 set line, is shown and left out of the medians.
+
+An answer goes to the newest turn said to its agent before its first words, not to the turn its lines name: one
+answer can cover two turns, and the engine, which counts an answer a turn, names an older one from then on.
 """
 
 import argparse
@@ -26,23 +29,35 @@ def turns(lines, call=None):
     found = [r for l in lines for m in LINE.findall(l) if "at" in (r := json.loads(m))]
     call = call or (found[-1]["call"] if found else None)
     rows, open_ = [], {}
-    for r in found:
+    waiting, newest, answering, answers = {}, {}, set(), {}   # by agent; answers: (agent, the turn named) to its row
+    for r in sorted(found, key=lambda r: r["at"]):
         if r["call"] != call:
             continue
         key = (r["turn"], r.get("agent") if r["turn"] == "greeting" else None)
         if key not in open_ or r["mark"] == "speech_end":   # a new seat counts its person's turns from 1 again
             open_[key] = {"turn": r["turn"], "agent": None, "at": {}, "note": ""}
             rows.append(open_[key])
-        t = open_[key]
-        t["agent"] = r.get("agent") or t["agent"]
-        t["at"].setdefault(r["mark"], r["at"])
-        if r.get("waiting", 1) > 1:
-            t["note"] = "overlap"
-    for i, t in enumerate(rows):
+        t, agent, mark = open_[key], r.get("agent"), r["mark"]
+        if mark == "said":
+            newest[agent] = t
+            waiting.setdefault(agent, []).append(t)
+            if agent in answering:
+                t["note"] = "overlap"
+        elif agent:
+            if mark in ("filler", "first_text"):
+                answers[agent, r["turn"]] = newest.get(agent, t)
+            t = answers.get((agent, r["turn"]), t)
+            if mark == "first_text":
+                answering.add(agent)
+                covers = waiting.pop(agent, [])
+                for w in covers if len(covers) > 1 else []:
+                    w["note"] = "overlap"
+            elif mark == "turn_end":
+                answering.discard(agent)
+        t["agent"] = agent or t["agent"]
+        t["at"].setdefault(mark, r["at"])
+    for t in rows:
         at = t["at"]
-        if any(p["agent"] == t["agent"] and p["at"].get("said", float("inf")) <= at.get("said", 0)
-               < p["at"].get("turn_end", float("inf")) for p in rows[:i]):
-            t["note"] = "overlap"
         if "filler" in at and at["filler"] <= at.get("first_text", at["filler"]):
             t["note"] = "set line"
         elif "said" not in at:
