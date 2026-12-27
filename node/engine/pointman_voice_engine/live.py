@@ -4,7 +4,7 @@ they said, speaks each agent's answer in its own voice, and stops an agent the m
 It knows nothing of who hosts it. A host (the node, or tonight the voice extension) passes in each call's start,
 seats, mic and live-session notifications, and gives the engine a Host to send sound and events and to reach the
 agents. Spark's measured values set the timing: barge-in after 0.2 s of speech, a turn ends after 0.6 s of
-silence, and a set line after 1.5 s of an agent working unheard.
+silence (0.5 s when its words so far are a finished sentence), and a set line after 1.5 s of an agent working unheard.
 """
 
 from __future__ import annotations
@@ -79,13 +79,15 @@ class Host(Protocol):
 class Settings:
     barge_in_s: float = 0.2
     commit_silence_s: float = 0.6
+    finished_silence_s: float = 0.5      # the same, when the turn's words so far end a sentence
     max_wait_s: float = 2.0
     filler_after_s: float = 1.5
 
     @classmethod
     def of(cls, d: dict | None) -> Settings:
         d = d or {}
-        return cls(**{k: float(d[k]) for k in ("barge_in_s", "commit_silence_s", "max_wait_s", "filler_after_s")
+        return cls(**{k: float(d[k]) for k in ("barge_in_s", "commit_silence_s", "finished_silence_s", "max_wait_s",
+                                              "filler_after_s")
                       if isinstance(d.get(k), (int, float))})
 
 
@@ -202,6 +204,11 @@ class Listener:
     offset_ms: float | None = None   # this machine's clock minus the device's: the smallest seen (call-video.md)
     now_ms: float = 0.0              # the end of the newest packet, on the device's clock
     from_ms: float = 0.0             # when this turn's speech began, on the device's clock
+
+    def finished(self) -> bool:
+        """Whether the turn so far, as heard in this pause, ends a sentence ("..." trails off)."""
+        return (self.ahead[:2] == (self.turn_no, self.voiced) and self.ahead[2].endswith((".", "?", "!"))
+                and not self.ahead[2].endswith(".."))
 
 
 class Speaker:
@@ -573,7 +580,8 @@ class Call:
                 if not lis.barged and lis.voiced * WINDOW_S >= s.barge_in_s and self.speaker.playing:
                     lis.barged = True
                     self.barge_in()
-                if lis.quiet * WINDOW_S >= s.commit_silence_s or lis.voiced * WINDOW_S >= MAX_TURN_S:
+                silence = min(s.finished_silence_s, s.commit_silence_s) if lis.finished() else s.commit_silence_s
+                if lis.quiet * WINDOW_S >= silence or lis.voiced * WINDOW_S >= MAX_TURN_S:
                     self.finish(lis)
         if lis.speaking:
             lis.audio.append(pcm)

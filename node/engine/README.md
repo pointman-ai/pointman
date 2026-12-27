@@ -1,7 +1,7 @@
 # The voice call engine
 
 The node runs this for the calls it hosts (docs/dev/calls.md, "The node"). It listens to each device's mic, ends a
-person's turn after 0.6 s of silence (speech to text starts 0.2 s into it, so the words are ready), gives the agent what was said, speaks each agent's answer in its own voice
+person's turn after 0.6 s of silence, or 0.5 s when the words so far end a sentence (speech to text starts 0.2 s into it, so the words are ready), gives the agent what was said, speaks each agent's answer in its own voice
 as its words stream, and stops an agent within 0.2 s when someone talks over it. Silero (voice detection, ONNX),
 Parakeet TDT v3 (speech to text, MLX on a Mac; Whisper turbo on Linux) and Kokoro (voices, MLX on a Mac, PyTorch
 on Linux). Models come from the Hugging Face cache (`~/.cache/huggingface/hub`), fetched once, each pinned to the
@@ -25,7 +25,7 @@ node and an extension do (call.md meanings and shapes): a pane or a live session
 | Method | Params | |
 |---|---|---|
 | `engine.hello` | `{}` | `{protocol: 1, version}` |
-| `engine.start` | `{call, thread, agents: [handle], settings?}` | A call: its agents join on its first seat. `settings` as the old extension's (`barge_in_s`, `commit_silence_s`, `max_wait_s`, `filler_after_s`) |
+| `engine.start` | `{call, thread, agents: [handle], settings?}` | A call: its agents join on its first seat. `settings` as the old extension's (`barge_in_s`, `commit_silence_s`, `finished_silence_s`, `max_wait_s`, `filler_after_s`) |
 | `engine.invite` | `{call, agents: [handle]}` | More agents: each joins now on a seated pane, or with the others on the first seat. One in the call or joining already is left be |
 | `engine.seat` | `{call, pane, person}` | A device's pane attached: its mic is heard, it hears the voices. The first seat's pane is the one the agents join with; later seats join nobody |
 | `engine.unseat` | `{call, pane}` | That device left |

@@ -188,6 +188,17 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.host.said[1][1], f"heard {len(heard)}")
         self.assertGreater(heard[-1], 16000 * 2)       # both halves and the pause between
 
+    def test_a_finished_sentence_ends_a_turn_sooner(self):
+        lis = self.engine.calls["call-1"].listeners["pane_1"]
+        for words, turns in (("so what I want is", 1), ("and then...", 1), ("Is it done?", 2)):
+            self.engine.stt = lambda audio, words=words: (words, 12.0)
+            self.talk(0.8)
+            self.talk(0.4, b".")
+            self.assertTrue(wait(lambda: lis.ahead[2:] == (words,)))
+            self.talk(0.15, b".")           # 0.55 s of quiet
+            time.sleep(0.1)
+            self.assertEqual(len(self.host.said), turns, words)
+
     def test_an_agent_invited_into_a_seated_call_joins_now_and_is_greeted(self):
         self.engine.invite("call-1", ["research", "design"])
         self.assertTrue(wait(lambda: self.host.joined_ == ["research", "design"]))
