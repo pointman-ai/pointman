@@ -73,12 +73,18 @@ pub fn any_open(ctx: &Ctx, session: &str) -> bool {
     TABLE.iter().any(|e| (e.gate)(ctx, session))
 }
 
-/// The tools this session's list gains now, as tools/list gives each: its name, description and input schema.
+/// The tools this session's list gains now, as tools/list gives each: its name, description and input schema. Each
+/// comes with the session, not behind its harness's tool search, as core's `always_load` ones do (typed/mcp.py): a
+/// search first makes an agent's first look in a call slower.
 pub fn listed(ctx: &Ctx, session: &str) -> Vec<Value> {
     tools()
         .iter()
         .filter(|(_, e)| (e.gate)(ctx, session))
-        .map(|(t, _)| definition(t))
+        .map(|(t, _)| {
+            let mut tool = definition(t);
+            tool["_meta"] = json!({"anthropic/alwaysLoad": true});
+            tool
+        })
         .collect()
 }
 
