@@ -144,7 +144,9 @@ speaking, and sends it if that agent hasn't seen it:
     (VOICE-35), since every camera frame differs a little.
 - **Size:** scaled to a long edge of 1280 px and re-encoded as JPEG quality 75 (about 1,400 image tokens).
   voicelab picks the final size from VOICE-34's measurements.
-- **Cap:** at most one frame per share per agent every 2 s. A frame that changed inside that gets a line instead:
+- **Cap:** at most one frame per share per agent a minute (`node.calls_pictures`, never under 2 s; VOICE-67), since
+  every picture stays in the session and slows its later answers. A `look` at the whole share counts as one. A frame
+  that changed inside that gets a line instead:
   `[james's screen: it changed since you last saw it a moment ago; look to see it now]`.
 - **Into the session:** the user message's `content` becomes a list. A caption and the image for each frame
   sent, then the words as today:

@@ -1432,6 +1432,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let sight = call_sight::Sight::new();
     call_relay.set_sight(sight.clone());
     sight.set_away(call_relay.clone());
+    sight.set_pictures(Box::new(|| nodetoml::calls_pictures(&nodetoml::path())));
     {
         // a socket call's session (X-MB-Session), the agent the waker started as it, while its run is a live one
         let (status, waker) = (status.clone(), waker.clone());

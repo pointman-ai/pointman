@@ -48,6 +48,13 @@ message NodeSettings {
   // been downloaded here before), always (downloading it first, several GB), or never. Else it starts at the first
   // call this node hosts. Read as the node starts.
   optional CallsWarm calls_warm = 6 [(pointman.v1.setting).default = "installed"];
+  // How often an agent in a call this node hosts is sent a new picture of a share that keeps changing: at most one
+  // this often, and never under 2 s. In between it's told the share changed, and can look. The first picture of a
+  // share goes at once. Pictures slow an agent's answers as a call goes on.
+  optional google.protobuf.Duration calls_pictures = 7 [
+    (buf.validate.field).duration = {gte: {}},
+    (pointman.v1.setting).default = "1m"
+  ];
 
   enum CallsWarm {
     CALLS_WARM_UNSPECIFIED = 0;

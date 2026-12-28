@@ -912,6 +912,7 @@ always, schedule). `pointman config set node.keep_awake.mode working`, each othe
 `node.live_posts` (true) shows agents' posts as they write them (MB-1206): `pointman config set node.live_posts false`
 turns it off, from the next run on.
 `node.calls_warm` (installed) is when the calls' engine starts with the node: once it's downloaded, always or never (MB-1211).
+`node.calls_pictures` (1m) is how often an agent in a call here is sent a new picture of a changing share (VOICE-67).
 The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes new|check`

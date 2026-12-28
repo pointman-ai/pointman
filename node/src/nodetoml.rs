@@ -46,6 +46,9 @@ pub struct NodeToml {
     pub live_posts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calls_warm: Option<CallsWarm>,
+    /// As written: `1m`, `90s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls_pictures: Option<String>,
 }
 
 /// NodeSettings.CallsWarm, as the file writes it.
@@ -656,6 +659,13 @@ pub fn read(file: &Path) -> Result<NodeToml, String> {
     read_bytes(file).1
 }
 
+/// How often an agent in a call is sent a share's new picture: `calls_pictures`, or its default.
+pub fn calls_pictures(file: &Path) -> Duration {
+    let set = read(file).ok().and_then(|t| t.calls_pictures);
+    let default = || key("calls_pictures").map(|k| k.default.clone());
+    set.or_else(default).and_then(|s| duration(&s)).unwrap_or_default()
+}
+
 /// [`read`]'s, with the bytes it read (none with no file): node.toml's version is theirs (nodesettings.rs).
 pub fn read_bytes(file: &Path) -> (Vec<u8>, Result<NodeToml, String>) {
     let bytes = match std::fs::read(file) {
@@ -1238,6 +1248,17 @@ mod tests {
         assert!(at("2026-11-01T09:00:00").is_some(), "this machine's own time");
     }
 
+    /// `calls_pictures` as the file has it, a minute when it hasn't.
+    #[test]
+    fn calls_pictures_is_a_minute_unless_set() {
+        let f = std::env::temp_dir().join(format!("pm-nodetoml-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(calls_pictures(&f), Duration::from_secs(60));
+        std::fs::write(&f, "calls_pictures = \"10s\"\n").unwrap();
+        assert_eq!(calls_pictures(&f), Duration::from_secs(10));
+        std::fs::remove_file(&f).unwrap();
+    }
+
     #[test]
     fn the_keys_take_what_the_proto_says() {
         let takes: Vec<(&str, &str)> = keys().iter().map(|k| (k.name.as_str(), k.takes.as_str())).collect();
@@ -1261,6 +1282,7 @@ mod tests {
                 ("keep_awake.session.why", "words, at most 200 characters"),
                 ("live_posts", "true or false"),
                 ("calls_warm", "installed, always or never"),
+                ("calls_pictures", "a time: 90s, 10m, 1h30m"),
             ]
         );
     }

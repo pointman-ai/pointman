@@ -268,6 +268,39 @@ fn a_share_s_frames_go_at_most_every_2_s_and_only_when_changed() {
     assert!(later[0].jpeg.is_some(), "{:?}", read(&later));
 }
 
+/// With `calls_pictures` at a minute, a share's first frame goes at once, one that changed inside the minute is a line,
+/// and the next goes once it's over; a look in between is still answered, and counts. Under 2 s it's 2 s.
+#[test]
+fn a_changing_share_s_frames_go_once_a_minute() {
+    let store = Store::default();
+    store.share("share_1", "james", Kind::Screen, "Display 1");
+    let sight = Sight::new();
+    sight.set_pictures(Box::new(|| Duration::from_secs(60)));
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    // a turn `s` seconds in, on a screen that has just changed: whether its frame went
+    let turn = |s: u64| {
+        let ms = 1000 * (s as i64 + 1);
+        store.frame("share_1", ms, &page(&text(5 + s as usize % 50)));
+        let got = read(&sight.turn(7, &store, Some(ms), at(s)));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].1.is_none(), got[0].0.contains("look to see it now"), "{got:?}");
+        got[0].1.is_some()
+    };
+    assert!(turn(0), "the first at once");
+    assert!(!turn(3) && !turn(59));
+    assert!(turn(60), "a minute on");
+    assert!(sight.look(7, Some(&store), None, None, at(90)).unwrap()[0].jpeg.is_some(), "a look inside the minute");
+    assert!(!turn(121), "a minute from the look");
+    assert!(turn(150));
+
+    let quick = Sight::new();
+    quick.set_pictures(Box::new(|| Duration::ZERO));
+    assert!(quick.turn(7, &store, Some(1000), t0)[0].jpeg.is_some());
+    assert!(quick.turn(7, &store, Some(4000), at(1))[0].jpeg.is_none(), "never under 2 s");
+    assert!(quick.turn(7, &store, Some(4000), at(2))[0].jpeg.is_some());
+}
+
 /// A still screen sent again (the app resends its newest frame each second until `share {on}`) is seen: the rule
 /// compares the device's frames with each other at 1280 px, never with the q75 copy the agent was sent (shipwright,
 /// 22556 [22877]). The same dense screen encoded again by the device at another quality is seen too.
