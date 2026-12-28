@@ -512,6 +512,13 @@ default = "installed"
 doc = "When the calls' engine starts with the node, so the first call here needn't wait for it: `installed`, when it has been downloaded here before; `always`, downloading it first (several GB); `never`. Else it starts at the first call this node hosts. Read as the node starts (MB-1211)."
 source = "node/src/main.rs"
 
+[[group.setting]]
+key = "calls_pictures"
+type = "string"
+default = "1m"
+doc = "How often an agent in a call this node hosts is sent a new picture of a share that keeps changing: at most one this often (`90s`, `1m`), and never under 2 s. In between it's told the share changed, and can look. The first picture of a share goes at once. Pictures slow an agent's answers as a call goes on. Read at each turn (VOICE-67)."
+source = "node/src/call_sight.rs"
+
 # ------------------------------------------------------------------------------------------- environment
 
 [[group]]

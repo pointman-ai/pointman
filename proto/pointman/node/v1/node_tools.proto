@@ -16,8 +16,8 @@ import "pointman/v1/refs.proto";
 service NodeToolService {
   // See what's shared in your voice call right now: the newest picture of each screen, camera or video shared, or
   // only one share. With region, a part of the full-size picture, to read text that's too small. At most once every
-  // 2 s. Your turns already bring each new picture as the person finished speaking: look when you need it newer, or
-  // closer.
+  // 2 s. Your turns bring a new picture only now and then: look when a line says a share changed and you need to see it,
+  // or when you need it newer, or closer.
   rpc Look(LookRequest) returns (LookResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
   }

@@ -866,6 +866,7 @@ node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
 node.live_posts = true  (default)
 node.calls_warm = "installed"  (default)
+node.calls_pictures = "1m"  (default)
 "#;
 
 const DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -954,6 +955,14 @@ node.live_posts = true  (default)
 #   takes:   installed | always | never
 node.calls_warm = "installed"  (default)
 
+# How often an agent in a call this node hosts is sent a new picture of a share
+# that keeps changing: at most one this often, and never under 2 s. In between
+# it's told the share changed, and can look. The first picture of a share goes
+# at once. Pictures slow an agent's answers as a call goes on.
+#
+#   takes:   a time: 90s, 10m, 1h30m
+node.calls_pictures = "1m"  (default)
+
 "#;
 
 const DEFAULT_LIST: &str = r#"node.disk_warn_gb = 50
@@ -970,6 +979,7 @@ node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
 node.live_posts = true
 node.calls_warm = "installed"
+node.calls_pictures = "1m"
 "#;
 
 const DEFAULT_DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1058,6 +1068,14 @@ node.live_posts = true
 #   takes:   installed | always | never
 node.calls_warm = "installed"
 
+# How often an agent in a call this node hosts is sent a new picture of a share
+# that keeps changing: at most one this often, and never under 2 s. In between
+# it's told the share changed, and can look. The first picture of a share goes
+# at once. Pictures slow an agent's answers as a call goes on.
+#
+#   takes:   a time: 90s, 10m, 1h30m
+node.calls_pictures = "1m"
+
 "#;
 
 const LIST_SET: &str = r#"node.disk_warn_gb = 5000
@@ -1074,6 +1092,7 @@ node.keep_awake.session.by  (not set)
 node.keep_awake.session.why  (not set)
 node.live_posts = true  (default)
 node.calls_warm = "installed"  (default)
+node.calls_pictures = "1m"  (default)
 "#;
 
 const DOCS_SET: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
@@ -1163,5 +1182,13 @@ node.live_posts = true  (default)
 #
 #   takes:   installed | always | never
 node.calls_warm = "installed"  (default)
+
+# How often an agent in a call this node hosts is sent a new picture of a share
+# that keeps changing: at most one this often, and never under 2 s. In between
+# it's told the share changed, and can look. The first picture of a share goes
+# at once. Pictures slow an agent's answers as a call goes on.
+#
+#   takes:   a time: 90s, 10m, 1h30m
+node.calls_pictures = "1m"  (default)
 
 "#;

@@ -9,7 +9,8 @@
 //! - **Seen:** compared with the last frame of that share the agent was given. A screen or a pane moved if any 32 px
 //!   tile of a 1280 px grey copy moved by a mean of over 4 grey levels (a failing test changes only text; voicelab
 //!   [22582]); a camera, whose noise moves every frame, if its 64-bit difference hash moved by over 4 bits. At most one
-//!   frame of a share to an agent every 2 s.
+//!   frame of a share to an agent every minute (node.toml's `calls_pictures`, VOICE-67: each picture slows its later
+//!   answers); one that moved inside that is a line, and it can look.
 //! - **`look`**, a tool of the node's own (node_tools.rs, NodeToolService.Look), listed only while it's in a call: the
 //!   newest frame of each live share (or one), or a part of the full-size frame to read what's small, at most every 2 s.
 //! - **Agents on other machines** (callrelay.rs): their frames go with the say, and their looks, on the direct stream
@@ -33,7 +34,7 @@ use crate::types::pointman::v1::call_relay_frame as cr;
 /// What an agent is given of a frame: at most this long an edge, as JPEG of this quality.
 pub const LONG_EDGE: usize = 1280;
 pub const QUALITY: u8 = 75;
-/// At most one frame of a share to an agent this often; and one look.
+/// At most one look this often; and one frame of a share in an agent's turns, whatever `calls_pictures` says.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// The shares a turn shows, the most recently changed first.
 pub const A_TURN: usize = 2;
@@ -385,6 +386,9 @@ pub trait Away: Send + Sync {
 /// The live session a socket call comes from, by its `X-MB-Session`: its run, while it's a live session.
 pub type Sessions = Arc<dyn Fn(&str) -> Option<i64> + Send + Sync>;
 
+/// How often a share's frame goes in an agent's turns (node.toml's `calls_pictures`), read at each turn.
+pub type Pictures = Box<dyn Fn() -> Duration + Send + Sync>;
+
 /// What agents in calls see: each agent's shown frames, its turns' queues, and where its looks go.
 #[derive(Default)]
 pub struct Sight {
@@ -397,6 +401,7 @@ pub struct Sight {
     stores: OnceLock<Stores>,
     sessions: OnceLock<Sessions>,
     away: OnceLock<Arc<dyn Away>>,
+    pictures: OnceLock<Pictures>,
 }
 
 impl Sight {
@@ -415,6 +420,10 @@ impl Sight {
 
     pub fn set_away(&self, away: Arc<dyn Away>) {
         let _ = self.away.set(away);
+    }
+
+    pub fn set_pictures(&self, pictures: Pictures) {
+        let _ = self.pictures.set(pictures);
     }
 
     /// A call's shares, when this node hosts it.
@@ -540,7 +549,7 @@ impl Sight {
         fit(shown)
     }
 
-    /// One share's frame for an agent: sent if it moved since the one it was last given, more than 2 s ago.
+    /// One share's frame for an agent: sent if it moved since the one it was last given, `calls_pictures` ago or more.
     fn one(&self, a: &mut Agent, s: &Live, frame: Frame, to_ms: Option<i64>, now: Instant) -> Result<cr::Shown, String> {
         let unchanged = || line(format!("[{}: unchanged since you last saw it]", subject(s)));
         if a.seen.get(&s.id).is_some_and(|x| x.ms == frame.ms) {
@@ -553,7 +562,8 @@ impl Sight {
                 x.ms = frame.ms;
                 return Ok(unchanged());
             }
-            if now.duration_since(x.at) < EVERY {
+            let gap = self.pictures.get().map_or(EVERY, |f| f().max(EVERY));
+            if now.duration_since(x.at) < gap {
                 return Ok(line(format!("[{}: it changed since you last saw it a moment ago; look to see it now]", subject(s))));
             }
         }
