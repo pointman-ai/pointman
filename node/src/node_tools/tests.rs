@@ -297,6 +297,7 @@ fn look_goes_after_core_s_tools_in_place_of_a_twin() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["create_post", "look"]);
     assert_eq!(tools[1], listed(&ctx, "sess-1")[0]);
+    assert_eq!(tools[1]["_meta"], json!({"anthropic/alwaysLoad": true}), "loaded with the session");
     assert!(tools[1]["inputSchema"]["properties"]["region"]["description"].as_str().unwrap().contains("{x, y, w, h}"));
     let error = raw(json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -1, "message": "no"}}));
     assert_eq!(with_node_tools(Some(error.clone()), listed(&ctx, "sess-1")).unwrap().get(), error.get());
