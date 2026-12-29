@@ -24,8 +24,8 @@ pub fn dir_from(value: Option<&str>) -> Option<PathBuf> {
     value.map(str::trim).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// A window's part of its still's name: its title in lower case, its words joined by `-` ("Pointman Next" →
-/// "pointman-next"), "window" when it has none.
+/// A window's part of its still's name: its title in lower case, its words joined by `-` ("Trace — Planning" →
+/// "trace-planning"), "window" when it has none.
 pub fn window_part(title: &str) -> String {
     let words: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())
@@ -519,14 +519,14 @@ mod tests {
 
     #[test]
     fn a_still_is_named_for_its_windows_title_and_the_time() {
-        assert_eq!(window_part("Pointman Next"), "pointman-next");
+        assert_eq!(window_part("Pointman"), "pointman");
         assert_eq!(window_part("Settings"), "settings");
         assert_eq!(window_part("Trace — Planning"), "trace-planning");
         assert_eq!(window_part(""), "window");
-        let titles = ["Pointman Next", "Settings", "Pointman Next"].map(String::from);
+        let titles = ["Pointman", "Settings", "Pointman"].map(String::from);
         assert_eq!(
             names(&titles, 1_762_758_000_123),
-            ["pointman-next-1762758000123.png", "settings-1762758000123.png", "pointman-next-2-1762758000123.png"]
+            ["pointman-1762758000123.png", "settings-1762758000123.png", "pointman-2-1762758000123.png"]
         );
     }
 
@@ -559,7 +559,7 @@ mod tests {
     /// or in its very ms (the same names), is the last's. A clock set back by more than a frame doesn't stop the stills.
     #[test]
     fn a_round_follows_the_last_unless_its_in_the_same_frame() {
-        let round = |ms| Round { ms, windows: vec![("Pointman Next".into(), 7)] };
+        let round = |ms| Round { ms, windows: vec![("Pointman".into(), 7)] };
         assert!(round(1_000).follows(None));
         for later in [16, 60, 90, 150] {
             assert!(round(1_000 + later).follows(Some(1_000)), "{later} ms on");
@@ -577,7 +577,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("next-stills-part-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let png = dir.join("pointman-next-1762758000123.png");
+        let png = dir.join("pointman-1762758000123.png");
         let part = dir.join("pointman-next-1762758000123.png.part");
         whole(&png, |p| {
             assert_eq!(p, part);

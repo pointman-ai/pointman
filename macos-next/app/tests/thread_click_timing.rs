@@ -58,7 +58,7 @@ fn open(cx: &mut TestAppContext) -> (gpui::Entity<Root>, &mut VisualTestContext)
     let window = cx
         .update(|cx| {
             cx.open_window(options, |window, cx| {
-                next_ui::a11y::attach_detached(window, cx, "Pointman Next");
+                next_ui::a11y::attach_detached(window, cx, next_ui::APP_NAME);
                 let r = cx.new(|cx| {
                     let mut r = Root::new(board, Settings::default(), window, cx);
                     r.refresh_rows();

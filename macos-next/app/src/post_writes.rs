@@ -193,7 +193,7 @@ pub(crate) mod tests {
         let channel = thread.clone();
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         let t = thread.clone();

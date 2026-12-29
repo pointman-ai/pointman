@@ -667,7 +667,7 @@ mod tests {
         // Swift's words, not "not in Pointman Next yet"
         let notes: Vec<String> = page(&d).iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).collect();
         assert!(notes.contains(&sec::MACHINES_FOOTER.to_string()) && notes.contains(&sec::VAULT_FOOTER.to_string()));
-        assert!(notes.iter().all(|n| !n.contains("not in Pointman Next yet")), "{notes:?}");
+        assert!(notes.iter().all(|n| !n.contains("not in Pointman yet")), "{notes:?}");
     }
 
     #[test]

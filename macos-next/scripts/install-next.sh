@@ -1,5 +1,5 @@
 #!/bin/zsh
-# install-next: Pointman Next as an app on this Mac from a release build, and the copy that's running swapped for it.
+# install-next: Pointman as an app on this Mac from a release build, and the copy that's running swapped for it.
 #
 #   macos-next/scripts/install-next.sh [--build] [--bin <path>] [--rev <commit>] [--app <path>]
 #                                      [--sign devid|adhoc] [--writes all|<thread id>|keep] [--go | --rollback]
@@ -9,7 +9,8 @@
 #   --build      cargo build --release -p pointman-next first (through ~/vel29/vel63-build.sh where there is one)
 #   --bin        the release binary (default: $CARGO_TARGET_DIR, else ~/vel29/target, /release/pointman-next)
 #   --rev        the commit it was built from, kept as CFBundleVersion (default: this checkout's HEAD)
-#   --app        where the app lives (default: ~/vel29/r44/Pointman Next.app)
+#   --app        where the app lives (default: ~/vel29/r44/Pointman.app). A `Pointman Next.app` beside it, the name before
+#                MB-1224, is the installed app until --go: it's quit and kept in .prev as Pointman.app, never left there
 #   --sign       devid: the Developer ID Application identity ($POINTMAN_SIGN_IDENTITY, else this Mac's first one).
 #                A Developer ID signature's designated requirement is the same for every build (identifier + team),
 #                so the Keychain's "Always Allow" holds across builds: one prompt after the first such install, then
@@ -29,7 +30,7 @@ next=${here:h}
 target=${CARGO_TARGET_DIR:-$HOME/vel29/target}
 bin=$target/release/pointman-next
 rev=""
-app="$HOME/vel29/r44/Pointman Next.app"
+app="$HOME/vel29/r44/Pointman.app"
 sign=""
 writes=keep
 mode=stage
@@ -53,7 +54,7 @@ while (( $# )); do
     --writes) writes=$2; shift ;;
     --go) mode=go ;;
     --rollback) mode=rollback ;;
-    -h|--help) sed -n '2,26p' $0 | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' $0 | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) print -u2 "install-next: what's $1? (--help)"; exit 2 ;;
   esac
   shift
@@ -67,23 +68,32 @@ name=${app:t}
 staged="$dir/.staging/$name"
 prev="$dir/.prev/$name"
 exe=pointman-next
+id_of() { defaults read "$1/Contents/Info" CFBundleIdentifier 2>/dev/null; }
+# the app under the name it had before MB-1224, when that's what is installed here (`now`: the installed app)
+old="$dir/Pointman Next.app"
+[[ $name == Pointman.app && "$(id_of "$old")" == $bundle_id ]] || old=""
+now=$app
+[[ -n $old && ! -d $app ]] && now=$old
 mkdir -p "$dir"
 log="$dir/install-next.log"
 say() { print -r -- "install-next: $*"; print -r -- "$(date -u +%FT%TZ) $*" >> "$log"; }
 die() { say "STOPPED: $*"; exit 1 }
+# (the Swift app was a Pointman.app too)
+[[ ! -d $app || "$(id_of "$app")" == $bundle_id ]] || die "$app is another app ($(id_of "$app")): nothing touched"
 
 # the pids of copies running from this app (never another build's pointman-next, such as a test's)
 running() {
-  local p
+  local p cmd
   for p in $(pgrep -x $exe); do
-    [[ "$(ps -o command= -p $p 2>/dev/null)" == "$app/Contents/MacOS/$exe"* ]] && print $p
+    cmd=$(ps -o command= -p $p 2>/dev/null)
+    [[ $cmd == "$app/Contents/MacOS/$exe"* || ( -n $old && $cmd == "$old/Contents/MacOS/$exe"* ) ]] && print $p
   done
 }
 
 # Quit what runs from $app: SIGTERM, then up to 20 s for it to go
 quit_running() {
   local pids=($(running)) i
-  (( ${#pids} )) || { say "nothing running from $app"; return 0 }
+  (( ${#pids} )) || { say "nothing running from $now"; return 0 }
   say "asking pid ${pids[*]} to quit"
   kill -TERM $pids 2>/dev/null
   for i in {1..40}; do
@@ -134,12 +144,13 @@ swap_in() {   # $1 the app to put in place
   rm -rf "$dir/.prev.old"
   [[ -d $dir/.prev ]] && mv "$dir/.prev" "$dir/.prev.old"
   mkdir -p "$dir/.prev"
-  if [[ -d $app ]]; then mv "$app" "$prev" || die "couldn't move $app aside"; fi
-  mv "$1" "$app" || { [[ -d $prev ]] && mv "$prev" "$app"; die "couldn't move the new app in (the old one is back)" }
+  if [[ -d $now ]]; then mv "$now" "$prev" || die "couldn't move $now aside"; fi
+  mv "$1" "$app" || { [[ -d $prev ]] && mv "$prev" "$now"; die "couldn't move the new app in (the old one is back)" }
   rm -rf "$dir/.prev.old"
   # Launch Services knows one app for the id: this one (a notification's click opens it, not the copy in .prev); the
   # touch has the Dock and Finder read its icon again, not the one they cached for the app before
   touch "$app"
+  if [[ -n $old ]]; then $lsregister -u "$old" 2>/dev/null; rm -rf "$old"; fi
   $lsregister -u "$prev" 2>/dev/null; $lsregister -f "$app" 2>/dev/null
 }
 
@@ -178,7 +189,7 @@ say "binary $bin ($(( $(stat -f %z "$bin") / 1048576 )) MB, $(date -u -r $(stat 
 
 # ---- the identity
 if [[ -z $sign ]]; then
-  if [[ -d $app && "$(signer "$app")" == signed:* ]]; then sign=devid; else sign=adhoc; fi
+  if [[ -d $now && "$(signer "$now")" == signed:* ]]; then sign=devid; else sign=adhoc; fi
   say "signing as the installed app is: $sign"
 fi
 if [[ $sign == devid ]]; then
@@ -198,8 +209,8 @@ cat > "$staged/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Pointman Next</string>
-<key>CFBundleDisplayName</key><string>Pointman Next</string>
+<key>CFBundleName</key><string>Pointman</string>
+<key>CFBundleDisplayName</key><string>Pointman</string>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
 <key>CFBundleExecutable</key><string>$exe</string>
 <key>CFBundleIconFile</key><string>PointmanNext</string>
@@ -208,8 +219,8 @@ cat > "$staged/Contents/Info.plist" <<PL
 <key>CFBundleVersion</key><string>$rev</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Pointman Next uses the microphone in voice calls with your agents, and for agents and terminals on this Mac that use one.</string>
-<key>NSCameraUsageDescription</key><string>Pointman Next uses the camera when you share it in a call, and for agents and terminals on this Mac that use one.</string>
+<key>NSMicrophoneUsageDescription</key><string>Pointman uses the microphone in voice calls with your agents, and for agents and terminals on this Mac that use one.</string>
+<key>NSCameraUsageDescription</key><string>Pointman uses the camera when you share it in a call, and for agents and terminals on this Mac that use one.</string>
 $schemes
 $extra
 </dict></plist>
@@ -222,8 +233,8 @@ say "staged $staged, $(signer "$staged")"
 say "designated requirement: $req"
 
 if [[ $mode == stage ]]; then
-  now=($(running))
-  say "staged only. --go would: quit pid ${now[*]:-(none running)}, keep $(defaults read "$app/Contents/Info" CFBundleVersion 2>/dev/null || print none) as $prev, move $rev in, set writes: $writes, open it behind your windows"
+  pids=($(running))
+  say "staged only. --go would: quit pid ${pids[*]:-(none running)}, keep $(defaults read "$now/Contents/Info" CFBundleVersion 2>/dev/null || print none) as $prev, move $rev in, set writes: $writes, open it behind your windows"
   exit 0
 fi
 

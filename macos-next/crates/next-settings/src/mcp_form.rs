@@ -435,7 +435,7 @@ pub fn form_rows(form: &McpForm, data: &Data) -> Vec<Row> {
         id: None,
         kind: Kind::Info { title: if agents.is_empty() { "No agents yet".into() } else { list(&agents) }, lines: vec![], badge: None, mono: false },
     });
-    out.push(note("The agents it's for, each also on its own page. Each restarts to pick up a change once it's idle. Picking them here: not in Pointman Next yet."));
+    out.push(note("The agents it's for, each also on its own page. Each restarts to pick up a change once it's idle. Picking them here: not in Pointman yet."));
     out.push(section("Machines"));
     out.push(Row { id: Some("mcp.edit.nodes.all".into()), kind: Kind::Toggle { title: "Every machine".into(), on: d.all_nodes } });
     if !d.all_nodes {
@@ -509,7 +509,7 @@ pub fn github_lines(data: &Data) -> Vec<(String, String)> {
     if gh.installations.is_empty() {
         out.push(("No accounts connected yet".into(), String::new()));
     }
-    out.push(("Connecting an account (the GitHub App's install, on GitHub): not in Pointman Next yet.".into(), String::new()));
+    out.push(("Connecting an account (the GitHub App's install, on GitHub): not in Pointman yet.".into(), String::new()));
     if !gh.follows.is_empty() {
         out.push(("Repos".into(), String::new()));
         let mut repos: Vec<String> = gh.follows.iter().map(|f| f.repo.clone()).collect();
@@ -1640,7 +1640,7 @@ mod tests {
         assert_eq!(sheet.as_deref(), Some("GitHub"));
         let lines: Vec<String> = f.nodes.iter().filter(|(id, _)| (A_SHEET_LINE0..A_SHEET_LINE0 + 30).contains(&id.0)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
         assert!(lines.contains(&"pointman-ai, All repos".to_string()) && lines.contains(&"pointman-ai/pointman, Followed in 1 channel".to_string()), "{lines:?}");
-        assert!(lines.iter().any(|l| l.contains("not in Pointman Next yet")), "the App's install says so: {lines:?}");
+        assert!(lines.iter().any(|l| l.contains("not in Pointman yet")), "the App's install says so: {lines:?}");
         assert_eq!(f.focus, Some(NodeId(A_SHEET_DONE)), "Done is the default");
         press(cx, "down");
         assert_eq!(at(&v, cx).as_deref(), Some(FIRST), "the sheet is modal: ↓ moves nothing under it");

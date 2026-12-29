@@ -128,16 +128,16 @@ pub fn row(id: impl Into<ElementId>, words: impl IntoElement, key: Option<String
 pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String], call: &str) {
     let mut bindings = vec![];
     let mut menus = vec![Menu {
-        name: "Pointman Next".into(),
+        name: next_ui::APP_NAME.into(),
         items: vec![
-            MenuItem::action("About Pointman Next", About),
+            MenuItem::action("About Pointman", About),
             MenuItem::action("Check for Updates…", Run { id: "app.check_updates".into() }),
             MenuItem::separator(),
             MenuItem::action("Settings…", Run { id: "settings.open".into() }),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Quit Pointman Next", Quit),
+            MenuItem::action("Quit Pointman", Quit),
         ],
     }];
     for (name, items) in layout(channel_names, call) {

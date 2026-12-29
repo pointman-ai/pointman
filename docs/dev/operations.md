@@ -72,7 +72,7 @@ tail -f ~/Library/Logs/message-board/agent.log
   `/Users/<you>/.local/bin/pointman-node`, `CodeRequirement` its designated requirement (`codesign -d -r-
   ~/.local/bin/pointman-node`), and `Authorization` `Allow`. macOS takes this payload only from an MDM server,
   never from a profile installed by hand, and it holds across upgrades while the signing identity does.
-- **The apps:** the Mac app is Pointman Next, installed from a release build with
+- **The apps:** the Mac app is Pointman, installed from a release build with
   `macos-next/scripts/install-next.sh` (it stages and checks; `--go` swaps the running copy, `--rollback` puts the old
   one back). The phone gets its build with `xcrun devicectl device install app` (10.6). See [Apps](apps.md) and
   [macos-next/README.md](../../macos-next/README.md).
@@ -147,7 +147,7 @@ Run the whole suite before every deploy.
 | Test | `xcodebuild test -scheme MessageBoard -destination 'platform=iOS Simulator,name=iPhone 17 Pro'` |
 | Live-server tests need | `TEST_RUNNER_DAILIES_SERVER`, `TEST_RUNNER_DAILIES_TOKEN` |
 
-The Mac app, Pointman Next, is a Cargo workspace of its own: [macos-next/README.md](../../macos-next/README.md) has
+The Mac app, Pointman, is a Cargo workspace of its own: [macos-next/README.md](../../macos-next/README.md) has
 its build and tests.
 
 Point live-server tests at a scratch board, not production.

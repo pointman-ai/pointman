@@ -370,7 +370,7 @@ impl Root {
             Opens::File(s) => self.file_arranged(&s, thread.as_deref(), window, cx),
             Opens::Item(i) => self.item_arranged(&i, window, cx),
             Opens::Not(what) => {
-                self.status = format!("@{by} opened {what} for you: Pointman Next can't show that yet");
+                self.status = format!("@{by} opened {what} for you: Pointman can't show that yet");
                 None
             }
         };
@@ -516,7 +516,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
@@ -819,7 +819,7 @@ mod tests {
         sync(&root, cx);
         root.read_with(cx, |r, _| {
             assert_eq!(r.panels.count(), count);
-            assert_eq!(r.status, "@velocity opened a profile pane for you: Pointman Next can't show that yet");
+            assert_eq!(r.status, "@velocity opened a profile pane for you: Pointman can't show that yet");
         });
     }
 }

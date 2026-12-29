@@ -79,7 +79,7 @@ only while that stream's latest `traces_held` frame names the run or its thread 
 each). It never reaches a long poll (ListEvents) and doesn't count towards a reader's gap. Its events' text is cut
 to 2 KB, and withheld as ListRunEvents would withhold it from that person.
 
-Pointman Next (`macos-next/crates/next-live/src/traces.rs`) reads a thread's newest page with `GetTrace {thread}`.
+Pointman for Mac (`macos-next/crates/next-live/src/traces.rs`) reads a thread's newest page with `GetTrace {thread}`.
 Scrolled up to its top, it asks for the day before the oldest work shown: `{since: until − 1 day, until: a ms before
 it}`. When that day is idle it looks back a week, then a month, then over everything, and stops only when everything is
 empty. Its stream's `traces_held` names the last 8 threads shown, and again after a reconnect. A `run.events` or

@@ -689,7 +689,7 @@ impl TerminalPanelView {
         let opens = |r: &Row| r.unavailable.is_none() && matches!(r.opens, Opens::Shell { .. });
         match load {
             ListLoad::Failed { offline: true, .. } if rows.is_empty() => {
-                (Some("Offline: your machines show here once Pointman Next reaches the board again.".into()), false)
+                (Some("Offline: your machines show here once Pointman reaches the board again.".into()), false)
             }
             ListLoad::Failed { offline: true, .. } => (Some("Offline: these are your machines as they were.".into()), false),
             ListLoad::Failed { why, .. } if rows.is_empty() => (Some(format!("Couldn't load your machines: {why}")), true),
@@ -1600,7 +1600,7 @@ mod tests {
         assert_eq!(state(&v, cx), (Some("Loading your machines…".into()), false));
 
         shells.borrow_mut().load = ListLoad::Failed { why: "core couldn't be reached".into(), offline: true };
-        assert_eq!(state(&v, cx), (Some("Offline: your machines show here once Pointman Next reaches the board again.".into()), false));
+        assert_eq!(state(&v, cx), (Some("Offline: your machines show here once Pointman reaches the board again.".into()), false));
 
         shells.borrow_mut().load = ListLoad::Failed { why: "Only the workspace's owners list their terminals.".into(), offline: false };
         assert_eq!(state(&v, cx), (Some("Couldn't load your machines: Only the workspace's owners list their terminals.".into()), true));

@@ -305,7 +305,7 @@ pub struct Root {
     pub focus: FocusHandle,
     pub status: String,
     /// what the status line says when it has nothing else to (VEL-44): the board's mode, "Read-only: …" or "Writes
-    /// only in ch_…: …"; None: "Pointman Next"
+    /// only in ch_…: …"; None: the app's name
     pub mode: Option<String>,
     /// a link's post, selected in the posts once they're drawn (its index there)
     reveal_post: Option<usize>,
@@ -1192,7 +1192,7 @@ impl Root {
             // dd-tasks (VEL-104): a project's or an epic's board, a workflow, Settings (thread_writes.rs)
             Link::NotHere { kind, id } if thread_writes::OPENS.contains(&kind.as_str()) => self.open_kind(&kind, &id, cx),
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
-            Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
+            Link::Unknown(_) => self.status = "Pointman doesn't open that kind of link".into(),
         }
         cx.notify();
         true
@@ -2437,7 +2437,7 @@ impl Root {
         match (&self.status, &self.mode) {
             (s, _) if !s.is_empty() => s.clone(),
             (_, Some(m)) => m.clone(),
-            _ => "Pointman Next".to_string(),
+            _ => next_ui::APP_NAME.to_string(),
         }
     }
 
@@ -4072,7 +4072,7 @@ impl Screen for Root {
         drop(rects);
         let (panels, focus) = if columns { self.panel_nodes(&mut nodes, cx) } else { (None, None) };
         let mut root = Node::new(Role::Group);
-        root.set_label("Pointman Next");
+        root.set_label(next_ui::APP_NAME);
         let mut kids = vec![];
         if self.sidebar_shown {
             kids.push(NodeId(A_SIDE));
@@ -4339,7 +4339,7 @@ mod tests {
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(px(1400.), px(900.)));
@@ -4391,7 +4391,7 @@ mod tests {
     fn the_thread_row_under_the_pointer_shows_its_details(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         let draw = |cx: &mut gpui::VisualTestContext| {
@@ -4426,7 +4426,7 @@ mod tests {
     fn list_window(cx: &mut TestAppContext, board: SharedBoard) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         })
     }
@@ -4614,7 +4614,7 @@ mod tests {
     fn the_status_line_keeps_the_boards_mode_between_other_lines(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
-        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Pointman Next");
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Pointman");
         root.update(cx, |r, _| r.mode = Some("Read-only: delta.pointman.network".into()));
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: delta.pointman.network");
         root.update(cx, |r, _| r.status = "Not sent: Next is read-only (your post)".into());
@@ -4908,7 +4908,7 @@ mod tests {
     fn a_thread_click_shows_its_posts_in_its_own_frame(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::bench_fixture(1000), next_theme::settings::Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
@@ -5168,7 +5168,7 @@ mod tests {
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, next_theme::settings::Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
@@ -5210,7 +5210,7 @@ mod tests {
     fn the_zoom_keys_zoom_the_open_image_while_files_has_the_keys_else_the_app(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
@@ -5390,7 +5390,7 @@ mod tests {
         let board = next_board::fixture();
         let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|_, cx| a11y::add_screen(cx, &root));
@@ -5445,7 +5445,7 @@ mod tests {
     fn a_sheet_over_projects_keeps_the_keys_from_the_sidebar(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -5495,7 +5495,7 @@ mod tests {
     fn the_sidebar_keeps_the_keys_row_in_view_as_they_move(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(px(1280.), px(420.)));
@@ -5581,7 +5581,7 @@ mod tests {
     fn the_open_place_keeps_its_mark_beside_the_sidebar_keys_row(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -5625,7 +5625,7 @@ mod tests {
         let board = next_board::fixture();
         let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -5680,7 +5680,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let f = file.clone();
         let (root, cx) = cx.add_window_view(move |window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             let mut r = Root::new(next_board::fixture(), Settings::default(), window, cx);
             r.layouts = Layouts::load_from(&f);
             r
@@ -5756,7 +5756,7 @@ mod tests {
     fn the_terminals_screen_fills_the_window_and_is_in_the_tree_only_while_open(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.update(|_, cx| a11y::add_screen(cx, &root));
@@ -5803,7 +5803,7 @@ mod tests {
         let board = next_board::fixture();
         let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|_, cx| a11y::add_screen(cx, &root));
@@ -5954,7 +5954,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         let mode = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).vim_mode());
@@ -6033,7 +6033,7 @@ mod tests {
         });
         let board = next_board::fixture();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|_, cx| a11y::add_screen(cx, &root));
@@ -6087,7 +6087,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.update(|window, cx| {
@@ -6123,7 +6123,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             let mut r = Root::new(next_board::fixture(), Settings::default(), window, cx);
             // a release build: the fixture's list has a newer one of Next's (and a newer one of the Mac app's)
             r.updater = next_updates::Updater::new(next_updates::Channel::Next, Some("202611061200".into()), "0.0.0", next_updates::Feed::Fixture);
@@ -6158,7 +6158,7 @@ mod tests {
         });
         cx.run_until_parked();
         root.read_with(cx, |r, _| {
-            assert_eq!(r.updater.title(), "Pointman Next 202611071030 is out", "Next's newest: not the Mac app's 202611071500");
+            assert_eq!(r.updater.title(), "Pointman 202611071030 is out", "Next's newest: not the Mac app's 202611071500");
             assert!(r.updater.prompting, "asked: it shows how it ended");
         });
         assert_eq!(status(cx), "202611071030 is out");
@@ -6240,7 +6240,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.update(|window, cx| {
@@ -6297,7 +6297,7 @@ mod tests {
     fn files_fills_the_window_and_only_it_is_in_the_tree(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), Settings::default(), window, cx)
         });
         cx.update(|_, cx| a11y::add_screen(cx, &root));
@@ -6347,7 +6347,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         root.update(cx, |r, _| {
@@ -6786,9 +6786,9 @@ mod tests {
         // (a project's, an epic's, a workflow's, a run's and Settings' open now: thread_writes.rs)
         // (a terminal's opens its panel now: a_terminals_link_opens_its_panel)
         tap(&root, vcx, "pm:job:job_42");
-        assert_eq!(status(&root, vcx), "Pointman Next can't open a job link yet");
+        assert_eq!(status(&root, vcx), "Pointman can't open a job link yet");
         tap(&root, vcx, "file:///etc/passwd");
-        assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
+        assert_eq!(status(&root, vcx), "Pointman doesn't open that kind of link");
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
     }

@@ -776,7 +776,7 @@ impl ProjectsView {
                 self.open_project(&key, cx);
             }
             None => {
-                self.notice = Some(format!("{ADD}: not in Pointman Next yet"));
+                self.notice = Some(format!("{ADD}: not in Pointman yet"));
                 self.failed = false;
                 cx.notify();
             }
@@ -2550,7 +2550,7 @@ mod tests {
         assert_eq!(keys(cx), [None]);
         cx.simulate_keystrokes("enter");
         v.read_with(cx, |v, _| {
-            assert_eq!(v.notice.as_deref(), Some("Add a project board: not in Pointman Next yet"));
+            assert_eq!(v.notice.as_deref(), Some("Add a project board: not in Pointman yet"));
             assert!(v.choosing(), "still asking");
         });
 

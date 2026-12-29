@@ -196,9 +196,9 @@ impl Here for ThisMac {
     }
 }
 
-/// What Next is called in Settings › Account & devices: this Mac's name and "(Pointman Next)".
+/// What Next is called in Settings › Account & devices: this Mac's name and "(Pointman)".
 pub fn app_name(here: &dyn Here) -> String {
-    format!("{} (Pointman Next)", here.name().unwrap_or_else(|| "Mac".into()))
+    format!("{} (Pointman)", here.name().unwrap_or_else(|| "Mac".into()))
 }
 
 /// Trades `link`'s code at `board` (`[board] url`) for Next's own app token, with no token of its own (CreateApp), and
@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn redeem_sends_createapp_with_the_code_and_no_token_and_keeps_the_token_under_the_boards_host() {
-        let (url, seen) = core(201, json!({"app": {"id": "app_7", "name": "Studio (Pointman Next)"}, "token": "tok_next", "member": {"handle": "james"}}));
+        let (url, seen) = core(201, json!({"app": {"id": "app_7", "name": "Studio (Pointman)"}, "token": "tok_next", "member": {"handle": "james"}}));
         let here = Pairing { name: Some("Studio".into()), ..Default::default() };
         let l = parse(&link(&url, &format!("&code={CODE}")), &url).unwrap();
         assert_eq!(redeem(&l, &url, &here), Ok(()));
@@ -591,13 +591,13 @@ mod tests {
         assert_eq!(seen.len(), 1, "one call: {seen:?}");
         let (line, headers, body) = &seen[0];
         assert_eq!(line, "POST /v1/me/apps HTTP/1.1", "CreateApp");
-        assert_eq!(body, &json!({"app": {"name": "Studio (Pointman Next)"}, "pairingCode": CODE}), "exactly the code and Next's name");
+        assert_eq!(body, &json!({"app": {"name": "Studio (Pointman)"}, "pairingCode": CODE}), "exactly the code and Next's name");
         let auth: Vec<&str> = headers.iter().filter(|(k, _)| k == "authorization").map(|(_, v)| v.as_str()).collect();
         assert!(auth.iter().all(|a| a.trim_start_matches("Bearer").trim().is_empty()), "no token: {auth:?}");
         assert_eq!(*here.kept.lock().unwrap(), vec![(TOKEN_SERVICE.to_string(), "127.0.0.1".to_string(), "tok_next".to_string())]);
         assert_eq!(TOKEN_SERVICE, "ai.aurelio.pointman.next.board", "Next's own item, never the SwiftUI app's");
         // no name for this Mac: "Mac"
-        assert_eq!(app_name(&Pairing::default()), "Mac (Pointman Next)");
+        assert_eq!(app_name(&Pairing::default()), "Mac (Pointman)");
     }
 
     #[test]

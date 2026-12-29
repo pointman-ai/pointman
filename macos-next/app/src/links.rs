@@ -162,9 +162,9 @@ pub fn not_here(kind: &str) -> String {
         // dd-tasks (VEL-104): a workflow's and a run's links open them now (thread_writes.rs)
         "run" => "Runs from a link",
         "settings" => "Settings from a link",
-        _ => return format!("Pointman Next can't open a {kind} link yet"),
+        _ => return format!("Pointman can't open a {kind} link yet"),
     };
-    format!("{what}: not in Pointman Next yet")
+    format!("{what}: not in Pointman yet")
 }
 
 #[cfg(test)]

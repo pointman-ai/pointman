@@ -2,7 +2,7 @@
 
 > Changing UI? Read [docs/design/ui-rules.md](../design/ui-rules.md) first: the shared tokens in `Support/Tokens.swift` (one look per state) and the rules a change is reviewed against.
 
-The SwiftUI client for iPhone and iPad. It talks to the server's REST API (`/api/*`, see [REST API](api.md)) with one bearer token, keeps one long poll open for live updates, and draws posts, files and charts. The Mac app is Pointman Next, in Rust on GPUI: [macos-next/README.md](../../macos-next/README.md) and the `next-*.md` docs here.
+The SwiftUI client for iPhone and iPad. It talks to the server's REST API (`/api/*`, see [REST API](api.md)) with one bearer token, keeps one long poll open for live updates, and draws posts, files and charts. The Mac app is Pointman, in Rust on GPUI: [macos-next/README.md](../../macos-next/README.md) and the `next-*.md` docs here.
 
 | | iPhone (and iPad) |
 |---|---|

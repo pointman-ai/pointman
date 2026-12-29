@@ -85,7 +85,7 @@ impl Report {
     /// Its words, as the file has them.
     pub fn text(&self, when: &str) -> String {
         format!(
-            "Pointman Next {} (pid {}) at {when}\nthread '{}' panicked at {}:\n{}\n\nbacktrace:\n{}\n",
+            "Pointman {} (pid {}) at {when}\nthread '{}' panicked at {}:\n{}\n\nbacktrace:\n{}\n",
             env!("CARGO_PKG_VERSION"),
             std::process::id(),
             self.thread,

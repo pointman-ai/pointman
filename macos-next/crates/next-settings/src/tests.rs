@@ -838,7 +838,7 @@ fn storage_is_next_s_own_folder_measured_off_the_main_thread(cx: &mut TestAppCon
     let _ = host;
     let (role, label) = row_node(&v, cx, Page::Advanced, "advanced.storage");
     assert_eq!(role, Role::Label);
-    assert_eq!(label, format!("Pointman Next's own, 3 KB in 3 files, {folder}"));
+    assert_eq!(label, format!("Pointman's own, 3 KB in 3 files, {folder}"));
 }
 
 #[gpui::test]
@@ -1080,7 +1080,7 @@ fn general_shows_how_updates_are_checked_and_follows_them(cx: &mut TestAppContex
         automatic: true,
         this_build: "0.0.0 (202611061200)".into(),
         status: status.into(),
-        footer: "Pointman Next checks its newest build a minute after it opens.".into(),
+        footer: "Pointman checks its newest build a minute after it opens.".into(),
     };
     cx.update(|cx| cx.set_global(said("Not checked yet")));
     let (v, _) = open(cx, "updates", "");
@@ -1399,7 +1399,7 @@ fn keep_awake_times_by_keys_are_added_changed_and_removed_each_saved_whole(cx: &
     press(cx, "4");
     assert_eq!(time_ids(&v, cx), ["machines.time.add"], "schedule mode: no times yet, only Add a time…");
     let footer = v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(t) if t == "In jamess-macbook-air's own time. Outside these times it sleeps as usual.")));
-    assert!(footer, "Swift's footer, without \"not in Pointman Next yet\"");
+    assert!(footer, "Swift's footer, without \"not in Pointman yet\"");
     // Return on Add a time…: the editor under it as Swift's sheet starts, Mon–Fri 08:00 to 23:00, the keys on Monday
     go_to(&v, cx, "machines.time.add");
     press(cx, "enter");

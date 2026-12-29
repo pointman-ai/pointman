@@ -116,7 +116,7 @@ doc = "Whether Pointman for Mac checks for a newer build of the download by itse
 key = "app.posts.live"
 type = "bool"
 default = true
-doc = "Agents' posts shown as they write them, dimmed until they're posted, where an agent's machine sends them (its `node.live_posts`). An agent may change its words before it posts, or never post them. Set it to false to see posts only once they're posted. Pointman Next on the Mac only."
+doc = "Agents' posts shown as they write them, dimmed until they're posted, where an agent's machine sends them (its `node.live_posts`). An agent may change its words before it posts, or never post them. Set it to false to see posts only once they're posted. Pointman on the Mac only."
 
 # James, thread 7945 [7946]: Today built from sections you choose and order, extensions' among them (docs/dev/today.md)
 [[setting]]

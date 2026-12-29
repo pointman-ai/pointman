@@ -199,7 +199,7 @@ async fn stream(sock: TcpStream, board: Arc<Mutex<Board>>, news: broadcast::Send
     let (first, mut live) = {
         let b = board.lock().unwrap();
         let newest = b.events.last().map(|e| e.0.clone()).unwrap_or_default();
-        let mut first = vec![json!({"appWelcome": {"protocol": 2, "core": "soak", "app": "Pointman Next", "cursor": {"id": newest}, "ping": "20s"}}).to_string()];
+        let mut first = vec![json!({"appWelcome": {"protocol": 2, "core": "soak", "app": "Pointman", "cursor": {"id": newest}, "ping": "20s"}}).to_string()];
         if let Some(a) = after {
             match b.events.iter().position(|e| e.0 == a) {
                 Some(at) => first.extend(b.events[at + 1..].iter().map(|e| e.1.clone())),

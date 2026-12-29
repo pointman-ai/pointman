@@ -190,7 +190,7 @@ fn the_stream_of_a_board_with_another_key_ends_on_key_changed() {
 fn a_claim_waits_for_the_machine_and_its_secret_is_the_token() {
     let state = pending();
     let (url, heard) = board(PINNED, KEY_A, state.clone());
-    let body = ClaimBody { code: "abcd".into(), name: "Studio (Pointman Next)".into(), device_key: Some("BAx=".into()), device_kind: Some("desktop".into()), ..Default::default() };
+    let body = ClaimBody { code: "abcd".into(), name: "Studio (Pointman)".into(), device_key: Some("BAx=".into()), device_kind: Some("desktop".into()), ..Default::default() };
     let claim = pair::claim(&format!("{url}/"), PIN, &body).unwrap();
     assert_eq!((claim.claim.as_str(), claim.secret.as_str(), claim.r#match.as_str()), ("pair_12", "mb_s", "4821"));
     assert_eq!(claim.expires_at, "2026-12-12T09:30:00.000Z");

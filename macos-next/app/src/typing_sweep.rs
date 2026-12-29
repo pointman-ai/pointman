@@ -596,7 +596,7 @@ fn window<'a>(
 ) -> (Entity<Root>, &'a mut VisualTestContext, gpui::Subscription, Vec<Entity<TextInput>>) {
     let before: HashSet<EntityId> = cx.update(|cx| text_input::made(cx).iter().map(|i| i.entity_id()).collect());
     let (root, vcx) = cx.add_window_view(|window, cx| {
-        next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+        next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
         Root::new(next_board::fixture(), Settings::default(), window, cx)
     });
     vcx.simulate_resize(gpui::size(px(1600.), px(1000.)));

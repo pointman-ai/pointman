@@ -1,13 +1,13 @@
-# Pointman Next's updates
+# Pointman for Mac's updates
 
-Pointman Next checks for a newer build of itself the way the Mac app does (MB-548), from the same release feed, with
-the same version comparison, on a channel of its own. **It checks and prompts only:** nothing is fetched, unpacked,
-signature-checked or installed yet. The code is `macos-next/crates/next-updates` (the feed, the comparison, the
-states and the words) and `macos-next/app/src/updates.rs` (when it checks, the prompt).
+Pointman for Mac (Next, in its code and tags) checks for a newer build of itself the way the retired Swift app did
+(MB-548), from the same release feed, with the same version comparison, on a channel of its own. **It checks and prompts
+only:** nothing is fetched, unpacked, signature-checked or installed yet. The code is `macos-next/crates/next-updates`
+(the feed, the comparison, the states and the words) and `macos-next/app/src/updates.rs` (when it checks, the prompt).
 
 ## One feed, two channels
 
-| | Pointman for Mac | Pointman Next |
+| | The Swift app (retired) | Pointman for Mac (Next) |
 |---|---|---|
 | Feed | `GET api.github.com/repos/pointman-ai/pointman-releases/releases?per_page=20` | the same |
 | Tag | `mac-<marketing>-<build>` | `next-<marketing>-<build>` |

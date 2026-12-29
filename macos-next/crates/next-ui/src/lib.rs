@@ -24,6 +24,9 @@ pub use text_input::{Submitted, TextInput};
 pub use tag::tag;
 pub use tip::tip;
 
+/// The app's name, as people read it. Its ids keep the old one (`pointman-next`, `ai.aurelio.pointman.next`, its folders).
+pub const APP_NAME: &str = "Pointman";
+
 /// Accessibility node id bands, one per screen, so two screens never share an id:
 ///
 /// | band | screen |

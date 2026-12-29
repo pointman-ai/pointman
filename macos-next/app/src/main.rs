@@ -92,14 +92,14 @@ fn main() {
                     // each column draws its own part of the toolbar (columns.rs); the traffic lights in the sidebar's
                     // card, in line with its buttons (Shell::LIGHTS)
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Pointman Next".into()),
+                        title: Some(next_ui::APP_NAME.into()),
                         appears_transparent: true,
                         traffic_light_position: Some(point(px(Shell::LIGHTS.0), px(Shell::LIGHTS.1))),
                     }),
                     ..Default::default()
                 },
                 move |window, cx| {
-                    next_ui::a11y::attach(window, cx, "Pointman Next");
+                    next_ui::a11y::attach(window, cx, next_ui::APP_NAME);
                     pointman_next::backdrop::attach(window);
                     #[cfg(feature = "bench")]
                     // callbacks run at the top of a tick, before it draws: the second hop is after the first frame is presented

@@ -163,8 +163,8 @@ sys.exit(2)
 # read is a line in $work/reads.log, with its time: ok() prints them with a check that fails, and the count at the end
 # lists them, so a slow app still shows.
 snap() {
-    local title="${1:-Pointman Next}" win out rc try wait
-    if [[ "$title" == "Pointman Next" && -n "$MAIN_WIN" ]]; then
+    local title="${1:-Pointman}" win out rc try wait
+    if [[ "$title" == "Pointman" && -n "$MAIN_WIN" ]]; then
         win="$MAIN_WIN"
     else
         win="$(window_id "$title")"
@@ -222,7 +222,7 @@ print(wait)
 
 # A window's id by its title. agent-desktop's list-windows has the windows' own titles only where the node may record
 # the screen; without that it names every window for the binary ("pointman-next", the main window and Settings alike).
-# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman Next").
+# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman").
 # "Settings" isn't a title: Settings' window is titled for the page it shows ("Account & devices" at launch), as the Mac
 # app's is, so it's found as the window that isn't the main one and holds Settings' pages (settings_window_id).
 window_id() {
@@ -342,7 +342,7 @@ walk(json.load(sys.stdin))
 ' "$pid")"
         fi
         if [[ -n "$APP" ]]; then
-            MAIN_WIN="$(window_id "Pointman Next")"
+            MAIN_WIN="$(window_id "Pointman")"
             if [[ -n "$MAIN_WIN" ]]; then
                 sleep 0.8
                 return 0
@@ -731,7 +731,7 @@ g_refs_header_names_its_channel_first() {
 # The ref of the node whose AXIdentifier is $1, from agent-desktop's find; empty when there's none.
 ref_of() {
     local win
-    win="$(window_id "Pointman Next")"
+    win="$(window_id "Pointman")"
     "$AD" find --app "$APP" ${win:+--window-id "$win"} --native-id "$1" 2>/dev/null | python3 -I -c '
 import json, sys
 try:
@@ -923,7 +923,7 @@ g_updates_prompt() {
     key "ctrl+cmd+u"
     sleep 0.5
     ok "⌃⌘U shows the updates prompt" has_id "update-prompt"
-    ok "with the keys, naming Next's newest build, not the Mac app's" starts "$(focused_name)" "Pointman Next 202611071030 is out"
+    ok "with the keys, naming Next's newest build, not the Mac app's" starts "$(focused_name)" "Pointman 202611071030 is out"
     sleep 1.5
     key enter
     sleep 0.5
@@ -1109,7 +1109,7 @@ g_instructions_pane_card() {
 # A button by its name (a node with no AXIdentifier, as the Projects toast's Undo), pressed headless.
 click_button() {
     local win ref
-    win="$(window_id "Pointman Next")"
+    win="$(window_id "Pointman")"
     ref="$("$AD" find --app "$APP" ${win:+--window-id "$win"} --role button --name "$1" --exact 2>/dev/null | python3 -I -c '
 import json, sys
 try:

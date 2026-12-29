@@ -67,7 +67,7 @@ pub fn open(cx: &mut TestAppContext) -> Smoke<'_> {
     let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
     let board: next_board::SharedBoard = fixture.clone();
     let (root, cx) = cx.add_window_view(|window, cx| {
-        a11y::attach_untethered(window, cx, "Pointman Next");
+        a11y::attach_untethered(window, cx, next_ui::APP_NAME);
         Root::new(board.clone(), Settings::default(), window, cx)
     });
     cx.update(|window, cx| {

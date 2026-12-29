@@ -153,7 +153,7 @@ fn timing_files_scroll_5000_with_and_without_a_reader(cx: &mut TestAppContext) {
     let window = cx
         .update(|cx| {
             cx.open_window(options, |window, cx| {
-                next_ui::a11y::attach_detached(window, cx, "Pointman Next");
+                next_ui::a11y::attach_detached(window, cx, next_ui::APP_NAME);
                 let files = next_files::view(board, "", cx);
                 files.update(cx, |v, cx| v.open_folder("big", cx));
                 next_ui::a11y::add_screen(cx, &files);

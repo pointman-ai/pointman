@@ -591,7 +591,7 @@ mod tests {
         assert_eq!(ids.last().map(String::as_str), Some(SIGN_OUT));
         let notes: Vec<String> = page(&d).iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).collect();
         assert!(notes.iter().any(|n| n.starts_with("A device you let in can open terminals")), "{notes:?}");
-        assert!(notes.iter().all(|n| !n.contains("not in Pointman Next yet")), "{notes:?}");
+        assert!(notes.iter().all(|n| !n.contains("not in Pointman yet")), "{notes:?}");
     }
 
     /// The footer says where to let this Mac in from while it waits, and how to make the first device when none is in.
