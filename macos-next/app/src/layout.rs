@@ -41,7 +41,7 @@ pub fn path() -> PathBuf {
     if let Ok(p) = std::env::var("POINTMAN_NEXT_LAYOUTS") {
         return PathBuf::from(p);
     }
-    next_theme::settings::path().with_file_name("layouts.json")
+    next_theme::settings::kept("layouts.json")
 }
 
 /// Each thread's layout, by its id: `{"threads": {"ch_1": {"pane": 0.42}}}`. One with no file is kept only while the

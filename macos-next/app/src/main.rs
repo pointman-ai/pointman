@@ -113,6 +113,7 @@ fn main() {
                         root.layouts = layout::Layouts::load_from(&layout::path());
                         // this Mac's name among your machines, as its node was set up (the sidebar's footer)
                         root.machine_here = pointman_next::sidebar::machine_here();
+                        root.load_workspaces();
                         // which test board this is, or why the fixture's open in its place
                         if let Some(line) = status {
                             // the board's mode stays on the status line (VEL-44); a test board's line is said once

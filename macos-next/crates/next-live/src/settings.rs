@@ -30,6 +30,7 @@ pub(crate) fn workspace_of(shared: &Shared, client: &Client) -> Result<(), Strin
     let got: pb::GetWorkspaceResponse = call(client, "GetWorkspace", json!({}))?;
     let mut st = shared.state.lock().unwrap();
     st.trace_days = got.workspace.as_option().and_then(|w| w.trace_days);
+    st.workspace_name = got.workspace.as_option().map(|w| w.name.trim().to_string()).filter(|n| !n.is_empty());
     st.owns_workspace = got.workspace.as_option().map(owns);
     st.owner_of_workspace = got.workspace.as_option().map(|w| w.role.as_known() == Some(pb::member::Role::ROLE_OWNER));
     Ok(())

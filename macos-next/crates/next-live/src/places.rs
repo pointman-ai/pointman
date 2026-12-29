@@ -6,11 +6,12 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-static NAMED: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+static NAMED: OnceLock<(PathBuf, PathBuf, Option<String>)> = OnceLock::new();
 
-/// Names the app's folder and its caches folder, once, at launch before any board opens.
-pub fn keep_in(folder: PathBuf, caches: PathBuf) {
-    let _ = NAMED.set((folder, caches));
+/// Names the app's folder and its caches folder, once, at launch before any board opens. `board`: the workspace they're
+/// for (workspaces.rs's `folder`), when it isn't this Mac's first.
+pub fn keep_in(folder: PathBuf, caches: PathBuf, board: Option<String>) {
+    let _ = NAMED.set((folder, caches, board));
 }
 
 fn scratch() -> PathBuf {
@@ -25,6 +26,11 @@ pub(crate) fn named() -> bool {
 /// The app's folder the launch named, else the scratch one.
 pub fn folder() -> PathBuf {
     NAMED.get().map(|n| n.0.clone()).unwrap_or_else(scratch)
+}
+
+/// The workspace the launch named them for; None: this Mac's first, or none named.
+pub(crate) fn board() -> Option<String> {
+    NAMED.get().and_then(|n| n.2.clone())
 }
 
 /// The caches folder the launch named, else the scratch one's `Caches`.

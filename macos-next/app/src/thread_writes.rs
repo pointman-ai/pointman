@@ -104,6 +104,8 @@ pub enum Scope {
     Group(String),
     /// a channel's sidebar badge: the posts behind it (VEL-200; sidebar_menu.rs)
     Alerts(String),
+    /// the workspaces, under the sidebar's switcher (MB-1226): to open one, or to remove one (workspaces.rs)
+    Workspaces { removing: bool },
 }
 
 /// A row's menu, open where it was right-clicked.
@@ -552,7 +554,7 @@ impl Root {
                 let button = self.record_of(id).and_then(|r| r.button.map(|(label, _)| label));
                 record_items(button.as_deref())
             }
-            Scope::Channel(_) | Scope::Group(_) | Scope::Alerts(_) => self.side_menu_items(&menu.scope),
+            Scope::Channel(_) | Scope::Group(_) | Scope::Alerts(_) | Scope::Workspaces { .. } => self.side_menu_items(&menu.scope),
         }
     }
 
@@ -987,7 +989,7 @@ impl Root {
         }
         let first = items.first().copied();
         let mut m = Node::new(Role::Menu);
-        m.set_label("Channel");
+        m.set_label(if matches!(menu.scope, Scope::Workspaces { .. }) { "Workspaces" } else { "Channel" });
         if let Some(b) = rects.get(&A_ROW_MENU) {
             m.set_bounds(arect(*b));
         }
@@ -1107,7 +1109,7 @@ impl Root {
                     Scope::Post { post, .. } => self.clear_one(post, dismissed),
                     Scope::Record(id) => self.clear_record_now(id, dismissed),
                     // a sidebar row's menu has no Mark Complete (its runs are side.*)
-                    Scope::Channel(_) | Scope::Group(_) | Scope::Alerts(_) => {}
+                    Scope::Channel(_) | Scope::Group(_) | Scope::Alerts(_) | Scope::Workspaces { .. } => {}
                 }
             }
             // a record's button: what it opens, as its row's click

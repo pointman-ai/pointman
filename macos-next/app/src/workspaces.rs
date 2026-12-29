@@ -1,0 +1,355 @@
+//! The workspaces you switch between (MB-1226), as Slack's: the open one's name at the top of the sidebar, and its menu
+//! of them all, a tick on the open one, then Add a Workspace… (the sign-in sheet, taking any board's link: sheets.rs) and
+//! Remove a Workspace… (the same list, then asking). What's kept of them is the settings file's (next-live's
+//! workspaces.rs), read at launch and as this window changes it.
+//!
+//! Another opens by opening the app again: the lock on writes, the folders and what's been fetched are the process's, so
+//! nothing of one board is there when the next is. A call you're in would end, so it isn't done during one.
+//!
+//! A child module of root.rs, so it reaches the window's own fields.
+
+use std::sync::Arc;
+
+use gpui::{AnyElement, Context, FontWeight, PromptLevel, Window, div, prelude::*};
+use next_live::sign_in;
+use next_live::workspaces::{self as ws, Workspaces};
+use next_theme::palette;
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::{arect, track};
+
+use super::Root;
+use super::thread_writes::{RowMenu, Scope};
+
+/// the switcher over the sidebar's rows, with the sidebar's own ids
+pub const A_SIDE_WORKSPACE: u64 = 153;
+
+const RUNS: [&str; ws::MOST] = ["side.ws0", "side.ws1", "side.ws2", "side.ws3", "side.ws4", "side.ws5", "side.ws6"];
+const ADD: &str = "side.ws_add";
+const REMOVE: &str = "side.ws_remove";
+
+pub const IN_A_CALL: &str = "Leave the call first: another workspace opens Pointman again";
+const REMOVE_DETAIL: &str = "This Mac forgets its sign-in. Its drafts and layout stay here, and the workspace itself doesn't change.";
+
+impl Root {
+    /// The settings file's workspaces, at launch (main.rs).
+    pub fn load_workspaces(&mut self) {
+        self.workspaces = Workspaces::read(&std::fs::read_to_string(next_theme::settings::path()).unwrap_or_default());
+    }
+
+    /// The open workspace's name: its core's, else as last kept, else its host. None: no `[board] url`.
+    pub(super) fn workspace_title(&self) -> Option<String> {
+        let w = self.workspaces.current()?;
+        Some(self.board.borrow().workspace_name().unwrap_or_else(|| w.title()))
+    }
+
+    /// The open one's name as its core has it, kept for when another is open. The file is written only when it changed.
+    pub(super) fn keep_workspace_name(&mut self) {
+        let Some(name) = self.board.borrow().workspace_name() else { return };
+        let Some(w) = self.workspaces.current.and_then(|i| self.workspaces.list.get_mut(i)).filter(|w| w.name.as_ref() != Some(&name)) else { return };
+        w.name = Some(name.clone());
+        let url = w.url.clone();
+        let _ = next_theme::settings::edit_if(&next_theme::settings::path(), |t| ws::named(t, &url, &name));
+    }
+
+    /// Changes the settings file's workspaces, and has them as they are now.
+    fn edit_workspaces(&mut self, change: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+        next_theme::settings::edit(&next_theme::settings::path(), change)?;
+        self.load_workspaces();
+        // one just added is listed by the open one's name too
+        self.keep_workspace_name();
+        Ok(())
+    }
+
+    /// The app again, on the workspace that's now `[board] url`. (A test's app has nothing to open.)
+    fn reopen(&mut self, cx: &mut Context<Self>) {
+        self.status = format!("Opening {}\u{2026}", self.workspaces.current().map(ws::Workspace::title).unwrap_or_default());
+        cx.notify();
+        cx.restart();
+    }
+
+    /// The switcher's click: its menu under it.
+    pub(crate) fn open_workspaces(&mut self, removing: bool, cx: &mut Context<Self>) {
+        let at = self.rects.borrow().get(&A_SIDE_WORKSPACE).map(|b| b.bottom_left()).unwrap_or_default();
+        self.lists.menu = Some(RowMenu { thread: String::new(), at, scope: Scope::Workspaces { removing }, unread: false });
+        self.lists.hi = None;
+        cx.notify();
+    }
+
+    pub(super) fn workspace_items(&self, removing: bool) -> Vec<(String, &'static str, bool)> {
+        let w = &self.workspaces;
+        let mut items: Vec<(String, &'static str, bool)> = (w.titles().into_iter().zip(&w.list).zip(RUNS).enumerate())
+            .map(|(i, ((title, one), run))| {
+                let local = if one.local { " \u{b7} on your Wi-Fi" } else { "" };
+                let open = if w.current == Some(i) { "  \u{2713}" } else { "" };
+                let title = if removing { format!("Remove {title}\u{2026}") } else { format!("{title}{local}{open}") };
+                (title, run, false)
+            })
+            .collect();
+        if !removing {
+            if w.list.len() < ws::MOST {
+                items.push(("Add a Workspace\u{2026}".into(), ADD, true));
+            }
+            if w.list.len() > 1 {
+                items.push(("Remove a Workspace\u{2026}".into(), REMOVE, w.list.len() >= ws::MOST));
+            }
+        }
+        items
+    }
+
+    pub(super) fn workspace_run(&mut self, run: &str, removing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match run {
+            ADD => self.open_add_workspace(Arc::new(sign_in::ThisMac), window, cx),
+            REMOVE => self.open_workspaces(true, cx),
+            _ => {
+                let Some(at) = RUNS.iter().position(|r| *r == run).filter(|i| *i < self.workspaces.list.len()) else { return };
+                if removing {
+                    self.ask_remove_workspace(at, window, cx);
+                } else {
+                    self.switch_workspace(at, cx);
+                }
+            }
+        }
+    }
+
+    /// Opens the workspace at `at` in the list; the open one stays as it is.
+    pub fn switch_workspace(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(url) = self.workspaces.list.get(at).map(|w| w.url.clone()).filter(|_| self.workspaces.current != Some(at)) else { return };
+        if self.in_call() {
+            self.status = IN_A_CALL.into();
+        } else {
+            match self.edit_workspaces(|t| ws::opened(t, &url)) {
+                Ok(()) => self.reopen(cx),
+                Err(why) => self.status = why,
+            }
+        }
+        cx.notify();
+    }
+
+    /// Signed in with a link for any board (sheets.rs): in the list, and open unless it's the open one already or you're
+    /// in a call.
+    pub(super) fn workspace_added(&mut self, url: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let again = self.workspaces.current().is_some_and(|w| ws::same(&w.url, url));
+        let open = !self.in_call();
+        self.edit_workspaces(|t| ws::added(t, url, open)).map_err(|e| format!("Signed in, but it couldn't be added: {e}"))?;
+        if again {
+            self.signed_in_again();
+            self.status = super::signed_out::SIGNED_IN_AGAIN.into();
+        } else if open {
+            self.reopen(cx);
+        } else {
+            self.status = "Added. Leave the call to open it".into();
+        }
+        Ok(())
+    }
+
+    fn ask_remove_workspace(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = self.workspaces.list.get(at).map(|w| w.url.clone()) else { return };
+        let ask = format!("Remove {}?", self.workspaces.titles()[at]);
+        let answer = window.prompt(PromptLevel::Warning, &ask, Some(REMOVE_DETAIL), &["Remove", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |r, cx| r.remove_workspace(&url, &sign_in::ThisMac, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Off the list, its token and pin forgotten; the open one removed, the first of the others opens.
+    pub fn remove_workspace(&mut self, url: &str, here: &dyn sign_in::Here, cx: &mut Context<Self>) {
+        let open = self.workspaces.current().is_some_and(|w| ws::same(&w.url, url));
+        if open && self.in_call() {
+            self.status = IN_A_CALL.into();
+            cx.notify();
+            return;
+        }
+        // (forgotten first: one that stays in the list asks to sign in again)
+        match sign_in::forget(url, here).and_then(|()| self.edit_workspaces(|t| ws::removed(t, url))) {
+            Ok(()) if open => self.reopen(cx),
+            Ok(()) => self.status = "Removed the workspace".into(),
+            Err(why) => self.status = why,
+        }
+        cx.notify();
+    }
+
+    /// The switcher, over the sidebar's rows; None with no `[board] url` (the fixture, a test board).
+    pub(super) fn workspace_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let title = self.workspace_title()?;
+        let p = palette(cx).clone();
+        let hover = alpha(p.text, Fill::HOVER_TARGET);
+        Some(
+            div()
+                .id("side-workspace")
+                .relative()
+                .flex_none()
+                .mx(pt(Space::S))
+                .mb(pt(Space::XS))
+                .px(pt(Space::S))
+                .h(pt(Parts::HOVER_TARGET + Space::XS))
+                .flex()
+                .items_center()
+                .gap(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .typed(TypeStyle::Body, &p)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(track(&self.rects, A_SIDE_WORKSPACE))
+                .child(div().min_w_0().truncate().child(title))
+                .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
+                .on_click(cx.listener(|r, _, _, cx| r.open_workspaces(false, cx)))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn workspace_node(&self, nodes: &mut Vec<(NodeId, Node)>) -> Option<NodeId> {
+        let mut n = Node::new(Role::Button);
+        n.set_label(format!("Workspace: {}", self.workspace_title()?));
+        n.add_action(A11yAction::Click);
+        if let Some(r) = self.rects.borrow().get(&A_SIDE_WORKSPACE) {
+            n.set_bounds(arect(*r));
+        }
+        nodes.push((NodeId(A_SIDE_WORKSPACE), n));
+        Some(NodeId(A_SIDE_WORKSPACE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Mutex;
+
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use next_board::{FixtureBoard, SharedBoard};
+    use next_theme::settings::{self, Settings};
+
+    use super::*;
+
+    const DELTA: &str = "https://delta.pointman.network";
+    const TWO: &str = "[board]\nurl = \"https://delta.pointman.network\"\nwrites = \"all\"\nfirst = \"delta.pointman.network\"\n\n[[workspaces]]\nurl = \"https://delta.pointman.network\"\nname = \"Delta\"\n\n[[workspaces]]\nurl = \"https://192.168.1.20:8443\"\nname = \"Studio\"\n";
+
+    /// A Mac whose Keychain is a list in memory, and no board to reach.
+    #[derive(Default)]
+    struct Keys(Mutex<Vec<(String, String, String)>>);
+
+    impl sign_in::Here for Keys {
+        fn name(&self) -> Option<String> {
+            None
+        }
+        fn client(&self, url: &str, _: &str) -> sign_in::Client {
+            panic!("a test would have reached {url}")
+        }
+        fn set_password(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push((service.into(), account.into(), value.into()));
+            Ok(())
+        }
+    }
+
+    /// The window as main opens it on `file`, this test's own settings file (its thread's scratch one).
+    fn window<'a>(cx: &'a mut TestAppContext, file: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+        settings::edit(&settings::path(), |_| Ok(file.to_string())).unwrap();
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let board: SharedBoard = Rc::new(RefCell::new(FixtureBoard::new()));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
+            Root::new(board, Settings::load(), window, cx)
+        });
+        root.update_in(cx, |r, window, cx| {
+            r.load_workspaces();
+            r.refresh_rows();
+            window.focus(&r.focus);
+            cx.notify();
+        });
+        draw(cx);
+        (root, cx)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+    }
+
+    fn kept() -> Workspaces {
+        Workspaces::read(&std::fs::read_to_string(settings::path()).unwrap())
+    }
+
+    fn words(root: &Entity<Root>, cx: &mut VisualTestContext, removing: bool) -> Vec<String> {
+        root.read_with(cx, |r, _| r.workspace_items(removing).into_iter().map(|(t, _, _)| t).collect())
+    }
+
+    #[gpui::test]
+    fn the_switcher_lists_the_workspaces_and_opens_the_one_chosen(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, TWO);
+        assert_eq!(root.read_with(cx, |r, _| r.workspace_title()).as_deref(), Some("Delta"));
+        let at = root.read_with(cx, |r, _| *r.rects.borrow().get(&A_SIDE_WORKSPACE).expect("drawn over the sidebar's rows"));
+        cx.simulate_click(at.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.lists.menu.as_ref().is_some_and(|m| m.at == at.bottom_left())), "its menu under it");
+        assert_eq!(words(&root, cx, false), ["Delta  \u{2713}", "Studio \u{b7} on your Wi-Fi", "Add a Workspace\u{2026}", "Remove a Workspace\u{2026}"]);
+        // ↓↓ ↩: the second
+        for k in ["down", "down", "enter"] {
+            root.update_in(cx, |r, window, cx| assert!(r.row_menu_key(&gpui::Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        assert_eq!(kept().current().map(|w| w.title()).as_deref(), Some("Studio"));
+        assert_eq!(Settings::load().board_url.as_deref(), Some("https://192.168.1.20:8443"), "what the next launch opens");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening Studio\u{2026}");
+    }
+
+    #[gpui::test]
+    fn an_app_with_one_board_shows_its_name_and_its_file_stays_as_it_is(cx: &mut TestAppContext) {
+        let one = "# mine\n[board]\nurl = \"https://delta.pointman.network\"\n";
+        let (root, cx) = window(cx, one);
+        root.update_in(cx, |r, window, cx| r.check_settings(window, cx));
+        assert_eq!(root.read_with(cx, |r, _| r.workspace_title()).as_deref(), Some("delta.pointman.network"));
+        assert_eq!(words(&root, cx, false), ["delta.pointman.network  \u{2713}", "Add a Workspace\u{2026}"], "nothing to remove");
+        assert_eq!(std::fs::read_to_string(settings::path()).unwrap(), one);
+    }
+
+    #[gpui::test]
+    fn with_no_board_set_there_is_no_switcher(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, "theme = \"night\"\n");
+        assert!(root.read_with(cx, |r, _| r.workspace_title().is_none() && !r.rects.borrow().contains_key(&A_SIDE_WORKSPACE)));
+    }
+
+    /// A link for a new board, signed in: it's in the list and opens next; one for the open board changes no list.
+    #[gpui::test]
+    fn a_link_for_a_new_board_adds_it_and_one_for_the_open_board_signs_in_again(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, &format!("[board]\nurl = \"{DELTA}\"\n"));
+        let signed_in = |cx: &mut VisualTestContext, url: &str| {
+            root.update_in(cx, |r, window, cx| {
+                r.open_add_workspace(Arc::new(Keys::default()), window, cx);
+                assert_eq!(r.sheet_title(), "Add a workspace");
+                r.sheet.as_mut().unwrap().sign_in.as_mut().unwrap().board = url.into();
+                r.signed_in(Ok(()), cx);
+                assert!(r.sheet.is_none());
+            })
+        };
+        signed_in(cx, DELTA);
+        assert_eq!((kept().list.len(), root.read_with(cx, |r, _| r.status.clone())), (1, super::super::signed_out::SIGNED_IN_AGAIN.to_string()));
+        signed_in(cx, "https://192.168.1.20:8443");
+        let w = kept();
+        assert_eq!((w.list.len(), w.current, w.folder().as_deref()), (2, Some(1), Some("192.168.1.20")));
+    }
+
+    #[gpui::test]
+    fn removing_one_asks_first_and_forgets_its_sign_in_alone(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, TWO);
+        assert_eq!(words(&root, cx, true), ["Remove Delta\u{2026}", "Remove Studio\u{2026}"]);
+        root.update_in(cx, |r, window, cx| r.workspace_run("side.ws1", true, window, cx));
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(kept().list.len(), 2, "Cancel keeps it");
+        // (its yes forgets in this Mac's Keychain: here, a stand-in's)
+        let keys = Keys::default();
+        root.update_in(cx, |r, _, cx| r.remove_workspace("https://192.168.1.20:8443", &keys, cx));
+        assert_eq!(*keys.0.lock().unwrap(), [(next_live::board::TOKEN_SERVICE.to_string(), "192.168.1.20".to_string(), String::new())]);
+        assert_eq!((kept().list.len(), kept().current), (1, Some(0)));
+    }
+}

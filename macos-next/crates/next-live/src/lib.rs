@@ -57,6 +57,7 @@ pub mod board;
 pub mod sign_in;
 pub mod test_board;
 pub mod terminal;
+pub mod workspaces;
 mod telemetry;
 mod drafts;
 mod traces;
@@ -290,6 +291,8 @@ struct State {
     warm: warm::Warm,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
+    /// and its name (MB-1226)
+    workspace_name: Option<String>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
     owns_workspace: Option<bool>,
     /// whether you're its owner (a machine's settings are its approver's and the owners'); None until core has said
@@ -2794,6 +2797,10 @@ impl Board for LiveBoard {
 
     fn trace_days(&self) -> Option<i32> {
         self.shared.state.lock().unwrap().trace_days
+    }
+
+    fn workspace_name(&self) -> Option<String> {
+        self.shared.state.lock().unwrap().workspace_name.clone()
     }
 
     fn set_trace_days(&mut self, days: i32) -> Result<(), String> {
