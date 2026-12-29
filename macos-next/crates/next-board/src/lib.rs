@@ -1216,6 +1216,10 @@ pub trait Board {
     fn market_icon(&self, _url: &str) -> Option<std::path::PathBuf> {
         None
     }
+    /// the workspace's name (`GetWorkspace`'s `workspace.name`); None: not loaded yet
+    fn workspace_name(&self) -> Option<String> {
+        None
+    }
     /// how many days core keeps agents' runs' words, 0 for good (`GetWorkspace`'s `workspace.trace_days`); None: not
     /// loaded yet
     fn trace_days(&self) -> Option<i32> {

@@ -74,6 +74,10 @@ pub trait Here {
     fn trust(&self, service: &str) -> MachineTrust;
     /// the app's folder, where its device marks are kept
     fn folder(&self) -> PathBuf;
+    /// the workspace that folder is for, when it isn't this Mac's first (places.rs)
+    fn workspace(&self) -> Option<String> {
+        None
+    }
     /// where a board's client gets its token again when core refuses it (VEL-87): the Keychain item `service`,
     /// `account`, read again then; None: nowhere (a stand-in's, unless it says)
     fn refresh(&self, _service: &str, _account: &str) -> Option<pointman_client::Refresh> {
@@ -109,6 +113,10 @@ impl Here for ThisMac {
 
     fn folder(&self) -> PathBuf {
         crate::places::folder()
+    }
+
+    fn workspace(&self) -> Option<String> {
+        crate::places::board()
     }
 
     fn refresh(&self, service: &str, account: &str) -> Option<pointman_client::Refresh> {

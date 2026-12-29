@@ -41,7 +41,16 @@ use crate::root::Root;
 /// else calls it, so in a test, in any crate, every one of them is a scratch place in the temp folder (VEL-150).
 pub fn name_your_files() {
     let yours = next_theme::settings::yours();
-    next_live::places::keep_in(yours.folder.clone(), yours.caches.clone());
+    // the open workspace's own (MB-1226)
+    let text = std::fs::read_to_string(&yours.settings).unwrap_or_default();
+    let yours = yours.of_board(next_live::workspaces::Workspaces::read(&text).folder());
+    if yours.board.is_some() {
+        // its panels' and drafts' writers take their folder as there, as the settings file's is
+        for dir in [Some(yours.folder.as_path()), yours.kept("drafts.json").parent()].into_iter().flatten() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+    }
+    next_live::places::keep_in(yours.folder.clone(), yours.caches.clone(), yours.board.clone());
     next_theme::settings::keep_in(yours);
     next_reply::drafts::keep_in(next_reply::drafts::Drafts::default_path());
 }
@@ -119,6 +128,9 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "sign-in-refused" => SIGN_IN_REFUSED,
         // and a link with another key for a board paired already, asked before it's trusted
         "sign-in-new-key" => SIGN_IN_NEW_KEY,
+        // MB-1226: the switcher open on a hosted workspace and one on your Wi-Fi; and Add a Workspace…'s sheet
+        "workspaces" => WORKSPACES,
+        "workspace-add" => WORKSPACE_ADD,
         // EXT-213 (with POINTMAN_NEXT_PANE_MACHINES=1): a panel beside asking which machine the Issue queue opens on; that
         // pane opened on the first, its machine in its bar
         "pane-machines" => PANE_MACHINES,
@@ -151,6 +163,9 @@ const SIDEBAR_END: &str = "sidebar.end.staged";
 const SIGN_IN_ALLOW: &str = "sign_in.allow.staged";
 const SIGN_IN_REFUSED: &str = "sign_in.refused.staged";
 const SIGN_IN_NEW_KEY: &str = "sign_in.new_key.staged";
+/// MB-1226: `workspaces`, `workspace-add`
+const WORKSPACES: &str = "workspaces.staged";
+const WORKSPACE_ADD: &str = "workspaces.add.staged";
 /// EXT-213: `pane-machines`, `pane-machine-bar`
 const PANE_MACHINES: &str = "pane.machines.staged";
 const PANE_MACHINE_BAR: &str = "pane.machine_bar.staged";
@@ -214,6 +229,21 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         cx.notify();
         return true;
     }
+    if matches!(action, WORKSPACES | WORKSPACE_ADD) {
+        root.workspaces = next_live::workspaces::Workspaces::read(concat!(
+            "[board]\nurl = \"https://acme.pointman.network\"\n",
+            "[[workspaces]]\nurl = \"https://acme.pointman.network\"\nname = \"Acme\"\n",
+            "[[workspaces]]\nurl = \"https://192.168.1.20:8443\"\nname = \"Studio\"\n",
+        ));
+        if action == WORKSPACE_ADD {
+            root.open_add_workspace(std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
+        } else {
+            // once it's drawn, so the menu is under it
+            cx.on_next_frame(window, |r, _, cx| r.open_workspaces(false, cx));
+        }
+        cx.notify();
+        return true;
+    }
     if matches!(action, SIGN_IN_ALLOW | SIGN_IN_REFUSED | SIGN_IN_NEW_KEY) {
         root.open_sign_in("https://192.168.1.20:8443".into(), std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
         match action {
@@ -224,9 +254,9 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
                 if let Some(f) = root.sheet.as_ref().map(|s| s.fields[0].clone()) {
                     f.update(cx, |f, cx| f.set_text(link, cx));
                 }
-                root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), cx)
+                root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), window, cx)
             }
-            _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), cx),
+            _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), window, cx),
         }
         return true;
     }

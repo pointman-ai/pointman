@@ -347,6 +347,11 @@ pub fn pane(board: &SharedBoard, terminal: &Terminal, window: WindowId, cx: &mut
     p
 }
 
+/// How many terminals are open here with their program still going: a quit closes them.
+pub fn live(cx: &App) -> usize {
+    cx.try_global::<Panes>().map_or(0, |p| p.0.values().filter(|p| *p.read(cx).phase() == Phase::Live).count())
+}
+
 /// The pane that has the keyboard now, if a terminal has it.
 pub fn focused(window: &Window, cx: &App) -> Option<Entity<TerminalPane>> {
     cx.try_global::<Panes>()?.0.values().find(|p| p.read(cx).focus.is_focused(window)).cloned()

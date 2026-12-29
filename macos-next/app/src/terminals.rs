@@ -265,6 +265,11 @@ mod mac {
             self.beside.clone().map(Into::into)
         }
 
+        /// How many are open with their program still going.
+        pub fn live(cx: &App) -> usize {
+            next_terminal::live(cx)
+        }
+
         /// The frame's last element: a terminal it didn't draw comes off the window.
         pub fn sweep() -> Option<AnyElement> {
             Some(next_terminal::sweep().into_any_element())
@@ -436,6 +441,9 @@ mod elsewhere {
         }
         pub fn beside(&mut self, _: &mut App) -> Option<AnyView> {
             None
+        }
+        pub fn live(_: &App) -> usize {
+            0
         }
         pub fn sweep() -> Option<AnyElement> {
             None

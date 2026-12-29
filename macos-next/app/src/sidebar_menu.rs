@@ -323,6 +323,7 @@ impl Root {
                 channel_items(unread)
             }
             Scope::Group(_) => group_items(),
+            Scope::Workspaces { removing } => self.workspace_items(*removing),
             // the badge's posts, "name: message…" each, then Open Channel under a line
             Scope::Alerts(_) => {
                 let mut items: Vec<(String, &'static str, bool)> =
@@ -340,6 +341,7 @@ impl Root {
         let target = match scope {
             Scope::Channel(c) => Target::Channel(c.clone()),
             Scope::Group(g) => Target::Group(g.clone()),
+            Scope::Workspaces { removing } => return self.workspace_run(run, *removing, window, cx),
             Scope::Alerts(c) => {
                 let items = std::mem::take(&mut self.lists.alert_items);
                 if let Some(a) = tw::alert_at(run).and_then(|i| items.get(i)) {

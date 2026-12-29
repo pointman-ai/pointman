@@ -172,7 +172,7 @@ fn g_signed_out_bar(cx: &mut TestAppContext) {
 
     // the pairing kept a token (as the sheet's redeem does): the board takes it, the bar goes, no relaunch
     *keychain.lock().unwrap() = Some("new".into());
-    s.update(|r, cx| r.signed_in(Ok(()), cx));
+    s.with_window(|r, window, cx| r.signed_in(Ok(()), window, cx));
     assert_eq!(s.read(|r| r.status.clone()), SIGNED_IN_AGAIN);
     assert!(!live.borrow().signed_out());
     until("the thread's posts, read with the new token", || live.borrow().posts("ch_8").iter().any(|p| p.id == "post_1"));

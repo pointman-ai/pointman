@@ -140,7 +140,7 @@ pub struct Sent(pub Post);
 
 /// EXT-197: where the machine last used for each extension's verb is kept, beside the settings
 fn picks_path() -> std::path::PathBuf {
-    next_theme::settings::path().with_file_name("machine-picks.json")
+    next_theme::settings::kept("machine-picks.json")
 }
 impl gpui::EventEmitter<Sent> for ReplyBox {}
 
@@ -453,6 +453,11 @@ impl ReplyBox {
 
     pub fn files(&self) -> &[Pending] {
         self.files.get(&self.target.place()).map(|f| f.as_slice()).unwrap_or(&[])
+    }
+
+    /// how many files are attached and not sent, wherever this box has been
+    pub fn unsent(&self) -> usize {
+        self.files.values().map(Vec::len).sum()
     }
 
     /// the box says what it answers

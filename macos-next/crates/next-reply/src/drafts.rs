@@ -80,7 +80,7 @@ impl Drafts {
 
     /// kept in a file next to the settings: `drafts.json`
     pub fn default_path() -> PathBuf {
-        next_theme::settings::path().with_file_name("drafts.json")
+        next_theme::settings::kept("drafts.json")
     }
 
     /// The file the launch named (`keep_in`), read; in memory only when it named none (tests).

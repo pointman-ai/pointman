@@ -31,6 +31,10 @@ pub const WHERE: &str = "In Pointman on another device: Settings › Pair a devi
 /// Where the link comes from for a board on your Wi-Fi (MB-1012): the Mac it runs on, not another device.
 pub const WHERE_LOCAL: &str = "On the Mac with the board, run sudo\u{a0}pointman\u{a0}pair and paste the link it prints";
 
+/// ... and for any board (MB-1226: Add a workspace).
+pub const WHERE_ANY: &str =
+    "In Pointman on another device: Settings › Pair a device, then copy the link. For a workspace on your Wi-Fi, run sudo\u{a0}pointman\u{a0}pair on its Mac and paste the link it prints";
+
 /// Where `board`'s pairing link comes from: [`WHERE_LOCAL`] for a board's door on your Wi-Fi (https on your own
 /// network), else [`WHERE`] (a hosted board, or a dev core on http://127.0.0.1, paired from the apps).
 pub fn where_for(board: &str) -> &'static str {
@@ -85,7 +89,24 @@ pub fn address(url: &str) -> Result<String, String> {
 /// Reads a pairing link pasted from the current app, for `board` (`[board] url`). Err: why it won't do, in words to
 /// show: not a pairing link, one that carries a token (`mb pair`'s), one with no code, or one for another board.
 pub fn parse(link: &str, board: &str) -> Result<Link, String> {
-    let here = where_for(board);
+    let link = read(link, where_for(board))?;
+    let theirs = host(&link.url).unwrap_or_default();
+    let ours = address(board)?;
+    if theirs != ours {
+        return Err(format!("That link is for {theirs}: Next signs in to {ours} ([board] url in its settings file)."));
+    }
+    Ok(link)
+}
+
+/// Reads a pairing link for any board Next may open (MB-1226): the one it adds.
+pub fn parse_any(link: &str) -> Result<Link, String> {
+    let link = read(link, WHERE_ANY)?;
+    address(&link.url)?;
+    Ok(link)
+}
+
+/// [`parse`], whichever board it's for; `here`: where a link comes from, for its errors.
+fn read(link: &str, here: &str) -> Result<Link, String> {
     let not_one = || format!("That isn't a pairing link. {here}.");
     let link = link.trim();
     let (scheme, rest) = link.split_once("://").ok_or_else(not_one)?;
@@ -124,11 +145,7 @@ pub fn parse(link: &str, board: &str) -> Result<Link, String> {
     if code.len() > 100 || code.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(not_one());
     }
-    let theirs = host(&url).ok_or_else(not_one)?;
-    let ours = address(board)?;
-    if theirs != ours {
-        return Err(format!("That link is for {theirs}: Next signs in to {ours} ([board] url in its settings file)."));
-    }
+    host(&url).ok_or_else(not_one)?;
     Ok(Link { url, code, pin })
 }
 
@@ -229,7 +246,7 @@ pub fn claim(link: &Link, board: &str, here: &dyn Here, new_key: bool) -> Result
     }
     let pin = link.pin.as_deref().ok_or_else(|| format!("That link has no key to trust. {}.", where_for(board)))?;
     // another key for a board paired already: asked first (`new_key`), never swapped in silently
-    if !new_key && here.kept_pin(&account).is_some_and(|kept| kept.trim() != pin) {
+    if !new_key && here.kept_pin(&account).is_some_and(|kept| !kept.trim().is_empty() && kept.trim() != pin) {
         return Err(NEW_KEY.into());
     }
     let body = ClaimBody {
@@ -270,6 +287,17 @@ pub fn wait(
             Answer::Expired => return Err(EXPIRED.into()),
         }
     }
+}
+
+/// Forgets `board`'s token and pin (MB-1226: its workspace removed), each left empty as Sign Out leaves the token.
+pub fn forget(board: &str, here: &dyn Here) -> Result<(), String> {
+    let account = address(board)?;
+    let failed = |_| format!("The sign-in to {account} couldn't be taken out of the Keychain");
+    here.set_password(TOKEN_SERVICE, &account, "").map_err(failed)?;
+    if here.kept_pin(&account).is_some_and(|p| !p.trim().is_empty()) {
+        here.set_password(PIN_SERVICE, &account, "").map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// Whether the Mac has allowed `claim` yet (pointman-client's pair::poll), for [`wait`].
@@ -315,7 +343,11 @@ pub(crate) fn launch(url: &str, writes: Option<&str>, here: &dyn test_board::Her
     match token(url, here) {
         Some(t) => {
             let writes = board::writes(writes);
-            let live = board::live(url, &t, &writes, here.refresh(TOKEN_SERVICE, &host), pin(url, here).as_deref());
+            let mut live = board::live(url, &t, &writes, here.refresh(TOKEN_SERVICE, &host), pin(url, here).as_deref());
+            // MB-1226: machines' ids are each board's own, so the keys you confirmed are too; the first's stay where they were
+            if let Some(w) = here.workspace() {
+                live = live.with_trust(here.trust(&format!("{}.{w}", next_device::trust::SERVICE)));
+            }
             // VEL-140: core knows which device a call is from by the token that sent the device's key, so with every
             // write allowed this Mac's key goes for this sign-in, as it does for a POINTMAN_TOKEN (`open_from`)
             if writes == board::Writes::All {
@@ -581,6 +613,32 @@ mod tests {
         }
     }
 
+    /// MB-1226: Add a Workspace takes a link for any board Next may open, hosted or on your Wi-Fi, and nothing else.
+    #[test]
+    fn a_link_for_any_board_is_read_to_add_it() {
+        assert_eq!(parse_any(&link(BOARD, &format!("&code={CODE}"))).unwrap().url, BOARD);
+        assert_eq!(parse_any(&link(LAN, &format!("&code={CODE}&pin={PIN}"))).unwrap().pin.as_deref(), Some(PIN));
+        assert!(parse_any(&link("http://board.test", &format!("&code={CODE}"))).unwrap_err().contains("https"));
+        assert!(parse_any(&link(BOARD, "&token=mb_s")).unwrap_err().contains("carries a token"));
+        assert!(parse_any("hello").unwrap_err().contains(WHERE_ANY), "where one comes from");
+    }
+
+    /// MB-1226: a workspace removed forgets its own token and pin, no other's, and pairs again with no question.
+    #[test]
+    fn forget_empties_that_boards_token_and_pin_alone() {
+        let (other, _) = core(200, json!({}));
+        let here = Pairing::default();
+        here.set_password(PIN_SERVICE, "192.168.1.20", PIN).unwrap();
+        forget(LAN, &here).unwrap();
+        forget(BOARD, &here).unwrap();
+        let empty = |s: &str, a: &str| (s.to_string(), a.to_string(), String::new());
+        assert_eq!(here.kept.lock().unwrap()[1..], [empty(TOKEN_SERVICE, "192.168.1.20"), empty(PIN_SERVICE, "192.168.1.20"), empty(TOKEN_SERVICE, "board.test")]);
+        // an emptied pin isn't another key: the claim goes ahead (and finds nobody there)
+        let l = Link { url: other.replace("http://", "https://"), code: CODE.into(), pin: Some(PIN.into()) };
+        here.set_password(PIN_SERVICE, "127.0.0.1", "").unwrap();
+        assert_ne!(claim(&l, &l.url, &here, false).unwrap_err(), NEW_KEY);
+    }
+
     #[test]
     fn redeem_sends_createapp_with_the_code_and_no_token_and_keeps_the_token_under_the_boards_host() {
         let (url, seen) = core(201, json!({"app": {"id": "app_7", "name": "Studio (Pointman)"}, "token": "tok_next", "member": {"handle": "james"}}));
@@ -635,6 +693,8 @@ mod tests {
         asked: Mutex<Vec<String>>,
         /// its device key; None: no Secure Enclave
         key: Option<DeviceKey>,
+        /// the open workspace's folder, when it isn't this Mac's first
+        workspace: Option<String>,
     }
 
     impl Mac {
@@ -667,6 +727,9 @@ mod tests {
         }
         fn folder(&self) -> PathBuf {
             std::env::temp_dir().join(format!("next-live-sign-in-{}", std::process::id()))
+        }
+        fn workspace(&self) -> Option<String> {
+            self.workspace.clone()
         }
     }
 
@@ -733,6 +796,36 @@ mod tests {
 
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(decoy_seen.lock().unwrap().is_empty(), "with [board] set, nothing else is asked anything");
+    }
+
+    /// MB-1226: of two workspaces, the one opened gets its own token, and one that isn't this Mac's first its own list of
+    /// machines' keys too.
+    #[test]
+    fn each_workspace_opens_with_its_own_token_and_machines_keys() {
+        let (first, seen_first) = core(200, json!({}));
+        let (second, seen_second) = core(200, json!({}));
+        let second = second.replace("127.0.0.1", "localhost");
+        let mut m = Mac::default();
+        m.passwords.insert((TOKEN_SERVICE.into(), "127.0.0.1".into()), "tok_first".into());
+        m.passwords.insert((TOKEN_SERVICE.into(), "localhost".into()), "tok_second".into());
+        let heard = |seen: &Seen, token: &str| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while seen.lock().unwrap().is_empty() {
+                assert!(std::time::Instant::now() < end, "timed out waiting for {token}'s board");
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            let seen = seen.lock().unwrap();
+            assert!(seen.iter().flat_map(|(_, h, _)| h).filter(|(k, _)| k == "authorization").all(|(_, v)| v.ends_with(token)), "{token} alone");
+        };
+        let l = crate::open_with(Some(&first), None, None, &m);
+        heard(&seen_first, "tok_first");
+        assert!(!m.asked().iter().any(|a| a.starts_with("trust")), "the first's are where they were: {:?}", m.asked());
+        drop(l);
+        m.workspace = Some("localhost".into());
+        let l = crate::open_with(Some(&second), None, None, &m);
+        heard(&seen_second, "tok_second");
+        assert!(m.asked().contains(&format!("trust {}.localhost", next_device::trust::SERVICE)), "{:?}", m.asked());
+        drop(l);
     }
 
     /// VEL-140: with every write allowed, this Mac's key goes to core for the sign-in Next has (CreateDevice with its

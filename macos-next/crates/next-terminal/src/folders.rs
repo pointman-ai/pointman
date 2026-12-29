@@ -1,6 +1,6 @@
 //! The folder each machine's shell last opened in, for Open a terminal's "Shell on …" rows (Terminals.swift's
 //! `OpenTerminalRow.savedFolder`, kept in the Mac app's defaults as `terminalFolders`): `{"<machine>": "<folder>"}` in
-//! `~/Library/Application Support/Pointman Next/terminal-folders.json`, "" (or none) for home. Tests keep theirs in
+//! `terminal-folders.json` in the app's folder (the open workspace's), "" (or none) for home. Tests keep theirs in
 //! memory.
 
 use std::collections::BTreeMap;
@@ -8,8 +8,7 @@ use std::path::PathBuf;
 
 #[cfg(not(test))]
 fn path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Pointman Next/terminal-folders.json"))
+    Some(next_theme::settings::folder().join("terminal-folders.json"))
 }
 
 #[cfg(test)]

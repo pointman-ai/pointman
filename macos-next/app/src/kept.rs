@@ -385,7 +385,9 @@ impl Store {
     /// (`POINTMAN_NEXT_SETTINGS`: keys-smoke-ax's fresh folder each launch), `panels.json` beside it, as its drafts and
     /// layouts are; else the app's UserDefaults, the Mac app's place.
     pub fn for_launch() -> Store {
-        Store::from_env(std::env::var("POINTMAN_NEXT_PANELS").ok(), std::env::var("POINTMAN_NEXT_SETTINGS").ok())
+        // another workspace than this Mac's first (MB-1226): beside its drafts and layouts, never the first's UserDefaults
+        let own = next_theme::settings::board().map(|_| next_theme::settings::kept("settings.toml").to_string_lossy().to_string());
+        Store::from_env(std::env::var("POINTMAN_NEXT_PANELS").ok(), own.or_else(|| std::env::var("POINTMAN_NEXT_SETTINGS").ok()))
     }
 
     fn from_env(panels: Option<String>, settings: Option<String>) -> Store {

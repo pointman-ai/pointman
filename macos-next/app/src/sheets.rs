@@ -188,8 +188,10 @@ pub const WAITING: &str = "Waiting for your Mac\u{2026}";
 
 /// Signing in to `[board] url` while the sheet is [`Kind::SignIn`].
 pub struct SignIn {
-    /// `[board] url`
+    /// `[board] url`; adding a workspace, its link's once Sign in reads it
     pub board: String,
+    /// Add a Workspace… (MB-1226): a link for any board, then in the switcher's list (workspaces.rs)
+    pub adding: bool,
     /// this Mac's name, its Keychain and the network (a stand-in in tests)
     pub here: Arc<dyn sign_in::Here>,
     /// Sign in was asked for: waiting for core's answer
@@ -284,6 +286,11 @@ thread_local! {
     static DRAFT: RefCell<(String, String)> = RefCell::default();
     /// and its files, still going up (Swift's keepsDraftFiles)
     static DRAFT_FILES: RefCell<Vec<SheetFile>> = RefCell::default();
+}
+
+/// New Thread's as Esc put it away: whether it has words, and how many files.
+pub(super) fn put_away() -> (bool, usize) {
+    (DRAFT.with(|d| *d.borrow() != Default::default()), DRAFT_FILES.with(|f| f.borrow().len()))
 }
 
 fn is_robot(m: &Member) -> bool {
@@ -517,13 +524,30 @@ impl Root {
         self.open_sheet(Kind::SignIn, window, cx);
         self.status = status;
         if let Some(s) = self.sheet.as_mut() {
-            s.sign_in = Some(SignIn { board, here, busy: false, done: false, allow: None, stop: Arc::default(), new_key: None });
+            s.sign_in = Some(SignIn { board, adding: false, here, busy: false, done: false, allow: None, stop: Arc::default(), new_key: None });
+        }
+    }
+
+    /// Add a Workspace…: the sign-in sheet for any board's link.
+    pub fn open_add_workspace(&mut self, here: Arc<dyn sign_in::Here>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sign_in(String::new(), here, window, cx);
+        if let Some(i) = self.sheet.as_mut().and_then(|s| s.sign_in.as_mut()) {
+            i.adding = true;
+        }
+    }
+
+    /// Where the sign-in sheet's link comes from: its board's, or any's.
+    fn sign_in_where(&self) -> &'static str {
+        match self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()) {
+            Some(i) if i.adding => sign_in::WHERE_ANY,
+            i => sign_in::where_for(i.map_or("", |i| i.board.as_str())),
         }
     }
 
     /// The sheet's title: its kind's, and Sign in's board.
     pub fn sheet_title(&self) -> String {
         match self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()) {
+            Some(i) if i.adding => "Add a workspace".into(),
             Some(i) => format!("Sign in to {}", next_live::test_board::host(&i.board).unwrap_or_else(|| i.board.clone())),
             // dd-tasks: the Rename sheet names what it renames (sidebar_menu.rs)
             None => self
@@ -570,8 +594,14 @@ impl Root {
         let Some(s) = self.sheet.as_mut() else { return };
         let Some(i) = s.sign_in.as_mut() else { return };
         let new_key = i.new_key.as_deref() == Some(text.trim());
-        let link = match sign_in::parse(&text, &i.board) {
-            Ok(link) => link,
+        let read = if i.adding { sign_in::parse_any(&text) } else { sign_in::parse(&text, &i.board) };
+        let link = match read {
+            Ok(link) => {
+                if i.adding {
+                    i.board = link.url.clone();
+                }
+                link
+            }
             Err(why) => {
                 s.error = Some(why);
                 cx.notify();
@@ -600,7 +630,7 @@ impl Root {
                     }
                 }
             };
-            let _ = this.update_in(cx, |r, _, cx| r.signed_in(done, cx));
+            let _ = this.update_in(cx, |r, window, cx| r.signed_in(done, window, cx));
         })
         .detach();
         cx.notify();
@@ -616,7 +646,15 @@ impl Root {
 
     /// Core's answer to Sign in: signed in (the sheet and the status line say to open Next again), or its refusal under
     /// the field, the link kept to try again.
-    pub fn signed_in(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn signed_in(&mut self, done: Result<(), String>, window: &mut Window, cx: &mut Context<Self>) {
+        let adding = self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()).filter(|i| i.adding).map(|i| i.board.clone());
+        let done = match (adding, done) {
+            (Some(url), Ok(())) => match self.workspace_added(&url, window, cx) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            (_, done) => done,
+        };
         // a new key for a board paired already: asked, and Sign in with the same link trusts it
         let asked = matches!(&done, Err(e) if e == sign_in::NEW_KEY).then(|| self.sheet_values(cx).into_iter().next().unwrap_or_default().trim().to_string());
         if done.is_ok() {
@@ -1522,7 +1560,7 @@ impl Root {
             }
             Kind::SignIn => {
                 body = body
-                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::where_for(s.sign_in.as_ref().map_or("", |i| i.board.as_str()))))))
+                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", self.sign_in_where()))))
                     .child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
                 if let Some(digits) = s.sign_in.as_ref().and_then(|i| i.allow.as_ref()) {
                     body = body.child(caption(sign_in::ALLOW.into())).child(
@@ -1659,7 +1697,7 @@ impl Root {
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
         if s.kind == Kind::SignIn {
             let mut n = Node::new(Role::Label);
-            n.set_label(format!("{}.", sign_in::where_for(s.sign_in.as_ref().map_or("", |i| i.board.as_str()))));
+            n.set_label(format!("{}.", self.sign_in_where()));
             add(A_SHEET_WHERE, n, nodes);
         }
         let names: Vec<String> = open.unwrap_or_else(|| names.iter().map(|n| n.to_string()).collect());

@@ -75,6 +75,8 @@ pub mod thread_writes;
 // dd-tasks: arranging the sidebar: a channel's and a group's menu and keys (VEL-104)
 #[path = "sidebar_menu.rs"]
 pub mod sidebar_menu;
+#[path = "workspaces.rs"]
+pub mod workspaces;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -333,6 +335,8 @@ pub struct Root {
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
     pub machine_here: Option<String>,
+    /// the workspaces you switch between, as the settings file has them (workspaces.rs); main reads them at launch
+    pub workspaces: next_live::workspaces::Workspaces,
     /// the banner's window while this Mac is controlled from another device (banner.rs), and the line it shows
     pub banner: Option<gpui::WindowHandle<banner::Banner>>,
     pub banner_line: Option<String>,
@@ -534,6 +538,7 @@ impl Root {
             keys_kept: None,
             machines_shown: false,
             machine_here: None,
+            workspaces: Default::default(),
             banner: None,
             banner_line: None,
             pin_undo: None,
@@ -1366,6 +1371,7 @@ impl Root {
     /// Takes what changed in the settings file (Settings writes it, or you do by hand).
     pub fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _s = gpui::frame_stats::span("Root: check_settings (2 s poll)");
+        self.keep_workspace_name();
         let seen = Settings::mtime();
         if seen == self.settings_seen {
             return;
@@ -2523,6 +2529,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
+                    .children(self.workspace_element(cx))
                     .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().track_scroll(&self.sidebar_scroll).pb(pt(Space::S)).children(side_rows))
                     // dd-calls (VEL-109): the call you're in, over the foot (CallCard.swift's callBarFoot; calls.rs)
                     .children(self.call_bar_element(false, cx))
@@ -3092,7 +3099,7 @@ impl Render for Root {
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key, self.call_bar_sig(), self.bar_in_side).as_bytes(),
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key, self.call_bar_sig(), self.bar_in_side, self.workspace_title()).as_bytes(),
             )
         });
         self.band_room = search::bar_room(rem, title_end);
@@ -3821,6 +3828,9 @@ impl Screen for Root {
         sidebar.set_label("Sidebar");
         let mut kids: Vec<NodeId> = side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect();
         if self.sidebar_shown {
+            if let Some(id) = self.workspace_node(&mut nodes) {
+                kids.insert(0, id);
+            }
             // the footer: Mac online or offline (a button to Machines once this Mac's node is set up), live updates off
             let (online, live) = self.footer;
             let words = if online { "Mac online" } else { "Mac offline" };
@@ -4207,6 +4217,10 @@ impl Screen for Root {
             }
             (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
                 self.open_account(cx);
+                true
+            }
+            (A11yAction::Click, workspaces::A_SIDE_WORKSPACE) if self.workspaces.current.is_some() => {
+                self.open_workspaces(false, cx);
                 true
             }
             (A11yAction::Click, A_SIDE_MAC) if self.machine_here.is_some() => {

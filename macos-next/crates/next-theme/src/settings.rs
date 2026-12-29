@@ -5,6 +5,8 @@
 //! `[board] url` is the board Next opens as the app (James's own, VEL-44; next-live's board.rs), signed in by a pairing
 //! link from the current app; `[board] writes` names the one thread Next may write in. Empty or missing: Next is
 //! read-only, every write refused.
+//! `[[workspaces]]` lists the boards you switch between, and `[board] first` the one whose files are the app's own
+//! (MB-1226; next-live's workspaces.rs reads and writes both).
 //! `[performance] warm_up` (off unless true): wakes the CPU for a moment before the first scroll, click or key after a
 //! pause, for a quicker first frame, at a cost in battery (VEL-56 round 7); never in Low Power Mode.
 //! `[window]` is the main window's frame as you last left it (VEL-78; `WindowFrame`): the app writes it once a move or
@@ -88,6 +90,28 @@ pub struct Yours {
     pub settings: PathBuf,
     pub folder: PathBuf,
     pub caches: PathBuf,
+    /// the workspace they're for, by its folder's name, when it isn't this Mac's first (MB-1226)
+    pub board: Option<String>,
+}
+
+impl Yours {
+    /// These places for a workspace: as they are for this Mac's first (None), else a folder of its own in each, under
+    /// `boards`. The settings file is the app's, the same for all.
+    pub fn of_board(self, board: Option<String>) -> Yours {
+        let own = |p: PathBuf| match &board {
+            Some(b) => p.join("boards").join(b),
+            None => p,
+        };
+        Yours { folder: own(self.folder), caches: own(self.caches), settings: self.settings, board }
+    }
+
+    /// Where the workspace keeps `name` beside the settings file: its drafts, its layouts.
+    pub fn kept(&self, name: &str) -> PathBuf {
+        match &self.board {
+            Some(b) => self.settings.with_file_name("boards").join(b).join(name),
+            None => self.settings.with_file_name(name),
+        }
+    }
 }
 
 static NAMED: OnceLock<Yours> = OnceLock::new();
@@ -98,7 +122,7 @@ pub fn yours() -> Yours {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     let folder = home.join("Library/Application Support/Pointman Next");
     let settings = std::env::var("POINTMAN_NEXT_SETTINGS").map(PathBuf::from).unwrap_or_else(|_| folder.join("settings.toml"));
-    Yours { settings, folder, caches: home.join("Library/Caches/Pointman Next") }
+    Yours { settings, folder, caches: home.join("Library/Caches/Pointman Next"), board: None }
 }
 
 /// Names the places every reader and writer uses from now on, once, at launch before anything reads one.
@@ -121,6 +145,16 @@ pub fn path() -> PathBuf {
         return PathBuf::from(p);
     }
     scratch().join("settings.toml")
+}
+
+/// Where what the open workspace keeps beside the settings file is (its drafts, its layouts), by its name there.
+pub fn kept(name: &str) -> PathBuf {
+    NAMED.get().map(|y| y.kept(name)).unwrap_or_else(|| path().with_file_name(name))
+}
+
+/// The workspace the launch named the places for; None: this Mac's first, or none named.
+pub fn board() -> Option<String> {
+    NAMED.get().and_then(|y| y.board.clone())
 }
 
 /// The app's folder the launch named, else the scratch one.
@@ -294,6 +328,14 @@ pub fn edit(p: &Path, change: impl FnOnce(&str) -> Result<String, String>) -> Re
     std::fs::write(p, new).map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// [`edit`], when there's something to change: None writes nothing.
+pub fn edit_if(p: &Path, change: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
+    match change(&std::fs::read_to_string(p).unwrap_or_default()) {
+        Some(new) => edit(p, |_| Ok(new)),
+        None => Ok(()),
+    }
+}
+
 /// `text` with `key = value` among its top lines, everything else as it was.
 pub fn with_field(text: &str, key: &str, value: &str) -> String {
     let line = format!("{key} = {value}");
@@ -454,6 +496,18 @@ mod tests {
         assert_eq!(Settings::parse("test_board = \"https://test.pointman.network\"").test_board, None, "only its table's url");
         // whatever it names is next-live's to allow or refuse: read as written here
         assert_eq!(Settings::parse("[test_board]\nurl = \"https://delta.pointman.network\"").test_board.as_deref(), Some("https://delta.pointman.network"));
+    }
+
+    /// MB-1226: this Mac's first workspace keeps its files where they were; another has a folder of its own in each place
+    #[test]
+    fn a_workspaces_files_are_its_own_and_the_firsts_stay_where_they_were() {
+        let yours = Yours { settings: "/n/settings.toml".into(), folder: "/n".into(), caches: "/c".into(), board: None };
+        assert_eq!(yours.clone().of_board(None), yours);
+        assert_eq!(yours.kept("drafts.json"), Path::new("/n/drafts.json"));
+        let lan = yours.clone().of_board(Some("192.168.1.20".into()));
+        assert_eq!(lan.settings, yours.settings, "one settings file for all");
+        assert_eq!(lan.kept("drafts.json"), Path::new("/n/boards/192.168.1.20/drafts.json"));
+        assert_eq!((lan.folder.as_path(), lan.caches.as_path()), (Path::new("/n/boards/192.168.1.20"), Path::new("/c/boards/192.168.1.20")));
     }
 
     /// VEL-44: `[board]` names the board Next opens and the one thread it may write in; no writes thread: read-only.
