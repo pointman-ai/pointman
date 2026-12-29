@@ -45,7 +45,7 @@ enum LongText {
             if now[added...].elementsEqual(was) { return (old, text(now[..<added])) }
         }
         var seen: [String] = []
-        for m in new.matches(of: /(?:^|\s)(@[A-Za-z0-9_\-]+)/) where !seen.contains(String(m.1)) { seen.append(String(m.1)) }
+        for m in new.matches(of: #/(?:^|\s)(@[A-Za-z0-9_\-]+)/#) where !seen.contains(String(m.1)) { seen.append(String(m.1)) }
         return (seen.joined(separator: " "), new)
     }
 }
