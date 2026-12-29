@@ -254,9 +254,9 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
                 if let Some(f) = root.sheet.as_ref().map(|s| s.fields[0].clone()) {
                     f.update(cx, |f, cx| f.set_text(link, cx));
                 }
-                root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), cx)
+                root.signed_in(Err(next_live::sign_in::NEW_KEY.into()), window, cx)
             }
-            _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), cx),
+            _ => root.signed_in(Err(next_live::sign_in::EXPIRED.into()), window, cx),
         }
         return true;
     }

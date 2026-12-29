@@ -455,6 +455,11 @@ impl ReplyBox {
         self.files.get(&self.target.place()).map(|f| f.as_slice()).unwrap_or(&[])
     }
 
+    /// how many files are attached and not sent, wherever this box has been
+    pub fn unsent(&self) -> usize {
+        self.files.values().map(Vec::len).sum()
+    }
+
     /// the box says what it answers
     pub fn placeholder(&self) -> String {
         if let Some(e) = self.editing.as_ref() {

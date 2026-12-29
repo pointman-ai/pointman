@@ -288,6 +288,11 @@ thread_local! {
     static DRAFT_FILES: RefCell<Vec<SheetFile>> = RefCell::default();
 }
 
+/// New Thread's as Esc put it away: whether it has words, and how many files.
+pub(super) fn put_away() -> (bool, usize) {
+    (DRAFT.with(|d| *d.borrow() != Default::default()), DRAFT_FILES.with(|f| f.borrow().len()))
+}
+
 fn is_robot(m: &Member) -> bool {
     m.kind.as_known() == Some(pb::member::Kind::KIND_ROBOT)
 }
@@ -625,13 +630,7 @@ impl Root {
                     }
                 }
             };
-            let _ = this.update_in(cx, |r, window, cx| {
-                r.signed_in(done, cx);
-                // a workspace added: the sheet's gone, and the keys go back to the window
-                if r.sheet.is_none() {
-                    window.focus(&r.focus);
-                }
-            });
+            let _ = this.update_in(cx, |r, window, cx| r.signed_in(done, window, cx));
         })
         .detach();
         cx.notify();
@@ -647,15 +646,11 @@ impl Root {
 
     /// Core's answer to Sign in: signed in (the sheet and the status line say to open Next again), or its refusal under
     /// the field, the link kept to try again.
-    pub fn signed_in(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn signed_in(&mut self, done: Result<(), String>, window: &mut Window, cx: &mut Context<Self>) {
         let adding = self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()).filter(|i| i.adding).map(|i| i.board.clone());
         let done = match (adding, done) {
-            (Some(url), Ok(())) => match self.workspace_added(&url, cx) {
-                Ok(()) => {
-                    self.sheet = None;
-                    cx.notify();
-                    return;
-                }
+            (Some(url), Ok(())) => match self.workspace_added(&url, window, cx) {
+                Ok(()) => return,
                 Err(why) => Err(why),
             },
             (_, done) => done,

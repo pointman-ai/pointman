@@ -10,7 +10,8 @@ fn a_second_workspace_keeps_its_own_drafts_panels_and_folders() {
     let folder = home.join("Library/Application Support/Pointman Next");
     std::fs::create_dir_all(&folder).unwrap();
     let one = "[board]\nurl = \"https://delta.pointman.network\"\n";
-    let two = next_live::workspaces::added(one, "https://192.168.1.20:8443", true).unwrap();
+    let lan = "https://192.168.1.20:8443";
+    let two = next_live::workspaces::opened(&next_live::workspaces::added(one, lan).unwrap(), lan).unwrap();
     std::fs::write(folder.join("settings.toml"), &two).unwrap();
     std::fs::write(folder.join("drafts.json"), "the first's").unwrap();
     // SAFETY: the one test in this process, before anything reads the environment

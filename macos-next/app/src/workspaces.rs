@@ -19,6 +19,7 @@ use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{arect, track};
 
 use super::Root;
+use super::panels::Panel;
 use super::thread_writes::{RowMenu, Scope};
 
 /// the switcher over the sidebar's rows, with the sidebar's own ids
@@ -30,6 +31,20 @@ const REMOVE: &str = "side.ws_remove";
 
 pub const IN_A_CALL: &str = "Leave the call first: another workspace opens Pointman again";
 const REMOVE_DETAIL: &str = "This Mac forgets its sign-in. Its drafts and layout stay here, and the workspace itself doesn't change.";
+
+/// What a switch loses, as its question says it.
+fn lost(terminals: usize, files: usize, words: bool) -> Option<String> {
+    let some = |n: usize, one: &str, more: &str| (n > 0).then(|| if n == 1 { format!("1 {one}") } else { format!("{n} {more}") });
+    let closes = some(terminals, "open terminal", "open terminals");
+    let drops: Vec<String> = [some(files, "file you haven't sent", "files you haven't sent"), words.then(|| "the new thread you haven't posted".into())].into_iter().flatten().collect();
+    let drops = (!drops.is_empty()).then(|| drops.join(" and "));
+    match (closes, drops) {
+        (Some(c), Some(d)) => Some(format!("Pointman opens again: it closes {c} and loses {d}.")),
+        (Some(c), None) => Some(format!("Pointman opens again: it closes {c}.")),
+        (None, Some(d)) => Some(format!("Pointman opens again: it loses {d}.")),
+        (None, None) => None,
+    }
+}
 
 impl Root {
     /// The settings file's workspaces, at launch (main.rs).
@@ -106,19 +121,53 @@ impl Root {
                 if removing {
                     self.ask_remove_workspace(at, window, cx);
                 } else {
-                    self.switch_workspace(at, cx);
+                    self.switch_workspace(at, window, cx);
                 }
             }
         }
     }
 
-    /// Opens the workspace at `at` in the list; the open one stays as it is.
-    pub fn switch_workspace(&mut self, at: usize, cx: &mut Context<Self>) {
-        let Some(url) = self.workspaces.list.get(at).map(|w| w.url.clone()).filter(|_| self.workspaces.current != Some(at)) else { return };
+    /// What opening the app again would lose, in a line: terminals with their program going, files not sent, New Thread's
+    /// words. None: nothing (a reply's words are kept).
+    pub(super) fn switch_loses(&self, cx: &gpui::App) -> Option<String> {
+        let held = self.panels.held.values().filter_map(|p| match p {
+            Panel::Thread(Some(s)) => Some(&s.reply),
+            Panel::Side(s) => Some(&s.reply),
+            _ => None,
+        });
+        let boxes = std::iter::once(&self.reply).chain(held).chain(self.panels.inside.values().map(|s| &s.reply));
+        let (words, put_away) = super::sheets::put_away();
+        let files = boxes.map(|r| r.read(cx).unsent()).sum::<usize>() + put_away;
+        lost(crate::terminals::Terminals::live(cx), files, words)
+    }
+
+    /// Opens the workspace at `at` in the list, asking first when that closes something; the open one stays as it is.
+    pub fn switch_workspace(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(w) = self.workspaces.list.get(at).filter(|_| self.workspaces.current != Some(at)) else { return };
+        let url = w.url.clone();
+        if self.in_call() {
+            self.status = IN_A_CALL.into();
+        } else if let Some(line) = self.switch_loses(cx) {
+            let ask = format!("Switch to {}?", self.workspaces.titles()[at]);
+            let answer = window.prompt(PromptLevel::Warning, &ask, Some(&line), &["Switch", "Cancel"], cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if answer.await == Ok(0) {
+                    let _ = this.update(cx, |r, cx| r.open_workspace(&url, cx));
+                }
+            })
+            .detach();
+        } else {
+            self.open_workspace(&url, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_workspace(&mut self, url: &str, cx: &mut Context<Self>) {
+        // (a call may have started while it asked)
         if self.in_call() {
             self.status = IN_A_CALL.into();
         } else {
-            match self.edit_workspaces(|t| ws::opened(t, &url)) {
+            match self.edit_workspaces(|t| ws::opened(t, url)) {
                 Ok(()) => self.reopen(cx),
                 Err(why) => self.status = why,
             }
@@ -126,27 +175,28 @@ impl Root {
         cx.notify();
     }
 
-    /// Signed in with a link for any board (sheets.rs): in the list, and open unless it's the open one already or you're
-    /// in a call.
-    pub(super) fn workspace_added(&mut self, url: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        let again = self.workspaces.current().is_some_and(|w| ws::same(&w.url, url));
-        let open = !self.in_call();
-        self.edit_workspaces(|t| ws::added(t, url, open)).map_err(|e| format!("Signed in, but it couldn't be added: {e}"))?;
-        if again {
-            self.signed_in_again();
-            self.status = super::signed_out::SIGNED_IN_AGAIN.into();
-        } else if open {
-            self.reopen(cx);
-        } else {
-            self.status = "Added. Leave the call to open it".into();
+    /// Signed in with a link for any board (sheets.rs): in the list, the sheet gone, then switched to as from the menu.
+    pub(super) fn workspace_added(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        self.edit_workspaces(|t| ws::added(t, url)).map_err(|e| format!("Signed in, but it couldn't be added: {e}"))?;
+        self.close_sheet(window, cx);
+        let at = self.workspaces.find(url);
+        if at == self.workspaces.current {
+            // as Sign in: a signed-out board takes the token now, else it's the next launch's
+            self.status = if self.signed_in_again() { super::signed_out::SIGNED_IN_AGAIN } else { super::sheets::SIGNED_IN }.into();
+        } else if let Some(at) = at {
+            self.switch_workspace(at, window, cx);
         }
+        cx.notify();
         Ok(())
     }
 
     fn ask_remove_workspace(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(url) = self.workspaces.list.get(at).map(|w| w.url.clone()) else { return };
         let ask = format!("Remove {}?", self.workspaces.titles()[at]);
-        let answer = window.prompt(PromptLevel::Warning, &ask, Some(REMOVE_DETAIL), &["Remove", "Cancel"], cx);
+        // the open one removed is a switch too
+        let loses = self.switch_loses(cx).filter(|_| self.workspaces.current == Some(at));
+        let detail = [Some(REMOVE_DETAIL.to_string()), loses].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let answer = window.prompt(PromptLevel::Warning, &ask, Some(&detail), &["Remove", "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 let _ = this.update(cx, |r, cx| r.remove_workspace(&url, &sign_in::ThisMac, cx));
@@ -326,15 +376,35 @@ mod tests {
                 r.open_add_workspace(Arc::new(Keys::default()), window, cx);
                 assert_eq!(r.sheet_title(), "Add a workspace");
                 r.sheet.as_mut().unwrap().sign_in.as_mut().unwrap().board = url.into();
-                r.signed_in(Ok(()), cx);
+                r.signed_in(Ok(()), window, cx);
                 assert!(r.sheet.is_none());
             })
         };
         signed_in(cx, DELTA);
-        assert_eq!((kept().list.len(), root.read_with(cx, |r, _| r.status.clone())), (1, super::super::signed_out::SIGNED_IN_AGAIN.to_string()));
+        assert_eq!((kept().list.len(), root.read_with(cx, |r, _| r.status.clone())), (1, super::super::sheets::SIGNED_IN.to_string()));
         signed_in(cx, "https://192.168.1.20:8443");
         let w = kept();
         assert_eq!((w.list.len(), w.current, w.folder().as_deref()), (2, Some(1), Some("192.168.1.20")));
+    }
+
+    /// With a file attached and not sent, a switch says so and waits for Switch; nothing's written before.
+    #[gpui::test]
+    fn a_switch_says_what_it_loses_before_it_does_it(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, TWO);
+        assert_eq!(root.read_with(cx, |r, cx| r.switch_loses(cx)), None);
+        let file = settings::path().with_file_name("to-send.txt");
+        std::fs::write(&file, "x").unwrap();
+        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.attach_paths(&[file], cx)));
+        assert_eq!(root.read_with(cx, |r, cx| r.switch_loses(cx)).as_deref(), Some("Pointman opens again: it loses 1 file you haven't sent."));
+        for (answer, open) in [("Cancel", "Delta"), ("Switch", "Studio")] {
+            root.update_in(cx, |r, window, cx| r.switch_workspace(1, window, cx));
+            assert!(cx.has_pending_prompt() && kept().current().unwrap().title() == "Delta", "asked first");
+            cx.simulate_prompt_answer(answer);
+            cx.run_until_parked();
+            assert_eq!(kept().current().unwrap().title(), open, "{answer}");
+        }
+        assert_eq!(lost(2, 0, false).as_deref(), Some("Pointman opens again: it closes 2 open terminals."));
+        assert_eq!(lost(1, 2, true).as_deref(), Some("Pointman opens again: it closes 1 open terminal and loses 2 files you haven't sent and the new thread you haven't posted."));
     }
 
     #[gpui::test]

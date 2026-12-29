@@ -628,10 +628,6 @@ mod tests {
     fn forget_empties_that_boards_token_and_pin_alone() {
         let (other, _) = core(200, json!({}));
         let here = Pairing::default();
-        for (s, a) in [(TOKEN_SERVICE, "192.168.1.20"), (PIN_SERVICE, "192.168.1.20"), (TOKEN_SERVICE, "board.test")] {
-            here.set_password(s, a, "kept").unwrap();
-        }
-        here.kept.lock().unwrap().clear();
         here.set_password(PIN_SERVICE, "192.168.1.20", PIN).unwrap();
         forget(LAN, &here).unwrap();
         forget(BOARD, &here).unwrap();

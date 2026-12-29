@@ -155,10 +155,10 @@ fn edit(text: &str, change: impl FnOnce(&mut Workspaces) -> Result<(), String>) 
     Ok(doc.to_string())
 }
 
-/// `text` with the workspace at `url` in its list, and the open one if `open`. One it has already keeps its place, its
+/// `text` with the workspace at `url` in its list, not opened (unless none is). One it has already keeps its place, its
 /// name and its writes, at this address from now on. A new one may write everything only where the open one may: a
 /// thread's id is that board's alone.
-pub fn added(text: &str, url: &str, open: bool) -> Result<String, String> {
+pub fn added(text: &str, url: &str) -> Result<String, String> {
     let h = crate::sign_in::address(url)?;
     edit(text, |w| {
         let at = match w.find(url) {
@@ -172,9 +172,7 @@ pub fn added(text: &str, url: &str, open: bool) -> Result<String, String> {
                 w.list.len() - 1
             }
         };
-        if open || w.current.is_none() {
-            w.current = Some(at);
-        }
+        w.current.get_or_insert(at);
         w.first.get_or_insert(h);
         Ok(())
     })
@@ -225,6 +223,11 @@ mod tests {
     const DELTA: &str = "https://delta.pointman.network";
     const LAN: &str = "https://192.168.1.20:8443";
 
+    /// Added, then opened, as the app does.
+    fn both(text: &str, url: &str) -> String {
+        opened(&added(text, url).unwrap(), url).unwrap()
+    }
+
     fn urls(w: &Workspaces) -> Vec<&str> {
         w.list.iter().map(|w| w.url.as_str()).collect()
     }
@@ -242,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_second_is_kept_and_listed_and_each_opens_with_its_own_folder_and_writes() {
-        let two = added(ONE, LAN, true).unwrap();
+        let two = both(ONE, LAN);
         assert!(two.starts_with("# mine\ntheme = \"day\"\n") && two.contains("[window]\nwidth = 900"), "{two}");
         let w = Workspaces::read(&two);
         assert_eq!((urls(&w), w.current), (vec![DELTA, LAN], Some(1)));
@@ -260,25 +263,25 @@ mod tests {
     #[test]
     fn one_added_writes_everything_only_where_the_open_one_does() {
         let all = ONE.replace("ch_42", "all");
-        assert_eq!(Workspaces::read(&added(&all, LAN, true).unwrap()).current().unwrap().writes.as_deref(), Some("all"));
+        assert_eq!(Workspaces::read(&both(&all, LAN)).current().unwrap().writes.as_deref(), Some("all"));
         let read_only = ONE.replace("writes = \"ch_42\"\n", "");
-        assert_eq!(Workspaces::read(&added(&read_only, LAN, true).unwrap()).current().unwrap().writes, None);
+        assert_eq!(Workspaces::read(&both(&read_only, LAN)).current().unwrap().writes, None);
     }
 
     #[test]
     fn one_in_the_list_already_isnt_added_twice() {
-        let two = named(&added(ONE, LAN, false).unwrap(), LAN, "Studio").unwrap();
+        let two = named(&added(ONE, LAN).unwrap(), LAN, "Studio").unwrap();
         assert_eq!(Workspaces::read(&two).current, Some(0), "added, not opened");
-        let again = Workspaces::read(&added(&two, "https://192.168.1.20:9000", true).unwrap());
+        let again = Workspaces::read(&both(&two, "https://192.168.1.20:9000"));
         assert_eq!((urls(&again), again.current), (vec![DELTA, "https://192.168.1.20:9000"], Some(1)), "at the link's address");
         assert_eq!(again.list[1].name.as_deref(), Some("Studio"));
-        assert!(added(ONE, "http://board.test", true).is_err(), "http is for this Mac alone");
-        assert!(added("not toml [", LAN, true).unwrap_err().contains("isn't TOML"));
+        assert!(added(ONE, "http://board.test").is_err(), "http is for this Mac alone");
+        assert!(added("not toml [", LAN).unwrap_err().contains("isn't TOML"));
     }
 
     #[test]
     fn one_removed_leaves_the_others_and_the_first_ones_folder() {
-        let two = added(ONE, LAN, true).unwrap();
+        let two = both(ONE, LAN);
         // the open one: the other opens
         let w = Workspaces::read(&removed(&two, LAN).unwrap());
         assert_eq!((urls(&w), w.current, w.folder()), (vec![DELTA], Some(0), None));
@@ -287,12 +290,12 @@ mod tests {
         let left = removed(&two, DELTA).unwrap();
         let w = Workspaces::read(&left);
         assert_eq!((urls(&w), w.current, w.folder().as_deref()), (vec![LAN], Some(0), Some("192.168.1.20")));
-        assert_eq!(Workspaces::read(&added(&left, DELTA, true).unwrap()).folder(), None);
+        assert_eq!(Workspaces::read(&both(&left, DELTA)).folder(), None);
     }
 
     #[test]
     fn a_name_is_kept_and_two_alike_say_their_hosts() {
-        let two = named(&added(ONE, LAN, false).unwrap(), DELTA, "Pointman").unwrap();
+        let two = named(&added(ONE, LAN).unwrap(), DELTA, "Pointman").unwrap();
         assert_eq!(Workspaces::read(&two).titles(), ["Pointman", "192.168.1.20"]);
         assert_eq!(named(&two, DELTA, "Pointman"), None, "has it already");
         let alike = named(&two, LAN, "Pointman").unwrap();
