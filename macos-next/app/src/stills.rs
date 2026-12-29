@@ -578,7 +578,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("pointman-1762758000123.png");
-        let part = dir.join("pointman-next-1762758000123.png.part");
+        let part = dir.join("pointman-1762758000123.png.part");
         whole(&png, |p| {
             assert_eq!(p, part);
             std::fs::write(p, b"half").unwrap();
