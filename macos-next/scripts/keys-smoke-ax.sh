@@ -976,7 +976,7 @@ if len(colours) < 16:
 PY
 }
 # The main window's stills' unix ms, oldest first, one a line.
-main_still_ms() { find "$work/stills" -name 'pointman-next-*.png' 2>/dev/null | sed -n 's/.*-\([0-9]\{13\}\)\.png$/\1/p' | sort -n; }
+main_still_ms() { find "$work/stills" -name 'pointman-*.png' 2>/dev/null | sed -n 's/.*-\([0-9]\{13\}\)\.png$/\1/p' | sort -n; }
 # A burst, as thread-stills.sh sends it: 4 SIGUSR1s 60, 90 and 150 ms apart (each sent at its time, spun to, as a busy
 # Mac's sleep runs long). Each is a still of its own, named for when its signal came: each one's ms after the first's
 # within 40 ms of its signal's after the first signal, not queued behind the PNG before it.
@@ -1019,8 +1019,8 @@ g_stills_on_sigusr1() {
     keys="$(focused)"
     kill -USR1 "$pid"
     ok "SIGUSR1 writes a still of the main window" wait_stills 1
-    main="$(find "$work/stills" -name 'pointman-next-*.png' 2>/dev/null | head -1)"
-    ok "named for its window: pointman-next-<unix ms>.png" test -n "$main"
+    main="$(find "$work/stills" -name 'pointman-*.png' 2>/dev/null | head -1)"
+    ok "named for its window: pointman-<unix ms>.png" test -n "$main"
     ok "its path printed" grep -qF "still: $main" "$work/app.log"
     ok "it isn't blank" not_blank "$main"
     ok "the app runs on, the keys where they were" eq "$(kill -0 "$pid" && focused)" "$keys"
@@ -1034,7 +1034,7 @@ g_stills_on_sigusr1() {
     ok "with Settings open, a still of each window" wait_stills $((before + 2))
     # Settings' window is titled for its page (account-devices-<ms>.png at launch), so its still is the one
     # that isn't the main window's.
-    settings="$(find "$work/stills" -name '*.png' ! -name 'pointman-next-*' 2>/dev/null | head -1)"
+    settings="$(find "$work/stills" -name '*.png' ! -name 'pointman-*' 2>/dev/null | head -1)"
     ok "Settings' still, named for its page" test -n "$settings"
     ok "its path printed" grep -qF "still: $settings" "$work/app.log"
     ok "Settings' own, not blank" not_blank "$settings"
