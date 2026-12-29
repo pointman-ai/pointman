@@ -296,3 +296,12 @@ def test_a_missing_key_or_value_is_asked_for_with_ask_secrets_form():
     rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "ask_secret" in line)
     assert "any value only a person has" in rule and "`fields`" in rule and "Never ask for one in a post" in rule
     assert "ask_secret's form (`fields` for several), never a post" in mcp_tools.INSTRUCTIONS_V3
+
+
+def test_a_sign_ins_code_is_fetched_by_the_agent_where_it_can_read_it():
+    """James, qqs [134684]: an agent with access to the mail a code went to gets it itself (MB-1229)."""
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "run the backfill", "length": 16, "context": []}
+    rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "sends a code or a link" in line)
+    assert "Fetch it yourself" in rule and "gmail.search" in rule and "never post it" in rule
+    assert "Ask your person only for what you can't reach" in rule
