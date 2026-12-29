@@ -1,4 +1,4 @@
-# Pointman Next
+# Pointman for Mac
 
 The Mac app, on GPUI (VEL-29). It replaced the SwiftUI Mac app, which was retired (MB-1145). Its own `[workspace]`.
 

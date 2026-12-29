@@ -163,8 +163,8 @@ sys.exit(2)
 # read is a line in $work/reads.log, with its time: ok() prints them with a check that fails, and the count at the end
 # lists them, so a slow app still shows.
 snap() {
-    local title="${1:-Pointman Next}" win out rc try wait
-    if [[ "$title" == "Pointman Next" && -n "$MAIN_WIN" ]]; then
+    local title="${1:-Pointman}" win out rc try wait
+    if [[ "$title" == "Pointman" && -n "$MAIN_WIN" ]]; then
         win="$MAIN_WIN"
     else
         win="$(window_id "$title")"
@@ -222,7 +222,7 @@ print(wait)
 
 # A window's id by its title. agent-desktop's list-windows has the windows' own titles only where the node may record
 # the screen; without that it names every window for the binary ("pointman-next", the main window and Settings alike).
-# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman Next").
+# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman").
 # "Settings" isn't a title: Settings' window is titled for the page it shows ("Account & devices" at launch), as the Mac
 # app's is, so it's found as the window that isn't the main one and holds Settings' pages (settings_window_id).
 window_id() {
@@ -342,7 +342,7 @@ walk(json.load(sys.stdin))
 ' "$pid")"
         fi
         if [[ -n "$APP" ]]; then
-            MAIN_WIN="$(window_id "Pointman Next")"
+            MAIN_WIN="$(window_id "Pointman")"
             if [[ -n "$MAIN_WIN" ]]; then
                 sleep 0.8
                 return 0
@@ -731,7 +731,7 @@ g_refs_header_names_its_channel_first() {
 # The ref of the node whose AXIdentifier is $1, from agent-desktop's find; empty when there's none.
 ref_of() {
     local win
-    win="$(window_id "Pointman Next")"
+    win="$(window_id "Pointman")"
     "$AD" find --app "$APP" ${win:+--window-id "$win"} --native-id "$1" 2>/dev/null | python3 -I -c '
 import json, sys
 try:
@@ -923,7 +923,7 @@ g_updates_prompt() {
     key "ctrl+cmd+u"
     sleep 0.5
     ok "⌃⌘U shows the updates prompt" has_id "update-prompt"
-    ok "with the keys, naming Next's newest build, not the Mac app's" starts "$(focused_name)" "Pointman Next 202611071030 is out"
+    ok "with the keys, naming Next's newest build, not the Mac app's" starts "$(focused_name)" "Pointman 202611071030 is out"
     sleep 1.5
     key enter
     sleep 0.5
@@ -976,7 +976,7 @@ if len(colours) < 16:
 PY
 }
 # The main window's stills' unix ms, oldest first, one a line.
-main_still_ms() { find "$work/stills" -name 'pointman-next-*.png' 2>/dev/null | sed -n 's/.*-\([0-9]\{13\}\)\.png$/\1/p' | sort -n; }
+main_still_ms() { find "$work/stills" -name 'pointman-*.png' 2>/dev/null | sed -n 's/.*-\([0-9]\{13\}\)\.png$/\1/p' | sort -n; }
 # A burst, as thread-stills.sh sends it: 4 SIGUSR1s 60, 90 and 150 ms apart (each sent at its time, spun to, as a busy
 # Mac's sleep runs long). Each is a still of its own, named for when its signal came: each one's ms after the first's
 # within 40 ms of its signal's after the first signal, not queued behind the PNG before it.
@@ -1019,8 +1019,8 @@ g_stills_on_sigusr1() {
     keys="$(focused)"
     kill -USR1 "$pid"
     ok "SIGUSR1 writes a still of the main window" wait_stills 1
-    main="$(find "$work/stills" -name 'pointman-next-*.png' 2>/dev/null | head -1)"
-    ok "named for its window: pointman-next-<unix ms>.png" test -n "$main"
+    main="$(find "$work/stills" -name 'pointman-*.png' 2>/dev/null | head -1)"
+    ok "named for its window: pointman-<unix ms>.png" test -n "$main"
     ok "its path printed" grep -qF "still: $main" "$work/app.log"
     ok "it isn't blank" not_blank "$main"
     ok "the app runs on, the keys where they were" eq "$(kill -0 "$pid" && focused)" "$keys"
@@ -1034,7 +1034,7 @@ g_stills_on_sigusr1() {
     ok "with Settings open, a still of each window" wait_stills $((before + 2))
     # Settings' window is titled for its page (account-devices-<ms>.png at launch), so its still is the one
     # that isn't the main window's.
-    settings="$(find "$work/stills" -name '*.png' ! -name 'pointman-next-*' 2>/dev/null | head -1)"
+    settings="$(find "$work/stills" -name '*.png' ! -name 'pointman-*' 2>/dev/null | head -1)"
     ok "Settings' still, named for its page" test -n "$settings"
     ok "its path printed" grep -qF "still: $settings" "$work/app.log"
     ok "Settings' own, not blank" not_blank "$settings"
@@ -1109,7 +1109,7 @@ g_instructions_pane_card() {
 # A button by its name (a node with no AXIdentifier, as the Projects toast's Undo), pressed headless.
 click_button() {
     local win ref
-    win="$(window_id "Pointman Next")"
+    win="$(window_id "Pointman")"
     ref="$("$AD" find --app "$APP" ${win:+--window-id "$win"} --role button --name "$1" --exact 2>/dev/null | python3 -I -c '
 import json, sys
 try:

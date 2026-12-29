@@ -2329,7 +2329,7 @@ impl Root {
                         div()
                             .typed(TypeStyle::Headline, &p)
                             .text_color(p.text)
-                            .child(format!("{title}: not in Pointman Next yet")),
+                            .child(format!("{title}: not in Pointman yet")),
                     )
                     .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).child("Kept as the Mac app left it."));
                 (title, body.into_any_element())
@@ -5075,7 +5075,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
@@ -6658,7 +6658,7 @@ mod tests {
         let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_live::LiveBoard::open("http://127.0.0.1:9", "tok")));
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board.clone(), Settings::default(), window, cx)
         });
         let f = file.clone();

@@ -77,7 +77,7 @@ mod tests {
         b.fixes.takes = Duration::from_secs(3600);
         let rows = page(&b, "nixos");
         assert_eq!(action(&rows), Some(("Update nixos's node".to_string(), Some("0.4.11 → 0.4.12, then a restart".to_string()))));
-        assert!(lines(&rows).iter().all(|l| !l.contains("not in Pointman Next yet") && !l.starts_with("It runs")), "{:?}", lines(&rows));
+        assert!(lines(&rows).iter().all(|l| !l.contains("not in Pointman yet") && !l.starts_with("It runs")), "{:?}", lines(&rows));
         // its fix: as Machines', on the fixture
         b.fix_health(vec![Data::of(&b).node_updates[0].0.clone()]).unwrap();
         assert_eq!(b.fixes.asked.len(), 2, "its update and its restart");

@@ -394,7 +394,7 @@ pub const EXPIRED: &str = "It expired before it was approved: nothing ran. Run t
 /// A kind this app doesn't know: shown, never signed (ApprovalSigning.updateApp).
 pub const UPDATE_APP: &str = "This version of Pointman can't approve this kind of request. Update the app to approve it.";
 /// A setup or upgrade card, for now (the top of this file).
-pub const IN_THE_APP: &str = "Pointman Next can't approve setup or upgrade cards yet: approve this one in the Pointman app.";
+pub const IN_THE_APP: &str = "Pointman can't approve setup or upgrade cards on the Mac yet: approve this one in the iPhone app.";
 /// A card whose hash isn't the card's.
 pub const NOT_THIS_CARD: &str = "This card isn't the one core asks this device to sign, so it can't be approved.";
 /// Approve with no device key that's in, as VEL-83's cards say it.

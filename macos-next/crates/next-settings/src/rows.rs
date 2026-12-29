@@ -718,7 +718,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::stop("general.zoom", Kind::Choice { title: "Zoom".into(), options: zoom_words(), current }));
             // an agent's page opens in a pane (VEL-85: app's page.rs); a link you click opens in the browser yet
             out.push(Row::note(
-                "Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it. In Pointman Next an agent's page opens in a pane; a link you click opens in this Mac's browser either way, for now.",
+                "Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it. In Pointman an agent's page opens in a pane; a link you click opens in this Mac's browser either way, for now.",
             ));
             out.push(Row::section("Notifications"));
             // MB-1122: which banners, this Mac's own
@@ -727,10 +727,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let options = levels.iter().map(|l| l.label().to_string()).collect();
             out.push(Row::stop("general.notifications", Kind::Choice { title: "Notify me about".into(), options, current }));
             if data.mac_off {
-                out.push(Row::note("macOS has Pointman Next's banners turned off, so none show."));
+                out.push(Row::note("macOS has Pointman's banners turned off, so none show."));
                 out.push(Row::stop(MAC_NOTIFY, Kind::Button { title: "Open Notification Settings…".into(), role: ButtonRole::Plain, enabled: true }));
             } else {
-                out.push(Row::note("Banners also need Pointman Next allowed in System Settings › Notifications."));
+                out.push(Row::note("Banners also need Pointman allowed in System Settings › Notifications."));
             }
             // only once core lists this Mac's device, as PaneSettings.swift's SharePanesSection
             if let Some(on) = data.shares_panes {
@@ -747,7 +747,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::info(
                     Some("general.updates.check".into()),
                     &u.status,
-                    vec!["Check for Updates…, in the Pointman Next menu, checks now.".into()],
+                    vec!["Check for Updates…, in the Pointman menu, checks now.".into()],
                     None,
                 ));
                 out.push(Row::note(&u.footer));
@@ -953,7 +953,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             // what's measured is the settings file's folder: layouts.json and drafts.json sit beside it
             let size = data.storage.as_ref().map_or_else(|| "Measuring…".to_string(), Storage::words);
             let folder = file.rsplit_once('/').map_or(file, |(d, _)| d).to_string();
-            out.push(Row { id: Some("advanced.storage".into()), kind: Kind::Info { title: "Pointman Next's own".into(), lines: vec![size, folder], badge: None, mono: false } });
+            out.push(Row { id: Some("advanced.storage".into()), kind: Kind::Info { title: "Pointman's own".into(), lines: vec![size, folder], badge: None, mono: false } });
             // VEL-105 step 5: images' copies and downloaded files, and clearing them, as Swift's StorageSection
             if let Some((images, downloads)) = &data.media {
                 out.push(Row::info(None, "Images", vec![], Some((crate::storage::size_words(images.bytes), Tone::Plain))));
@@ -968,7 +968,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row { id: Some("advanced.files".into()), kind: Kind::Info { title: "This Mac's".into(), lines: vec![file.to_string()], badge: None, mono: true } });
             out.push(Row::note("Theme, zoom, notifications and vim keys. The app takes a change made by hand within a couple of seconds."));
             out.push(Row::section("About"));
-            out.push(Row::info(Some("advanced.about".into()), "Pointman Next", vec![format!("Version {}", env!("CARGO_PKG_VERSION")), "The Mac app on GPUI".into()], None));
+            out.push(Row::info(Some("advanced.about".into()), "Pointman", vec![format!("Version {}", env!("CARGO_PKG_VERSION")), "The Mac app on GPUI".into()], None));
         }
     }
     out

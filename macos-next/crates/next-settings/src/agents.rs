@@ -542,7 +542,7 @@ mod tests {
         assert!(ids.iter().filter(|i| i.starts_with(EXTENSION)).count() + 1 >= d.extensions.iter().filter(|e| e.kind != pb::extension::Kind::KIND_PROFILE && !next_board::mcp_writes::is_server(e)).count());
         let notes: Vec<String> = rows.iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).collect();
         assert!(notes.contains(&aw::PANES_FOOTER.to_string()), "{notes:?}");
-        assert!(notes.iter().all(|n| !n.contains("not in Pointman Next yet")), "{notes:?}");
+        assert!(notes.iter().all(|n| !n.contains("not in Pointman yet")), "{notes:?}");
     }
 
     /// Not this agent… holds one back (`app.panes.blocked`); its row then allows it again with ⌫'s Allow; an

@@ -1236,7 +1236,7 @@ mod tests {
         let channel = thread.to_string();
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|window, cx| crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach());

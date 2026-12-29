@@ -682,7 +682,7 @@ mod tests {
                     {"id": "dev_13", "label": "James's iPad", "state": "STATE_WAITING", "fingerprint": "C0FF-EE12-3456-7890", "key": "BAAA", "app": {"id": "app_7"}},
                     {"id": "dev_12", "label": "James's iPhone", "state": "STATE_JOINED", "fingerprint": "9F8E-7D6C-5B4A-3928", "approvedBy": "1A2B-3C4D-5E6F-7A8B"},
                     {"id": "dev_15", "label": "James's old Mac", "state": "STATE_JOINED", "fingerprint": "AAAA-BBBB-CCCC-DDDD", "approvedBy": "9F8E-7D6C-5B4A-3928"}]})),
-                ("GET", "/v1/me/apps") => (200, json!({"apps": [{"id": "app_1", "name": "Mac mini (Pointman Next)", "current": true},
+                ("GET", "/v1/me/apps") => (200, json!({"apps": [{"id": "app_1", "name": "Mac mini (Pointman)", "current": true},
                     {"id": "app_7", "name": "James's iPad", "current": false}]})),
                 ("POST", "/v1/me/pairings") => {
                     if s != 200 {

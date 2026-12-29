@@ -25,7 +25,7 @@ use crate::call_feed::MOST_JPEG;
 
 /// Swift's words (CallScreen.words, CallCameraProblem), with this app's name
 pub(crate) const SCREEN_REFUSED: &str =
-    "Pointman Next can't record the screen: allow it in System Settings › Privacy & Security › Screen & System Audio Recording.";
+    "Pointman can't record the screen: allow it in System Settings › Privacy & Security › Screen & System Audio Recording.";
 pub(crate) const CAMERA_REFUSED: &str = "Camera access is off: turn it on in System Settings › Privacy & Security › Camera.";
 pub(crate) const NO_CAMERA: &str = "There's no camera here.";
 pub(crate) const CAMERA_CANT_START: &str = "The camera couldn't start.";

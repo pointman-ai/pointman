@@ -1,6 +1,6 @@
-# Pointman Next: checks against a real core
+# Pointman for Mac: checks against a real core
 
-Pointman Next's live board (`macos-next/crates/next-live`) is tested against stand-in cores only
+The Mac app's live board (`macos-next/crates/next-live`) is tested against stand-in cores only
 (`next_device::stand_in::core`). Each call below is one a stand-in answers the way the API's types say. Check each
 against a real core, on a test board, before the move. Tick it here with the date and the core's version.
 

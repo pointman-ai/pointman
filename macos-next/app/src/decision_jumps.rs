@@ -29,7 +29,7 @@ fn today(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut Vis
         next_ui::text_input::bind_keys(cx);
     });
     let (root, cx) = cx.add_window_view(|window, cx| {
-        next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+        next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
         Root::new(board, Settings::default(), window, cx)
     });
     cx.update(|window, cx| {

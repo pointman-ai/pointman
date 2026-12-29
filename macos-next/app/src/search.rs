@@ -2194,7 +2194,7 @@ mod tests {
         use next_ui::accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId};
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
-            a11y::attach_untethered(window, cx, "Pointman Next");
+            a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx)
         });
         cx.update(|_, cx| a11y::add_screen(cx, &root));

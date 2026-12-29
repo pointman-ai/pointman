@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn only_a_pairing_with_no_token_goes_while_read_only() {
         let w = Writes::None;
-        let pair = json!({"app": {"name": "Mac (Pointman Next)"}, "pairingCode": "abcdefgh"});
+        let pair = json!({"app": {"name": "Mac (Pointman)"}, "pairingCode": "abcdefgh"});
         assert!(check(&w, "CreateApp", &pair, "", &no_ask).is_ok());
         assert!(is_withheld(check(&w, "CreateApp", &pair, "tok", &no_ask)), "signed in already: a new app is a write");
         assert!(is_withheld(check(&w, "CreateApp", &json!({"app": {}, "grant": "jwt"}), "", &no_ask)));

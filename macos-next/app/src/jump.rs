@@ -272,7 +272,7 @@ impl Root {
             Target::Action(id) => {
                 let id = id.clone();
                 if !self.run(&id, window, cx) && self.status.is_empty() {
-                    self.status = format!("{}: not in Pointman Next yet", item.title);
+                    self.status = format!("{}: not in Pointman yet", item.title);
                 }
             }
         }

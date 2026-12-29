@@ -52,7 +52,7 @@ pub(crate) trait SoundCard: Send + Sync {
 pub(crate) type MakeSound = Arc<dyn Fn(&Sound, &Sound, Ends) -> Arc<dyn SoundCard> + Send + Sync>;
 
 /// Swift's words when the microphone is refused (CallSound.start), with this app's name
-pub(crate) const MIC_REFUSED: &str = "Pointman Next can't use the microphone: turn it on in System Settings › Privacy & Security › Microphone.";
+pub(crate) const MIC_REFUSED: &str = "Pointman can't use the microphone: turn it on in System Settings › Privacy & Security › Microphone.";
 
 /// The app's sound card: AVAudioEngine's on a Mac; elsewhere none, and the call says so.
 pub(crate) fn maker() -> MakeSound {

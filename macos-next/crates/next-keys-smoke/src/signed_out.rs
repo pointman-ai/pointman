@@ -76,7 +76,7 @@ fn serve(mut conn: TcpStream, takes: &str, streams: Arc<Mutex<Vec<Sender<String>
         }
         let Ok(mut ws) = tungstenite::accept(conn) else { return };
         let _hello = ws.read();
-        let welcome = json!({"appWelcome": {"protocol": 2, "core": "stand-in", "app": "Pointman Next", "cursor": {"id": "evt_0"}, "ping": "20s"}});
+        let welcome = json!({"appWelcome": {"protocol": 2, "core": "stand-in", "app": "Pointman", "cursor": {"id": "evt_0"}, "ping": "20s"}});
         if ws.send(tungstenite::Message::text(welcome.to_string())).is_err() {
             return;
         }

@@ -65,7 +65,7 @@ impl Channel {
     pub fn app(self) -> &'static str {
         match self {
             Channel::Mac => "Pointman",
-            Channel::Next => "Pointman Next",
+            Channel::Next => "Pointman",
         }
     }
 }
@@ -218,8 +218,8 @@ pub fn running_build() -> Option<String> {
 /// `whyNot`; who signed it matters only once a build is put in, which Next doesn't do yet).
 pub fn why_not(running: Option<&str>) -> Option<String> {
     match running {
-        None => Some("This Pointman Next was built here without a build number, so it has nothing to compare. Next's release builds have one.".into()),
-        Some(b) if numbers(b).is_none() => Some(format!("This Pointman Next's build ({b}) isn't a number, so it has nothing to compare.")),
+        None => Some("This Pointman was built here without a build number, so it has nothing to compare. Release builds have one.".into()),
+        Some(b) if numbers(b).is_none() => Some(format!("This Pointman's build ({b}) isn't a number, so it has nothing to compare.")),
         Some(_) => None,
     }
 }
@@ -555,7 +555,7 @@ mod tests {
         assert!(none.begin(true, at("2026-11-07T17:00:00Z")).is_none());
         assert!(matches!(&none.state, State::NotChecked(w) if w.contains("without a build number")));
         assert!(none.prompting, "asked: the prompt says why");
-        assert_eq!(none.title(), "This Pointman Next doesn't check for updates");
+        assert_eq!(none.title(), "This Pointman doesn't check for updates");
         let mut dev = updater(Some("dev"));
         assert!(dev.begin_by_itself(at("2026-11-07T17:00:00Z")).is_none());
         assert_eq!(dev.state, State::Idle, "by itself, nothing shows");
@@ -574,10 +574,10 @@ mod tests {
         assert!(!u.prompting, "not yet: it waits for a quiet moment");
         u.offer();
         assert!(u.prompting);
-        assert_eq!(u.title(), "Pointman Next 202611071030 is out");
+        assert_eq!(u.title(), "Pointman 202611071030 is out");
         assert_eq!(
             u.detail_in(&jiff::tz::TimeZone::UTC),
-            "Built 7 Nov at 10:30. You have 202611061200. Pointman Next can't fetch or install a build yet, so this only says it's there."
+            "Built 7 Nov at 10:30. You have 202611061200. Pointman can't fetch or install a build yet, so this only says it's there."
         );
         assert_eq!(u.button(), Button::Ok);
         u.close();
@@ -599,8 +599,8 @@ mod tests {
         assert_eq!(u.button(), Button::Hide, "Hide while it checks");
         assert!(!u.finish(feed.read()), "the same build isn't newer");
         assert_eq!(u.state, State::UpToDate);
-        assert_eq!(u.title(), "Pointman Next is up to date");
-        assert_eq!(u.detail_in(&jiff::tz::TimeZone::UTC), "You have 202611071030. That's the newest build of Pointman Next.");
+        assert_eq!(u.title(), "Pointman is up to date");
+        assert_eq!(u.detail_in(&jiff::tz::TimeZone::UTC), "You have 202611071030. That's the newest build of Pointman.");
         assert_eq!(u.status_in(&jiff::tz::TimeZone::UTC), "Up to date (at 17:00)");
         assert_eq!(Updater::wait_after(&u.state), EVERY);
         let mut gone = updater(Some("202611061200"));
@@ -609,8 +609,8 @@ mod tests {
         assert!(!gone.finish(feed.read()));
         let State::Failed(why) = &gone.state else { panic!("{:?}", gone.state) };
         assert!(why.starts_with("The list of releases (/nonexistent/releases.json) couldn't be read"), "{why}");
-        assert_eq!(gone.title(), "Pointman Next couldn't check for updates");
-        assert!(gone.detail_in(&jiff::tz::TimeZone::UTC).ends_with("The Pointman Next you have stays as it is."));
+        assert_eq!(gone.title(), "Pointman couldn't check for updates");
+        assert!(gone.detail_in(&jiff::tz::TimeZone::UTC).ends_with("The Pointman you have stays as it is."));
         assert_eq!(Updater::wait_after(&gone.state), RETRY, "tried again in ten minutes (MB-767)");
         assert_eq!(Updater::wait_after(&State::Checking), RETRY);
         assert_eq!(Updater::wait_after(&State::NotChecked("x".into())), EVERY);

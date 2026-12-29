@@ -459,7 +459,7 @@ fn g_updates_prompt(cx: &mut TestAppContext) {
     );
     assert_eq!(s.focused().0, A_UPDATE, "the prompt has the keys");
     let title = s.nodes().into_iter().find(|(id, _)| *id == A_UPDATE).and_then(|(_, n)| n.label().map(str::to_string));
-    assert_eq!(title.as_deref(), Some("Pointman Next 202611071030 is out"), "Next's newest, not the Mac app's");
+    assert_eq!(title.as_deref(), Some("Pointman 202611071030 is out"), "Next's newest, not the Mac app's");
 
     // its keys wait a moment after it shows (↩ did nothing); then Esc closes it
     s.press("enter");

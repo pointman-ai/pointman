@@ -798,7 +798,7 @@ mod tests {
         let fixture: Fixture = Rc::new(RefCell::new(FixtureBoard::new()));
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         draw(cx);

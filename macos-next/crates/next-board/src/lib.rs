@@ -1318,7 +1318,7 @@ pub trait Board {
     /// Sends what you did on a Today section's block, as the Swift app's TodayStore does (`InputTodaySection`: the
     /// section, the block's name, the input): a number to ask `today_answer` by. Err at once when it can't go.
     fn today_input(&mut self, _section: &str, _block: &str, _input: today::TodayInput) -> Result<u64, String> {
-        Err("Today's inputs: not in Pointman Next yet".into())
+        Err("Today's inputs: not in Pointman yet".into())
     }
     /// what came of an input `today_input` sent: waiting, taken (its section as it is now) or refused and why; None
     /// for a number it never gave

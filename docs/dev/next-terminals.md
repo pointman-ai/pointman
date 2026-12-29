@@ -1,4 +1,4 @@
-# Terminals in Pointman Next
+# Terminals in Pointman for Mac
 
 How the GPUI Mac app (`macos-next/`) lists, opens and shows terminals on a live board. It follows the SwiftUI app and
 the protocol in [terminals.md](terminals.md) and [terminals-signing.md](terminals-signing.md); nothing here needs a

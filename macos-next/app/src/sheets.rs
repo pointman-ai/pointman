@@ -1877,7 +1877,7 @@ mod tests {
         let fixture: Fixture = std::rc::Rc::new(std::cell::RefCell::new(b));
         let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
-            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|window, cx| {
@@ -2305,7 +2305,7 @@ mod tests {
         assert_eq!(sent.len(), 2, "the used code, then the good one: {sent:?}");
         let (line, auth, body) = &sent[1];
         assert_eq!(line, "POST /v1/me/apps HTTP/1.1", "CreateApp");
-        assert_eq!(body, &serde_json::json!({"app": {"name": "Studio (Pointman Next)"}, "pairingCode": "good-code-0001"}));
+        assert_eq!(body, &serde_json::json!({"app": {"name": "Studio (Pointman)"}, "pairingCode": "good-code-0001"}));
         assert!(auth.as_deref().unwrap_or_default().trim_start_matches("Bearer").trim().is_empty(), "no token: {auth:?}");
         assert_eq!(node(cx, A_SHEET_NOTE).map(|n| n.0).as_deref(), Some(SIGNED_IN));
         assert_eq!(status(&root, cx), SIGNED_IN, "the status line too");

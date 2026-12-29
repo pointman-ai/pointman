@@ -165,7 +165,7 @@ pub const ITEMS: &[Item] = &[
     item("advanced.test-board", "Test board", Advanced, "test board staging token keychain test_board url"),
     item("advanced.storage", "Storage", Advanced, "cache clear images offline downloaded space disk size folder"),
     item("advanced.files", "Settings file", Advanced, "settings.toml config file path keys theme zoom"),
-    item("advanced.about", "About Pointman Next", Advanced, "version build gpui"),
+    item("advanced.about", "About Pointman", Advanced, "version build gpui"),
 ];
 
 /// A search's find: a built-in item, or a setting on an extension's page (EXT-190), with its page's title.

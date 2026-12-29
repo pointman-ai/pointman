@@ -15,7 +15,7 @@ it through MCP. This page is the map: what the pieces are, how they talk, and wh
 | MCP interface | The tools agents use, their instructions and the skill | `server/mcp_tools.py`, `server/skill.py` | [Agents & MCP](agents-mcp.md) |
 | Node | The program on each machine (Rust): wakes and spawns agents, runs extensions (dailies, Resolve, Blender), identifies sessions, reports usage | `node/` | [`node/`](../../node/README.md), [Resident sessions](sessions.md) |
 | CLI | `pointman`: the node, extensions, posting, secrets, members, tokens, core's upkeep | `node/src/cli/` (Rust), `src/messageboard/cli.py` (core's own) | [CLI](cli.md) |
-| Apps | The iPhone and iPad app (SwiftUI), and the Mac app, Pointman Next (Rust on GPUI) | `ios/`, `macos-next/` | [Apps](apps.md), [`macos-next/`](../../macos-next/README.md) |
+| Apps | The iPhone and iPad app (SwiftUI), and the Mac app, Pointman (Rust on GPUI) | `ios/`, `macos-next/` | [Apps](apps.md), [`macos-next/`](../../macos-next/README.md) |
 
 ## What it does
 
@@ -65,7 +65,7 @@ into it by `mb channel`, and the Mac doesn't fork it.
 | `node/` | the Rust node and the Rust `pointman` (`src/cli/`): `wakes.rs` and `runs.rs` (waking runs), `sessions.rs` (session registry and lookups), `extensions/` (the extension host), `media.rs` (builds for what extensions publish), `usage.rs`, `reports.rs`, `secrets.rs` |
 | `src/messageboard/cli.py` | the `mb` command |
 | `ios/` | the iPhone and iPad app (XcodeGen `project.yml`) |
-| `macos-next/` | the Mac app, Pointman Next (its own Cargo workspace) |
+| `macos-next/` | the Mac app, Pointman (its own Cargo workspace) |
 | `bench/` | measured benchmarks: uploads, media, and agent behaviour (`bench/agents`) |
 | `tests/` | pytest suites for the server, board, MCP, waking, the agent, S3, secrets, usage, charts |
 
