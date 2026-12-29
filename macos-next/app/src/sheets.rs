@@ -35,7 +35,7 @@ use next_board::{Attachment, Channel, Member, Outgoing, Source, pb};
 use next_live::sign_in;
 use next_theme::{Palette, palette};
 use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
-use next_ui::text_input::{Changed, PastedFiles, PastedImage, TextInput};
+use next_ui::text_input::{Changed, PastedFiles, PastedImage, PastedLong, TextInput};
 use next_ui::track;
 
 use super::{Area, Root};
@@ -370,6 +370,13 @@ impl Root {
             }
             cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedFiles, cx| r.sheet_attach_paths(&e.0, cx)).detach();
             cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedImage, cx| r.sheet_pasted(e, cx)).detach();
+            // MB-1225: text too long for a post, a file beside the words
+            fields[1].update(cx, |f, _| f.set_paste_limit(next_reply::TEXT_MAX));
+            cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedLong, cx| {
+                let n = r.sheet.as_ref().map_or(0, |s| s.files.len()) + 1;
+                r.sheet_add_file(next_reply::text_file(n, e.0.clone()), None, cx);
+            })
+            .detach();
         }
         if kind == Kind::Browse {
             self.board.borrow_mut().browse("");

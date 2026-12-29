@@ -39,7 +39,7 @@ use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, pos
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role, Toggled};
-use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage};
+use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage, PastedLong};
 use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
@@ -300,6 +300,26 @@ pub fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String>
     Ok(Attachment { mime: mime_of(name).into(), name: name.into(), bytes: meta.len() as usize, source: Source::Path(p.to_path_buf()) })
 }
 
+/// The most characters core takes in a post's text (post_create.rs's TEXT_MAX).
+pub const TEXT_MAX: usize = 40_000;
+
+/// MB-1225: text too long for a post, as a file beside it.
+pub fn text_file(n: usize, text: String) -> Attachment {
+    Attachment { name: format!("pasted-text-{n}.txt"), mime: "text/plain".into(), bytes: text.len(), source: Source::Bytes(text.into_bytes().into()) }
+}
+
+/// What a post still says once its overlong text is a file: whom it mentions, so they still hear of it.
+pub fn mentions_in(text: &str) -> String {
+    let mut found: Vec<&str> = vec![];
+    for w in text.split_whitespace().filter(|w| w.starts_with('@')) {
+        let end = w[1..].find(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c))).map_or(w.len(), |i| i + 1);
+        if end > 1 && !found.contains(&&w[..end]) {
+            found.push(&w[..end]);
+        }
+    }
+    found.join(" ")
+}
+
 /// The symbol a file's kind shows on its tile (Format.swift `Kind.icon`)
 pub(crate) fn kind_symbol(mime: &str) -> &'static str {
     match mime.split('/').next().unwrap_or_default() {
@@ -324,6 +344,7 @@ pub fn size_text(bytes: usize) -> String {
 impl ReplyBox {
     fn build(board: SharedBoard, drafts: Drafts, cx: &mut Context<ReplyBox>) -> ReplyBox {
         let input = cx.new(|cx| TextInput::multiline(cx, "Reply", LINES).plain());
+        input.update(cx, |t, _| t.set_paste_limit(TEXT_MAX));
         let subs = vec![
             cx.subscribe(&input, |v, _, _: &Changed, cx| v.typed(cx)),
             cx.subscribe(&input, |v, _, e: &MenuKey, cx| v.menu_key(*e, cx)),
@@ -331,6 +352,7 @@ impl ReplyBox {
             cx.subscribe(&input, |v, _, _: &Escaped, cx| v.escaped(cx)),
             cx.subscribe(&input, |v, _, e: &PastedImage, cx| v.pasted(e, cx)),
             cx.subscribe(&input, |v, _, e: &PastedFiles, cx| v.attach_paths(&e.0, cx)),
+            cx.subscribe(&input, |v, _, e: &PastedLong, cx| v.pasted_long(&e.0, cx)),
         ];
         ReplyBox {
             board,
@@ -737,6 +759,12 @@ impl ReplyBox {
             cx.notify();
             return;
         }
+        // MB-1225: a draft longer than a post holds goes as a file, whoever it mentions still in the words
+        if text.chars().count() > TEXT_MAX && !text.starts_with('/') {
+            let words = mentions_in(&text);
+            self.add_file(text_file(self.files().len() + 1, text), cx);
+            self.set_text(&words, cx);
+        }
         let place = self.target.place();
         self.send_when_up = None;
         let tickets = self.tickets();
@@ -810,6 +838,18 @@ impl ReplyBox {
         let bytes = std::sync::Arc::from(e.0.bytes.as_slice());
         let file = Attachment { name: format!("pasted-image-{n}.{ext}"), mime: format.mime_type().into(), bytes: e.0.bytes.len(), source: Source::Bytes(bytes) };
         self.add_file(file, cx);
+    }
+
+    /// Text pasted past what a post holds: a file beside your words. An edit or an answer takes no files, and a
+    /// command's value (`/secrets add NAME …`) never goes up as one, so those say so.
+    fn pasted_long(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.text(cx).trim_start().starts_with('/') {
+            self.error = Some("Too long to paste here: 40,000 characters at most".into());
+            cx.notify();
+            return;
+        }
+        self.error = None;
+        self.add_file(text_file(self.files().len() + 1, text.into()), cx);
     }
 
     fn add_file(&mut self, file: Attachment, cx: &mut Context<Self>) {
@@ -1796,6 +1836,47 @@ mod tests {
         assert_eq!(post_text(&sent), "\u{1F4CE} pasted-image-2.png");
         assert!(w.read_with(cx, |r, _| r.files().is_empty()).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MB-1225: core takes 40,000 characters. A longer paste is a .txt beside your words, whole; one that fits is typed.
+    #[gpui::test]
+    fn a_paste_too_long_for_a_post_goes_as_a_text_file(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("ch_30001"));
+        cx.simulate_input("@kestrel summarise ");
+        let paste = |cx: &mut VisualTestContext, s: &str| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(s.into()));
+            cx.simulate_keystrokes("cmd-v");
+        };
+        paste(cx, "this");
+        assert_eq!(view.read_with(cx, |r, cx| r.text(cx)), "@kestrel summarise this");
+        let long = "é line\n".repeat(6_000);
+        paste(cx, &long);
+        assert_eq!(view.read_with(cx, |r, cx| r.text(cx)), "@kestrel summarise this", "your words stay as they are");
+        let file = view.read_with(cx, |r, _| r.files()[0].file.clone());
+        assert_eq!((file.name.as_str(), file.mime.as_str(), file.bytes), ("pasted-text-1.txt", "text/plain", long.len()));
+        assert!(matches!(&file.source, Source::Bytes(b) if b[..] == *long.as_bytes()), "every character, unchanged");
+        view.update(cx, |r, cx| r.send(cx));
+        let sent = board.borrow().posts("ch_30001").pop().unwrap();
+        // a secret's value is never put in a file
+        cx.simulate_input("/secrets add KEY ");
+        paste(cx, &long);
+        assert!(view.read_with(cx, |r, _| r.files().is_empty() && r.error().is_some_and(|e| e.starts_with("Too long"))));
+        assert!(post_text(&sent).contains("@kestrel summarise this") && post_text(&sent).contains("pasted-text-1.txt"));
+    }
+
+    /// A draft already over the limit goes as a file on Return, and whoever it mentions still hears of it.
+    #[gpui::test]
+    fn a_draft_too_long_for_a_post_goes_as_a_text_file(cx: &mut TestAppContext) {
+        let (w, board) = setup(cx);
+        open(&w, cx, Target::thread("ch_30001"));
+        let fits = "x".repeat(TEXT_MAX);
+        w.update(cx, |r, _, cx| r.send_text(&fits, cx)).unwrap();
+        assert_eq!(post_text(&board.borrow().posts("ch_30001").pop().unwrap()), fits, "at the limit it's still words");
+        w.update(cx, |r, _, cx| r.send_text(&format!("@kestrel, read this\n{fits}\n@kestrel @wren"), cx)).unwrap();
+        let sent = post_text(&board.borrow().posts("ch_30001").pop().unwrap());
+        assert!(sent.starts_with("@kestrel @wren") && sent.contains("pasted-text-1.txt"), "{sent:.80}");
+        assert_eq!(text(&w, cx), "");
     }
 
     #[gpui::test]

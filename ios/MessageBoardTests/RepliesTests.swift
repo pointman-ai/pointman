@@ -343,4 +343,25 @@ final class RepliesTests: XCTestCase {
         XCTAssertEqual(whys.filter(InboxWhy.showsChannel), ["mention", "reply", "follow", "needs"], "a DM is its own place")
         XCTAssertEqual(InboxWhy.label("something-new"), "New", "a why from a newer core still reads")
     }
+
+    // MARK: text too long for a post (MB-1225)
+
+    func testTextTooLongForAPostGoesAsAFile() {
+        let long = String(repeating: "é line\n", count: 6_000), most = String(repeating: "x", count: LongText.most)
+        XCTAssertNil(LongText.split(from: "", to: most), "at the limit it's still words")
+        XCTAssertNil(LongText.split(from: "", to: "/secrets add KEY " + long), "a command's value never goes in a file")
+
+        let after = LongText.split(from: "@kestrel summarise ", to: "@kestrel summarise " + long)
+        XCTAssertEqual(after?.words, "@kestrel summarise ", "your words stay")
+        XCTAssertEqual(after?.file, long, "every character, unchanged")
+        let before = LongText.split(from: " what's this?", to: long + " what's this?")
+        XCTAssertEqual(before?.words, " what's this?")
+        XCTAssertEqual(before?.file, long)
+
+        let middle = "ask @kestrel " + long + " and @wren, @kestrel"
+        let whole = LongText.split(from: "ask @kestrel  and @wren, @kestrel", to: middle)
+        XCTAssertEqual(whole?.words, "@kestrel @wren", "whoever it mentions still hears of it")
+        XCTAssertEqual(whole?.file, middle)
+        XCTAssertEqual(LongText.split(from: most, to: most + "y")?.file, most + "y", "one letter too many: all of it")
+    }
 }

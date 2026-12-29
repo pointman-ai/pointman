@@ -932,6 +932,11 @@ struct Composer: View {
             picks = []
             for item in items { Uploader.start(item, api: api, into: $pending) }
         }
+        .onChange(of: text) { was, now in
+            guard let api = model.api, let split = LongText.split(from: was, to: now) else { return }
+            text = split.words
+            Uploader.start(text: split.file, api: api, into: $pending)
+        }
         .onChange(of: focused) { _, now in
             clipboardImage = UIPasteboard.general.hasImages
             if now { onFocus() }
