@@ -91,6 +91,8 @@ pub struct TextInput {
     pass_keys: bool,
     /// where ⌘V looks for files first (`pasteboard::file_paths`), for a box that takes them
     file_paste: Option<fn() -> Vec<std::path::PathBuf>>,
+    /// the most characters ⌘V may leave here: a paste past it goes to the box's owner whole (`PastedLong`)
+    paste_limit: Option<usize>,
     /// no box of its own (`plain`)
     plain: bool,
     /// the prompt's colour, where it isn't the theme's tertiary (`prompt`)
@@ -133,11 +135,14 @@ pub struct Escaped;
 pub struct PastedImage(pub Image);
 /// Files ⌘V found (copied in Finder), in a box that takes them (`set_file_paste`): nothing was typed.
 pub struct PastedFiles(pub Vec<std::path::PathBuf>);
+/// Text ⌘V found that would take the box past its `set_paste_limit`: nothing was typed.
+pub struct PastedLong(pub String);
 impl gpui::EventEmitter<MenuKey> for TextInput {}
 impl gpui::EventEmitter<Changed> for TextInput {}
 impl gpui::EventEmitter<Escaped> for TextInput {}
 impl gpui::EventEmitter<PastedImage> for TextInput {}
 impl gpui::EventEmitter<PastedFiles> for TextInput {}
+impl gpui::EventEmitter<PastedLong> for TextInput {}
 
 impl TextInput {
     #[track_caller]
@@ -152,7 +157,7 @@ impl TextInput {
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, last_clip: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None, plain: false, prompt: None, masked: false, born,
+            file_paste: None, paste_limit: None, plain: false, prompt: None, masked: false, born,
         }
     }
 
@@ -226,6 +231,11 @@ impl TextInput {
     pub fn set_placeholder(&mut self, text: &str, cx: &mut Context<Self>) {
         self.placeholder = text.to_string().into();
         cx.notify();
+    }
+
+    /// MB-1225: a paste that would leave more than `limit` characters here is its owner's to take (`PastedLong`).
+    pub fn set_paste_limit(&mut self, limit: usize) {
+        self.paste_limit = Some(limit);
     }
 
     /// While a list of suggestions shows, ↑ ↓ Tab Return and Esc go to it (as `MenuKey` events).
@@ -487,6 +497,11 @@ impl TextInput {
         let Some(item) = cx.read_from_clipboard() else { return };
         if let Some(text) = item.text() {
             let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.replace("\r\n", " ").replace(['\r', '\n'], " ") };
+            let stays = self.content.chars().count() - self.content[self.selected_range.clone()].chars().count();
+            if self.paste_limit.is_some_and(|most| stays + text.chars().count() > most) {
+                cx.emit(PastedLong(text));
+                return;
+            }
             self.replace_text_in_range(None, &text, window, cx);
         } else if self.multiline {
             for e in item.entries() {

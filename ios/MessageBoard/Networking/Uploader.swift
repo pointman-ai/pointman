@@ -22,6 +22,34 @@ enum UploadError: LocalizedError {
     var errorDescription: String? { "Couldn't read that file from the photo library." }
 }
 
+/// Text longer than a post holds goes as a file beside it (MB-1225).
+enum LongText {
+    /// The most characters core takes in a post's text (post_create.rs's TEXT_MAX), counted as it counts them.
+    static let most = 40_000
+
+    /// What stays in the box and what becomes a file, when typing or pasting took it from `old` to `new`: nil while it
+    /// fits, and for a command, whose value may be a secret. Text pasted before or after your words leaves them there;
+    /// anything else goes whole, with whoever it mentions still in the box, so they hear of it.
+    static func split(from old: String, to new: String) -> (words: String, file: String)? {
+        guard new.utf8.count > most else { return nil }
+        let (was, now) = (Array(old.unicodeScalars), Array(new.unicodeScalars))
+        guard now.count > most, new.first(where: { !$0.isWhitespace }) != "/" else { return nil }
+        let added = now.count - was.count
+        if !was.isEmpty, added > 1_000 {
+            func text(_ s: ArraySlice<Unicode.Scalar>) -> String {
+                var view = String.UnicodeScalarView()
+                view.append(contentsOf: s)
+                return String(view)
+            }
+            if now.starts(with: was) { return (old, text(now[was.count...])) }
+            if now[added...].elementsEqual(was) { return (old, text(now[..<added])) }
+        }
+        var seen: [String] = []
+        for m in new.matches(of: /(?:^|\s)(@[A-Za-z0-9_\-]+)/) where !seen.contains(String(m.1)) { seen.append(String(m.1)) }
+        return (seen.joined(separator: " "), new)
+    }
+}
+
 /// Photos and videos picked in the composer become board attachments: resized
 /// or re-encoded on the phone, uploaded, then registered as an asset.
 @MainActor
@@ -62,6 +90,28 @@ enum Uploader {
             upload.task = Task {
                 do {
                     upload.result = try await image(data, api: api, upload: upload)
+                } catch {
+                    upload.error = LoadFailure(error).message
+                }
+            }
+        }
+        upload.restart?()
+    }
+
+    /// Text too long for a post (LongText), as a .txt beside it: every character, unchanged.
+    static func start(text: String, api: API, into pending: Binding<[PendingUpload]>) {
+        let name = "pasted-text-\(pending.wrappedValue.count + 1).txt"
+        let upload = PendingUpload(name: name, kind: "document")
+        pending.wrappedValue.append(upload)
+        upload.restart = {
+            upload.task = Task {
+                do {
+                    let data = Data(text.utf8)
+                    let sha = try await api.upload(data, mime: "text/plain") { p in Task { @MainActor in upload.progress = p * 0.9 } }
+                    upload.result = try await api.createAttachment(name: name, kind: "document", files: [
+                        FileBody(role: "document", sha256: sha, name: name, mime: "text/plain", size: data.count,
+                                 width: nil, height: nil, duration: nil),
+                    ])
                 } catch {
                     upload.error = LoadFailure(error).message
                 }
