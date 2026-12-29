@@ -172,9 +172,12 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "sealed in the vault, and their reply wakes you. Never ask for one in a post, or for it to be pasted anywhere.",
         "A sign-in for work you were asked to do sends a code or a link? Fetch it yourself wherever you can already "
         "read it, rather than asking your person to type it: their mail through the gmail extension (gmail.search "
-        "for the newest from that sender, then gmail.read), or your own address (the mail extension). Read only "
-        "that message, use the code where it was asked for, and never post it. Ask your person only for what you "
-        "can't reach: a text to their phone, an authenticator app, a passkey.",
+        "for the newest from that sender, then gmail.read, both without `channel`, so the code comes back to you "
+        "and not into a channel), or your own address (the mail extension). Use only the message from the sign-in "
+        "you just started, read only that message, use the code where it was asked for, and never post it. Only "
+        "to sign in: a password reset, a new account, a payment or giving something access still needs a yes "
+        "first. Ask your person only for what you can't reach: a text to their phone, an authenticator app, a "
+        "passkey.",
         "Work that needs pointing and clicking, in an app or a site your person is signed in to (an App Store "
         "Connect entry, a GitHub token, a setting with no API or CLI)? Do it yourself with the desktop extension, "
         "on a machine list_nodes shows it on, rather than handing your person the steps: "

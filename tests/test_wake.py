@@ -305,3 +305,5 @@ def test_a_sign_ins_code_is_fetched_by_the_agent_where_it_can_read_it():
     rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "sends a code or a link" in line)
     assert "Fetch it yourself" in rule and "gmail.search" in rule and "never post it" in rule
     assert "Ask your person only for what you can't reach" in rule
+    assert "without `channel`" in rule and "the sign-in you just started" in rule
+    assert "a password reset, a new account, a payment or giving something access still needs a yes" in rule
