@@ -73,6 +73,7 @@ impl Render for Root {
                     })))
                     .child(div().text_xs().text_color(p.dim).child(format!("⌘K pings: {}", self.pings))),
             )
+            .child(next_terminal::sweep())
             .child(div().flex_1().p(rems(0.5)).child(self.pane.clone()))
             .when(self.overlay, |d| {
                 d.child(
@@ -568,6 +569,44 @@ mod selftest {
                 format!("hit {hit}, phase {phase:?}, first line {:?}, first responder {}", text.lines().next().unwrap_or(""), ns.responder()),
             );
         }
+
+        // 11b. an agent's shell (MB-1235): Take back clicked: the agent's out and
+        // the terminal has the keys, so what's typed next goes in it
+        let local = {
+            let board = next_board::fixture();
+            let mut t = board.borrow().terminals().into_iter().find(|t| t.id == "term_11").unwrap();
+            t.kind = next_board::pb::terminal::Kind::KIND_SHELL.into();
+            let shell = cx.update(|cx| cx.new(|cx| TerminalPane::new(board, t, cx))).unwrap();
+            let swapped = shell.clone();
+            cx.update(|cx| root.update(cx, |r, cx| { cx.notify(); std::mem::replace(&mut r.pane, swapped) })).map(|old| (old, shell)).unwrap()
+        };
+        let (old, shell) = local;
+        wait(500).await;
+        on(cx, any, |w, cx| w.focus(&shell.focus_handle(cx)));
+        cx.update(|cx| shell.update(cx, |p, cx| p.hand_to("@velocity", next_board::DriverMode::Type, cx))).unwrap();
+        wait(500).await;
+        let screen = |cx: &mut AsyncApp| cx.update(|cx| shell.read(cx).host().map(|h| h.screen_text()).unwrap_or_default()).unwrap();
+        ns.type_text("qqone");
+        wait(300).await;
+        let (with_agent, keys0) = (screen(cx).contains("qqone"), ns.responder());
+        let b = cx.update(|cx| shell.read(cx).tracked(next_terminal::A_TAKE_BACK)).unwrap().expect("the strip");
+        let hit = ns.click(f32::from(b.center().x), f32::from(b.center().y));
+        wait(500).await;
+        let out = cx.update(|cx| shell.read(cx).driver().is_none()).unwrap();
+        let keys1 = ns.responder();
+        ns.type_text("qqtwo");
+        wait(300).await;
+        let after = screen(cx).contains("qqtwo");
+        c.check(
+            "you type in an agent's shell, and go on typing once Take back is clicked",
+            with_agent && out && after,
+            format!("typed with the agent in {with_agent} ({keys0}); Take back hit {hit}, taken back {out}; typed after {after} ({keys1})"),
+        );
+        cx.update(|cx| root.update(cx, |r, cx| { r.pane = old; cx.notify() })).unwrap();
+        drop(shell);
+        wait(300).await;
+        on(cx, any, |w, cx| w.focus(&pane.focus_handle(cx)));
+        wait(300).await;
 
         // 12. Done while the terminal has the keys: its view leaves the window, and GPUI's view has the keys again (AppKit
         // would leave them with the window itself, and no key would reach the app till it's reopened); a click on the
