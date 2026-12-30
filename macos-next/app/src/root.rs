@@ -3070,6 +3070,9 @@ impl Render for Root {
                 shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
+        if self.welcome {
+            shown.truncate(1);
+        }
         a11y::show_only(cx, self.window_id, &shown);
         self.scope_thread_panels(cx);
         // the keys moved between the sidebar, the list and the posts while GPUI's focus stayed on the window's handle:

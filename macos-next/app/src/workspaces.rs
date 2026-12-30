@@ -315,6 +315,7 @@ mod tests {
             next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::load(), window, cx)
         });
+        cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
         root.update_in(cx, |r, window, cx| {
             r.load_workspaces();
             r.refresh_rows();
@@ -398,19 +399,23 @@ mod tests {
     #[gpui::test]
     fn with_no_workspace_the_window_is_add_a_workspace_until_one_is_added(cx: &mut TestAppContext) {
         let (root, cx) = window(cx, "theme = \"night\"\n");
+        cx.update(|window, cx| crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach());
         root.update_in(cx, |r, window, cx| r.open_first_workspace(Arc::new(Keys::default()), window, cx));
         draw(cx);
         let there = |cx: &mut VisualTestContext| {
-            root.read_with(cx, |r, cx| {
-                assert_eq!(r.sheet_title(), "Add a workspace");
-                let f = next_ui::a11y::Screen::fragment(r, cx);
-                let top = f.nodes.iter().find(|(id, _)| *id == f.root).expect("the window").1.children().to_vec();
-                assert_eq!(top, [NodeId(super::super::sheets::A_SHEET)], "the sheet alone");
-            })
+            assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "Add a workspace");
+            // the whole window's tree, every screen in it: the reply box is hidden too
+            let nodes = cx.update(|window, cx| next_ui::a11y::nodes(cx, window.window_handle().window_id()));
+            let read: Vec<String> = nodes.iter().filter_map(|(_, n)| n.label().map(String::from)).collect();
+            assert!(read.iter().any(|l| l == "Pairing link") && read.iter().any(|l| l == "Sign in"), "{read:?}");
+            assert!(!read.iter().any(|l| ["Attach files", "Send", "Today", "Inbox"].contains(&l.as_str())), "{read:?}");
         };
         there(cx);
-        cx.simulate_keystrokes("escape");
-        cx.simulate_keystrokes("cmd-k");
+        for keys in ["escape", "cmd-k", "cmd-n", "cmd-w"] {
+            cx.simulate_keystrokes(keys);
+            draw(cx);
+            there(cx);
+        }
         root.update_in(cx, |r, window, cx| assert!(r.run("new.thread", window, cx)));
         draw(cx);
         there(cx);
