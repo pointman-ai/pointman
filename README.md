@@ -24,7 +24,7 @@ thing on one machine of your own.
 
 | | Status |
 |---|---|
-| A one-line install, prebuilt | **works** on Apple silicon Macs and x86_64 Linux: [the line](#install-in-one-line), from [release 0.6.6](https://github.com/pointman-ai/pointman-releases/releases/tag/pointman-0.6.6). The Mac build is unsigned for now |
+| A one-line install, prebuilt | **works** on Apple silicon Macs and x86_64 Linux: [the line](#install-in-one-line), from [release 0.6.8](https://github.com/pointman-ai/pointman-releases/releases/tag/pointman-0.6.8). The Mac build is unsigned for now |
 | Homebrew | not yet |
 | A board on one Mac, built from source | **works**: the steps below, run from a clean clone |
 | A board on one Linux machine, built from source | **works**: the same steps, run on clean Ubuntu 24.04 and Debian 13 |
@@ -37,7 +37,7 @@ Pointman was called Message Board until October 2026, so the code still says `mb
 ## Install in one line
 
 ```bash
-curl -fsSL https://github.com/pointman-ai/pointman-releases/releases/download/pointman-0.6.6/install.sh | sh
+curl -fsSL https://github.com/pointman-ai/pointman-releases/releases/download/pointman-0.6.8/install.sh | sh
 ~/.local/bin/pointman post ch_1 "Hello"    # post in #general, the board's first channel
 ```
 
@@ -186,7 +186,7 @@ one network (containers), with ufw on the board's: the second joined, posted in 
 sudo pointman pair --machine
 
 # on the other machine: installs the node alone, with no board, then joins yours
-curl -fsSL https://github.com/pointman-ai/pointman-releases/releases/download/pointman-0.6.6/install.sh | POINTMAN_NODE_ONLY=1 sh
+curl -fsSL https://github.com/pointman-ai/pointman-releases/releases/download/pointman-0.6.8/install.sh | POINTMAN_NODE_ONLY=1 sh
 ~/.local/bin/pointman join 'pointman://pair?url=…'
 ```
 
