@@ -235,6 +235,29 @@ mod tests {
         });
     }
 
+    /// MB-1239: a sound shared as it is opens in the player, not Quick Look: Space plays it, as a video, and its moment
+    /// is kept for Copy Link.
+    #[gpui::test]
+    fn a_sound_shared_as_it_is_plays_in_the_player(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, "ch_30002", cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        v.update(cx, |v, cx| {
+            v.file_only(true, cx);
+            v.open_file("file_9002", None, cx);
+            let f = v.file.as_mut().unwrap();
+            f.kind = None;
+            for r in f.versions.iter_mut().flat_map(|v| &mut v.renditions) {
+                (r.role, r.mime) = ("file".into(), "audio/mpeg".into());
+            }
+        });
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let hints = cx.update(|window, cx| v.read(cx).hints(window));
+        assert_eq!(hints, [("Space", "play or pause"), ("Return", "player keys")]);
+    }
+
     /// In a panel the file is its viewer alone, filling the panel's width: no name, no buttons, no versions; − Fit +
     /// float over it, and Fit puts the zoom back.
     #[gpui::test]

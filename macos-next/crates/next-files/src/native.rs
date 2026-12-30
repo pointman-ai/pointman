@@ -1,4 +1,4 @@
-//! Mac views inside the GPUI window: a video in AVKit's player, a PDF in PDFKit's view, anything else in Quick Look's.
+//! Mac views inside the GPUI window: a video or a sound in AVKit's player, a PDF in PDFKit's view, anything else in Quick Look's.
 //!
 //! GPUI draws into one NSView; these are subviews of it, kept at a GPUI element's bounds (VEL-29's risk check 1,
 //! spike/vel29-risks on branch vel29/risks). `slot(id, content)` is that element: a canvas that, as it paints, puts the
@@ -42,6 +42,7 @@ use gpui::{IntoElement, RenderImage, Window, canvas, prelude::*};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     Video(PathBuf),
+    Audio(PathBuf),
     Pdf(PathBuf),
     QuickLook(PathBuf),
 }
@@ -49,7 +50,7 @@ pub enum Content {
 impl Content {
     pub fn path(&self) -> &Path {
         match self {
-            Content::Video(p) | Content::Pdf(p) | Content::QuickLook(p) => p,
+            Content::Video(p) | Content::Audio(p) | Content::Pdf(p) | Content::QuickLook(p) => p,
         }
     }
 }
@@ -1221,6 +1222,15 @@ mod imp {
                 v.setControlsStyle(AVPlayerViewControlsStyle::Floating);
                 v.setShowsFullScreenToggleButton(true);
                 (Retained::into_super(v.clone()), Some(player), None, Some(v))
+            },
+            // MB-1239: its bar always shows the time played and the length (Quick Look's shows neither on a dark window)
+            Content::Audio(p) => unsafe {
+                let v = AVPlayerView::initWithFrame(m.alloc(), f);
+                let player = AVPlayer::playerWithURL(&url(p), m);
+                player.setMuted(MUTED.with(|m| m.get()));
+                v.setPlayer(Some(&player));
+                v.setControlsStyle(AVPlayerViewControlsStyle::Inline);
+                (Retained::into_super(v), Some(player), None, None)
             },
             Content::Pdf(p) => unsafe {
                 let v = PDFView::initWithFrame(m.alloc(), f);
