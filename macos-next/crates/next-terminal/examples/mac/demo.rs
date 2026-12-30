@@ -572,7 +572,7 @@ mod selftest {
 
         // 11b. an agent's shell (MB-1235): Take back clicked: the agent's out and
         // the terminal has the keys, so what's typed next goes in it
-        let local = {
+        let (old, shell) = {
             let board = next_board::fixture();
             let mut t = board.borrow().terminals().into_iter().find(|t| t.id == "term_11").unwrap();
             t.kind = next_board::pb::terminal::Kind::KIND_SHELL.into();
@@ -580,7 +580,6 @@ mod selftest {
             let swapped = shell.clone();
             cx.update(|cx| root.update(cx, |r, cx| { cx.notify(); std::mem::replace(&mut r.pane, swapped) })).map(|old| (old, shell)).unwrap()
         };
-        let (old, shell) = local;
         wait(500).await;
         on(cx, any, |w, cx| w.focus(&shell.focus_handle(cx)));
         cx.update(|cx| shell.update(cx, |p, cx| p.hand_to("@velocity", next_board::DriverMode::Type, cx))).unwrap();
