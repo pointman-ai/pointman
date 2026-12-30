@@ -430,6 +430,44 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening 192.168.1.20\u{2026}");
     }
 
+    /// With no workspace, ⌘Q still quits; Settings…, Check for Updates… and About do nothing, and the link can still be typed.
+    #[gpui::test]
+    fn with_no_workspace_quit_works_and_the_app_menus_rest_does_nothing(cx: &mut TestAppContext) {
+        use crate::menus::{About, Quit, Run};
+        let (root, cx) = window(cx, "theme = \"night\"\n");
+        let quits = Rc::new(RefCell::new(0));
+        let counted = quits.clone();
+        cx.update(|window, cx| {
+            // main.rs's own handler calls `cx.quit()`
+            cx.on_action(move |_: &Quit, _| *counted.borrow_mut() += 1);
+            crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
+        });
+        root.update_in(cx, |r, window, cx| {
+            r.open_first_workspace(Arc::new(Keys::default()), window, cx);
+            r.install_menus(cx);
+        });
+        draw(cx);
+        let windows = cx.update(|_, cx| cx.windows().len());
+        for key in ["cmd-,", "ctrl-cmd-u"] {
+            cx.simulate_keystrokes(key);
+            draw(cx);
+        }
+        cx.dispatch_action(Run { id: "settings.open".into() });
+        cx.dispatch_action(Run { id: "app.check_updates".into() });
+        cx.dispatch_action(About);
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), windows, "no Settings window");
+        assert!(root.read_with(cx, |r, _| r.update_shown.is_none()), "no update prompt over the sheet");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "Add a workspace");
+        cx.simulate_input("pointman://pair");
+        draw(cx);
+        let typed = cx.update(|window, cx| next_ui::a11y::nodes(cx, window.window_handle().window_id()));
+        assert!(typed.iter().any(|(_, n)| n.label() == Some("Pairing link") && n.value() == Some("pointman://pair")), "the sheet still takes the link");
+        assert_eq!(*quits.borrow(), 0);
+        cx.simulate_keystrokes("cmd-q");
+        assert_eq!(*quits.borrow(), 1, "\u{2318}Q reaches Quit");
+    }
+
     /// With a file attached and not sent, a switch says so and waits for Switch; nothing's written before.
     #[gpui::test]
     fn a_switch_says_what_it_loses_before_it_does_it(cx: &mut TestAppContext) {
