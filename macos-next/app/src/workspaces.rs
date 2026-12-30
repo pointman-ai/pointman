@@ -177,7 +177,13 @@ impl Root {
 
     /// Signed in with a link for any board (sheets.rs): in the list, the sheet gone, then switched to as from the menu.
     pub(super) fn workspace_added(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let first = self.workspaces.current.is_none();
         self.edit_workspaces(|t| ws::added(t, url)).map_err(|e| format!("Signed in, but it couldn't be added: {e}"))?;
+        // the first (MB-1230): the app opens again on it, the sheet staying until it does
+        if first {
+            self.reopen(cx);
+            return Ok(());
+        }
         self.close_sheet(window, cx);
         let at = self.workspaces.find(url);
         if at == self.workspaces.current {
@@ -385,6 +391,38 @@ mod tests {
         signed_in(cx, "https://192.168.1.20:8443");
         let w = kept();
         assert_eq!((w.list.len(), w.current, w.folder().as_deref()), (2, Some(1), Some("192.168.1.20")));
+    }
+
+    /// MB-1230: with no workspace yet, Add a Workspace has the window: Esc, a ⌘ key and a menu's item leave it there, the
+    /// tree has nothing else, and the first board added is the one that opens next, with every write allowed.
+    #[gpui::test]
+    fn with_no_workspace_the_window_is_add_a_workspace_until_one_is_added(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, "theme = \"night\"\n");
+        root.update_in(cx, |r, window, cx| r.open_first_workspace(Arc::new(Keys::default()), window, cx));
+        draw(cx);
+        let there = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                assert_eq!(r.sheet_title(), "Add a workspace");
+                let f = next_ui::a11y::Screen::fragment(r, cx);
+                let top = f.nodes.iter().find(|(id, _)| *id == f.root).expect("the window").1.children().to_vec();
+                assert_eq!(top, [NodeId(super::super::sheets::A_SHEET)], "the sheet alone");
+            })
+        };
+        there(cx);
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("cmd-k");
+        root.update_in(cx, |r, window, cx| assert!(r.run("new.thread", window, cx)));
+        draw(cx);
+        there(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet_cancel_label().is_none()), "nothing to cancel to");
+
+        root.update_in(cx, |r, window, cx| {
+            r.sheet.as_mut().unwrap().sign_in.as_mut().unwrap().board = "https://192.168.1.20:8443".into();
+            r.signed_in(Ok(()), window, cx);
+        });
+        let s = Settings::load();
+        assert_eq!((s.board_url.as_deref(), s.board_writes.as_deref()), (Some("https://192.168.1.20:8443"), Some("all")));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening 192.168.1.20\u{2026}");
     }
 
     /// With a file attached and not sent, a switch says so and waits for Switch; nothing's written before.

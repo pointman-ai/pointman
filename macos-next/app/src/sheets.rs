@@ -536,6 +536,12 @@ impl Root {
         }
     }
 
+    /// A Mac with no workspace yet (MB-1230): Add a Workspace, alone in the window until one is added.
+    pub fn open_first_workspace(&mut self, here: Arc<dyn sign_in::Here>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_add_workspace(here, window, cx);
+        self.welcome = true;
+    }
+
     /// Where the sign-in sheet's link comes from: its board's, or any's.
     fn sign_in_where(&self) -> &'static str {
         match self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()) {
@@ -758,6 +764,13 @@ impl Root {
     /// done (Done), or one that goes because the app went to the background, leaves its card as it is. A command's form
     /// with something typed stays at the first Esc, its hint saying a second discards it; typing puts it back.
     pub fn dismiss_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // the first workspace's stays: there's nothing behind it. A claim waiting for the Mac stops, and says so
+        if self.welcome {
+            if let Some(i) = self.sheet.as_mut().and_then(|s| s.sign_in.as_mut()).filter(|i| i.allow.is_some()) {
+                std::mem::take(&mut i.stop).store(true, Ordering::Relaxed);
+            }
+            return;
+        }
         let card = self.sheet.as_ref().filter(|s| s.kind == Kind::Credential && s.saved.is_none()).and_then(|s| s.secret.as_ref()?.post.clone());
         if card.is_some() && !self.discard_armed(cx) {
             let now = self.sheet_hash(cx);
@@ -1056,6 +1069,9 @@ impl Root {
     pub(crate) fn sheet_cancel_label(&self) -> Option<&'static str> {
         let s = self.sheet.as_ref()?;
         if s.kind == Kind::Credential && s.saved.is_some() {
+            return None;
+        }
+        if self.welcome && s.sign_in.as_ref().is_none_or(|i| i.allow.is_none()) {
             return None;
         }
         if matches!(s.kind, Kind::Machine | Kind::Credential) {
@@ -1612,6 +1628,7 @@ impl Root {
             Kind::SignIn if self.sign_in_note() == Some(SIGNED_IN) => "esc close",
             // a new key asked about: Return trusts it, as the button says
             Kind::SignIn if s.sign_in.as_ref().is_some_and(|i| i.new_key.is_some()) => "\u{2318}V paste \u{b7} \u{21B5} trust \u{b7} esc later",
+            Kind::SignIn if self.welcome => "\u{2318}V paste \u{b7} \u{21B5} sign in",
             Kind::SignIn => "\u{2318}V paste \u{b7} \u{21B5} sign in \u{b7} esc later",
             // MB-1190: a command's form Esc'd once with something typed
             Kind::Credential if self.discard_armed(cx) => DISCARD_HINT,
@@ -1647,7 +1664,7 @@ impl Root {
             })
             .child(body.child(buttons));
         // modal, as Swift's sheets are: a click beside it reaches nothing under it
-        Some(over_window(&p, sheet).id("sheet-backdrop").occlude().into_any_element())
+        Some(over_window(&p, sheet).when(self.welcome, |d| d.bg(p.top)).id("sheet-backdrop").occlude().into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its fields (the one with the keys has the focus), core's refusal,

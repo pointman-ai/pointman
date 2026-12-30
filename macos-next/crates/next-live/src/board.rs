@@ -61,7 +61,7 @@ pub(crate) fn live(url: &str, token: &str, writes: &Writes, refresh: Option<poin
 
 /// `board` as the app has it, with its status line.
 pub(crate) fn launch(board: LiveBoard, url: &str, writes: &Writes) -> Launch {
-    Launch { board: Rc::new(RefCell::new(board)), status: Some(status(url, writes)), test_board: None, sign_in: None }
+    Launch { board: Rc::new(RefCell::new(board)), status: Some(status(url, writes)), test_board: None, sign_in: None, add: false }
 }
 
 /// The board itself: its client held to `writes` before it makes a single call, and the board to the same.

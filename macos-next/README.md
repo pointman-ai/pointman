@@ -21,3 +21,4 @@ Build (one target folder for every worktree, through the Air's lock):
     export CARGO_HOME=$HOME/lane/cargo RUSTUP_HOME=$HOME/lane/rustup CARGO_TARGET_DIR=$HOME/lane/target-next
     sh ~/lane/heavy.sh run <handle> "<job>" -- cargo test --workspace
     cargo run -p next-example --example demo-example
+    POINTMAN_NEXT_FIXTURE=sample cargo run -p pointman-next   # the app on sample data; unset, with no board set, it's Add a Workspace

@@ -157,9 +157,10 @@ fn edit(text: &str, change: impl FnOnce(&mut Workspaces) -> Result<(), String>) 
 
 /// `text` with the workspace at `url` in its list, not opened (unless none is). One it has already keeps its place, its
 /// name and its writes, at this address from now on. A new one may write everything only where the open one may: a
-/// thread's id is that board's alone.
+/// thread's id is that board's alone. The first (MB-1230) may write everything, unless `[board] writes` says less.
 pub fn added(text: &str, url: &str) -> Result<String, String> {
     let h = crate::sign_in::address(url)?;
+    let said = text.parse::<DocumentMut>().ok().and_then(|d| Some(d.get("board")?.as_table_like()?.get("writes")?.as_str()?.to_string()));
     edit(text, |w| {
         let at = match w.find(url) {
             Some(at) => {
@@ -167,7 +168,10 @@ pub fn added(text: &str, url: &str) -> Result<String, String> {
                 at
             }
             None => {
-                let writes = w.current().and_then(|c| c.writes.clone()).filter(|w| w == "all");
+                let writes = match w.current() {
+                    Some(c) => c.writes.clone().filter(|w| w == "all"),
+                    None => said.or(Some("all".into())),
+                };
                 w.list.push(Workspace::at(url, writes));
                 w.list.len() - 1
             }
@@ -266,6 +270,15 @@ mod tests {
         assert_eq!(Workspaces::read(&both(&all, LAN)).current().unwrap().writes.as_deref(), Some("all"));
         let read_only = ONE.replace("writes = \"ch_42\"\n", "");
         assert_eq!(Workspaces::read(&both(&read_only, LAN)).current().unwrap().writes, None);
+    }
+
+    #[test]
+    fn the_first_one_added_opens_and_writes_everything_unless_the_file_says_less() {
+        let w = Workspaces::read(&added("theme = \"day\"\n", LAN).unwrap());
+        assert_eq!((urls(&w), w.current, w.folder()), (vec![LAN], Some(0), None));
+        assert_eq!(w.current().unwrap().writes.as_deref(), Some("all"));
+        let w = Workspaces::read(&added("[board]\nwrites = \"ch_42\"\n", LAN).unwrap());
+        assert_eq!(w.current().unwrap().writes.as_deref(), Some("ch_42"));
     }
 
     #[test]
