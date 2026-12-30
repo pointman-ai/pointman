@@ -1742,15 +1742,17 @@ impl Waker {
         // one at a time per agent through to its run's start, as a wake; and one run per agent (pick 6)
         let lock = self.wake_lock(&handle);
         let _one = lock.lock().await;
-        if let Some(run) = self.runs.has(&handle) {
-            return Err(format!("@{handle} has run {run} going: it can join once that ends"));
-        }
+        // core is asked even with a run going here: its refusal is what has the agent join once that ends (VOICE-39)
         let answer = self.live_run(&handle, &j).await?;
         let voice = answer["voice"].as_str().filter(|v| !v.is_empty()).map(str::to_string);
         let voice_speed = answer["voice_speed"].as_f64();
         let wake = parse_live(&answer)?;
         let run_id = wake.run_id;
-        match self.start_live(wake, &j, out).await {
+        let started = match self.runs.has(&handle) {
+            Some(run) => Err(format!("@{handle} has run {run} going: it can join once that ends")),
+            None => self.start_live(wake, &j, out).await,
+        };
+        match started {
             Ok(()) => {
                 Ok(AgentsJoinResponse { live: wire::run_id(run_id).into(), voice, voice_speed, ..Default::default() })
             }
