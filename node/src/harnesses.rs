@@ -39,8 +39,9 @@ pub enum Source {
     /// ~/.local/bin/claude, and updating itself
     Native,
     /// the vendor's release binary on GitHub, checked against the sha-256 GitHub gives it, as the node's own copy: the
-    /// latest release of `repo`, its `asset` with `{triple}` for this machine; `maker` says whose it is
-    Release { repo: &'static str, asset: &'static str, maker: &'static str },
+    /// latest release of `repo`, its `asset` with `{triple}` for this machine; `maker` says whose it is. `helpers` are
+    /// more assets of the same release, each a program the first one runs, with where it looks for it from its own folder
+    Release { repo: &'static str, asset: &'static str, helpers: &'static [Helper], maker: &'static str },
     /// npm's package, installed with the node's own Node.js, as the node's own copy
     Npm { package: &'static str },
     /// a download, `{platform}` in its url for this machine's, checked against the sha-256 given for that platform
@@ -50,6 +51,14 @@ pub enum Source {
     /// its maker's update manifest (Antigravity CLI's): `url`, `{goplatform}` in it for this machine's, answers
     /// `{version, url, sha512}`, a .tar.gz checked against that sha-512, with its program `asset` in it
     Updater { url: &'static str, asset: &'static str },
+}
+
+/// A program a release's program runs: its `asset`, kept at `to` beside it; `linux` for one only Linux builds have.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Helper {
+    pub asset: &'static str,
+    pub to: &'static str,
+    pub linux: bool,
 }
 
 /// A coding harness: its name (the agent type), npm's package for it (its version's source for health and the
@@ -493,7 +502,7 @@ fn install_locked(search: &Search, c: &Harness, machine: &str) -> Result<String,
     }
     let said = match c.source {
         Source::Native => native(search, c, machine),
-        Source::Release { repo, asset, maker } => release(search, c, (repo, asset, maker), machine),
+        Source::Release { repo, asset, helpers, maker } => release(search, c, (repo, asset, helpers, maker), machine),
         Source::Npm { package } => npm(search, c, package, machine),
         Source::Binary { url, sha256 } => download(search, c, url, sha256, machine),
         Source::Pypi { package } => pypi(search, c, package, machine),
@@ -549,11 +558,12 @@ fn native(search: &Search, c: &Harness, machine: &str) -> Result<String, String>
 }
 
 /// A release binary from GitHub (Codex CLI's): the latest release's asset (`codex-<triple>.tar.gz`), checked against
-/// the sha-256 GitHub gives it, its program as the node's copy and its version beside it.
+/// the sha-256 GitHub gives it, its program as the node's copy and its version beside it. Its helpers go beside the
+/// program the same way, under their names without the triple.
 fn release(
     search: &Search,
     c: &Harness,
-    (repo, asset, maker): (&str, &str, &str),
+    (repo, asset, helpers, maker): (&str, &str, &[Helper], &str),
     machine: &str,
 ) -> Result<String, String> {
     let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
@@ -572,23 +582,36 @@ fn release(
     }
     let before = our_version(search, c);
     let ours = search.ours(c.name);
-    if before.as_deref() == Some(version) && ours.is_file() {
+    let beside = |helper: &Helper| ours.with_file_name(helper.to);
+    let helpers: Vec<&Helper> = helpers.iter().filter(|h| !h.linux || triple.contains("linux")).collect();
+    // a copy that lacks a helper is installed again, the same version or not
+    if before.as_deref() == Some(version) && ours.is_file() && helpers.iter().all(|&h| beside(h).is_file()) {
         return Ok(said(c, machine, before.clone(), before, ""));
     }
-    let file = asset.replace("{triple}", triple).replace("{platform}", node_platform().unwrap_or_default());
-    let asset = answer["assets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|a| a["name"] == file.as_str())
-        .ok_or_else(|| cant(format!("its release {tag} has no {file}")))?;
-    let url = asset["browser_download_url"].as_str().ok_or_else(|| cant(format!("GitHub gives no link to {file}")))?;
-    let sha = asset["digest"]
-        .as_str()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .ok_or_else(|| cant(format!("GitHub gives no sha-256 for {file}, so it isn't used")))?;
-    let tgz = fetch::get_checked(url, sha, fetch::WAIT).map_err(cant)?;
-    fetch::unpack_file(&tgz, file.trim_end_matches(".tar.gz"), &ours).map_err(cant)?;
+    let get = |template: &str| -> Result<(String, Vec<u8>), String> {
+        let file = template.replace("{triple}", triple).replace("{platform}", node_platform().unwrap_or_default());
+        let asset = answer["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|a| a["name"] == file.as_str())
+            .ok_or_else(|| cant(format!("its release {tag} has no {file}")))?;
+        let url =
+            asset["browser_download_url"].as_str().ok_or_else(|| cant(format!("GitHub gives no link to {file}")))?;
+        let sha = asset["digest"]
+            .as_str()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .ok_or_else(|| cant(format!("GitHub gives no sha-256 for {file}, so it isn't used")))?;
+        let tgz = fetch::get_checked(url, sha, fetch::WAIT).map_err(cant)?;
+        Ok((file.trim_end_matches(".tar.gz").to_string(), tgz))
+    };
+    // the helpers first: the program is never replaced by one that's left without them
+    let (program, tgz) = get(asset)?;
+    for helper in helpers {
+        let (name, tgz) = get(helper.asset)?;
+        fetch::unpack_file(&tgz, &name, &beside(helper)).map_err(cant)?;
+    }
+    fetch::unpack_file(&tgz, &program, &ours).map_err(cant)?;
     std::fs::write(search.dir.join(c.name).join(VERSION), version).map_err(|e| format!("its version: {e}"))?;
     let after = our_version(search, c);
     let at = tilde(&search.dir.join(c.name), &search.home);
@@ -1055,6 +1078,16 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             {"name": "codex-other.tar.gz", "browser_download_url": "file:///nowhere", "digest": "sha256:00"},
             {"name": format!("codex-{triple}.tar.gz"), "browser_download_url": format!("file://{}", file.display()),
              "digest": format!("sha256:{}", fetch::sha256_hex(&tgz))}]});
+        let mut answer = answer;
+        for kind in ["codex-code-mode-host", "bwrap"] {
+            let helper = format!("{kind}-{triple}");
+            let tgz = tar_gz(&[(&helper, format!("#!/bin/sh\necho {kind} {version}\n").as_bytes(), 0o755)], &[]);
+            let file = s.home.join(format!("sources/{kind}-{version}.tar.gz"));
+            std::fs::write(&file, &tgz).unwrap();
+            answer["assets"].as_array_mut().unwrap().push(json!({"name": format!("{helper}.tar.gz"),
+                "browser_download_url": format!("file://{}", file.display()),
+                "digest": format!("sha256:{}", fetch::sha256_hex(&tgz))}));
+        }
         std::fs::write(s.home.join("sources/codex.json"), answer.to_string()).unwrap();
     }
 
@@ -1399,6 +1432,18 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         closes.join().unwrap();
         assert!(status.success());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codex_s_helpers_are_installed_beside_it_and_a_copy_without_one_gets_it() {
+        let s = scratch("helper");
+        install(&s, "codex", "nixos").unwrap();
+        let helper = s.ours("codex").with_file_name("codex-code-mode-host");
+        assert!(std::fs::read_to_string(&helper).unwrap().contains("codex-code-mode-host 0.150.0"));
+        assert_eq!(s.ours("codex").with_file_name("codex-resources/bwrap").is_file(), cfg!(target_os = "linux"));
+        std::fs::remove_file(&helper).unwrap();
+        install(&s, "codex", "nixos").unwrap();
+        assert!(helper.is_file(), "the same version, installed again for its helper");
     }
 
     #[test]

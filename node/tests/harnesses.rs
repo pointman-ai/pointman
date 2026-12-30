@@ -30,10 +30,25 @@ fn codex_release(dir: &Scratch) {
     let tgz = tar.into_inner().unwrap().finish().unwrap();
     let file = dir.path("sources/codex.tar.gz");
     std::fs::write(&file, &tgz).unwrap();
-    let answer = json!({"tag_name": "rust-v0.150.0", "assets": [{
+    let mut answer = json!({"tag_name": "rust-v0.150.0", "assets": [{
         "name": format!("codex-{}.tar.gz", triple()),
         "browser_download_url": format!("file://{}", file.display()),
         "digest": format!("sha256:{:x}", sha2::Sha256::digest(&tgz))}]});
+    for kind in ["codex-code-mode-host", "bwrap"] {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut h = tar::Header::new_gnu();
+        h.set_size(program.len() as u64);
+        h.set_mode(0o755);
+        let helper = format!("{kind}-{}", triple());
+        tar.append_data(&mut h, &helper, &program[..]).unwrap();
+        let tgz = tar.into_inner().unwrap().finish().unwrap();
+        let file = dir.path(&format!("sources/{kind}.tar.gz"));
+        std::fs::write(&file, &tgz).unwrap();
+        answer["assets"].as_array_mut().unwrap().push(json!({
+            "name": format!("{helper}.tar.gz"),
+            "browser_download_url": format!("file://{}", file.display()),
+            "digest": format!("sha256:{:x}", sha2::Sha256::digest(&tgz))}));
+    }
     std::fs::write(dir.path("sources/codex.json"), answer.to_string()).unwrap();
 }
 

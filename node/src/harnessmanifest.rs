@@ -624,6 +624,7 @@ impl ManifestHarness {
                 Source::Release {
                     repo: leak(repo),
                     asset: leak(i.asset.as_deref().unwrap_or_default()),
+                    helpers: &[],
                     maker: leak(repo.split('/').next().unwrap_or(repo)),
                 }
             }
