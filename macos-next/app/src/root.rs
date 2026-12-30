@@ -3082,6 +3082,10 @@ impl Render for Root {
             a11y::request(window, cx);
         }
         a11y::request_if_changed(window, cx);
+        // with no workspace yet the sheet is all that's drawn, and no other screen says it changed
+        if self.welcome {
+            a11y::request(window, cx);
+        }
         let rem = f32::from(window.rem_size());
         let sig = |what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
             use std::hash::Hasher;
