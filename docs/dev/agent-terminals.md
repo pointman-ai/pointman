@@ -95,6 +95,9 @@ The node reads with a screen model of its PTY (the `vt100` crate, 1000 lines of 
 | `wait_terminal(address, pattern, timeout="30s")` | Waits for a regex, then answers with the screen (or "not seen") |
 | `read_pane_layout()` | For each shell: where it is, what it runs, and who may read or type in it |
 
+**A prompt a person types in shows what they type.** Never open one that hides it (`read -s`, `stty -echo`): the
+terminal then looks as if it takes no keys. For a value that has to stay hidden, use `ask_secret`'s form.
+
 A shell just put on the screen takes the app a moment to open, so the terminal tools wait up to 8 s for it.
 
 **Fast, in one process.** A drive skips the change feed's burst window both ways: the tool wakes the nodes'
