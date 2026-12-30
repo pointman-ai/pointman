@@ -47,7 +47,7 @@ if [[ $submit == yes ]]; then
     || die "--submit needs NOTARY_KEY_ID, NOTARY_ISSUER and NOTARY_KEY_PATH"
 fi
 
-# ---- the app. The paths it was built in are left out of it: panics keep file and line, not this Mac's folders
+# ---- the app. Panics in it name /pointman and /cargo, not this Mac's folders
 say "building ${commit[1,9]} as $number, in $build"
 mkdir -p "$out"
 export MACOSX_DEPLOYMENT_TARGET=13.0   # install-next.sh's LSMinimumSystemVersion
