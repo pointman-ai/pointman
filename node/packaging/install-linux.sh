@@ -88,6 +88,8 @@ Restart=always
 RestartSec=5
 # only the node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac
 KillMode=process
+# a browser or build killed for memory in here mustn't stop the node (systemd's default does)
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

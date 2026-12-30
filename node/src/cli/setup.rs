@@ -766,7 +766,8 @@ fn systemd_unit(name: &str) -> String {
          Environment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:\
          /run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the \
          node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac\n\
-         KillMode=process\n\n[Install]\nWantedBy=default.target\n",
+         KillMode=process\n# a browser or build killed for memory in here mustn't stop the node (systemd's \
+         default does)\nOOMPolicy=continue\n\n[Install]\nWantedBy=default.target\n",
         node_args(name).join(" ")
     )
 }
@@ -2391,7 +2392,7 @@ mod tests {
 
     // install-macos.sh --alone's job as plistlib writes it, and install-linux.sh --alone's unit
     const NODE_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>MB_NODE_LOG</key>\n\t\t<string>info</string>\n\t\t<key>PATH</key>\n\t\t<string>/h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>Label</key>\n\t<string>ai.aurelio.messageboard.node</string>\n\t<key>ProcessType</key>\n\t<string>Interactive</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/h/.local/bin/pointman-node</string>\n\t\t<string>run</string>\n\t\t<string>--name</string>\n\t\t<string>studio-rust</string>\n\t\t<string>--kinds</string>\n\t\t<string>all</string>\n\t\t<string>--reports</string>\n\t\t<string>--extensions</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardErrorPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>StandardOutPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n</dict>\n</plist>\n";
-    const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds all --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac\nKillMode=process\n\n[Install]\nWantedBy=default.target\n";
+    const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds all --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac\nKillMode=process\n# a browser or build killed for memory in here mustn't stop the node (systemd's default does)\nOOMPolicy=continue\n\n[Install]\nWantedBy=default.target\n";
     // config.py's write_template
     const AGENT_TOML_HEAD: &str = "# This machine's node: core's address, its token, and the folder `pointman push` publishes from.\nserver = \"https://core.example\"\ntoken = \"mbn_t\"\nroot = \"/h/work\"\n\n# Folder or file names to skip anywhere in the tree (shell-style patterns).\nextra_ignore = []\n";
     const AGENT_TOML_TAIL: &str = "# Raw camera footage is long and heavy: smaller proxies.\n[[rules]]\nmatch = \"*/raw/*\"\nvideo = { height = 720, bitrate = \"2500k\" }\n";
@@ -2476,6 +2477,11 @@ mod tests {
     fn service_files_as_the_installers_write_them() {
         assert_eq!(node_plist(&places(Path::new("/h"), true), "studio-rust"), NODE_PLIST);
         assert_eq!(systemd_unit("nixos-rust"), NODE_UNIT);
+        // MB-1240: a test browser killed for memory must not stop the node, however the unit was written
+        let script = include_str!("../../packaging/install-linux.sh");
+        for unit in [NODE_UNIT, script] {
+            assert!(unit.contains("\nOOMPolicy=continue\n"), "{unit}");
+        }
         let escaped = plist_xml(Plist::Str("/h/work & <stuff>".into()));
         assert!(escaped.contains("<string>/h/work &amp; &lt;stuff&gt;</string>"), "{escaped}");
         let t = template("https://core.example", "mbn_t", None, Path::new("/h/work"));
