@@ -16,7 +16,7 @@ use std::sync::{
 
 use serde_json::{json, Map, Value};
 
-use crate::harnesses::{Harness, Source};
+use crate::harnesses::{Harness, Helper, Source};
 use crate::harnessspec::{Check, HarnessSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
 use crate::wakes::{self, Wake};
 
@@ -24,7 +24,17 @@ pub static HARNESS: Harness = Harness {
     name: "codex",
     npm: "@openai/codex",
     label: "Codex CLI",
-    source: Source::Release { repo: "openai/codex", asset: "codex-{triple}.tar.gz", maker: "OpenAI" },
+    source: Source::Release {
+        repo: "openai/codex",
+        asset: "codex-{triple}.tar.gz",
+        helpers: &[
+            // code mode, image generation and file edits run in it
+            Helper { asset: "codex-code-mode-host-{triple}.tar.gz", to: "codex-code-mode-host", linux: false },
+            // the sandbox, where the machine has no bwrap of its own
+            Helper { asset: "bwrap-{triple}.tar.gz", to: "codex-resources/bwrap", linux: true },
+        ],
+        maker: "OpenAI",
+    },
     binaries: &["codex"],
 };
 
