@@ -335,7 +335,7 @@ pub fn token(board: &str, here: &dyn test_board::Here) -> Option<String> {
 /// and `sign_in` (the app asks for a link); an address Next can't open, the fixture and why.
 pub(crate) fn launch(url: &str, writes: Option<&str>, here: &dyn test_board::Here) -> Launch {
     let url = url.trim();
-    let fixture = |status: String, sign_in: Option<String>| Launch { board: next_board::fixture(), status: Some(status), test_board: None, sign_in };
+    let fixture = |status: String, sign_in: Option<String>| Launch { board: next_board::fixture(), status: Some(status), test_board: None, sign_in, add: false };
     let host = match address(url) {
         Ok(h) => h,
         Err(why) => return fixture(format!("Board: {why}"), None),
@@ -757,6 +757,7 @@ mod tests {
         let l = crate::open_with(Some(&format!(" {url} ")), None, Some(&decoy), &m);
         assert_eq!(address_of(&l), Some(format!("{url}/v1")), "the board");
         assert_eq!((l.status.as_deref(), l.sign_in.as_deref(), l.test_board.as_ref()), (Some("Read-only: 127.0.0.1"), None, None));
+        assert!(!l.add, "a board set never opens on Add a Workspace");
         assert_eq!(
             m.asked(),
             vec![format!("keychain {TOKEN_SERVICE} 127.0.0.1"), format!("keychain {PIN_SERVICE} 127.0.0.1")],
@@ -771,8 +772,8 @@ mod tests {
         // no token: the fixture, and the sign-in for the board
         let m = others(Mac::default());
         let l = crate::open_with(Some(BOARD), Some("ch_42"), Some(&decoy), &m);
-        assert_eq!(address_of(&l), address_of(&Launch { board: next_board::fixture(), status: None, test_board: None, sign_in: None }));
-        assert_eq!(l.sign_in.as_deref(), Some(BOARD));
+        assert_eq!(address_of(&l), address_of(&Launch { board: next_board::fixture(), status: None, test_board: None, sign_in: None, add: false }));
+        assert_eq!((l.sign_in.as_deref(), l.add), (Some(BOARD), false));
         assert_eq!(l.status.as_deref(), Some("Not signed in to board.test"));
         assert_eq!(m.asked(), vec![format!("keychain {TOKEN_SERVICE} board.test")]);
         // an empty item is none
@@ -788,11 +789,19 @@ mod tests {
             assert!(m.asked().is_empty(), "{bad}: {:?}", m.asked());
         }
 
-        // not set (or blank): as before, the test board's way
-        let m = Mac::default();
-        let l = crate::open_with(Some("  "), None, None, &m);
-        assert!(l.sign_in.is_none() && l.status.is_none());
-        assert_eq!(m.asked(), vec!["var POINTMAN_SERVER".to_string(), "var POINTMAN_TOKEN".into()]);
+        // not set (or blank), as on a new Mac: Add a Workspace, with none of the sample data (MB-1230); no Keychain read
+        for unset in [None, Some("  ")] {
+            let m = Mac::default();
+            let l = crate::open_with(unset, None, None, &m);
+            assert!(l.add && l.sign_in.is_none() && l.status.is_none());
+            assert!(l.board.borrow().channels().is_empty() && l.board.borrow().projects().is_empty(), "nothing of the fixture's");
+            assert_eq!(m.asked(), ["var POINTMAN_SERVER", "var POINTMAN_TOKEN", "var POINTMAN_NEXT_FIXTURE"]);
+        }
+        // the sample data only when it's asked for by name
+        let mut m = Mac::default();
+        m.vars.insert("POINTMAN_NEXT_FIXTURE".into(), "sample".into());
+        let l = crate::open_with(None, None, None, &m);
+        assert!(!l.add && !l.board.borrow().channels().is_empty());
 
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(decoy_seen.lock().unwrap().is_empty(), "with [board] set, nothing else is asked anything");

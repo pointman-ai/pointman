@@ -320,7 +320,7 @@ JSON
     fi
     # the updates' list is the built-in fixture's; only g_updates_prompt runs as a numbered build (POINTMAN_NEXT_BUILD),
     # so no other scenario's app checks by itself
-    env -u POINTMAN_SERVER -u POINTMAN_TOKEN -u POINTMAN_NEXT_RELEASES POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night \
+    env -u POINTMAN_SERVER -u POINTMAN_TOKEN -u POINTMAN_NEXT_RELEASES POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night POINTMAN_NEXT_FIXTURE=sample \
         "$BIN" >>"$work/app.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 60); do

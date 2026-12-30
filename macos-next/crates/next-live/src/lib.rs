@@ -4335,12 +4335,14 @@ pub struct Launch {
     /// `[board] url` when Next has no token for it yet: the app asks for a pairing link (board.rs, sign_in.rs) and
     /// opens the fixture meanwhile; None: nothing to sign in to
     pub sign_in: Option<String>,
+    /// no board set, as on a new Mac: the app opens on Add a Workspace, with nothing behind it (MB-1230)
+    pub add: bool,
 }
 
 /// The board the app opens. With a test board set (`test_board`, the settings file's `[test_board] url`;
 /// test_board.rs): that board, its token, device key and machine keys its own, or the fixture with a line saying why
 /// not; POINTMAN_SERVER and POINTMAN_TOKEN aren't read at all, so the real board is never the one opened. Else a live
-/// board when it knows a server and a token (`POINTMAN_SERVER` and `POINTMAN_TOKEN`), else the fixture.
+/// board when it knows a server and a token (`POINTMAN_SERVER` and `POINTMAN_TOKEN`), else as `open_from_settings` ends.
 pub fn open_from_env(test_board: Option<&str>) -> Launch {
     open_from(test_board, &test_board::ThisMac)
 }
@@ -4348,7 +4350,8 @@ pub fn open_from_env(test_board: Option<&str>) -> Launch {
 /// The board the app opens, from the settings file. `[board] url` (`board`) comes first: James's own board as the app,
 /// signed in with the token Next kept when it was paired (sign_in.rs), under `[board] writes` (`writes`, board.rs);
 /// with no token yet, the fixture and `sign_in`, for the app to ask for a pairing link. Unset, as [`open_from_env`]:
-/// the test board, else POINTMAN_SERVER and POINTMAN_TOKEN, else the fixture.
+/// the test board, else POINTMAN_SERVER and POINTMAN_TOKEN, else the fixture when `POINTMAN_NEXT_FIXTURE` asks for it
+/// (`sample`: as it is; next-board's `FixtureMode` has the others), else nothing yet and `add` (MB-1230).
 pub fn open_from_settings(board: Option<&str>, writes: Option<&str>, test_board: Option<&str>) -> Launch {
     open_with(board, writes, test_board, &test_board::ThisMac)
 }
@@ -4376,9 +4379,10 @@ fn open_from(test_board: Option<&str>, here: &dyn test_board::Here) -> Launch {
             }
             std::rc::Rc::new(std::cell::RefCell::new(board))
         }
-        _ => next_board::fixture(),
+        _ if here.var("POINTMAN_NEXT_FIXTURE").is_some_and(|v| !v.trim().is_empty()) => next_board::fixture(),
+        _ => return Launch { board: next_board::empty_fixture(), status: None, test_board: None, sign_in: None, add: true },
     };
-    Launch { board, status: None, test_board: None, sign_in: None }
+    Launch { board, status: None, test_board: None, sign_in: None, add: false }
 }
 
 /// The test board at `url`, or the fixture and why not.
@@ -4389,6 +4393,7 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
         status: Some(format!("Test board: {why}")),
         test_board: Some(test_board::Facts { host: host.clone(), token, problem: Some(why) }),
         sign_in: None,
+        add: false,
     };
     if let Err(why) = test_board::allowed(url) {
         return not_open(why, None);
@@ -4410,6 +4415,7 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
             status: Some(format!("Test board: {host}")),
             test_board: Some(test_board::Facts { host, token: Some(from), problem: None }),
             sign_in: None,
+            add: false,
         },
         Err(why) => not_open(why, Some(from)),
     }
