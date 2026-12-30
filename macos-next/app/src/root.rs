@@ -309,6 +309,8 @@ pub struct Root {
     /// what the status line says when it has nothing else to (VEL-44): the board's mode, "Read-only: …" or "Writes
     /// only in ch_…: …"; None: the app's name
     pub mode: Option<String>,
+    /// no workspace yet (MB-1230): Add a Workspace has the window, nothing else is drawn, read out or run
+    pub welcome: bool,
     /// a link's post, selected in the posts once they're drawn (its index there)
     reveal_post: Option<usize>,
     /// a link's task: (its project's key, its id), opened in Projects once it's drawn
@@ -525,6 +527,7 @@ impl Root {
             focus: cx.focus_handle(),
             status: String::new(),
             mode: None,
+            welcome: false,
             reveal_post: None,
             reveal_task: None,
             pending_link: None,
@@ -1742,6 +1745,10 @@ impl Root {
     /// Does an action of keys.toml's: from its key, or from its menu item. False: nothing here to do (or not built
     /// yet, which the status line says).
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // no workspace yet: only the zoom is anything to change (a menu's items and ⌘ keys come here)
+        if self.welcome && !matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size") {
+            return true;
+        }
         // a side thread inside the focused panel: across its halves, ⌘W, ⇧⌘O
         if let Some(done) = self.side_run(id, window, cx) {
             return done;
@@ -3063,6 +3070,9 @@ impl Render for Root {
                 shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
+        if self.welcome {
+            shown.truncate(1);
+        }
         a11y::show_only(cx, self.window_id, &shown);
         self.scope_thread_panels(cx);
         // the keys moved between the sidebar, the list and the posts while GPUI's focus stayed on the window's handle:
@@ -3072,6 +3082,10 @@ impl Render for Root {
             a11y::request(window, cx);
         }
         a11y::request_if_changed(window, cx);
+        // with no workspace yet the sheet is all that's drawn, and no other screen says it changed
+        if self.welcome {
+            a11y::request(window, cx);
+        }
         let rem = f32::from(window.rem_size());
         let sig = |what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
             use std::hash::Hasher;
@@ -4125,6 +4139,11 @@ impl Screen for Root {
             None => focus,
         };
         // a New sheet, over the window: its field with the keys has the focus
+        // (with no workspace yet it's all there is)
+        if self.welcome {
+            nodes.clear();
+            kids.clear();
+        }
         let focus = match self.sheet_nodes(&mut nodes, cx) {
             Some((sheet, field)) => {
                 kids.push(sheet);

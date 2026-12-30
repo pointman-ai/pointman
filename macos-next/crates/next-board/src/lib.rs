@@ -196,6 +196,11 @@ pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(b))
 }
 
+/// A board with nothing on it, for an app that has none yet (MB-1230).
+pub fn empty_fixture() -> SharedBoard {
+    std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new().with_mode(FixtureMode::Empty)))
+}
+
 /// What `POINTMAN_NEXT_TERMINALS` makes of the fixture, for stills of Open a terminal: `shells`: no terminal open, so only
 /// the machines' new shells. With no rows (no terminals and no machines' nodes), the load as named: `loading`: still
 /// coming; `none`: loaded, no machine has a node; `failed`: core refused (with Retry). Unset or anything else: the
@@ -224,8 +229,8 @@ impl TerminalsLook {
 
 /// What `POINTMAN_NEXT_FIXTURE` makes of the fixture, for stills of a screen's empty and loading looks: only its data,
 /// nothing live. `empty`: no pins, every Today section empty (no cards, todos or results), no projects, no channel with
-/// a thread. `loading`: Today, your todos' days, pins and Machines' status never read. Unset or anything else: the
-/// fixture as it is.
+/// a thread. `loading`: Today, your todos' days, pins and Machines' status never read. Anything else (`sample`): the
+/// fixture as it is. Unset, the app doesn't open it at all (next-live's `open_from_settings`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FixtureMode {
     #[default]

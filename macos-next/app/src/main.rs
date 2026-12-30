@@ -61,7 +61,7 @@ fn main() {
         // never the real one then
         #[cfg(feature = "bench")]
         let launch = if bench_out.is_some() {
-            next_live::Launch { board: next_board::bench_fixture(1000), status: None, test_board: None, sign_in: None }
+            next_live::Launch { board: next_board::bench_fixture(1000), status: None, test_board: None, sign_in: None, add: false }
         } else {
             next_live::open_from_settings(settings.board_url.as_deref(), settings.board_writes.as_deref(), settings.test_board.as_deref())
         };
@@ -70,7 +70,7 @@ fn main() {
         if let Some(row) = pointman_next::test_board_row(launch.test_board.as_ref()) {
             cx.set_global(row);
         }
-        let (board, status, sign_in) = (launch.board, launch.status, launch.sign_in);
+        let (board, status, sign_in, add) = (launch.board, launch.status, launch.sign_in, launch.add);
         // POINTMAN_NEXT_CONFIG='{"app.panes.bar":"hidden"}': your settings on the fixture board, for a still or a smoke
         // run with them set (VEL-88); never on a real or a test board
         if settings.board_url.is_none()
@@ -153,6 +153,10 @@ fn main() {
                 // `[board] url` with no token kept for it yet: the sign-in sheet, over the fixture (sheets.rs)
                 if let Some(url) = sign_in {
                     root.open_sign_in(url, std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
+                }
+                // no board set, as on a new Mac: Add a Workspace, alone in the window (MB-1230)
+                else if add {
+                    root.open_first_workspace(std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
                 }
                 // POINTMAN_NEXT_OPEN=jump|refs|new-thread|new-channel|new-dm|shortcuts|update|settings|settings-general|files|
                 // files-zoomed-more|settings-security|settings-vault-item|settings-pair|needs-you-card (lib.rs): that sheet

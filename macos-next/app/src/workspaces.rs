@@ -177,7 +177,13 @@ impl Root {
 
     /// Signed in with a link for any board (sheets.rs): in the list, the sheet gone, then switched to as from the menu.
     pub(super) fn workspace_added(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let first = self.workspaces.current.is_none();
         self.edit_workspaces(|t| ws::added(t, url)).map_err(|e| format!("Signed in, but it couldn't be added: {e}"))?;
+        // the first (MB-1230): the app opens again on it, the sheet staying until it does
+        if first {
+            self.reopen(cx);
+            return Ok(());
+        }
         self.close_sheet(window, cx);
         let at = self.workspaces.find(url);
         if at == self.workspaces.current {
@@ -309,6 +315,7 @@ mod tests {
             next_ui::a11y::attach_untethered(window, cx, next_ui::APP_NAME);
             Root::new(board, Settings::load(), window, cx)
         });
+        cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
         root.update_in(cx, |r, window, cx| {
             r.load_workspaces();
             r.refresh_rows();
@@ -385,6 +392,80 @@ mod tests {
         signed_in(cx, "https://192.168.1.20:8443");
         let w = kept();
         assert_eq!((w.list.len(), w.current, w.folder().as_deref()), (2, Some(1), Some("192.168.1.20")));
+    }
+
+    /// MB-1230: with no workspace yet, Add a Workspace has the window: Esc, a ⌘ key and a menu's item leave it there, the
+    /// tree has nothing else, and the first board added is the one that opens next, with every write allowed.
+    #[gpui::test]
+    fn with_no_workspace_the_window_is_add_a_workspace_until_one_is_added(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx, "theme = \"night\"\n");
+        cx.update(|window, cx| crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach());
+        root.update_in(cx, |r, window, cx| r.open_first_workspace(Arc::new(Keys::default()), window, cx));
+        draw(cx);
+        let there = |cx: &mut VisualTestContext| {
+            assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "Add a workspace");
+            // the whole window's tree, every screen in it: the reply box is hidden too
+            let nodes = cx.update(|window, cx| next_ui::a11y::nodes(cx, window.window_handle().window_id()));
+            let read: Vec<String> = nodes.iter().filter_map(|(_, n)| n.label().map(String::from)).collect();
+            assert!(read.iter().any(|l| l == "Pairing link") && read.iter().any(|l| l == "Sign in"), "{read:?}");
+            assert!(!read.iter().any(|l| ["Attach files", "Send", "Today", "Inbox"].contains(&l.as_str())), "{read:?}");
+        };
+        there(cx);
+        for keys in ["escape", "cmd-k", "cmd-n", "cmd-w"] {
+            cx.simulate_keystrokes(keys);
+            draw(cx);
+            there(cx);
+        }
+        root.update_in(cx, |r, window, cx| assert!(r.run("new.thread", window, cx)));
+        draw(cx);
+        there(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet_cancel_label().is_none()), "nothing to cancel to");
+
+        root.update_in(cx, |r, window, cx| {
+            r.sheet.as_mut().unwrap().sign_in.as_mut().unwrap().board = "https://192.168.1.20:8443".into();
+            r.signed_in(Ok(()), window, cx);
+        });
+        let s = Settings::load();
+        assert_eq!((s.board_url.as_deref(), s.board_writes.as_deref()), (Some("https://192.168.1.20:8443"), Some("all")));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening 192.168.1.20\u{2026}");
+    }
+
+    /// With no workspace, ⌘Q still quits; Settings…, Check for Updates… and About do nothing, and the link can still be typed.
+    #[gpui::test]
+    fn with_no_workspace_quit_works_and_the_app_menus_rest_does_nothing(cx: &mut TestAppContext) {
+        use crate::menus::{About, Quit, Run};
+        let (root, cx) = window(cx, "theme = \"night\"\n");
+        let quits = Rc::new(RefCell::new(0));
+        let counted = quits.clone();
+        cx.update(|window, cx| {
+            // main.rs's own handler calls `cx.quit()`
+            cx.on_action(move |_: &Quit, _| *counted.borrow_mut() += 1);
+            crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
+        });
+        root.update_in(cx, |r, window, cx| {
+            r.open_first_workspace(Arc::new(Keys::default()), window, cx);
+            r.install_menus(cx);
+        });
+        draw(cx);
+        let windows = cx.update(|_, cx| cx.windows().len());
+        for key in ["cmd-,", "ctrl-cmd-u"] {
+            cx.simulate_keystrokes(key);
+            draw(cx);
+        }
+        cx.dispatch_action(Run { id: "settings.open".into() });
+        cx.dispatch_action(Run { id: "app.check_updates".into() });
+        cx.dispatch_action(About);
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), windows, "no Settings window");
+        assert!(root.read_with(cx, |r, _| r.update_shown.is_none()), "no update prompt over the sheet");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "Add a workspace");
+        cx.simulate_input("pointman://pair");
+        draw(cx);
+        let typed = cx.update(|window, cx| next_ui::a11y::nodes(cx, window.window_handle().window_id()));
+        assert!(typed.iter().any(|(_, n)| n.label() == Some("Pairing link") && n.value() == Some("pointman://pair")), "the sheet still takes the link");
+        assert_eq!(*quits.borrow(), 0);
+        cx.simulate_keystrokes("cmd-q");
+        assert_eq!(*quits.borrow(), 1, "\u{2318}Q reaches Quit");
     }
 
     /// With a file attached and not sent, a switch says so and waits for Switch; nothing's written before.
