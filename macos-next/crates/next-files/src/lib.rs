@@ -2093,8 +2093,9 @@ impl FilesView {
         let boxed = |d: gpui::Div| {
             d.relative()
                 .w_full()
-                // dd-tasks: a file alone fills its panel, as Swift's file panel does (file_only.rs)
-                .map(|d| if self.file_only { d.flex_1().min_h(rems(12.)) } else { d.h(rems(24.)).flex_none() })
+                // dd-tasks: a file alone fills its panel, as Swift's file panel does (file_only.rs); a sound's bar, with
+                // its times, is at the bottom, so it shrinks with a short panel rather than being cut
+                .map(|d| if self.file_only { d.flex_1().min_h(rems(if kind == "audio" { 3. } else { 12. })) } else { d.h(rems(24.)).flex_none() })
                 .rounded(pt(Radius::CARD))
                 .overflow_hidden()
                 .bg(gpui::black())
@@ -2222,6 +2223,7 @@ impl FilesView {
                 native::set_page_scrolled(f32::from(self.page.offset().y) < -2.);
                 boxed(div()).child(self.slot(native::Content::Video(path))).into_any_element()
             }
+            "audio" => boxed(div()).child(self.slot(native::Content::Audio(path))).into_any_element(),
             "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => boxed(div())
                 .h(rems(30.))
                 .bg(p.surface)
@@ -2285,14 +2287,14 @@ impl FilesView {
         if !self.viewed.get() {
             return vec![];
         }
-        let video = matches!(self.kind(), "video" | "timeline");
+        let plays = self.is_timed();
         if self.player_focus.is_focused(window) {
-            return if video { vec![("Space", "play or pause"), ("Esc", "back")] } else { vec![("Esc", "back")] };
+            return if plays { vec![("Space", "play or pause"), ("Esc", "back")] } else { vec![("Esc", "back")] };
         }
         if !self.focus.is_focused(window) {
             return vec![];
         }
-        if video {
+        if plays {
             vec![("Space", "play or pause"), ("Return", "player keys")]
         } else {
             vec![("Return", "file keys")]
