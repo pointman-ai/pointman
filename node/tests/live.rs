@@ -383,7 +383,7 @@ async fn ready(dir: &Scratch, phone: &Phone, live: Vec<(u16, Value)>, real: Opti
     let args = [
         "--extensions",
         "--kinds",
-        "node_ping,agent.prompt",
+        "node_ping,agent.prompt,agent.wake",
         "--config",
         config.to_str().unwrap(),
         "--allow-file",
@@ -554,6 +554,38 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     );
     let log = node.log_text();
     assert!(log.contains("agents.join: @scene (resumed) joined the call in pane_80"), "{log}");
+}
+
+/// An agent asked in while this node has its run going (VOICE-39): core is asked all the same, since its refusal is
+/// what has the agent join once that run ends. Should core think it's free, the live run core made is failed, and the
+/// run going carries on.
+#[tokio::test]
+async fn a_join_during_this_nodes_own_run_asks_core_and_ends_a_live_run_core_made() {
+    let dir = Scratch::new("livebusy");
+    let phone = Phone::new(7);
+    let folder = dir.path("scene");
+    let waits = "@scene has a run going (run 76, in channel 9): it joins the call once that ends";
+    let busy = (409, json!({"error": {"code": "conflict", "message": waits}}));
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, vec![busy, live_answer(78, &folder)], None).await;
+    let mut wake = live_answer(76, &folder).1;
+    wake["prompt"] = json!("count to a thousand"); // the stand-in's run goes on until it's interrupted
+    wake["resident"] = json!(false);
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 1120, "kind": "agent.wake", "params": wake}))).unwrap();
+    let woken = core.call(10.0, |f| f["path"] == "/v1/node/requests/1120").await.expect("the wake's report");
+    assert_eq!(woken["body"]["status"], "done", "{woken}");
+
+    ctl.send(Ctl::Send(open_call(&dir, &phone, 1121, "pane_84", 84, json!({"agent": "scene"})))).unwrap();
+    let refused = heard(&dir, "agents.join ", 1).await;
+    assert!(refused[0].contains(waits), "core was asked, and its words are said: {refused:?}");
+
+    ctl.send(Ctl::Send(open_call(&dir, &phone, 1122, "pane_85", 85, json!({"agent": "scene"})))).unwrap();
+    let refused = heard(&dir, "agents.join ", 2).await;
+    assert!(refused[1].contains("@scene has run 76 going"), "{refused:?}");
+    let end = core.call(10.0, |f| f["path"] == "/v1/node/runs/78" && f["body"]["status"].is_string()).await;
+    assert_eq!(end.expect("the live run's end")["body"]["status"], "failed");
+    let input = std::fs::read_to_string(bin.join("input")).unwrap();
+    assert_eq!(input.lines().count(), 1, "one session, still on its own run: {input}");
+    assert!(!node.log_text().contains("run 76 done"), "{}", node.log_text());
 }
 
 /// A call that ends takes its agents with it, whoever ends it: here the app closes the pane, and the agent's
