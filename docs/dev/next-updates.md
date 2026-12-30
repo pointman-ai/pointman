@@ -60,8 +60,9 @@ commit: a dry run, unless `--submit` has it signed with the Developer ID and not
 
 - Tag `next-<marketing>-<build>`, the build the UTC time `yyyyMMddHHmm` as release.sh numbers the Mac app's, and the
   DMG and `.sha256` named as above.
-- **Never `--latest`.** The site's /download/mac goes to `releases/latest/download/Pointman.dmg`: a Next release
-  marked latest would break the Mac app's download link.
+- **A release marked latest must carry a file named `Pointman.dmg`** (and `Pointman.dmg.sha256`): the site's
+  /download/mac goes to `releases/latest/download/Pointman.dmg`. So the one marked `--latest` has its DMG under both
+  names, and every other release in that repo, the command line's included, is made with `--latest=false`.
 - **The shared window:** both apps read the newest 20 releases. Twenty Next releases after the last Mac one would hide
   every Mac release from the Mac app, which would then say it's up to date (and the other way round). Reading
   `per_page=100` in both apps, or a release repo of Next's own, would remove that.
