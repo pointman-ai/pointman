@@ -2,6 +2,9 @@
 //! the terminals (terminals.rs) and the thread-and-terminal layout (layout.rs), and the key monitor. main.rs opens it;
 //! next-keys-smoke drives it over the fixture board.
 
+#[macro_use(eprintln)]
+extern crate next_board;
+
 /// a video behind the window (EXT-182 trial)
 pub mod backdrop;
 /// the latency bench (`--features bench`): main.rs runs it

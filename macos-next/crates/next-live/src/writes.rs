@@ -15,7 +15,7 @@ use next_board::{Pin, pb, reactions};
 use pointman_client::Client;
 use serde_json::{Value, json};
 
-use crate::{Shared, State, call};
+use crate::{Shared, State, call, keep};
 
 /// Puts a write back as it was, if it's still as the write made it, given core's refusal; the line to show (None: not
 /// a failure after all).
@@ -59,17 +59,30 @@ pub(crate) fn send_work(shared: &Arc<Shared>, client: &Client, work: Work) {
     let tx = w.get_or_insert_with(|| {
         let (tx, rx) = channel::<Work>();
         let (s, c) = (shared.clone(), client.clone());
+        let mut busy = false;
         std::thread::Builder::new()
             .name("live-writer".into())
-            .spawn(move || {
+            .spawn(move || keep::kept(&s, "live-writer", || {
+                // a panic (keep.rs) took the write it was on: say so, and let its pane be asked for again
+                if std::mem::replace(&mut busy, false) {
+                    let mut st = s.state.lock().unwrap();
+                    st.layout.asking.clear();
+                    st.refused.push("Something went wrong here, so your last change may not be saved.".into());
+                    drop(st);
+                    s.changed();
+                }
                 while let Ok(work) = rx.recv() {
+                    busy = true;
                     let (done, back, took): (Result<Value, String>, Back, Took) = match work {
                         Work::Call(job) => {
                             let ask = match job.late {
                                 Some(late) => late(&s.state.lock().unwrap()),
                                 None => Some((job.method, job.req)),
                             };
-                            let Some((method, req)) = ask else { continue };
+                            let Some((method, req)) = ask else {
+                                busy = false;
+                                continue;
+                            };
                             (call(&c, method, req), job.back, job.took)
                         }
                         Work::Run { run, back, took } => (run(&s, &c), back, took),
@@ -84,9 +97,10 @@ pub(crate) fn send_work(shared: &Arc<Shared>, client: &Client, work: Work) {
                         }
                     }
                     drop(st);
+                    busy = false;
                     s.changed();
                 }
-            })
+            }))
             .unwrap();
         tx
     });
@@ -358,6 +372,22 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::LiveBoard;
+
+    /// EXT-278: one write's panic ended the writer, and every write after it was lost without a word.
+    #[test]
+    fn a_write_that_panics_says_so_and_the_next_still_goes() {
+        let (mut b, seen, _) = board();
+        super::send(&b.shared, &b.client, super::Job {
+            method: "UnpinPost",
+            req: json!({"post": {"id": "post_1"}}),
+            late: Some(Box::new(|_| panic!("a write's own panic"))),
+            back: Box::new(|_, _| None),
+            took: Box::new(|_, _| {}),
+        });
+        b.pin_post("post_1", false).unwrap();
+        until("the pin after it", || !writes(&seen).is_empty());
+        assert_eq!(b.take_refused(), ["Something went wrong here, so your last change may not be saved."]);
+    }
 
     fn until(what: &str, mut ok: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
