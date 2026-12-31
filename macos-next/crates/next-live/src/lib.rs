@@ -5,6 +5,9 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+#[macro_use(eprintln)]
+extern crate next_board;
+
 mod at_work;
 mod awake;
 mod config_writes;

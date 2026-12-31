@@ -16,6 +16,9 @@
 //!
 //! Terminal and call panes are later waves: a tile for one says so. Sizes are rems, colours `palette(cx)`, data `Board`.
 
+#[macro_use(eprintln)]
+extern crate next_board;
+
 pub mod blocks;
 pub mod board_edit;
 pub mod content;
@@ -53,6 +56,9 @@ use content::{Body, Line};
 use inputs::{Control, Gesture, PaneState, Seen};
 use slot::SharedHost;
 use tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles};
+
+/// how long a pane may take to open before its panel says it hasn't (as iOS's `slowAfter`)
+const SLOW: Duration = Duration::from_secs(20);
 
 /// this screen's node ids: 130_000 to 139_999
 const A_ROOT: u64 = 130_000;
@@ -134,6 +140,8 @@ pub struct PanesView {
     frame: (f32, bool),
     /// what came of asking the board to open the spec's pane while none it lists is it: None, not asked
     asked: Option<Result<(), String>>,
+    /// asked for SLOW ago and still not listed: it says so (EXT-278)
+    slow: bool,
     /// the panes' ids the board listed when it was asked: the one that comes after is the spec's (one::newly_opened)
     before: Vec<String>,
     /// dd-calls (VEL-109): a call's panel (a spec `{kind: call, call, machine}`, Swift's PaneLayout.Spec.call): the
@@ -227,6 +235,7 @@ impl PanesView {
             one: None,
             frame: (1., false),
             asked: None,
+            slow: false,
             before: vec![],
             call: None,
             boards: Default::default(),
@@ -255,6 +264,14 @@ impl PanesView {
         }
         v.one = Some(spec);
         v.find_one();
+        cx.spawn(async move |v, cx| {
+            cx.background_executor().timer(SLOW).await;
+            let _ = v.update(cx, |v, cx| {
+                v.slow = true;
+                cx.notify();
+            });
+        })
+        .detach();
         v
     }
 
@@ -307,6 +324,7 @@ impl PanesView {
             Some(p) => content::closed_words(p).or_else(|| content::is_opening(p).then(|| "opening…".into())),
             None => match &self.asked {
                 Some(Err(why)) => Some(why.clone()),
+                _ if self.slow => Some("not open yet".into()),
                 _ => Some("opening…".into()),
             },
         }
@@ -859,6 +877,7 @@ impl PanesView {
             None if lone => {
                 let why = match &self.asked {
                     Some(Err(why)) => format!("Couldn't open it: {why}"),
+                    _ if self.slow => "It hasn't opened yet. Close this panel and open it again to retry.".into(),
                     _ => "Opening…".into(),
                 };
                 main = main.child(note_text(&p, why));
@@ -3438,6 +3457,10 @@ mod tests {
             assert_eq!(v.title(), "Screen", "its extension's name until it's listed");
             assert_eq!(v.note().as_deref(), Some("opening…"));
         });
+        // never listed: it says so rather than "opening…" for good
+        cx.executor().advance_clock(SLOW);
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| assert_eq!(v.note().as_deref(), Some("not open yet")));
         // each draw reads the board anew: the pane it asked for is listed now
         for _ in 0..3 {
             v.update(cx, |v, cx| v.prepare_inputs(cx));

@@ -9,6 +9,16 @@
 
 use serde_json::{Value, json};
 
+/// std's `eprintln!`, but a line that can't be written (a full disk: stderr is next.log) is lost, not a panic: that
+/// panic ended the thread that logged (EXT-278).
+#[macro_export]
+macro_rules! eprintln {
+    ($($line:tt)*) => {{
+        use std::io::Write as _;
+        let _ = std::writeln!(std::io::stderr(), $($line)*);
+    }};
+}
+
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
