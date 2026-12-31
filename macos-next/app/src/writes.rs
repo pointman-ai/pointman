@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, div, prelude::*, rems};
 use next_theme::palette;
+use next_theme::tokens::{Parts, pt};
 use next_ui::accesskit::{Action, Node, NodeId, Role};
 use next_ui::{arect, track};
 
@@ -253,6 +254,8 @@ impl Root {
             div()
                 .absolute()
                 .bottom(rems(1.0))
+                // clear of the keyboard hints
+                .when(self.look.hints, |d| d.mb(pt(Parts::PANEL_STRIP)))
                 .left_0()
                 .right_0()
                 .flex()

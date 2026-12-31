@@ -5719,3 +5719,35 @@ fn g_extform_picker_by_keys(cx: &mut TestAppContext) {
     s.press("escape");
     assert_eq!((posts(&mut s), s.reply_text()), (1, "/browser test https://x".into()));
 }
+
+/// Keyboard hints (MB-1242): a click on `/` or `@` types it into the reply box, as the key does; Undo's toast stands
+/// clear of the bar; and moving fast through the posts leaves one flash, on the last one.
+#[gpui::test]
+fn g_keyboard_hints(cx: &mut TestAppContext) {
+    use pointman_next::root::{hints::A_HINTS, writes::A_TOAST};
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.press("opt+cmd+up g>g");
+    // held: each move takes the flash with it, so there's never more than one
+    s.press("j j j j j k");
+    let posts = s.read(|r| r.posts_view()).expect("the posts");
+    let (flashing, ix) = s.cx.read_entity(&posts, |v, _| (v.flashing().map(str::to_string), v.selected()));
+    let here = ix.map(|i| s.read(|r| r.board.borrow().posts("ch_30003")[i].id.clone()));
+    assert!(flashing.is_some() && flashing == here, "the flash is on the post you're on: {flashing:?}, {here:?}");
+
+    s.press("shift+p");
+    s.draw();
+    let bounds = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.bounds()).expect("drawn");
+    let (toast, bar) = (bounds(&mut s, A_TOAST), bounds(&mut s, A_HINTS));
+    assert!(toast.y1 <= bar.y0, "Undo's toast is over the bar: toast {toast:?}, bar {bar:?}");
+
+    s.press("opt+cmd+r");
+    for (hint, typed) in [("hint-Commands", "/"), ("hint-Mention", "@")] {
+        let at = s.cx.debug_bounds(hint).unwrap_or_else(|| panic!("{hint}: drawn")).center();
+        s.cx.simulate_click(at, gpui::Modifiers::none());
+        s.draw();
+        assert_eq!(s.reply_text(), typed, "a click on {hint} types it");
+        s.press("cmd+a delete");
+        assert_eq!(s.reply_text(), "");
+    }
+}
