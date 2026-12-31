@@ -231,6 +231,8 @@ impl Root {
                         .px(pt(5.))
                         .rounded(pt(5.))
                         .bg(alpha(p.text, Fill::HINT_CAP.of(&p)))
+                        // the system's font: Geist's ↩ and ⇧ don't look like the Mac's keys
+                        .font_family(".SystemUIFont")
                         .text_color(p.text)
                         .text_center()
                         .child(c)
