@@ -273,7 +273,7 @@ fn extension_settings_from_the_command_line() {
     assert!(apps.contains("app.panes.agents") && !apps.contains("node.extensions"), "{apps}");
     assert!(node.contains("node.extensions.demo.count") && !node.contains("app.panes"), "{node}");
     let (code, _, err) = pointman(&["list", "--default", "app.pan"], None);
-    assert!(code != 0 && err.contains("no setting under app.pan: they're under app.compose, app.keys, "), "{err}");
+    assert!(code != 0 && err.contains("no setting under app.pan: they're under app.compose, app.keyboard_hints, app.keys, "), "{err}");
     assert!(
         err.contains(", app.panes, ") && err.contains("app.vignette and node; `pointman config list` lists them all"),
         "{err}"
