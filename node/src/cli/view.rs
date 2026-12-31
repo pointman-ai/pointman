@@ -28,7 +28,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -40,6 +40,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap};
 use ratatui::Frame;
+use regex::Regex;
 use serde_json::{json, Value};
 
 use super::admin::{epoch, hhmm, local_hhmm};
@@ -304,12 +305,8 @@ impl Need {
             id: text(&post["id"]),
             at: post["createdAt"].as_str().map(str::to_string),
             kind: kind.into(),
-            what: format!(
-                "@{}{}",
-                text(&post["author"]["name"]),
-                where_in(&post["channel"], &post["inThread"], linked)
-            ),
-            words: one_line(full.first().copied().unwrap_or("")),
+            what: format!("@{}{}", text(&post["author"]["name"]), where_in(&post["channel"], linked)),
+            words: said(full.first().copied().unwrap_or("")),
             full: full.join("\n\n"),
         }
     }
@@ -354,110 +351,128 @@ fn channel_name(channel: &Value, linked: &Value) -> String {
     }
 }
 
-/// Where a post is, as " in “its channel”" or " in a DM" ([`channel_name`]), and " in a thread in …" for a reply in
-/// one (`in_thread`, its thread's post); "" for nowhere the answer names.
-fn where_in(channel: &Value, in_thread: &Value, linked: &Value) -> String {
+/// Where a post is, as " in “its channel”" or " in a DM" ([`channel_name`]); "" for nowhere the answer names.
+fn where_in(channel: &Value, linked: &Value) -> String {
     match channel_name(channel, linked) {
         place if place.is_empty() => place,
-        place if in_thread["id"].is_string() => format!(" in a thread in {place}"),
         place => format!(" in {place}"),
     }
 }
 
-/// Something that happened, as a line of Activity: when, who and where, and its words.
+/// A channel as Activity's column has it (EXT-283): #its name, or DM.
+fn channel_tag(channel: &Value, linked: &Value) -> String {
+    match channel_name(channel, linked).trim_matches(['“', '”']) {
+        "" => String::new(),
+        "a DM" => "DM".into(),
+        name => format!("#{name}"),
+    }
+}
+
+/// Something that happened, as a line of Activity, in columns (EXT-283): when, where, who, and what they did or said.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Happened {
     pub id: String,
     pub at: Option<String>,
+    /// #its channel, DM, or the task or project it's about
+    pub place: String,
+    /// @who did it
+    pub who: String,
+    /// What was done; "" for a post's own words
     pub what: String,
     pub words: String,
 }
 
 impl Happened {
-    /// One of ListEvents' events, its channel's name from the answer's `linked`.
-    pub fn from(e: &Value, linked: &Value) -> Happened {
-        let place = where_in(&e["channel"], &e["inThread"], linked);
-        let words = |post: &Value| {
-            let first = list(&post["blocks"]).iter().find_map(|b| b["text"]["markdown"].as_str());
-            one_line(first.or(post["preview"].as_str()).unwrap_or(""))
-        };
+    /// One of ListEvents' events, its channel's name from the answer's `linked`; one that names nothing is left out.
+    pub fn from(e: &Value, linked: &Value) -> Option<Happened> {
+        let place = channel_tag(&e["channel"], linked);
         let kind = e.as_object().and_then(|o| {
             o.keys().find(|k| !matches!(k.as_str(), "id" | "time" | "workspace" | "channel" | "inThread")).cloned()
-        });
-        let payload = kind.as_ref().map(|k| &e[k.as_str()]).unwrap_or(&Value::Null);
+        })?;
+        let payload = &e[kind.as_str()];
+        let at = |name: &Value| name.as_str().filter(|n| !n.is_empty()).map(|n| format!("@{n}")).unwrap_or_default();
         // who it's about: their handle as the workspace lists them now, else the ref's, else its summary's
-        let who = |r: &Value, now: &Value, how: &str| {
+        let who = |r: &Value, now: &Value| {
             let listed = list(&linked["members"]).iter().find(|m| !r["id"].is_null() && m["id"] == r["id"]);
             let listed = listed.map_or(&Value::Null, |m| &m["handle"]);
-            let handle =
-                [&now["handle"], &r["name"], listed].into_iter().filter_map(Value::as_str).find(|h| !h.is_empty());
-            handle.map(|h| format!("@{h}{how}")).unwrap_or_default()
+            [&now["handle"], &r["name"], listed].into_iter().map(at).find(|h| !h.is_empty())
         };
-        let (what, words) = match kind.as_deref() {
-            Some("postCreated") => {
-                (format!("@{}{place}", text(&payload["post"]["author"]["name"])), words(&payload["post"]))
+        let none = String::new;
+        let (place, who, what, words) = match kind.as_str() {
+            "postCreated" => {
+                let post = &payload["post"];
+                let blocks = list(&post["blocks"]);
+                let first = blocks.iter().find_map(|b| b["text"]["markdown"].as_str());
+                let words = said(first.or(post["preview"].as_str()).unwrap_or(""));
+                let spawned = blocks.iter().map(|b| at(&b["spawn"]["agent"]["name"])).find(|n| !n.is_empty());
+                let what = match (words.is_empty(), spawned) {
+                    (false, _) => none(),
+                    (_, Some(agent)) => format!("spawned {agent}"),
+                    _ if blocks.iter().any(|b| b["files"].is_object()) => "shared a file".into(),
+                    _ => "posted".into(),
+                };
+                (place, at(&post["author"]["name"]), what, words)
             }
             // one's first post is a line of its own (postCreated); a DM is opened, not made, and by nobody core names
-            Some("channelCreated") if payload["channel"]["kind"] == "KIND_DM" => (String::new(), String::new()),
-            Some("channelCreated") => {
-                let by = [&payload["post"]["author"], &payload["channel"]["createdBy"]].into_iter().find(|m| m.is_object());
-                let by = who(by.unwrap_or(&Value::Null), &Value::Null, "");
-                let made = channel_name(&payload["channel"], linked);
-                (format!("{} made {}", or_q(&by), or_q(&made)), String::new())
+            "channelCreated" if payload["channel"]["kind"] == "KIND_DM" => return None,
+            "channelCreated" => {
+                let by =
+                    [&payload["post"]["author"], &payload["channel"]["createdBy"]].into_iter().find(|m| m.is_object());
+                let by = by.and_then(|by| who(by, &Value::Null)).unwrap_or_default();
+                (channel_tag(&payload["channel"], linked), by, "new channel".into(), none())
             }
-            Some(k @ ("itemCreated" | "itemUpdated")) => {
+            k @ ("itemCreated" | "itemUpdated") => {
                 let item = payload.as_object().and_then(|o| o.values().next()).unwrap_or(&Value::Null);
                 let named = item["ref"].as_str().or(item["key"].as_str()).unwrap_or("?");
                 let how = if k == "itemCreated" { "new".to_string() } else { text(&item["work"]["state"]["name"]) };
-                (format!("{named} {}", or_q(&how)), text(&item["work"]["title"]))
+                (named.into(), none(), or_q(&how).into(), text(&item["work"]["title"]))
             }
             // what moved where, and who moved it: a bare "item moved" said neither (pt14nix's pass on nixos, PT-14)
-            Some("itemMoved") => {
+            "itemMoved" => {
                 let m = &payload["move"];
                 let named = text(&m["item"]["name"]);
                 let name = |k: &str| m[k]["name"].as_str();
-                let moved = match (name("fromState"), name("toState"), name("toProject")) {
-                    (Some(from), Some(to), _) => format!("{named} {from} → {to}"),
-                    (_, _, Some(project)) => format!("{} moved to {project}", m["oldRef"].as_str().unwrap_or(&named)),
-                    _ => format!("{named} moved"),
+                let (named, moved) = match (name("fromState"), name("toState"), name("toProject")) {
+                    (Some(from), Some(to), _) => (named, format!("{from} → {to}")),
+                    (_, _, Some(project)) => {
+                        (m["oldRef"].as_str().map_or(named, str::to_string), format!("moved to {project}"))
+                    }
+                    _ => (named, "moved".into()),
                 };
-                let by = m["by"]["name"].as_str().map(|b| format!(" by @{b}")).unwrap_or_default();
                 let item = ["task", "epic", "project", "initiative"].iter().find_map(|k| payload.get(*k));
-                (format!("{moved}{by}"), item.map(|i| text(&i["work"]["title"])).unwrap_or_default())
+                (named, at(&m["by"]["name"]), moved, item.map(|i| text(&i["work"]["title"])).unwrap_or_default())
             }
             // an extension someone added, installed or signed in to; one a node changed by itself as it started is
             // left out, as `node_updated` is: a restart said "extension updated" for each, fifty lines (PT-14)
-            Some("extensionUpdated") => match payload["by"]["name"].as_str() {
-                Some(by) => {
-                    let change = text(&payload["change"]).replace("CHANGE_", "").to_lowercase().replace('_', " ");
-                    (format!("{} {} by @{by}", text(&payload["extension"]["id"]), or_q(&change)), String::new())
-                }
-                None => (String::new(), String::new()),
-            },
+            "extensionUpdated" => {
+                let by = payload["by"]["name"].as_str()?;
+                let change = text(&payload["change"]).replace("CHANGE_", "").to_lowercase().replace('_', " ");
+                (none(), format!("@{by}"), format!("{} {}", or_q(&change), text(&payload["extension"]["id"])), none())
+            }
             // who joined or left, and whose profile or settings changed: a bare "member created" or "agent updated"
             // named nobody (pt14nix's pass on nixos, PT-17)
-            Some("memberCreated") => (who(&payload["member"], &payload["now"], " joined"), String::new()),
-            Some("memberUpdated") => {
-                let how = if payload["now"].is_null() { " left" } else { "'s profile changed" };
-                (who(&payload["member"], &payload["now"], how), String::new())
+            "memberCreated" => (none(), who(&payload["member"], &payload["now"])?, "joined".into(), none()),
+            "memberUpdated" => {
+                let how = if payload["now"].is_null() { "left" } else { "profile changed" };
+                (none(), who(&payload["member"], &payload["now"])?, how.into(), none())
             }
-            Some("agentUpdated") => (who(&Value::Null, &payload["agent"], "'s settings changed"), String::new()),
-            Some(k @ ("projectArchived" | "projectRestored")) => {
+            "agentUpdated" => (none(), who(&Value::Null, &payload["agent"])?, "settings changed".into(), none()),
+            k @ ("projectArchived" | "projectRestored") => {
                 let how = if k == "projectArchived" { "archived" } else { "restored" };
                 let p = &payload["project"];
-                (p["key"].as_str().map(|key| format!("{key} {how}")).unwrap_or_default(), text(&p["work"]["title"]))
+                (p["key"].as_str()?.into(), none(), how.into(), text(&p["work"]["title"]))
             }
-            Some(k @ ("channelUpdated" | "channelArchived" | "channelRestored")) => {
-                let named = channel_name(&payload["channel"], linked);
-                let how = if k == "channelUpdated" { "changed" } else { k.trim_start_matches("channel") };
-                let what = if named.is_empty() { named } else { format!("{named} {}", how.to_lowercase()) };
-                (what, String::new())
+            k @ ("channelUpdated" | "channelArchived" | "channelRestored") => {
+                let how = if k == "channelUpdated" { "Changed" } else { k.trim_start_matches("channel") };
+                (channel_tag(&payload["channel"], linked), none(), how.to_lowercase(), none())
             }
             // anything else, where it happened; with nowhere to say, it names nothing and is left out
-            Some(k) if !place.is_empty() => (format!("{}{place}", spaced(k)), String::new()),
-            _ => (String::new(), String::new()),
+            k => (place, none(), spaced(k), none()),
         };
-        Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), what, words }
+        if place.is_empty() && who.is_empty() {
+            return None;
+        }
+        Some(Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), place, who, what, words })
     }
 }
 
@@ -787,6 +802,8 @@ pub struct View {
     /// What waits on you, newest first (read as this machine's owner).
     needs: Vec<Need>,
     happened: Vec<Happened>,
+    /// The channels Activity has shown, first seen first: each one's colour is its turn's (EXT-283)
+    channels: Vec<String>,
     projects: HashMap<String, String>,
     work: Vec<Work>,
     feed_news: HashMap<Feed, String>,
@@ -815,6 +832,7 @@ impl View {
             runs: vec![],
             needs: vec![],
             happened: vec![],
+            channels: vec![],
             projects: HashMap::new(),
             work: vec![],
             feed_news: HashMap::new(),
@@ -872,8 +890,13 @@ impl View {
                 };
                 let whole: Vec<Value> = list(&answer["events"]).iter().filter_map(whole).collect();
                 let linked = merged(&answer["linked"], &json!({"channels": whole}));
-                let new = list(&answer["events"]).iter().rev().map(|e| Happened::from(e, &linked));
-                let new: Vec<Happened> = new.filter(|h| !h.what.is_empty()).collect();
+                let new: Vec<Happened> =
+                    list(&answer["events"]).iter().rev().filter_map(|e| Happened::from(e, &linked)).collect();
+                for h in new.iter().rev().filter(|h| h.place.starts_with('#')) {
+                    if !self.channels.contains(&h.place) {
+                        self.channels.push(h.place.clone());
+                    }
+                }
                 self.happened.splice(0..0, new);
                 self.happened.truncate(KEEP);
             }
@@ -1277,7 +1300,7 @@ impl View {
         }
         let title = format!("Runs · {} at work", at_work.len());
         f.render_widget(Paragraph::new(lines).block(boxed(&title)), runs);
-        let mut lines: Vec<Line> = self.happened.iter().map(happened_line).collect();
+        let mut lines = happened_lines(&self.happened, &self.channels, activity.width);
         if lines.is_empty() {
             lines.push(Line::from(self.feed_line(Feed::Activity, "Nothing yet.")).style(dim));
         }
@@ -1290,7 +1313,8 @@ impl View {
         let mut state = ListState::default().with_selected(picked);
         let list = List::new(items)
             .block(boxed(title))
-            .highlight_style(Style::new().bg(Color::DarkGray).add_modifier(Modifier::BOLD));
+            // darker than DarkGray, which a line's time is written in
+            .highlight_style(Style::new().bg(Color::Indexed(238)).add_modifier(Modifier::BOLD));
         f.render_stateful_widget(list, area, &mut state);
     }
 
@@ -1398,7 +1422,8 @@ impl View {
     /// Everything that happened that you may see, newest first, your DMs too: posts, channels, tasks and the rest
     /// (PT-6), read as this machine's owner.
     fn activity(&self, f: &mut Frame, area: Rect) {
-        let mut items: Vec<ListItem> = self.happened.iter().map(|h| ListItem::new(happened_line(h))).collect();
+        let lines = happened_lines(&self.happened, &self.channels, area.width);
+        let mut items: Vec<ListItem> = lines.into_iter().map(ListItem::new).collect();
         if items.is_empty() {
             let dim = Style::new().fg(Color::DarkGray);
             items.push(ListItem::new(Line::from(self.feed_line(Feed::Activity, "Nothing yet.")).style(dim)));
@@ -1667,16 +1692,50 @@ fn run_line(r: &Run) -> Line<'static> {
     ])
 }
 
-/// HH:MM who and where: its words, something that happened.
-fn happened_line(h: &Happened) -> Line<'static> {
-    let mut spans = vec![
-        Span::styled(format!("{} ", local_hhmm(h.at.as_deref())), Style::new().fg(Color::DarkGray)),
-        Span::styled(h.what.clone(), Style::new().fg(Color::Gray)),
-    ];
-    if !h.words.is_empty() {
-        spans.push(Span::raw(format!(": {}", h.words)));
+/// What happened, a line each, in columns (EXT-283; James: "easier to parse with colour and spacing"): HH:MM, where,
+/// who, and what they said, or in grey what they did. A column is as wide as its longest, up to its share of `width`.
+fn happened_lines(all: &[Happened], channels: &[String], width: u16) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let widest = |of: fn(&Happened) -> &str, most: usize| {
+        all.iter().map(|h| Span::raw(of(h)).width()).max().unwrap_or(0).min(most)
+    };
+    let place = widest(|h| &h.place, (width / 4).clamp(10, 24));
+    let who = widest(|h| &h.who, (width / 6).clamp(8, 16));
+    let grey = Style::new().fg(Color::DarkGray);
+    let line = |h: &Happened| {
+        let mut spans = vec![
+            Span::styled(format!("{}  ", local_hhmm(h.at.as_deref())), grey),
+            Span::styled(column(&h.place, place), Style::new().fg(place_colour(&h.place, channels))),
+            Span::styled(column(&h.who, who), Style::new().add_modifier(Modifier::BOLD)),
+        ];
+        if !h.what.is_empty() {
+            spans.push(Span::styled(format!("{}  ", h.what), grey));
+        }
+        spans.push(Span::raw(h.words.clone()));
+        Line::from(spans)
+    };
+    all.iter().map(line).collect()
+}
+
+/// `s` in a column `wide` across, cut with … when it's longer, and the gap after it.
+fn column(s: &str, wide: usize) -> String {
+    let across = |s: &str| Span::raw(s).width();
+    let mut out = s.to_string();
+    if across(&out) > wide {
+        while across(&out) >= wide.max(1) {
+            out.pop();
+        }
+        out.push('…');
     }
-    Line::from(spans)
+    let gap = wide.saturating_sub(across(&out)) + 2;
+    out + &" ".repeat(gap)
+}
+
+/// A channel's own colour, the same on every line, so its lines are found at a glance: the next one as each is first
+/// seen, so two share one only past five. A task's or a DM's is plain. None is yellow or red: at work, or failed.
+fn place_colour(place: &str, channels: &[String]) -> Color {
+    const EACH: [Color; 5] = [Color::Cyan, Color::Magenta, Color::Green, Color::Blue, Color::Indexed(216)];
+    channels.iter().position(|c| c == place).map_or(Color::Gray, |n| EACH[n % EACH.len()])
 }
 
 /// A need's kind's colour: red for what failed or stopped, grey for what's done, else yellow.
@@ -1848,6 +1907,13 @@ fn or_q(s: &str) -> &str {
 
 fn one_line(s: &str) -> String {
     s.lines().next().unwrap_or("").to_string()
+}
+
+/// A post's first line as it reads, without Markdown's marks: a link is its words (EXT-283).
+fn said(markdown: &str) -> String {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[([^\]]+)\]\([^)\s]+\)").unwrap());
+    let line = one_line(markdown.trim_start());
+    LINK.replace_all(line.trim_start_matches('#').trim_start(), "$1").replace("**", "").replace('`', "")
 }
 
 /// A slow ask's last answer, and when it was asked: asked again only once its time has gone by, answered or not,
@@ -2583,16 +2649,16 @@ mod tests {
                        "inThread": {"id": "post_9002"},
                        "postCreated": {"post": {"author": {"name": "loupe"}, "blocks": [{"text": {"markdown": "Installed."}}]}}});
         let linked = json!({"channels": [{"id": "ch_9001", "kind": "KIND_DM"}]});
-        let h = Happened::from(&e, &linked);
-        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe in a thread in a DM", "Installed."));
-        // a channel someone made, with its first post: its name, in quotes since names repeat
+        let h = Happened::from(&e, &linked).unwrap();
+        assert_eq!((h.place.as_str(), h.who.as_str(), h.words.as_str()), ("DM", "@loupe", "Installed."));
+        // a channel someone made, with its first post: its name
         let made = json!({"id": "evt_10", "time": "2026-10-31T02:01:00Z", "channel": {"id": "ch_9100"},
                           "channelCreated": {"channel": {"id": "ch_9100", "kind": "KIND_CHANNEL", "name": "Mac  build",
                                                          "createdBy": {"id": "mem_290", "name": "loupe"}},
                                              "post": {"author": {"name": "loupe"},
                                                       "blocks": [{"text": {"markdown": "Can I install it?"}}]}}});
-        let h = Happened::from(&made, &json!({}));
-        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe made “Mac build”", ""));
+        let h = Happened::from(&made, &json!({})).unwrap();
+        assert_eq!((h.place.as_str(), h.who.as_str(), h.what.as_str()), ("#Mac build", "@loupe", "new channel"));
     }
 
     /// James, thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to
@@ -2704,15 +2770,15 @@ mod tests {
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
         assert!(
-            has(&lines, "@james in “Feedback”: the panels are all waiting") && !has(&lines, "since 21 Oct")
+            has(&lines, "  #Feedback  @james  the panels are all waiting") && !has(&lines, "since 21 Oct")
         );
-        assert!(at("PT-14 new: pm's panels wait on core") < at("@james"), "newest first: {lines:#?}");
+        assert!(at("  PT-14              new  pm's panels wait on core") < at("@james"), "newest first: {lines:#?}");
         // following on: the new on top, the pick staying on its line
         v.key(key(KeyCode::Char('j')));
         v.took_feed(Feed::Activity, Ok(events(false, &[(3, "member")])));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
-        assert!(at("@pt14nix joined") < at("PT-14"), "{lines:#?}");
+        assert!(at("@pt14nix  joined") < at("PT-14"), "{lines:#?}");
         assert_eq!(v.happened[v.picked].id, "evt_1");
         // started again (it wasn't showing for a while): what was shown goes
         v.took_feed(Feed::Activity, Ok(events(true, &[(9, "member")])));
@@ -2729,8 +2795,8 @@ mod tests {
             v.key(key(KeyCode::Tab));
         }
         let lines = drawn(&v);
-        assert!(has(&lines, "MB-743 Backlog → In progress by @loupe: Two back buttons"), "{lines:#?}");
-        assert!(has(&lines, "tuis installed by @james"), "{lines:#?}");
+        assert!(has(&lines, "MB-743  @loupe  Backlog → In progress  Two back buttons"), "{lines:#?}");
+        assert!(has(&lines, "@james  installed tuis"), "{lines:#?}");
         assert!(!has(&lines, "rota") && !has(&lines, "extension updated"), "{lines:#?}");
         assert_eq!(v.happened.len(), 2);
     }
@@ -2745,8 +2811,8 @@ mod tests {
         page["linked"] = json!({});
         let mut v = view();
         v.took_feed(Feed::Activity, Ok(page));
-        let what: Vec<&str> = v.happened.iter().map(|h| h.what.as_str()).collect();
-        assert_eq!(what, ["“Feedback” archived", "@james in “Feedback”"]);
+        let what: Vec<_> = v.happened.iter().map(|h| (h.place.as_str(), h.who.as_str(), h.what.as_str())).collect();
+        assert_eq!(what, [("#Feedback", "", "archived"), ("#Feedback", "@james", "")]);
     }
 
     /// pt14nix's pass on nixos (PT-17): "agent updated", "member created", "member updated" and "needs you changed"
@@ -2761,28 +2827,25 @@ mod tests {
                 e["channel"] = json!({"id": "ch_4555"});
             }
             e[kind] = payload;
-            let h = Happened::from(&e, &linked);
-            match h.words.as_str() {
-                "" => h.what,
-                words => format!("{}: {words}", h.what),
-            }
+            let h = Happened::from(&e, &linked).unwrap_or_default();
+            [h.place, h.who, h.what, h.words].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
         };
         let joined = json!({"member": {"id": "mem_40"}, "now": {"id": "mem_40", "handle": "pt14nix"}});
         assert_eq!(line("memberCreated", joined, false), "@pt14nix joined");
         let cairn = json!({"member": {"id": "mem_9"}, "now": {"id": "mem_9", "handle": "cairn", "name": "Cairn"}});
-        assert_eq!(line("memberUpdated", cairn, false), "@cairn's profile changed");
+        assert_eq!(line("memberUpdated", cairn, false), "@cairn profile changed");
         // taken away: no longer listed, its handle from the answer's `linked`
         assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_41"}}), false), "@ownerreads left");
         let agent = json!({"agent": {"id": "mem_7", "handle": "loupe", "name": "Loupe", "resident": true}});
-        assert_eq!(line("agentUpdated", agent, false), "@loupe's settings changed");
+        assert_eq!(line("agentUpdated", agent, false), "@loupe settings changed");
         let project = json!({"project": {"key": "SGTM", "work": {"title": "How-to shorts"}}, "projects": []});
-        assert_eq!(line("projectArchived", project, false), "SGTM archived: How-to shorts");
+        assert_eq!(line("projectArchived", project, false), "SGTM archived How-to shorts");
         let mac = json!({"channel": {"id": "ch_9100", "kind": "KIND_CHANNEL", "name": "Mac build"}});
-        assert_eq!(line("channelArchived", mac.clone(), true), "“Mac build” archived");
-        assert_eq!(line("channelUpdated", mac, true), "“Mac build” changed");
+        assert_eq!(line("channelArchived", mac.clone(), true), "#Mac build archived");
+        assert_eq!(line("channelUpdated", mac, true), "#Mac build changed");
         assert_eq!(line("channelUpdated", json!({}), true), "", "not one you see");
         // where it happened names it
-        assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "post deleted in “Feedback”");
+        assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "#Feedback post deleted");
         // nobody and nowhere: left out
         assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_99"}}), false), "");
         assert_eq!(line("needsYouChanged", json!({"items": [{"kind": "KIND_DECISION"}], "records": []}), false), "");
@@ -2795,6 +2858,34 @@ mod tests {
         page["events"].as_array_mut().unwrap().push(needs);
         v.took_feed(Feed::Activity, Ok(page));
         assert_eq!(v.happened.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["evt_2", "evt_1"]);
+    }
+
+    /// EXT-283 (James): columns that line up, a long name cut, a channel's colour its own, and no Markdown marks.
+    #[test]
+    fn activity_lines_up_in_columns_with_a_colour_a_channel() {
+        let said_in = |place: &str, who: &str, words: &str| Happened {
+            at: Some("2026-12-31T05:59:00Z".into()),
+            place: place.into(),
+            who: who.into(),
+            words: said(words),
+            ..Default::default()
+        };
+        let all = [
+            said_in("#Extensions General", "@patchbay", "**Done:** see [the plan](https://x.dev/p) and `make`"),
+            said_in("#Bug reports", "@a-very-long-agent-name", "ok"),
+            said_in("#Extensions General", "@james", "go"),
+        ];
+        let channels = ["#Extensions General".to_string(), "#Bug reports".to_string()];
+        for width in [40, 78, 200] {
+            let lines = happened_lines(&all, &channels, width);
+            let at: Vec<usize> = lines.iter().map(|l| l.spans[..3].iter().map(Span::width).sum()).collect();
+            assert!(at.iter().all(|a| *a == at[0]), "{width}: {at:?}");
+            assert_eq!(lines[0].spans[1].style, lines[2].spans[1].style);
+            assert_ne!(lines[0].spans[1].style, lines[1].spans[1].style);
+            assert!(lines[1].spans[2].content.contains('…'), "{width}: {:?}", lines[1]);
+        }
+        assert_eq!(all[0].words, "Done: see the plan and make");
+        assert_eq!(place_colour("EXT-283", &channels), Color::Gray);
     }
 
     #[test]
