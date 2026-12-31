@@ -14,10 +14,7 @@ use next_board::Rendition;
 
 use crate::ctx::PostCtx;
 
-/// The most pixels on its long side a tile in a strip of files asks for (FileStill's `maxPixel: 320` in Swift's tiles).
-pub const TILE_PX: u32 = 320;
-/// The same for a file alone in its block, drawn large (Swift's card: `maxPixel: 900`).
-pub const CARD_PX: u32 = 900;
+pub use next_board::files::{CARD_PX, TILE_PX};
 
 /// A tile's picture, as it can be drawn now.
 #[derive(Clone)]

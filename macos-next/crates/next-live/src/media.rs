@@ -103,6 +103,11 @@ impl Media {
         self.state.lock().unwrap().idle = idle;
     }
 
+    /// Whether any fetch is under way.
+    pub(crate) fn busy(&self) -> bool {
+        !self.state.lock().unwrap().under_way.is_empty()
+    }
+
     /// Why its last fetch failed (the original's, else a copy's), while that stands.
     pub(crate) fn problem(&self, r: &Rendition) -> Option<String> {
         let st = self.state.lock().unwrap();
@@ -192,6 +197,10 @@ pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition, now: boo
     if path.is_file() {
         return Some(path);
     }
+    // fetched before it was opened (ahead.rs)
+    if let Some(here) = shared.media.copies.hit(&file_name(&key, r)) {
+        return Some(here);
+    }
     if st.under_way.contains_key(&key) || (!now && st.under_way.len() >= MOST_AT_ONCE) {
         return None;
     }
@@ -205,6 +214,20 @@ pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition, now: boo
     };
     start(shared, st, key, url, path, false);
     None
+}
+
+/// Fetches the rendition's bytes before anyone asks (ahead.rs), into the copies' capped folder; nothing when they're here
+/// or on their way.
+pub(crate) fn ahead(shared: &Arc<Shared>, address: &str, r: &Rendition) {
+    let (key, copies) = (key(r), &shared.media.copies);
+    let name = file_name(&key, r);
+    let st = shared.media.state.lock().unwrap();
+    if st.dir.join(&name).is_file() || copies.hit(&name).is_some() || st.under_way.contains_key(&key) {
+        return;
+    }
+    if let Some(url) = source(address, r) {
+        start(shared, st, key, url, copies.path(&name), false);
+    }
 }
 
 /// The rendition's bytes at most `max_px` on their long side where the server makes such a copy (`media_sized`, as the
@@ -264,9 +287,9 @@ fn start(shared: &Arc<Shared>, mut st: std::sync::MutexGuard<'_, Fetches>, name:
         move || {
             let got = fetch(&url, &to, &came, idle, copy);
             if let Ok(len) = got
-                && copy
+                && to.parent() == Some(shared.media.copies.dir().as_path())
             {
-                shared.media.copies.landed(&name, len);
+                shared.media.copies.landed(&to.file_name().unwrap_or_default().to_string_lossy(), len);
             }
             let mut st = shared.media.state.lock().unwrap();
             st.under_way.remove(&name);

@@ -117,6 +117,10 @@ pub fn handle_face(board: &(impl crate::Board + ?Sized), members: &[crate::Membe
 /// The widths the server makes copies of an image at (`/media/…?w=`): server/renditions.py's `WIDTHS`, MediaCache.swift's
 /// `Rendition.widths`.
 pub const WIDTHS: [u32; 6] = [160, 320, 640, 1280, 1920, 2560];
+/// The most pixels on its long side a tile in a strip of files asks for (FileStill's `maxPixel: 320` in Swift's tiles).
+pub const TILE_PX: u32 = 320;
+/// The same for a file alone in its block, drawn large (Swift's card: `maxPixel: 900`).
+pub const CARD_PX: u32 = 900;
 /// The types the server makes copies of (renditions.py's `RESIZABLE`), and the extensions that say so when a file has no
 /// type (Swift's `Rendition.extensions`).
 const RESIZABLE: [&str; 6] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff", "image/bmp"];
