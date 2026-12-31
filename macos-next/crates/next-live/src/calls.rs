@@ -88,6 +88,11 @@ pub(crate) fn snapshot(shared: &Shared) -> CallStore {
     store(shared).clone()
 }
 
+/// Whether you're in a call, here or on another device: nothing is fetched ahead meanwhile (ahead.rs).
+pub(crate) fn in_call(shared: &Shared) -> bool {
+    store(shared).in_call()
+}
+
 pub(crate) fn take_open(shared: &Shared) -> Option<String> {
     store(shared).take_open()
 }
