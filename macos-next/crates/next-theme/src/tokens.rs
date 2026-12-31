@@ -121,6 +121,12 @@ impl Fill {
     /// the ⌘K bar's hairline, in the edge colour, and its keycap's fill, in the highlight (VEL-75 b)
     pub const SEARCH_BAR_EDGE: f32 = 0.6;
     pub const KEYCAP: f32 = 0.08;
+    /// lit: a keyboard hint's keycap, in the text colour (MB-1242)
+    pub const HINT_CAP: Lit = Lit { day: 0.08, night: 0.12 };
+    /// the selected post's band, in the mark's colour: at the words' leading edge, and at their end (MB-1242)
+    pub const ROW_LIGHT: (f32, f32) = (0.34, 0.14);
+    /// and while the keys are elsewhere: half as strong
+    pub const ROW_AWAY: (f32, f32) = (0.18, 0.07);
     /// a field's focus ring while it has the keys in a key window, in the accent (AppKit's keyboard focus indicator)
     pub const FOCUS_RING: f32 = 0.45;
 }
