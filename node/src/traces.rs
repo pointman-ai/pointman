@@ -26,7 +26,7 @@
 //! [`HarnessSpec::traced`]: crate::harnessspec::HarnessSpec::traced
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -940,16 +940,23 @@ fn split(rest: &mut Vec<u8>, more: &[u8], out: &mut Vec<String>) {
 pub fn gzip_log(logs: &Path, run: i64, masker: &Masker, out: &Path) -> std::io::Result<u64> {
     let f = std::fs::File::create(out)?;
     let mut gz = flate2::GzBuilder::new().mtime(0).write(f, flate2::Compression::default());
+    // A part is streamed a line at a time: reading a whole part (100 MB or more for a long run) at once
+    // held its full size in memory on top of the lines split out of it (MB-1248).
     for p in parts(logs, run, None) {
-        let mut rest = vec![];
-        let mut lines = vec![];
-        let mut bytes = std::fs::read(&p)?;
-        if !bytes.ends_with(b"\n") {
-            bytes.push(b'\n');
-        }
-        split(&mut rest, &bytes, &mut lines);
-        for l in lines {
-            gz.write_all(masker.mask_line(&l).as_bytes())?;
+        let mut reader = std::io::BufReader::new(std::fs::File::open(&p)?);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            }
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            gz.write_all(masker.mask_line(&String::from_utf8_lossy(&line)).as_bytes())?;
             gz.write_all(b"\n")?;
         }
     }
@@ -1533,15 +1540,21 @@ impl Traces {
         masker.add(read_given(&self.logs, run));
         let gz = self.logs.join(format!("run-{run}.log.gz"));
         let mut wait = Backoff::new(ATTACH_MOST);
+        // gzipped until it has been once, then every retry sends that file: a retry used to read every part again
+        // (whole, at 100 MB or more each) for a log that had ended (MB-1248)
+        let mut gzipped = false;
+        let mut tries = 0u32;
         loop {
-            let made = {
-                let (logs, masker, gz) = (self.logs.clone(), masker.clone(), gz.clone());
-                tokio::task::spawn_blocking(move || gzip_log(&logs, run, &masker, &gz)).await
-            };
-            match made {
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => warn!("run {run}: gzipping its log: {e}"),
-                Err(e) => warn!("run {run}: gzipping its log: {e}"),
+            if !gzipped {
+                let made = {
+                    let (logs, masker, gz) = (self.logs.clone(), masker.clone(), gz.clone());
+                    tokio::task::spawn_blocking(move || gzip_log(&logs, run, &masker, &gz)).await
+                };
+                match made {
+                    Ok(Ok(_)) => gzipped = true,
+                    Ok(Err(e)) => warn!("run {run}: gzipping its log: {e}"),
+                    Err(e) => warn!("run {run}: gzipping its log: {e}"),
+                }
             }
             match core.attach(&ws, run, &gz).await {
                 Ok(()) => break,
@@ -1550,7 +1563,13 @@ impl Traces {
                     break;
                 }
                 Err(Failed::Again(why) | Failed::Behind(why)) => {
-                    debug!("run {run}: its log waits: {why}");
+                    // the first try and every tenth at warn, so the journal names the fault (MB-1248); the rest at debug
+                    tries += 1;
+                    if tries == 1 || tries % 10 == 0 {
+                        warn!("run {run}: its log isn't in core yet (try {tries}, retried): {why}");
+                    } else {
+                        debug!("run {run}: its log waits: {why}");
+                    }
                     wait.wait().await;
                 }
             }
@@ -2290,6 +2309,37 @@ mod tests {
         assert!(text.starts_with(&format!("Pushing with {SECRET} x")), "{text}");
         assert_eq!(text.chars().count(), ACTIVITY_MAX);
         assert_eq!(doing_text(&Seen::new(&crate::claude::Claude), &m()), "", "none yet: as runs.rs says it");
+    }
+
+    #[test]
+    fn a_big_gzipped_log_is_streamed_line_by_line_to_the_same_bytes() {
+        // a part several times the reader's buffer, with blank lines and a last line that has no newline
+        let dir = std::env::temp_dir().join(format!("tn-gz-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut lines = vec![];
+        for i in 0..20_000 {
+            let pad = "x".repeat(i % 300);
+            lines.push(if i % 97 == 0 { "   ".to_string() } else { format!("{{\"n\":{i},\"pad\":\"{pad}\"}}") });
+        }
+        let mut body = lines.join("\n");
+        body.push('\n');
+        body.push_str("last line, no newline");
+        std::fs::write(dir.join("run-4.json"), &body).unwrap();
+        let out = dir.join("out.gz");
+        gzip_log(&dir, 4, &m(), &out).unwrap();
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(&out).unwrap()).read_to_string(&mut text).unwrap();
+        let expected: String = lines
+            .iter()
+            .map(String::as_str)
+            .chain(["last line, no newline"])
+            .filter(|l| !l.chars().all(char::is_whitespace))
+            .map(|l| format!("{}\n", m().mask_line(l)))
+            .collect();
+        assert!(text.len() > 1 << 20, "the test should cover more than the buffer");
+        assert!(text == expected, "streamed output differs from the line-by-line expectation");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
