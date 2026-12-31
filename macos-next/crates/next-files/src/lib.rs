@@ -347,11 +347,13 @@ const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// The status line while a file asked for comes.
 const OPENING: &str = "Opening…";
 
-/// How long a file asked for may take to come before the screen says it isn't on the board.
+/// How long a file asked for may take to come before the screen says so.
 const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// What the toast says of a file asked for that hasn't come, after its id (with Retry beside it: VEL-121).
-const NOT_COME: &str = " isn't on the board any more";
+/// What the toast says of a file asked for that hasn't come (with Retry beside it: VEL-121): core said it isn't there, or
+/// it hasn't come yet (MB-1246: a slow or stuck read said the file was gone).
+const GONE: &str = "This file isn't on the board any more";
+const NOT_COME: &str = "This file hasn't loaded yet";
 
 /// The same row of the list, read again: the same file on the same post, or the same file of the Mac's.
 fn same_row(a: &Item, b: &Item) -> bool {
@@ -1353,19 +1355,23 @@ impl FilesView {
     /// asked, and others' changes with its events): the list again, the same row selected (the channel's first when
     /// nothing is open yet, as when the screen opens); a file asked for opened once it's come; the open file's
     /// versions, notes and posts as they are now, the page staying where it is. A file asked for that hasn't come
-    /// after a moment isn't on the board.
+    /// after a moment says so.
     fn follow_board(&mut self, cx: &mut Context<Self>) {
         let now = self.board.borrow().version();
         if now != self.board_seen {
             self.board_seen = now;
             self.board_moved(cx);
         }
-        if let Some((_, _, since)) = &self.opening
+        if let Some((id, _, since)) = &self.opening
             && since.elapsed() >= OPEN_WAIT
-            && self.status == OPENING
+            && [OPENING, NOT_COME].contains(&self.status.as_str())
         {
             // in words people use, not the file's id (loupe, VEL-121)
-            self.status = format!("This file{NOT_COME}");
+            let words = if self.board.borrow().file_gone(id) { GONE } else { NOT_COME };
+            if self.status == words {
+                return;
+            }
+            self.status = words.into();
             cx.notify();
         }
     }
@@ -1373,7 +1379,7 @@ impl FilesView {
     /// VEL-121: a file asked for (a link's, a tile's) that hasn't come, its toast saying so with Retry beside it: a link
     /// to a file that's gone, or one a board that isn't answering hasn't sent yet.
     pub fn open_lost(&self) -> bool {
-        self.opening.is_some() && self.status.ends_with(NOT_COME)
+        self.opening.is_some() && [GONE, NOT_COME].contains(&self.status.as_str())
     }
 
     /// The toast's Retry: the board reads the file again, and the screen waits for it again ("Opening…").
@@ -5335,6 +5341,7 @@ mod tests {
             if self.ready { self.fixture.thread_files(t) } else { Default::default() }
         }
         fn file(&self, id: &str) -> Option<next_board::File> { self.ready.then(|| self.fixture.file(id)).flatten() }
+        fn file_gone(&self, id: &str) -> bool { self.ready && self.fixture.file_gone(id) }
         fn notes(&self, f: &str) -> Vec<next_board::Note> { if self.ready { self.fixture.notes(f) } else { vec![] } }
         fn file_posts(&self, f: &str) -> Vec<next_board::FilePost> { if self.ready { self.fixture.file_posts(f) } else { vec![] } }
         fn media(&self, r: &Rendition) -> Option<PathBuf> { self.fixture.media(r) }
@@ -5368,13 +5375,13 @@ mod tests {
             v.follow_board(cx);
         });
         cx.run_until_parked();
-        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "This file isn't on the board any more");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), NOT_COME, "core hasn't said it's gone");
         // it stays said, Retry with it, past the 4 s a toast stands
         v.update(cx, |v, cx| {
             v.age_status(Instant::now(), cx);
             v.age_status(Instant::now() + std::time::Duration::from_secs(10), cx);
         });
-        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "This file isn't on the board any more", "not aged away");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), NOT_COME, "not aged away");
         let retry = node(&v, cx, A_RETRY).and_then(|n| n.label().map(str::to_string));
         assert_eq!(retry.as_deref(), Some("Retry"), "Retry beside the words, a node of its own");
         assert!(press(&v, cx, A_RETRY));
@@ -5446,7 +5453,7 @@ mod tests {
             v.opening.as_mut().unwrap().2 -= OPEN_WAIT;
             v.follow_board(cx);
         });
-        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "This file isn't on the board any more");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), GONE);
     }
 
     #[gpui::test]

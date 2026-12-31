@@ -3055,6 +3055,10 @@ impl Board for LiveBoard {
         self.file_read(id).and_then(|r| r.file)
     }
 
+    fn file_gone(&self, id: &str) -> bool {
+        self.shared.state.lock().unwrap().files.get(id).is_some_and(|r| r.file.is_none())
+    }
+
     fn file_again(&self, id: &str) {
         self.shared.want(Want::File(id.to_string()));
     }
