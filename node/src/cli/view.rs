@@ -1909,11 +1909,11 @@ fn one_line(s: &str) -> String {
     s.lines().next().unwrap_or("").to_string()
 }
 
-/// A post's first line as it reads, without Markdown's marks: a link is its words (EXT-283).
+/// A post's first line as it reads, without Markdown's marks: a link is its words, `#123` stays (EXT-283).
 fn said(markdown: &str) -> String {
-    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[([^\]]+)\]\([^)\s]+\)").unwrap());
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#+\s+|!?\[([^\]]+)\]\([^)\s]+\)").unwrap());
     let line = one_line(markdown.trim_start());
-    LINK.replace_all(line.trim_start_matches('#').trim_start(), "$1").replace("**", "").replace('`', "")
+    MARKS.replace_all(&line, "$1").replace("**", "").replace('`', "")
 }
 
 /// A slow ask's last answer, and when it was asked: asked again only once its time has gone by, answered or not,
@@ -2419,6 +2419,12 @@ mod tests {
 
     fn os(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_post_reads_without_its_marks() {
+        assert_eq!(said("## **Release** [18](https://x.dev)"), "Release 18");
+        assert_eq!(said("#123 is `live`"), "#123 is live");
     }
 
     #[test]
