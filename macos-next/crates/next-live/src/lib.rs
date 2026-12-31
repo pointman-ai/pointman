@@ -8,6 +8,7 @@
 #[macro_use(eprintln)]
 extern crate next_board;
 
+mod ahead;
 mod at_work;
 mod awake;
 mod config_writes;
@@ -473,6 +474,8 @@ struct Shared {
     panic_once: AtomicBool,
     /// files' bytes fetched to this Mac (media.rs)
     media: media::Media,
+    /// new posts' files, waiting to be fetched before they're opened (ahead.rs)
+    ahead: ahead::Ahead,
     /// VEL-189: what the extensions marketplace said (market.rs)
     market: market::Market,
     /// the video panes opened from here, and their pictures (video.rs)
@@ -619,6 +622,11 @@ impl LiveBoard {
     /// Its address as it was opened, for `web_url`.
     pub fn with_address(mut self, server: &str) -> LiveBoard {
         self.address = server.trim().trim_end_matches('/').to_string();
+        let (s, c, address) = (self.shared.clone(), self.client.clone(), self.address.clone());
+        std::thread::Builder::new()
+            .name("live-ahead".into())
+            .spawn(move || keep::kept(&s, "live-ahead", || ahead::run(&s, &c, &address)))
+            .unwrap();
         self
     }
 
@@ -673,6 +681,7 @@ impl LiveBoard {
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
             media: media::Media::default(),
+            ahead: Default::default(),
             market: Default::default(),
             videos: Mutex::default(),
             calls: Default::default(),
@@ -1551,6 +1560,7 @@ fn read_posts(shared: &Shared, client: &Client, thread: &str, rest: bool) -> Res
             }
         }
     }
+    ahead::posts(shared, &posts);
     let mut st = shared.state.lock().unwrap();
     // what a write still on its way shows, in place of core's answer from before it (posts.rs)
     posts::overlay(&st, &mut posts);
@@ -1881,6 +1891,7 @@ fn apply(shared: &Shared, event: pb::Event) {
             if let Some(post) = p.post.into_option() {
                 // its thread's files, and the files it shows, again (files.rs)
                 files::post_moved(shared, &thread, Some(&post));
+                ahead::posts(shared, [&post]);
                 sign_in_cards::read_again(shared, p.activity.as_option());
                 sign_in_cards::read_card_again(shared, Some(&post));
                 warm::replied(&mut shared.state.lock().unwrap(), &post);

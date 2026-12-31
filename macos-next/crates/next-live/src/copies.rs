@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 use crate::locks::Mutex;
 use std::time::{Duration, SystemTime};
 
-/// The most the copies may take on disk: 200 MB. A 160-pixel copy (a Files row's thumbnail) is a WebP of 5–10 KB, so
+/// The most the copies may take on disk, with new posts' files fetched before they're opened (ahead.rs): 500 MB. A 160-pixel copy (a Files row's thumbnail) is a WebP of 5–10 KB, so
 /// this holds every thumbnail of a board with 20,000 pictures or more, or about a thousand 1280-pixel copies if a
 /// screen asks for those; it's Caches, which the system may clear, and the originals (Application Support's
 /// `offline`) aren't counted. The server keeps 4 GB of them for every device; Swift doesn't limit its folder.
-pub(crate) const CAP: u64 = 200 * 1000 * 1000;
+pub(crate) const CAP: u64 = 500 * 1000 * 1000;
 /// A copy used this recently isn't let go, whatever the cap says: it's on screen, or about to be.
 const RECENT: Duration = Duration::from_secs(30);
 /// A copy's file's time is set again on a use at most this often (the order in memory is kept at every use).
