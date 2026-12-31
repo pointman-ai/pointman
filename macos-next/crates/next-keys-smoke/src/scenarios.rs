@@ -3847,7 +3847,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
-    // the post it lands on is where you are (VEL-75's c): the mark's 3 pt bar down its leading edge, in the accent as
+    // the post it lands on is where you are (VEL-75's c): the mark's band across its row, in the accent as
     // the keys are in the posts; over the row so the post stands where the one beside it does; and selected as the
     // accessibility tree has it, so the keys go on from it
     let (marked, _) = drawn_post(&mut s, "post_5262").expect("5262 drawn");
@@ -3857,11 +3857,11 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     let on_edge = |bar: Option<gpui::Bounds<gpui::Pixels>>, row: gpui::Bounds<gpui::Pixels>| {
         bar.is_some_and(|b| {
             let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
-            near(b.left(), row.left()) && near(b.top(), row.top()) && near(b.bottom(), row.bottom()) && near(b.size.width, gpui::px(3.))
+            near(b.left(), row.left()) && near(b.top(), row.top()) && near(b.bottom(), row.bottom()) && near(b.right(), row.right())
         })
     };
     let keys_bar = bar(&mut s, next_posts::post::A_MARK);
-    assert!(on_edge(keys_bar, marked), "jump: the post it lands on has the bar down its leading edge: bar {keys_bar:?}, post {marked:?}");
+    assert!(on_edge(keys_bar, marked), "jump: the post it lands on has the band across its row: band {keys_bar:?}, post {marked:?}");
     let keys = s.read(|r| r.posts_view()).is_some_and(|v| s.cx.read_entity(&v, |v, _| v.keys_here()));
     assert!(keys, "jump: the keys in the posts, so the bar is the accent's");
     let selected: Vec<String> = s

@@ -673,8 +673,8 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
-        // picked with the keys: no longer a jump's post (its chips show, its flash stops; ThreadView.swift:272), and an
-        // open still waiting for its posts lands nowhere
+        // picked with the keys: no longer a jump's post (its chips show; ThreadView.swift:272), and an open still waiting
+        // for its posts lands nowhere
         self.landed = None;
         self.opening = None;
         self.wanted = None;
@@ -688,6 +688,10 @@ impl ThreadView {
         if let Some(i) = self.selected {
             self.reveal_row(i);
             reveal(&self.list, i);
+            // a post the keys moved to lands bright, as a jump's does (MB-1242)
+            if self.selected != was {
+                self.flash_on(i);
+            }
         }
         cx.notify();
     }
@@ -3968,7 +3972,7 @@ mod tests {
         let row = |cx: &mut gpui::VisualTestContext, ix: usize| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&post::base_of(ix)).copied());
         let on_edge = |bar: gpui::Bounds<gpui::Pixels>, row: gpui::Bounds<gpui::Pixels>| {
             let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
-            near(bar.left(), row.left()) && near(bar.top(), row.top()) && near(bar.bottom(), row.bottom()) && near(bar.size.width, px(3.))
+            near(bar.left(), row.left()) && near(bar.top(), row.top()) && near(bar.bottom(), row.bottom()) && near(bar.right(), row.right())
         };
         let flash = |cx: &mut gpui::VisualTestContext, ix: usize| view.read_with(cx, |v, _| v.item(ix).and_then(|it| it.flash));
         // the Mac's own setting doesn't decide the test
@@ -3981,7 +3985,7 @@ mod tests {
         let id = view.read_with(cx, |v, _| v.posts()[250].id.clone());
         view.read_with(cx, |v, _| assert_eq!((v.landed(), v.selected(), v.flashing()), (Some(id.as_str()), Some(250), Some(id.as_str())), "landed on, selected, flashing"));
         let at = row(cx, 250).expect("the landed post is drawn");
-        assert!(bar(cx).is_some_and(|b| on_edge(b, at)), "the bar down its leading edge: {:?}, row {at:?}", bar(cx));
+        assert!(bar(cx).is_some_and(|b| on_edge(b, at)), "the band across its row: {:?}, row {at:?}", bar(cx));
         // (the draws since it landed took some milliseconds, and the flash eases out fast: read it as it lands)
         view.update(cx, |v, _| {
             if let Some(f) = v.flash.as_mut() {
@@ -4008,14 +4012,18 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.flash.clone()), None, "and the draw lets it go");
         assert!(bar(cx).is_some_and(|b| on_edge(b, at)), "the mark stays");
 
-        // the keys pick the next post: the bar there, no flash, the jump's post no longer landed
+        // the keys pick the next post: the band there, bright as it lands (MB-1242), the jump's post no longer landed
         view.update(cx, |v, cx| v.land(250, cx));
         view.update(cx, |v, cx| v.select(Some(251), cx));
         draw(cx);
         let next = row(cx, 251).expect("the next post is drawn");
-        assert_eq!(view.read_with(cx, |v, _| (v.landed().map(str::to_string), v.flashing().map(str::to_string))), (None, None), "picked with the keys: not a jump's, no flash");
+        let id = view.read_with(cx, |v, _| v.posts()[251].id.clone());
+        assert_eq!(view.read_with(cx, |v, _| (v.landed().map(str::to_string), v.flashing().map(str::to_string))), (None, Some(id)), "picked with the keys: not a jump's, and it lands bright");
         assert!(bar(cx).is_some_and(|b| on_edge(b, next)), "the bar on the post the keys picked: {:?}, row {next:?}", bar(cx));
-        assert!(view.read_with(cx, |v, _| v.item(251).is_some_and(|it| it.marked && it.selected && it.flash.is_none())), "marked, its chips");
+        assert!(view.read_with(cx, |v, _| v.item(251).is_some_and(|it| it.marked && it.selected && it.flash.is_some())), "marked, its chips");
+        view.update(cx, |v, _| v.flash = None);
+        view.update(cx, |v, cx| v.select(Some(251), cx));
+        assert_eq!(view.read_with(cx, |v, _| v.flashing().map(str::to_string)), None, "picked again where it is: no flash");
 
         // with Reduce Motion: a jump lands marked, without its flash
         view.update(cx, |v, cx| {
@@ -4058,7 +4066,7 @@ mod tests {
         let (a, b, c) = (at(100).unwrap(), at(300).unwrap(), at(600).unwrap());
         assert!(1. > a && a > b && b > c && c > 0., "fading all the way: {a} {b} {c}");
         assert!(b < 0.2, "most of it gone in the first third: {b}");
-        assert_eq!((at(900), at(2_000)), (None, None), "done at FLASH_FOR");
+        assert_eq!((at(700), at(2_000)), (None, None), "done at FLASH_FOR");
     }
 
     /// A jump that leaves the keys elsewhere lands on its grey bar, without a flash: blue only ever means the keys. When
@@ -4099,10 +4107,9 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
     }
 
-    /// A pinned post keeps its gold edge while it's marked: the mark's bar on the leading edge, the gold edge just
-    /// inside it, both its row's height.
+    /// A pinned post keeps its gold edge while it's marked: over the band, on the leading edge, both its row's height.
     #[gpui::test]
-    fn a_marked_pinned_post_keeps_its_gold_edge_beside_the_bar(cx: &mut TestAppContext) {
+    fn a_marked_pinned_post_keeps_its_gold_edge_over_the_band(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "ch_28818", cx));
@@ -4125,8 +4132,8 @@ mod tests {
             });
             draw(cx);
             let (row, bar, gold) = (rect(cx, post::base_of(last)).expect("drawn"), rect(cx, post::A_MARK).expect("a bar"), rect(cx, post::A_PIN_EDGE).expect("a gold edge"));
-            assert!(near(bar.left(), row.left()) && near(bar.size.width, px(3.)), "keys {keys}: the bar on the leading edge: {bar:?}, row {row:?}");
-            assert!(near(gold.left(), bar.right()) && near(gold.size.width, px(3.)), "keys {keys}: the gold edge just inside it: {gold:?}, bar {bar:?}");
+            assert!(near(bar.left(), row.left()) && near(bar.right(), row.right()), "keys {keys}: the band across the row: {bar:?}, row {row:?}");
+            assert!(near(gold.left(), row.left()) && near(gold.size.width, px(3.)), "keys {keys}: the gold edge over it, where it was: {gold:?}, row {row:?}");
             assert!(near(gold.top(), row.top()) && near(gold.bottom(), row.bottom()), "keys {keys}: its row's height: {gold:?}, row {row:?}");
         }
     }

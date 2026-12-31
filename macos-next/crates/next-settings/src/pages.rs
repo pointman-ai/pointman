@@ -147,6 +147,7 @@ pub const ITEMS: &[Item] = &[
     item("appearance.pane-blur", "Pane blur", Appearance, "blur frosted movie ambient backdrop app.panes.blur"),
     // the Mac's Keys › Reply box (SettingsPages.swift `vim`)
     item("keys.vim", "Vim keys in the reply box", Keys, "vim reply box compose normal insert visual mode modal editing compose.vim"),
+    item("keys.hints", "Keyboard hints", Keys, "bar bottom shortcuts keys help app.keyboard_hints"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
     item("terminals.list", "Your terminals", Terminals, "terminals open shells sessions machines devices away approve here"),
     // the Mac's four (SettingsPages.swift), with its titles and words

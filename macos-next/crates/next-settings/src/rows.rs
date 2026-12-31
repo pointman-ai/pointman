@@ -799,6 +799,9 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::section("Reply box"));
             out.push(Row::stop("keys.vim", Kind::Toggle { title: "Vim keys".into(), on: settings.vim }));
             out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
+            out.push(Row::section("Hints"));
+            out.push(Row::stop("keys.hints", Kind::Toggle { title: "Keyboard hints".into(), on: data.look_config.hints }));
+            out.push(Row::note("The keys that work now, at the bottom of the window. This follows you to each of your Macs."));
             let mut groups: Vec<(String, Vec<&next_actions::Action>)> = vec![];
             for a in keys.actions_here() {
                 let g = group_name(a.group());

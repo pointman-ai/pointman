@@ -1338,6 +1338,7 @@ impl SettingsView {
                 }
             }
             Some("keys.vim") => self.set_vim(on, cx),
+            Some("keys.hints") => self.send_config(next_board::HINTS_KEY, serde_json::json!(on), cx),
             // this Mac's own, on its own layer (Swift's setMacUpdates)
             Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
             // dd-panes: every device's (app.toml), as Swift's AgentPanesSection saves it

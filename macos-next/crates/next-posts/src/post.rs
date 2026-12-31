@@ -3,7 +3,7 @@
 
 
 use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, px};
-use next_theme::tokens::{Fill, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Space, TypeStyle, Typed, alpha, over, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::track;
 
@@ -30,15 +30,15 @@ pub const A_FOLD0: u64 = 109_900;
 pub const FOLDS: usize = 90;
 /// the status lines' pill, when two or more fold into it
 pub const A_PILL: u64 = 109_990;
-/// The marked post's bar down its leading edge (you are here): where it's drawn, and no node of its own (the post
+/// The marked post's band of light across its row (you are here): where it's drawn, and no node of its own (the post
 /// says it in the tree). Past the ring (109_991), before the reply box (110_000).
 pub const A_MARK: u64 = 109_992;
-/// A marked pinned post's gold edge, beside the mark's bar so it still shows: where it's drawn
+/// A marked pinned post's gold edge, over the band so it still shows: where it's drawn
 pub const A_PIN_EDGE: u64 = 109_993;
-/// How long a jump's flash takes to fade (the accent behind the row, from `FLASH` to nothing)
-pub const FLASH_FOR: std::time::Duration = std::time::Duration::from_millis(900);
-/// a jump's flash at its strongest: the accent at 40% behind the row
-pub const FLASH: f32 = 0.40;
+/// How long the flash on a post you land on takes to fade (the accent behind the row, from `FLASH` to nothing)
+pub const FLASH_FOR: std::time::Duration = std::time::Duration::from_millis(700);
+/// the flash at its strongest: the accent at 30% behind the row, over its band
+pub const FLASH: f32 = 0.30;
 /// What the tree says of the marked post, after what it says of a pin
 pub const HERE_WORDS: &str = "You are here";
 
@@ -52,7 +52,10 @@ pub fn base_of(index: usize) -> u64 {
 
 /// The post as a row: what the thread's list draws for each post.
 pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
-    let p = palette(cx);
+    let plain = palette(cx);
+    // on the band the accent's words (links, names) are a step nearer the text's colour, to read as well as off it
+    let lit = (mark_color(item, plain) == Some(plain.accent)).then(|| Palette { accent: over(plain.accent, plain.text, 0.27), ..plain.clone() });
+    let p = lit.as_ref().unwrap_or(plain);
     let (ctx, post) = (&item.ctx, &item.post);
     // MB-1153: a later spawn of a run is a row of its first post's roster
     if item.in_roster {
@@ -291,6 +294,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         })
         // min_w_0: a long code line scrolls in its box, not widening the post past its panel
         .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(Space::M)).child(gutter).child(body));
+    let p = plain;
     let row = mark(row, item, pinned.is_some(), p);
     match (&item.new_day, item.new_posts, item.side_replies) {
         (None, None, None) => row.into_any_element(),
@@ -313,31 +317,44 @@ pub fn mark_color(item: &PostItem, p: &Palette) -> Option<gpui::Rgba> {
     item.marked.then(|| if item.keys || item.editing { p.accent } else { p.highlight })
 }
 
-/// A jump's flash `elapsed` after it landed: 1 at first, easing out to nothing at `FLASH_FOR`; None from then on.
+/// The flash `elapsed` after the post was landed on: 1 at first, easing out to nothing at `FLASH_FOR`; None from then on.
 pub fn flash_at(elapsed: std::time::Duration) -> Option<f32> {
     let t = elapsed.as_secs_f32() / FLASH_FOR.as_secs_f32();
     // ease-out quint, as the flash goes: most of it gone in the first third
     (t < 1.).then(|| (1. - t).powi(5))
 }
 
-/// You are here: the thread's place, picked with the keys or landed on by a jump, has a 3 pt bar down its leading
-/// edge and no tint, in the accent while the posts have the keys and the highlight while they're elsewhere (VEL-75's
-/// c). A jump that leaves the keys in the posts flashes the accent behind its row for a moment (`flash_at`); one that
-/// leaves them elsewhere doesn't, its grey bar enough, so blue only ever means the keys. A pinned post keeps its gold
-/// edge, just inside the bar. Over the row so nothing moves, and on the post's own row only: the day line and the "N
-/// new" line over it stay as they are.
+/// You are here (MB-1242's Row Light): the thread's place, picked with the keys or landed on by a jump, has a band of
+/// light across its row, strongest where the words start and gone at the panel's edges: the accent while the posts have
+/// the keys, the highlight, fainter, while they're elsewhere (VEL-75's c), so blue only ever means the keys. It lands
+/// bright and settles (`flash_at`) while the keys are here. A pinned post keeps its gold edge over it. Behind the row, so
+/// nothing moves, and on the post's own row only: the day line and the "N new" line over it stay as they are.
 fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palette) -> AnyElement {
     let Some(color) = mark_color(item, p) else { return row.into_any_element() };
-    let edge = |left: f32, color, node| div().absolute().left(pt(left)).top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node));
+    let (start, end) = if color == p.accent { Fill::ROW_LIGHT } else { Fill::ROW_AWAY };
+    let fade = |a: f32, b: f32| {
+        div().h_full().bg(gpui::linear_gradient(90., gpui::linear_color_stop(alpha(color, a), 0.), gpui::linear_color_stop(alpha(color, b), 1.)))
+    };
+    // out from the reading column's edges; where the panel is no wider than it, over the row's own padding
+    let side = pt(Space::L);
     div()
         .relative()
         // its width said: under a day or "N new" line it was measured again without one, after the post was laid out, and
         // the post's words were painted at that measure's width (VEL-187)
         .w_full()
         .when_some(item.flash, |d, f| d.bg(alpha(p.accent, FLASH * f)))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .child(track(&item.ctx.rects, A_MARK))
+                .child(fade(0., start).flex_1().min_w(side))
+                .child(fade(start, end).w(pt(COLUMN)).min_w_0())
+                .child(fade(end, 0.).flex_1().min_w(side)),
+        )
         .child(row)
-        .child(edge(0., color, A_MARK))
-        .when(pinned, |d| d.child(edge(3., p.pinned, A_PIN_EDGE)))
+        .when(pinned, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.pinned).child(track(&item.ctx.rects, A_PIN_EDGE))))
         .into_any_element()
 }
 

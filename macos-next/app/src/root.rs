@@ -46,6 +46,9 @@ pub mod jump;
 /// Keyboard Shortcuts (⌘/), a sheet over the window
 #[path = "keymap.rs"]
 pub mod keymap;
+/// Keyboard hints: the bar of the keys that work now, at the window's foot (MB-1242)
+#[path = "hints.rs"]
+pub mod hints;
 /// New Thread, New Channel, New Direct Message (⌘N ⌥⌘N ⇧⌘N), sheets over the window that write to the board
 #[path = "sheets.rs"]
 pub mod sheets;
@@ -3257,6 +3260,7 @@ impl Render for Root {
                 cx.notify();
             }))
             .flex()
+            .flex_col()
             .size_full()
             // the theme's sky behind every column, under the see-through title bar (Looks.swift SkyBackground), darker
             // toward the window's edges with your vignette
@@ -3269,7 +3273,8 @@ impl Render for Root {
             // text with no style of its own at its face's own line height, as Swift draws all text (Type.swift
             // TypeLook.natural: Geist's 1.3), not GPUI's 1.618
             .line_height(relative(next_theme::tokens::natural(&p)))
-            .when(self.sidebar_shown, |d| d.child(sidebar))
+            // the columns, and the keyboard hints under them all
+            .child(div().relative().flex_1().min_h_0().w_full().flex().when(self.sidebar_shown, |d| d.child(sidebar))
             // the list column: beside a screen of its own too while the ⌘K bar has words, with what it found
             .when(self.list_shown(), |d| d.child(middle))
             // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
@@ -3302,7 +3307,8 @@ impl Render for Root {
                         .child(div().relative().flex_1().min_h_0().w_full().child(v)),
                 )
             })
-            .when(view.is_none(), |d| d.child(detail))
+            .when(view.is_none(), |d| d.child(detail)))
+            .children(self.hints_element(window, cx))
             .children(self.new_menu_element(cx))
             .children(self.thread_menu_element(cx))
             .children(self.signed_out_element(cx))
@@ -4159,6 +4165,7 @@ impl Screen for Root {
             }
             None => focus,
         };
+        kids.extend(self.hints_node(&mut nodes));
         // Undo's toast, at the window's foot
         if let Some(toast) = self.toast_nodes(&mut nodes) {
             kids.push(toast);
