@@ -1942,13 +1942,13 @@ fn said(markdown: &str) -> String {
 /// runs on the pane's machine, maybe not theirs, so the page is told, by an OSC of its own. A terminal app of this
 /// machine's (it sets TERM_PROGRAM; the node's sessions have none) opens it here; any other is only told the link.
 fn open_link(link: &str) -> Result<String, String> {
-    let has = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let set = |v: Option<std::ffi::OsString>| v.is_some_and(|v| !v.is_empty());
     if std::env::var("POINTMAN_LINKS").is_ok_and(|v| v == "osc") {
         let mut out = std::io::stdout();
         write!(out, "\x1b]7285;{link}\x07").and_then(|_| out.flush()).map_err(|e| e.to_string())?;
         return Ok("Opened in the app.".into());
     }
-    if !has("TERM_PROGRAM") || has("SSH_CONNECTION") {
+    if !set(std::env::var_os("TERM_PROGRAM")) || set(std::env::var_os("SSH_CONNECTION")) {
         return Ok(link.into());
     }
     let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
