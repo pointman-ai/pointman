@@ -1088,6 +1088,7 @@ final class AppModel {
                 }
                 apply(page.items)
                 for e in page.items {
+                    if e.type == "post.created", let m = e.post { filesAhead(arrived: m) }
                     guard let post = LivePosts.message(e), post.message.author?.id != me?.id else { continue }
                     Perf.mark("post \(post.message.id) arrived on events")
                     if let root = post.message.inThread {          // in a thread: there, and in the stream only if put there too
