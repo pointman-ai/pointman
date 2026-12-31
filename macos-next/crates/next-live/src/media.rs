@@ -694,8 +694,9 @@ mod tests {
         assert_eq!(std::fs::read(b.media(&r).unwrap()).unwrap(), whole, "every byte");
         assert!(came.windows(2).all(|w| w[0] < w[1]), "it only goes up: {came:?}");
         assert!(came.iter().filter(|n| **n > 0 && (**n as usize) < whole.len()).count() >= 3, "counted as they came: {came:?}");
-        assert_eq!(b.media_progress(&r), None, "landed: no fetch under way");
-        assert!(b.version() > before, "the board said so once it landed");
+        // (the file is in place a moment before its fetch is marked done, and the board says so after that)
+        until("landed: no fetch under way", || b.media_progress(&r).is_none());
+        until("the board saying so", || b.version() > before);
         assert_eq!(b.media_problem(&r), None);
         let _ = std::fs::remove_dir_all(&d);
     }
