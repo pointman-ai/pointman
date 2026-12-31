@@ -44,6 +44,10 @@ actor MediaCache {
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     private var prefetching = 0
     private var prefetchQueue: [(FileRef, URL, CGFloat?)] = []
+    /// new posts' files on their way to this device's disk (`ahead`), the newest first, and those asked for this launch
+    private var aheadLine: [(FileRef, URL, CGFloat?)] = []
+    private var aheadAsked: Set<String> = []
+    private var aheadRunning = false
     nonisolated let imageDir: URL
     let offlineDir: URL
 
@@ -193,6 +197,25 @@ actor MediaCache {
         pumpPrefetch()
     }
 
+    /// New posts' files put on disk before they're opened (MB-1245), the newest first: one at a time, and only while no
+    /// picture is being fetched for the screen. Not decoded, so they take no memory until they're shown.
+    func ahead(_ items: [(FileRef, URL, CGFloat?)]) {
+        aheadLine.insert(contentsOf: items.filter { aheadAsked.insert(MediaCache.key($0.0, $0.2)).inserted }, at: 0)
+        if aheadLine.count > 60 { aheadLine.removeLast(aheadLine.count - 60) }
+        guard !aheadRunning, !aheadLine.isEmpty else { return }
+        aheadRunning = true
+        Task(priority: .utility) {
+            while !aheadLine.isEmpty {
+                guard inflight.isEmpty else { try? await Task.sleep(for: .milliseconds(100)); continue }
+                let (file, url, px) = aheadLine.removeFirst()
+                if await MediaCache.source(file, url: url, maxPixel: px, dir: imageDir) == nil {
+                    aheadAsked.remove(MediaCache.key(file, px))      // it failed: again when its post is next read
+                }
+            }
+            aheadRunning = false
+        }
+    }
+
     private nonisolated static func decode(_ file: URL, maxPixel: CGFloat?) -> UIImage? {
         guard let src = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         var opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -223,6 +246,8 @@ actor MediaCache {
     func download(_ file: FileRef, from url: URL) async throws -> URL {
         let dest = offlineURL(for: file)
         if FileManager.default.fileExists(atPath: dest.path) { return dest }
+        // here already, fetched ahead (a copy on the same disk takes no space or time)
+        if (try? FileManager.default.copyItem(at: imageDir.appendingPathComponent(file.sha256), to: dest)) != nil { return dest }
         let (tmp, response) = try await API.session.download(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw APIError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "download failed")

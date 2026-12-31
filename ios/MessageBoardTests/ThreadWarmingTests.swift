@@ -84,6 +84,44 @@ final class ThreadWarmingTests: XCTestCase {
         model.disk?.clear()
     }
 
+    /// A new post's tile and picture, and its document only where whole files may come; nothing of an old post's, and
+    /// only the picture of a video (MB-1245).
+    func testANewPostsFilesAreFetchedAheadAndAnOldOnesArent() {
+        func file(_ role: String, _ sha: String, size: Int = 1000) -> FileRef {
+            FileRef(role: role, name: "a", path: nil, mime: nil, size: size, width: nil, height: nil, duration: nil, sha256: sha, url: "/media/\(sha)")
+        }
+        func post(_ id: Int, at: Double, _ files: [FileRef]) -> Message {
+            let v = Version(id: id, assetId: id, number: 1, createdAt: at, caption: nil, publishedBy: nil, source: nil, meta: [:],
+                            timeline: nil, noteCount: 0, files: files, pageUrl: nil)
+            let a = Asset(id: id, path: "a", title: "a", kind: "other", project: ProjectRef(slug: "", name: ""), createdAt: at,
+                          updatedAt: at, versionCount: 1, openNotes: 0, latest: v)
+            return Message(id: id, channelId: 3, author: nil, body: "", kind: "message", meta: [:], createdAt: at, editedAt: nil,
+                           deleted: false, attachments: [Attachment(asset: a, version: v)], attachmentCount: 1, reactions: [], mentions: [])
+        }
+        let now = 1_000_000.0
+        let posts = [post(1, at: now - 90_000, [file("image", "old")]),
+                     post(2, at: now - 60, [file("thumb", "t2"), file("image", "i2")]),
+                     post(3, at: now - 50, [file("preview", "p3"), file("document", "d3")]),
+                     post(4, at: now - 40, [file("document", "big", size: 20_000_000)]),
+                     post(5, at: now - 30, [file("poster", "p5"), file("video", "v5")])]
+        func shas(whole: Bool) -> [String] { AppModel.newFiles(posts, whole: whole, now: now).map(\.0.sha256) }
+        XCTAssertEqual(shas(whole: true), ["p5", "p3", "d3", "t2", "i2"], "the newest first")
+        XCTAssertEqual(shas(whole: false), ["p5", "p3", "t2", "i2"], "on cellular, pictures only")
+    }
+
+    /// A file fetched ahead opens from this device: no download (its address answers nothing).
+    func testAFileFetchedAheadOpensWithoutTheNetwork() async throws {
+        let sha = "ahead-\(UUID().uuidString)"
+        let file = FileRef(role: "document", name: "a.txt", path: nil, mime: "text/plain", size: 5, width: nil, height: nil,
+                           duration: nil, sha256: sha, url: "/media/\(sha)")
+        let kept = MediaCache.shared.imageDir.appendingPathComponent(sha)
+        try Data("hello".utf8).write(to: kept)
+        defer { try? FileManager.default.removeItem(at: kept) }
+        let opened = try await MediaCache.shared.download(file, from: URL(string: "https://nowhere.invalid/a.txt")!)
+        XCTAssertEqual(try String(contentsOf: opened, encoding: .utf8), "hello")
+        await MediaCache.shared.removeOffline(file)
+    }
+
     private func until(_ done: () -> Bool) async throws {
         for _ in 0..<150 where !done() { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(done(), "waited 3 s")

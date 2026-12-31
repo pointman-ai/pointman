@@ -33,6 +33,7 @@ extension AppModel {
 
     /// Keep a channel as it was last loaded (the oldest go past the limit), on disk too.
     func remember(_ detail: ChannelDetail) {
+        filesAhead(detail.posts)
         keep(detail)
         disk?.save(detail)
     }
@@ -105,6 +106,7 @@ extension AppModel {
         guard posts.first?.id == root, channels.isEmpty || channels.contains(where: { $0.id == channel }) else { return }
         let t = KeptThread(channel: channel, root: root, posts: posts)
         guard heldThreads[root] != t else { return }
+        filesAhead(posts)
         keepHeld(t)
         disk?.save(t)
     }
@@ -169,10 +171,16 @@ enum WarmGate {
         return UIApplication.shared.applicationState == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !lowData.withLock { $0 }
     }
+    /// Not on cellular or someone's hotspot: a new post's documents may come ahead whole, not only its pictures.
+    @MainActor static var wholeFiles: () -> Bool = { _ = monitor; return !metered.withLock { $0 } }
+    private static let metered = OSAllocatedUnfairLock(initialState: true)      // until the network says
     private static let lowData = OSAllocatedUnfairLock(initialState: false)
     private static let monitor: NWPathMonitor = {
         let m = NWPathMonitor()
-        m.pathUpdateHandler = { path in lowData.withLock { $0 = path.isConstrained } }
+        m.pathUpdateHandler = { path in
+            lowData.withLock { $0 = path.isConstrained }
+            metered.withLock { $0 = path.isExpensive }
+        }
         m.start(queue: DispatchQueue(label: "ai.aurelio.messageboard.warm-gate", qos: .utility))
         return m
     }()
@@ -245,6 +253,51 @@ extension AppModel {
             }
             self?.warming = false
             self?.pumpWarm()
+        }
+    }
+}
+
+// MB-1245: a new post's pictures and files are on this device before you open them. Older posts' wait to be opened.
+extension AppModel {
+    /// How old a post may be for its files to count as new, and the largest document fetched whole.
+    static let newFor: TimeInterval = 86_400
+    static let mostAhead = 10_000_000
+
+    /// Someone's post, just in: its files, asked of core when its event doesn't say what they are.
+    func filesAhead(arrived m: Message) {
+        guard m.attachmentCount > 0, aheadAllowed else { return }
+        guard m.attachments.count < m.attachmentCount, let api else { return filesAhead([m]) }
+        Task(priority: .utility) { if let whole = try? await api.message(m.id) { filesAhead([whole]) } }
+    }
+
+    func filesAhead(_ posts: [Message]) {
+        guard let api, aheadAllowed else { return }
+        let files = Self.newFiles(posts, whole: WarmGate.wholeFiles())
+        guard !files.isEmpty else { return }
+        Task { await MediaCache.shared.ahead(files.map { ($0.0, $0.1 == nil ? api.media($0.0) : api.url($0.0.url), $0.1) }) }
+    }
+
+    /// As threads are read ahead (WarmGate), and never during a call.
+    private var aheadAllowed: Bool { calls.mine == nil && WarmGate.allows() }
+
+    /// What to fetch for the posts that are new, the newest first: each file's tile, then what opening it shows (a
+    /// picture at the screen's size; with `whole`, a small document as it is). A video or a sound: only its tile.
+    static func newFiles(_ posts: [Message], whole: Bool, now: Double = Date().timeIntervalSince1970) -> [(FileRef, CGFloat?)] {
+        posts.filter { now - $0.createdAt < newFor }.sorted { $0.id > $1.id }.flatMap { m in
+            m.attachments.compactMap(\.version).flatMap { v -> [(FileRef, CGFloat?)] in
+                let picture = v.pictureFile
+                var out: [(FileRef, CGFloat?)] = []
+                if let tile = v.file("waveform") ?? v.thumb, tile.sha256 != picture?.sha256 {
+                    out.append((tile, m.attachments.count == 1 ? 900 : 400))
+                }
+                if let picture {
+                    out.append((picture, AssetDetailView.imagePixels))
+                } else if whole, v.videoFile == nil, v.audioFile == nil, let doc = v.file("document") ?? v.pdf ?? v.original,
+                          let size = doc.size, (1...mostAhead).contains(size) {
+                    out.append((doc, nil))
+                }
+                return out
+            }
         }
     }
 }
