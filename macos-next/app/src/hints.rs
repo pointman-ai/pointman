@@ -335,4 +335,32 @@ mod tests {
         assert_eq!((react.caps.clone(), react.press.clone()), (vec!["X".to_string()], vec!["x".to_string()]));
         assert!(!here.iter().any(|h| h.what == "Follow"));
     }
+
+    /// A click on a hint does what its key does, and the keys stay where they were; the settings key takes the bar away.
+    #[gpui::test]
+    fn a_click_presses_its_key_and_the_setting_takes_the_bar_away(cx: &mut gpui::TestAppContext) {
+        use crate::root::post_writes::tests::{draw, window};
+        let (root, cx, fixture, _, _) = window(cx);
+        let id = cx.update(|w, _| w.window_handle().window_id());
+        let _monitor = cx.update(|_, cx| crate::monitor_keys(root.clone(), id, cx));
+        cx.update(|window, cx| root.update(cx, |r, _| window.focus(&r.focus)));
+        draw(cx);
+        let click = |cx: &mut gpui::VisualTestContext, sel: &'static str| {
+            let at = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}: drawn")).center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            draw(cx);
+        };
+        click(cx, "hint-React");
+        assert!(root.read_with(cx, |r, _| r.post_keys.reacting.is_some()), "R: waits for its number");
+        click(cx, "hint-Cancel");
+        assert!(root.read_with(cx, |r, _| r.post_keys.reacting.is_none()), "esc: let go");
+        assert!(cx.update(|window, cx| root.read(cx).focus.is_focused(window)), "the keys are still the posts'");
+        let set = |on: bool| next_board::Board::set_config(&mut *fixture.borrow_mut(), vec![(next_board::HINTS_KEY.into(), on.into())]).unwrap();
+        for on in [false, true] {
+            set(on);
+            root.update(cx, |r, cx| r.sync_board(cx));
+            draw(cx);
+            assert_eq!(root.read_with(cx, |r, _| r.rects.borrow().contains_key(&A_HINTS)), on, "app.keyboard_hints = {on}");
+        }
+    }
 }
