@@ -138,11 +138,10 @@ mod tests {
 
     #[test]
     fn a_new_posts_file_is_here_before_its_asked_for_and_an_old_ones_or_a_videos_isnt() {
-        let (url, seen) = next_device::stand_in::core(|_, path, body| {
-            if !path.ends_with("GetFile") {
+        let (url, seen) = next_device::stand_in::core(|_, path, _| {
+            let Some(id) = path.split_once("/files/").map(|(_, id)| id).filter(|id| !id.contains('/')) else {
                 return (200, json!({}));
-            }
-            let id = body["file"]["id"].as_str().unwrap_or_default().to_string();
+            };
             let role = if id == "file_3" { "video" } else { "document" };
             let whole = json!({"role": role, "size": 12, "url": format!("/media/{id}"), "sha256": "ab".repeat(32), "name": "a.pdf"});
             (200, json!({"file": {"id": id, "versions": [{"id": "ver_1", "number": 1, "renditions": [whole]}]}}))
