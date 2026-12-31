@@ -344,6 +344,11 @@ impl CallStore {
         self.mine.as_ref()
     }
 
+    /// Whether you're in a call, on this device or another of yours.
+    pub fn in_call(&self) -> bool {
+        self.mine.is_some() || self.live.values().any(|c| member(c, &self.me).is_some())
+    }
+
     /// this person's own member in this device's call, once its pane has attached
     pub fn my_member(&self) -> Option<&pb::CallMember> {
         self.mine.as_ref().and_then(|c| member(c, &self.me))
