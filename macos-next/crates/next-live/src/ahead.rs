@@ -4,7 +4,7 @@
 //! opened. All of it goes in the capped cache (copies.rs), so nothing here grows the disk past its cap.
 //!
 //! One file at a time, newest first, and only while no screen's fetch is under way: a picture you're looking at never
-//! waits for one you aren't. At most `MOST_WAITING` wait: the oldest go.
+//! waits for one you aren't. None starts while you're in a call. At most `MOST_WAITING` wait: the oldest go.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -15,7 +15,7 @@ use next_board::{Post, files, pb};
 use pointman_client::Client;
 
 use crate::locks::Mutex;
-use crate::{Shared, media};
+use crate::{Shared, Want, calls, media};
 
 /// How old a post may be for its files to count as new.
 const NEW: i64 = 24 * 3600;
@@ -79,9 +79,9 @@ pub(crate) fn run(shared: &Arc<Shared>, client: &Client, address: &str) {
     }
 }
 
-/// Waits till no fetch is under way; false once the board stops.
+/// Waits till no fetch is under way and you're in no call; false once the board stops.
 fn quiet(shared: &Shared) -> bool {
-    while shared.media.busy() {
+    while shared.media.busy() || calls::in_call(shared) {
         if shared.stopped.load(Ordering::Relaxed) {
             return false;
         }
@@ -92,12 +92,27 @@ fn quiet(shared: &Shared) -> bool {
 
 fn fetch(shared: &Arc<Shared>, client: &Client, address: &str, file: &str, version: Option<&str>, px: u32) {
     // (read again when a full load let go of it meanwhile: files.rs `reload`)
+    let want = Want::File(file.to_string());
     let read = loop {
-        if let Some(read) = shared.state.lock().unwrap().files.get(file).cloned() {
-            break read;
+        let ours = {
+            let mut st = shared.state.lock().unwrap();
+            if let Some(read) = st.files.get(file).cloned() {
+                break read;
+            }
+            st.asked.insert(want.clone())
+        };
+        // a screen's read of it is on its way (`want_once`), as a screen waits for ours: one read, not two
+        if !ours {
+            if shared.stopped.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(LOOK);
+            continue;
         }
+        let read = crate::files::file_of(shared, client, file);
+        shared.state.lock().unwrap().asked.remove(&want);
         // core not answering: in line again the next time its post is read
-        if crate::files::file_of(shared, client, file).is_err() {
+        if read.is_err() {
             shared.ahead.line.lock().unwrap().asked.retain(|(f, ..)| f != file);
             return;
         }
@@ -144,8 +159,8 @@ mod tests {
         json!({"role": role, "size": 12, "url": format!("/media/{id}"), "sha256": "ab".repeat(32), "name": "a.pdf"})
     }
 
-    #[test]
-    fn a_new_posts_file_is_here_before_its_asked_for_and_an_old_ones_or_a_videos_isnt() {
+    /// A board on a core whose files are documents, `file_3` a video, keeping what it fetches under `name`'s folder.
+    fn board(name: &str) -> (LiveBoard, next_device::stand_in::Seen, std::path::PathBuf) {
         let (url, seen) = next_device::stand_in::core(|_, path, _| {
             if path == "/v1/me" {
                 return (200, json!({"me": {"id": "mem_1", "workspaces": [{"id": "ws_1"}]}}));
@@ -157,17 +172,44 @@ mod tests {
             let whole = whole(id, role);
             (200, json!({"file": {"id": id, "versions": [{"id": "ver_1", "number": 1, "renditions": [whole]}]}}))
         });
-        let dir = std::env::temp_dir().join(format!("next-live-ahead-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("next-live-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let b = LiveBoard::open(&url, "tok").with_media_dir(dir.join("offline"));
         b.shared.media.copies.set_dir(dir.join("images"));
-        // the newest first: file_1 is fetched last, so once it's here the others have had their turn
-        posts(&b.shared, [&post("file_1", 60), &post("file_2", NEW + 60), &post("file_3", 60)]);
+        (b, seen, dir)
+    }
+
+    fn until(what: &str, mut ok: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
-        while b.shared.media.copies.counted().0 == 0 {
-            assert!(Instant::now() < end, "timed out waiting for the new post's file");
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(LOOK);
         }
+    }
+
+    #[test]
+    fn nothing_is_fetched_ahead_during_a_call_and_it_goes_on_after() {
+        let (b, seen, dir) = board("ahead-call");
+        until("the first load", || b.loaded());
+        let call = |state: &str| serde_json::from_value(json!({"id": "call_1", "channel": {"id": "ch_9"}, "state": state,
+            "members": [{"member": {"id": "mem_1"}}]})).unwrap();
+        calls::heard(&b.shared, Some(call("STATE_LIVE")));
+        posts(&b.shared, [&post("file_1", 60)]);
+        std::thread::sleep(LOOK * 10);
+        assert!(!seen.lock().unwrap().iter().any(|(_, p, _)| p.contains("file_1")), "you're in a call");
+        calls::heard(&b.shared, Some(call("STATE_ENDED")));
+        until("the file, once the call ends", || b.shared.media.copies.counted().0 == 1);
+        let reads = seen.lock().unwrap().iter().filter(|(_, p, _)| p.ends_with("/files/file_1")).count();
+        assert_eq!(reads, 1, "read once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_posts_file_is_here_before_its_asked_for_and_an_old_ones_or_a_videos_isnt() {
+        let (b, seen, dir) = board("ahead");
+        // the newest first: file_1 is fetched last, so once it's here the others have had their turn
+        posts(&b.shared, [&post("file_1", 60), &post("file_2", NEW + 60), &post("file_3", 60)]);
+        until("the new post's file", || b.shared.media.copies.counted().0 > 0);
         let whole: pb::Rendition = serde_json::from_value(whole("file_1", "document")).unwrap();
         assert!(b.media(&whole).is_some_and(|p| p.starts_with(dir.join("images"))), "here at the first ask, in the capped cache");
         let asked: Vec<String> = seen.lock().unwrap().iter().filter(|(_, p, _)| p.starts_with("/media/")).map(|(_, p, _)| p.clone()).collect();
