@@ -91,15 +91,19 @@ fn quiet(shared: &Shared) -> bool {
 }
 
 fn fetch(shared: &Arc<Shared>, client: &Client, address: &str, file: &str, version: Option<&str>, px: u32) {
-    let held = || shared.state.lock().unwrap().files.get(file).cloned();
-    if held().is_none() {
-        // (core not answering: its screen asks again)
+    // (read again when a full load let go of it meanwhile: files.rs `reload`)
+    let read = loop {
+        if let Some(read) = shared.state.lock().unwrap().files.get(file).cloned() {
+            break read;
+        }
+        // core not answering: in line again the next time its post is read
         if crate::files::file_of(shared, client, file).is_err() {
+            shared.ahead.line.lock().unwrap().asked.retain(|(f, ..)| f != file);
             return;
         }
         shared.changed();
-    }
-    let Some(f) = held().and_then(|r| r.file) else { return };
+    };
+    let Some(f) = read.file else { return };
     let Some(v) = files::version(&f, version) else { return };
     if let Some(picture) = files::picture_of(&v.renditions) {
         media::media_sized(shared, address, picture, px);
@@ -136,14 +140,21 @@ mod tests {
         p
     }
 
+    fn whole(id: &str, role: &str) -> serde_json::Value {
+        json!({"role": role, "size": 12, "url": format!("/media/{id}"), "sha256": "ab".repeat(32), "name": "a.pdf"})
+    }
+
     #[test]
     fn a_new_posts_file_is_here_before_its_asked_for_and_an_old_ones_or_a_videos_isnt() {
         let (url, seen) = next_device::stand_in::core(|_, path, _| {
+            if path == "/v1/me" {
+                return (200, json!({"me": {"id": "mem_1", "workspaces": [{"id": "ws_1"}]}}));
+            }
             let Some(id) = path.split_once("/files/").map(|(_, id)| id).filter(|id| !id.contains('/')) else {
                 return (200, json!({}));
             };
             let role = if id == "file_3" { "video" } else { "document" };
-            let whole = json!({"role": role, "size": 12, "url": format!("/media/{id}"), "sha256": "ab".repeat(32), "name": "a.pdf"});
+            let whole = whole(id, role);
             (200, json!({"file": {"id": id, "versions": [{"id": "ver_1", "number": 1, "renditions": [whole]}]}}))
         });
         let dir = std::env::temp_dir().join(format!("next-live-ahead-{}", std::process::id()));
@@ -153,14 +164,11 @@ mod tests {
         // the newest first: file_1 is fetched last, so once it's here the others have had their turn
         posts(&b.shared, [&post("file_1", 60), &post("file_2", NEW + 60), &post("file_3", 60)]);
         let end = Instant::now() + Duration::from_secs(20);
-        let whole = loop {
-            let file = b.shared.state.lock().unwrap().files.get("file_1").and_then(|r| r.file.clone());
-            if let Some(f) = file.filter(|_| b.shared.media.copies.counted().0 == 1) {
-                break files::main(files::version(&f, None).unwrap()).unwrap().clone();
-            }
+        while b.shared.media.copies.counted().0 == 0 {
             assert!(Instant::now() < end, "timed out waiting for the new post's file");
             std::thread::sleep(LOOK);
-        };
+        }
+        let whole: pb::Rendition = serde_json::from_value(whole("file_1", "document")).unwrap();
         assert!(b.media(&whole).is_some_and(|p| p.starts_with(dir.join("images"))), "here at the first ask, in the capped cache");
         let asked: Vec<String> = seen.lock().unwrap().iter().filter(|(_, p, _)| p.starts_with("/media/")).map(|(_, p, _)| p.clone()).collect();
         assert_eq!(asked, ["/media/file_1"], "once, and neither the old post's nor the video");
