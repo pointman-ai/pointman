@@ -1603,6 +1603,10 @@ pub trait Board {
     fn file(&self, _id: &str) -> Option<File> {
         None
     }
+    /// core said the file isn't there (or isn't yours), rather than not having answered yet (MB-1246)
+    fn file_gone(&self, _id: &str) -> bool {
+        false
+    }
     /// dd-files: one file read again, so a later `file` has a version made since (an artifact panel's look every 30 s,
     /// ArtifactPanel.swift). A board whose files don't change by themselves has nothing to read.
     fn file_again(&self, _id: &str) {}
@@ -4472,6 +4476,10 @@ impl Board for FixtureBoard {
 
     fn file(&self, id: &str) -> Option<File> {
         self.files.file(id)
+    }
+
+    fn file_gone(&self, id: &str) -> bool {
+        self.files.file(id).is_none()
     }
 
     fn notes(&self, file: &str) -> Vec<Note> {
