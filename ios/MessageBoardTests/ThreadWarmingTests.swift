@@ -109,6 +109,35 @@ final class ThreadWarmingTests: XCTestCase {
         XCTAssertEqual(shas(whole: false), ["p5", "p3", "t2", "i2"], "on cellular, pictures only")
     }
 
+    /// A call that starts, or Low Power Mode, stops what's already in line: the next file waits until the gate opens. A
+    /// document still in line when the phone leaves Wi-Fi isn't fetched.
+    func testFilesInLineWaitWhileTheGateIsShut() async throws {
+        let cache = MediaCache()
+        let nowhere = URL(string: "https://nowhere.invalid/a")!
+        let files = (0..<2).map { _ in
+            FileRef(role: "document", name: "a.txt", path: nil, mime: "text/plain", size: 5, width: nil, height: nil,
+                    duration: nil, sha256: "line-\(UUID().uuidString)", url: "/media/a")
+        }
+        let kept = files.map { cache.imageDir.appendingPathComponent($0.sha256) }
+        for k in kept { try Data("hello".utf8).write(to: k) }       // so taking one from the line needs no network
+        defer { for k in kept { try? FileManager.default.removeItem(at: k) } }
+
+        let asked = Locked(0), open = Locked(false)
+        await cache.ahead(files.map { ($0, nowhere, nil) }) {       // open for the first file, then a call starts
+            let first = asked.withLock { $0 += 1; return $0 == 1 }
+            return (first || open.withLock { $0 }, true)
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        var left = await cache.aheadLine.map(\.0.sha256)
+        XCTAssertEqual(left, [files[1].sha256], "the second waits")
+        open.withLock { $0 = true }
+        for _ in 0..<250 where !left.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+            left = await cache.aheadLine.map(\.0.sha256)
+        }
+        XCTAssertEqual(left, [], "and goes once it's open")
+    }
+
     /// A file fetched ahead opens from this device: no download (its address answers nothing).
     func testAFileFetchedAheadOpensWithoutTheNetwork() async throws {
         let sha = "ahead-\(UUID().uuidString)"

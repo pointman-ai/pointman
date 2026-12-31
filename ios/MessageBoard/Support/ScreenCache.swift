@@ -274,7 +274,12 @@ extension AppModel {
         guard let api, aheadAllowed else { return }
         let files = Self.newFiles(posts, whole: WarmGate.wholeFiles())
         guard !files.isEmpty else { return }
-        Task { await MediaCache.shared.ahead(files.map { ($0.0, $0.1 == nil ? api.media($0.0) : api.url($0.0.url), $0.1) }) }
+        let line = files.map { ($0.0, $0.1 == nil ? api.media($0.0) : api.url($0.0.url), $0.1) }
+        Task {
+            await MediaCache.shared.ahead(line) { [weak self] in
+                (self?.aheadAllowed ?? WarmGate.allows(), WarmGate.wholeFiles())
+            }
+        }
     }
 
     /// As threads are read ahead (WarmGate), and never during a call.
