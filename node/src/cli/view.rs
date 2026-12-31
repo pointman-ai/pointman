@@ -380,6 +380,8 @@ pub struct Happened {
     /// What was done; "" for a post's own words
     pub what: String,
     pub words: String,
+    /// A post's link, for the app (EXT-285); "" for anything else
+    pub link: String,
 }
 
 impl Happened {
@@ -472,7 +474,10 @@ impl Happened {
         if place.is_empty() && who.is_empty() {
             return None;
         }
-        Some(Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), place, who, what, words })
+        let number = |r: &Value| r["id"].as_str()?.split_once('_')?.1.parse::<u64>().ok();
+        let link = number(&e["channel"]).zip(number(&payload["post"])).filter(|_| kind == "postCreated");
+        let link = link.map(|(c, p)| format!("pointman://channel/{c}?post={p}")).unwrap_or_default();
+        Some(Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), place, who, what, words, link })
     }
 }
 
@@ -792,6 +797,8 @@ pub struct View {
     local_news: Option<String>,
     /// A session Enter picked, for [`run`] to open (its pane and who).
     open: Option<(String, String)>,
+    /// The post a click or Enter picked on Activity: its link.
+    link: Option<String>,
     /// The quiet agents shown too (`a`), not folded into one line.
     all: bool,
     /// Now, in unix seconds: what's quiet goes by it.
@@ -827,6 +834,7 @@ impl View {
             local: vec![],
             local_news: None,
             open: None,
+            link: None,
             all: false,
             clock: now,
             runs: vec![],
@@ -947,6 +955,16 @@ impl View {
     /// The session Enter picked on Chat, once.
     pub fn take_open(&mut self) -> Option<(String, String)> {
         self.open.take()
+    }
+
+    /// The post a click or Enter picked on Activity, once: its link, to open in the app (EXT-285).
+    pub fn take_link(&mut self) -> Option<String> {
+        self.link.take()
+    }
+
+    fn open_post(&mut self) {
+        let picked = self.happened.get(self.picked).filter(|h| self.screen == Screen::Activity && !h.link.is_empty());
+        self.link = picked.map(|h| h.link.clone());
     }
 
     /// Something to say after a session was open: why it closed, in the news.
@@ -1176,18 +1194,20 @@ impl View {
                     self.open = Some((l.pane.clone(), l.who()));
                 }
             }
+            KeyCode::Enter if !self.keys => self.open_post(),
             _ => {}
         }
         true
     }
 
-    /// A click picks its line, the wheel moves the pick (one screen alone: elsewhere the terminal's own mouse selects).
+    /// A click picks its line, and opens a post's in the app; the wheel moves the pick (one screen alone: elsewhere the
+    /// terminal's own mouse selects).
     pub fn mouse(&mut self, m: MouseEvent) {
         let last = self.lines().saturating_sub(1);
         match m.kind {
             MouseEventKind::ScrollDown => self.picked = (self.picked + 1).min(last),
             MouseEventKind::ScrollUp => self.picked = self.picked.saturating_sub(1),
-            MouseEventKind::Down(MouseButton::Left) => {
+            MouseEventKind::Down(MouseButton::Left) if !self.keys => {
                 let rows = self.list.get().inner(Margin::new(1, 1));
                 if rows.contains((m.column, m.row).into()) {
                     // each draw scrolls from the top, only as far as shows the pick
@@ -1195,6 +1215,7 @@ impl View {
                     let line = first + usize::from(m.row - rows.y);
                     if line <= last {
                         self.picked = line;
+                        self.open_post();
                     }
                 }
             }
@@ -1252,7 +1273,7 @@ impl View {
 
     fn bottom(&self, f: &mut Frame, area: Rect) {
         let tabs = if self.only { "" } else { "tab/⇧tab screens  " };
-        let open = if self.screen == Screen::Chat { "enter open  " } else { "" };
+        let open = if matches!(self.screen, Screen::Chat | Screen::Activity) { "enter open  " } else { "" };
         let hint = format!(" {tabs}j/k move  {open}? keys  q quit");
         let hint = Line::from(hint).style(Style::new().fg(Color::Gray));
         let news = match &self.news {
@@ -1883,6 +1904,7 @@ fn keys(f: &mut Frame, area: Rect) {
         ("tab · ⇧tab", "Next or previous screen"),
         ("j k or arrows", "Move up and down"),
         ("enter", "Chat: open the session, live"),
+        ("enter · click", "Activity: open the post in the app"),
         ("a", "Agents: show or fold the quiet ones"),
         ("ctrl-] .", "In a session: back here"),
         ("? · esc", "These keys · close them"),
@@ -1914,6 +1936,28 @@ fn said(markdown: &str) -> String {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#+\s+|!?\[([^\]]+)\]\([^)\s]+\)").unwrap());
     let line = one_line(markdown.trim_start());
     MARKS.replace_all(&line, "$1").replace("**", "").replace('`', "")
+}
+
+/// A post's link, opened where the person is (EXT-285). In a pane (`POINTMAN_LINKS=osc`, set by the TUI extension) this
+/// runs on the pane's machine, maybe not theirs, so the page is told, by an OSC of its own. A terminal app of this
+/// machine's (it sets TERM_PROGRAM; the node's sessions have none) opens it here; any other is only told the link.
+fn open_link(link: &str) -> Result<String, String> {
+    let has = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    if std::env::var("POINTMAN_LINKS").is_ok_and(|v| v == "osc") {
+        let mut out = std::io::stdout();
+        write!(out, "\x1b]7285;{link}\x07").and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+        return Ok("Opened in the app.".into());
+    }
+    if !has("TERM_PROGRAM") || has("SSH_CONNECTION") {
+        return Ok(link.into());
+    }
+    let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+    let quiet = std::process::Stdio::null;
+    let ran = std::process::Command::new(opener).arg(link).stdin(quiet()).stdout(quiet()).stderr(quiet()).status();
+    match ran {
+        Ok(s) if s.success() => Ok("Opened in the app.".into()),
+        _ => Err(format!("Couldn't open {link}")),
+    }
 }
 
 /// A slow ask's last answer, and when it was asked: asked again only once its time has gone by, answered or not,
@@ -2394,6 +2438,9 @@ pub fn run(only: Option<Screen>) -> Result<()> {
                     _ => {}
                 }
             }
+            if let Some(link) = view.take_link() {
+                view.said(open_link(&link));
+            }
             if let Some((pane, who)) = view.take_open() {
                 view.said(live(&node, &pane, &who));
                 // live left the screen cleared: both buffers blank, so the next draw paints the whole view again.
@@ -2646,6 +2693,36 @@ mod tests {
         assert!(today.contains(&format!("At {}.", hhmm(t))), "{today}");
         let older = detail(|| epoch("2026-11-02T12:02:51Z").unwrap_or(0));
         assert!(older.contains(&format!("At {}, {}.", day_or_time(t, t + 3 * 86_400), hhmm(t))), "{older}");
+    }
+
+    /// EXT-285 (James): a click on a message opens it in the app, Enter too; moving the pick, or a click elsewhere, doesn't.
+    #[test]
+    fn a_click_on_a_message_in_activity_opens_it() {
+        let mut v = View::new("studio", Some(Screen::Activity));
+        let post = |n: u64| json!({"id": format!("evt_{n}"), "time": "2026-12-31T06:00:00Z", "channel": {"id": "ch_84733"},
+            "postCreated": {"post": {"id": format!("post_{n}"), "author": {"name": "james"},
+                                     "blocks": [{"text": {"markdown": "hi"}}]}}});
+        let joined = json!({"id": "evt_3", "time": "2026-12-31T06:00:00Z",
+                            "memberCreated": {"member": {"id": "mem_4"}, "now": {"handle": "loupe"}}});
+        v.took_feed(Feed::Activity, Ok(json!({"events": [post(1), post(2), joined]})));
+        drawn(&v);
+        let at = |kind, row| MouseEvent { kind, column: 9, row, modifiers: KeyModifiers::NONE };
+        let click = MouseEventKind::Down(MouseButton::Left);
+        v.mouse(at(click, 3));
+        assert_eq!(v.take_link().as_deref(), Some("pointman://channel/84733?post=1"));
+        assert_eq!(v.take_link(), None, "once");
+        v.mouse(at(MouseEventKind::ScrollUp, 3));
+        v.key(key(KeyCode::Down));
+        v.key(key(KeyCode::Up));
+        v.mouse(at(click, 12));
+        assert_eq!(v.take_link(), None, "moving, or a click below the list");
+        v.key(key(KeyCode::Enter));
+        assert_eq!(v.take_link().as_deref(), Some("pointman://channel/84733?post=2"));
+        v.mouse(at(click, 1));
+        assert_eq!((v.picked, v.take_link()), (0, None), "who joined is no post");
+        v.key(key(KeyCode::Char('?')));
+        v.mouse(at(click, 2));
+        assert_eq!(v.take_link(), None, "the keys are over the list");
     }
 
     /// Your DMs come into Activity, read as this machine's owner: one says it's in a DM.

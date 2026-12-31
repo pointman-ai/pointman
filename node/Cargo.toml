@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.8"    # one screen of the view alone, for the TUI panes (EXT-276)
+version = "0.6.9"    # Activity opens a post in the app (EXT-285)
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.91"
