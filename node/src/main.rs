@@ -112,6 +112,11 @@ mod workflow_run; // FLOW-37: a workflow's `run` step
 #[path = "workflow_run_windows.rs"]
 mod workflow_run; // MB-359: a step's process group isn't on Windows yet
 
+// MB-1248: the static Linux build's allocator, in place of musl's. Other builds keep the system's.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
