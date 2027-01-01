@@ -45,6 +45,8 @@ struct TileContent: View {
                               filled: { [tiles, id = panel.id] in if $0 { tiles.filling.insert(id) } else { tiles.filling.remove(id) } }) {
                     ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
                 }
+            } else if OneRailView.applies {
+                ChannelsPane(id: panel.id)
             } else {
                 ContentUnavailableView("Pick a channel", systemImage: Replies.channelSymbol,
                                        description: Text("A channel picked in the list opens here."))
@@ -111,13 +113,63 @@ struct TileContent: View {
     }
 }
 
+/// A phone's Channels pane (MB-1249; James: "add channels back as a pane"): Home's channels, or the threads you follow.
+/// On the open Duo one picked opens in this pane, and its strip's back button brings the list back; in the phone's stack
+/// it's pushed, as on Home.
+struct ChannelsPane: View {
+    enum List: String, CaseIterable { case channels = "Channels", threads = "Threads" }
+
+    @Environment(TouchTiles.self) private var tiles
+    @Environment(\.railShown) private var railShown
+    @State private var home = GroupsModel()
+    let id: UUID
+
+    var body: some View {
+        @Bindable var tiles = tiles
+        Group {
+            switch tiles.channelsList {
+            case .channels:
+                SwiftUI.List { HomeSections(home: home, places: false) }
+                    .listStyle(.plain)
+                    .environment(\.defaultMinListRowHeight, 44)
+                    .lookSky()
+                    .homeAsks(home)
+            case .threads: ThreadsListView()
+            }
+        }
+        .environment(\.opensInPane, railShown == nil ? nil : { open($0) })
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Picker("List", selection: $tiles.channelsList) {
+                ForEach(List.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Space.l).padding(.vertical, Space.s)
+            .accessibilityIdentifier("channels-pane-list")
+        }
+    }
+
+    private func open(_ route: Route) {
+        withAnimation(.snappy(duration: 0.2)) {
+            switch route {
+            case .channel(let channel, _):
+                ChannelOpens.shared.ask(channel: channel)
+                tiles.set(id, content: .channel(channel))
+            case .thread(let channel, let root, _):
+                ChannelOpens.shared.ask(channel: channel, root: root)
+                tiles.set(id, content: .thread(channel, root: root))
+            default: break
+            }
+        }
+    }
+}
+
 enum TileTitles {
     @MainActor
     static func title(_ content: PanelContent?, model: AppModel) -> String {
         guard let content else { return "New panel" }
         switch content.kind {
         case .channel where content.root != nil: return model.threadTitle(channel: content.channel ?? 0, root: content.root ?? 0)
-        case .channel: return content.channel.map { model.knownChannel($0)?.title ?? "Channel \($0)" } ?? "Channel"
+        case .channel: return content.channel.map { model.knownChannel($0)?.title ?? "Channel \($0)" } ?? TileChooser.label(content)
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .profile: return content.handle.map { h in model.members.first { $0.handle == h }?.name ?? "@\(h)" } ?? content.kind.title
@@ -209,6 +261,11 @@ struct TileChooser: View {
         kind == .inbox ? [PanelList.inbox, .needsYou, .machines, .pinned, .workflows].map(PanelContent.list) : [PanelContent(kind: kind)]
     }
 
+    /// its name in those lists: on a phone a channel pane with none yet is your channels (ChannelsPane)
+    @MainActor static func label(_ c: PanelContent) -> String {
+        OneRailView.applies && c == PanelContent(kind: .channel) ? "Channels" : c.label
+    }
+
     static func id(_ c: PanelContent) -> String { c.list.map { "list:\($0.rawValue)" } ?? "kind:\(c.kind.rawValue)" }
 
     var body: some View {
@@ -226,7 +283,7 @@ struct TileChooser: View {
 
     /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
     private var rows: [KeyPick] {
-        Self.contents.map { KeyPick(id: Self.id($0), title: $0.label, mark: .symbol($0.symbol)) }
+        Self.contents.map { KeyPick(id: Self.id($0), title: Self.label($0), mark: .symbol($0.symbol)) }
             + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext.isEmpty ? nil : $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
@@ -255,16 +312,14 @@ struct NewPaneMenu: View {
     static func inRail(columns: Bool) -> Bool { columns && OneRailView.applies }
 }
 
-/// What a new pane can be: what the chooser has, a channel only where the list beside it can fill one (the iPad's tiles).
-/// `channels` false: none, as on the open Duo, whose channels open on the left (MB-1187; James: "The right side is
-/// reserved for other panes").
+/// What a new pane can be: what the chooser has, a channel only where the list beside it can fill one (the iPad's tiles),
+/// or as your channels (the phone's ChannelsPane, MB-1249).
 struct NewPaneItems: View {
     @Environment(TouchTiles.self) private var tiles
-    var channels = true
 
     var body: some View {
-        ForEach(TileChooser.contents.filter { $0.kind != .channel || channels && !tiles.stacked }, id: \.self) { content in
-            Button { open(content) } label: { Label(content.label, systemImage: content.symbol) }
+        ForEach(TileChooser.contents.filter { $0.kind != .channel || OneRailView.applies || !tiles.stacked }, id: \.self) { content in
+            Button { open(content) } label: { Label(TileChooser.label(content), systemImage: content.symbol) }
         }
         ForEach(ExtensionPanes.menu) { pick in
             Button { open(PanelContent(kind: .pane, pane: pick.spec)) } label: { Label(pick.title, systemImage: PanelKind.pane.symbol) }

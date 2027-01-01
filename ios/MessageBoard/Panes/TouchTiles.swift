@@ -37,6 +37,9 @@ final class TouchTiles: TileTree {
     /// tiles open those over all the tiles, in the column's own stack
     var paths: [UUID: [Route]] = [:]
 
+    /// the Channels pane's list, kept while a channel or a thread is open in its place (MB-1249)
+    var channelsList = ChannelsPane.List.channels
+
     /// told after each change made here, so the layout in core follows (LayoutSync)
     @ObservationIgnored var changed: (() -> Void)?
     /// the slots whose pane a change took out (a tile closed, a channel put in its place, core's layout), so the

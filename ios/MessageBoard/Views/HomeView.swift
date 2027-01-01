@@ -62,10 +62,12 @@ struct HomeAddMenu: View {
 struct HomeSections: View {
     @Environment(AppModel.self) private var model
     let home: GroupsModel
+    /// Threads and the rest over your groups: not in the Channels pane, which has its own way to them
+    var places = true
 
     var body: some View {
         let groups = home.groups(model)
-        let rows = model.columns ? [Tab.threads] : PhoneTabs.homeRows(model.tabs)
+        let rows = !places ? [] : model.columns ? [Tab.threads] : PhoneTabs.homeRows(model.tabs)
         if !rows.isEmpty {
             Section { ForEach(rows) { place($0).homeRow(open: false) } }
         }

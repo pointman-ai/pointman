@@ -27,6 +27,7 @@ enum PanelLayoutBridge {
         switch c.kind {
         case .channel:
             var spec = PaneLayout.Spec.channel(c.channel.map { "ch_\($0)" })
+            if c.channel == nil { spec.raw["list"] = .string("channels") }           // the Channels pane, kept as one (MB-1249)
             if let root = c.root { spec.raw["thread"] = .string("post_\(root)") }   // a thread's (docs/dev/replies.md)
             return spec
         case .terminal:
@@ -138,7 +139,9 @@ enum PanelLayoutBridge {
         }
         switch s.kind {
         case "channel":
-            guard let channel = number("channel", "ch_") else { return nil }
+            guard let channel = number("channel", "ch_") else {
+                return raw["list"]?.string == "channels" ? PanelContent(kind: .channel) : nil      // the Channels pane (MB-1249)
+            }
             return number("thread", "post_").map { .thread(channel, root: $0) } ?? .channel(channel)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)

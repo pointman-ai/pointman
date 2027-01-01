@@ -285,7 +285,7 @@ struct OpenPanes: View {
                 .onAppear { proxy.scrollTo(tiles.focused) }
             }
             Menu {
-                NewPaneItems(channels: false)               // channels open on the left (MB-1187)
+                NewPaneItems()
             } label: {
                 HStack(spacing: Space.m) {
                     Image(systemName: "plus").frame(width: 24)

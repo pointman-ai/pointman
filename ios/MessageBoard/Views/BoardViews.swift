@@ -297,6 +297,7 @@ struct DayDivider: View {
 
 struct ChannelView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     let channelId: Int
@@ -1036,7 +1037,7 @@ struct ChannelView: View {
     /// stays down (SideThreads.ready).
     private func openThread(_ m: Message, typing: Bool) {
         let ref = ThreadRef(channel: channelId, root: Replies.root(of: m))
-        if model.stacksLeft {
+        if model.stacksLeft, railShown == nil {          // a channel in a pane opens its threads there (MB-1249)
             Threads.ready(ref, typing: typing)
             model.show(.thread(ref.channel, root: ref.root))
         } else if model.columns { Threads.open(ref, typing: typing) } else { Threads.ready(ref, typing: typing); threadPushed = ref }
