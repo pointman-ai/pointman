@@ -321,7 +321,7 @@ impl Files {
             let via = up["via"].as_str().unwrap_or_default().to_ascii_lowercase();
             if via.contains("bucket") {
                 let part_size =
-                    number(&up["part_size"]).filter(|n| *n > 0).context("core's upload has no part size")?;
+                    number(&up["partSize"]).filter(|n| *n > 0).context("core's upload has no part size")?;
                 let mut failed = 0;
                 for part in up["parts"].as_array().map(Vec::as_slice).unwrap_or_default() {
                     let (Some(n), Some(url)) = (number(&part["number"]), part["url"].as_str()) else {
@@ -1073,6 +1073,34 @@ mod tests {
         let seen = seen.into_inner().unwrap();
         assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
         assert_eq!((seen[0], *seen.last().unwrap()), (0.0, 1.0));
+    }
+
+    #[tokio::test]
+    async fn a_workspace_upload_over_16_mib_goes_to_the_bucket_as_core_says() {
+        let dir = Scratch::new("ws-parts");
+        let data = bytes(17 << 20);
+        let path = dir.file("run-1.log.gz", &data);
+        let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
+        let bucket = http(Duration::ZERO, |_| (200, String::new())).await;
+        let url = bucket.url.clone();
+        // /v1's CreateUploadResponse as core's JSON has it: camelCase names, an int64 as a string
+        let calls = fake_core(&stream, move |_, path, _| {
+            if path.ends_with("/complete") {
+                return (200, json!({}));
+            }
+            let parts: Vec<Value> = (1..=3).map(|n| json!({"number": n, "url": format!("{url}/p/{n}")})).collect();
+            let up = json!({"id": "upl_1", "via": "VIA_BUCKET", "partSize": "8388608", "parts": parts});
+            (200, json!({ "upload": up }))
+        });
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(3));
+
+        let got = files.upload_to_workspace("ws_1", &path, Some("application/gzip")).await.unwrap();
+
+        assert_eq!(got, sha(&data));
+        assert_eq!(calls.lock().unwrap().last().unwrap().1, "/v1/workspaces/ws_1/uploads/upl_1/complete");
+        let mut puts = bucket.seen.lock().unwrap().clone();
+        puts.sort_by(|a, b| a.target.cmp(&b.target));
+        assert!(puts.into_iter().flat_map(|r| r.body).eq(data));
     }
 
     #[tokio::test]
