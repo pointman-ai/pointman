@@ -1824,6 +1824,77 @@ extension RenderTests {
     }
 }
 
+// MB-1249 (James: "add channels back as a pane"): the open Duo's New Pane has Channels: a channel picked opens in its
+// place, the strip's back button brings the list back, and the left page stays put. `DUO_STILLS_DIR` keeps the stills.
+extension RenderTests {
+    func testTheOpenDuosChannelsPane() async throws {
+        try XCTSkipUnless(OneRailView.applies, "the iPad's list is beside its tiles")
+        let dir = ProcessInfo.processInfo.environment["DUO_STILLS_DIR"].map { URL(filePath: $0) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        typealias SetFlag = @convention(c) (Int32) -> Void
+        typealias GetFlag = @convention(c) () -> Int32
+        let ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let setAutomation = dlsym(ax, "_AXSSetAutomationEnabled").map { unsafeBitCast($0, to: SetFlag.self) }
+        let was = dlsym(ax, "_AXSAutomationEnabled").map { unsafeBitCast($0, to: GetFlag.self)() } ?? 0
+        setAutomation?(1)
+        defer { setAutomation?(was); UserDefaults.standard.removeObject(forKey: RailState.key) }
+        func elements(_ id: String, in object: NSObject, depth: Int = 0) -> [NSObject] {
+            guard depth < 80 else { return [] }
+            let own = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
+                ?? (object.responds(to: NSSelectorFromString("accessibilityIdentifier")) ? object.value(forKey: "accessibilityIdentifier") as? String : nil)
+            var children = (object.accessibilityElements as? [NSObject]) ?? []
+            let n = object.accessibilityElementCount()
+            if children.isEmpty, n != NSNotFound, n > 0 { children = (0..<n).compactMap { object.accessibilityElement(at: $0) as? NSObject } }
+            if let view = object as? UIView { children += view.subviews.filter { v in !children.contains { $0 === v } } }
+            return (own == id ? [object] : []) + children.flatMap { elements(id, in: $0, depth: depth + 1) }
+        }
+        for look in ["light", "dark", "largest"] {
+            let model = try model()
+            model.channels = try ["UI/UX", "pointman-duo", "Releases", "Bug reports", "racing-game"].enumerated().map { i, t in
+                try decode(Channel.self, ["id": 649 + i, "kind": "channel", "title": t, "created_at": now - 86_400, "last_post_at": now - Double(i) * 600,
+                                          "post_count": 10, "unread": i == 1 ? 3 : 0, "mentions": 0, "joined": true])
+            }
+            let tiles = TouchTiles(defaults: UserDefaults(suiteName: "mb1249-\(UUID())")!)
+            tiles.newPane(.list(.machines))
+            tiles.newPane(PanelContent(kind: .channel))
+            let pane = tiles.focused
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+            let host = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            host.additionalSafeAreaInsets.bottom = 21                     // the home bar
+            host.traitOverrides.horizontalSizeClass = .regular
+            host.traitOverrides.verticalSizeClass = .regular
+            if look == "largest" { host.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge }   // past it the app has one column
+            window.overrideUserInterfaceStyle = look == "dark" ? .dark : .light
+            window.windowLevel = .alert + 1
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(2000))
+            func still(_ step: String) throws {
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                if let dir { try XCTUnwrap(image.pngData()).write(to: dir.appending(path: "channels-\(look)-\(step).png")) }
+            }
+            /// the one in the pane, right of the left page
+            func inPane(_ id: String) -> NSObject? { elements(id, in: window).first { $0.accessibilityFrame.minX > 400 } }
+            try still("1-list")
+            XCTAssertEqual(model.sidebarPick, .board, "\(look): launched open, the left page is the channels")
+            XCTAssertTrue(try XCTUnwrap(inPane("channel-650"), "\(look): a channel in the pane").accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(1200))
+            try still("2-channel")
+            XCTAssertEqual(tiles.tree.panel(pane)?.content, .channel(650), "\(look): it opens in the pane")
+            XCTAssertEqual(model.paths[.board] ?? [], [], "\(look): not on the left page")
+            let n = try XCTUnwrap(tiles.tree.leaves.firstIndex { $0.id == pane }) + 1
+            XCTAssertTrue(try XCTUnwrap(inPane("tile-channels-\(n)"), "\(look): back to the list").accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(800))
+            XCTAssertEqual(tiles.tree.panel(pane)?.content, PanelContent(kind: .channel), "\(look): the list again")
+            tiles.channelsList = .threads
+            try await Task.sleep(for: .milliseconds(800))
+            try still("3-threads")
+        }
+    }
+}
+
 // MB-1197 (James: "top right empty area is very large when there is no connection"): the offline line's bar spread up
 // over the list's large title and hid it, which left a tall empty band. `DUO_STILLS_DIR` keeps a still of each look.
 extension RenderTests {

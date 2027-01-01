@@ -952,6 +952,27 @@ final class UnfoldBookTests: XCTestCase {
         }
     }
 
+    /// MB-1249: launched open, the left page is your channels; unfolded from Today, it stays Today.
+    func testLaunchingOpenShowsTheChannels() throws {
+        try XCTSkipUnless(OneRailView.applies, "the iPad keeps its sidebar's pick")
+        for (unfolded, pick) in [(false, SidebarPick.board), (true, .today)] {
+            let model = AppModel(api: API(baseURL: URL(string: "https://book.example")!, token: "mb_test"))
+            model.unfolded = unfolded
+            model.useColumns(true)
+            XCTAssertEqual(model.sidebarPick, pick, unfolded ? "unfolded from Today" : "launched open")
+        }
+    }
+
+    /// MB-1249: core's layout keeps a Channels pane as one; a channel pane with nothing named still asks what goes in it.
+    func testTheLayoutKeepsAChannelsPane() {
+        let pane = PanelContent(kind: .channel)
+        let spec = PanelLayoutBridge.spec(pane)
+        XCTAssertEqual(spec.raw, ["kind": .string("channel"), "list": .string("channels")])
+        XCTAssertEqual(PanelLayoutBridge.content(spec), pane)
+        XCTAssertNil(PanelLayoutBridge.content(.channel(nil)))
+        XCTAssertEqual(PanelLayoutBridge.spec(.channel(7)).raw, ["kind": .string("channel"), "channel": .string("ch_7")])
+    }
+
     /// The sidebar's button straight after unfolding can't be undone: UIKit's putting back of all three comes before
     /// the columns can be touched, so the guard is done by then (and after it, all three are yours: the test above). A
     /// hosted test can't press the button itself: SwiftUI's split has no action on `displayModeButtonItem`, and

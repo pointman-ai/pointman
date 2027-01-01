@@ -67,12 +67,16 @@ struct ThreadsListView: View {
 /// A row that opens its thread: pushed on the iPhone, beside its channel on the iPad.
 private struct ThreadFollowLink<Label: View>: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.opensInPane) private var opensInPane
     let follow: ThreadFollow
     @ViewBuilder var label: Label
 
     var body: some View {
         if model.columns {
-            Button { model.show(PostJump(channel: follow.channel.id, post: follow.id, root: follow.id)) } label: {
+            Button {
+                if let opensInPane { return opensInPane(.thread(follow.channel.id, root: follow.id)) }
+                model.show(PostJump(channel: follow.channel.id, post: follow.id, root: follow.id))
+            } label: {
                 label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)

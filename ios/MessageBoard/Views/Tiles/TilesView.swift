@@ -252,6 +252,17 @@ struct TilePanel: View {
     private var strip: some View {
         HStack(spacing: Space.xs) {
             if railShown == nil { handle }        // One Rail moves panes by its icons: no number to drag
+            if railShown != nil, panel.content?.kind == .channel, panel.content?.channel != nil {       // back to its list (MB-1249)
+                Button {
+                    tiles.focus(panel.id)
+                    withAnimation(.snappy(duration: 0.2)) { tiles.set(panel.id, content: PanelContent(kind: .channel)) }
+                } label: { Image(systemName: "chevron.backward").frame(width: 40, height: 44).contentShape(Rectangle()) }
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, -Space.m)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("Channels")
+                    .accessibilityIdentifier("tile-channels-\(number)")
+            }
             // held, its name: the panel's menu, whatever it shows; a terminal's and a page's own holds are theirs (MB-1147).
             // Under 200 points there's no room for it: its number, menu and close stay (MB-1149)
             if frame.width >= 200 { name }
@@ -384,7 +395,7 @@ private struct TileMenuItems: View {
         Button { split(.v) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
         Menu("Show Here") {
             ForEach(TileChooser.contents, id: \.self) { content in
-                Button { tiles.set(panel.id, content: content) } label: { Label(content.label, systemImage: content.symbol) }
+                Button { tiles.set(panel.id, content: content) } label: { Label(TileChooser.label(content), systemImage: content.symbol) }
             }
         }
         if railShown == nil {        // One Rail shows each pane whole: nothing to even out or fill
@@ -649,4 +660,6 @@ struct TileKeys: View {
 extension EnvironmentValues {
     /// One Rail's panes (OneRailView, MB-1150): how many are on screen; nil in the tiles
     @Entry var railShown: Int? = nil
+    /// The Channels pane's: a row in it opens in that pane, not on the left page (MB-1249)
+    @Entry var opensInPane: ((Route) -> Void)? = nil
 }

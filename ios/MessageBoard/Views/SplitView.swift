@@ -199,6 +199,7 @@ struct BoardSidebar: View {
 /// right-hand column shows it (and the row stays picked while it does, Mail's way).
 struct RouteLink<Label: View>: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.opensInPane) private var opensInPane
     let route: Route
     /// how a channel or a task opened here was opened (a list, a search and its words), for the engagement log
     var from: Engagements.Source? = nil
@@ -207,7 +208,7 @@ struct RouteLink<Label: View>: View {
 
     var body: some View {
         if model.columns {
-            Button { noteFrom(); model.show(route, replace: true) } label: {
+            Button { noteFrom(); if let opensInPane { opensInPane(route) } else { model.show(route, replace: true) } } label: {
                 label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
