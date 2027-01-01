@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.10"    # An ended run's trace log is gzipped once and streamed (MB-1248)
+version = "0.6.11"    # Workspace uploads over 16 MiB go up (MB-1248)
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.91"
