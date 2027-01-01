@@ -56,6 +56,12 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(filtered.absoluteString, "pointman://project/MB?milestone=milestone_3&label=ios")
         XCTAssertEqual(AppModel.route(for: filtered), .project("MB", filter: ProjectFilter(milestone: "milestone_3", label: "ios")))
         XCTAssertEqual(AppModel.route(for: Ref.project("MB", sprint: "sprint_2")), .project("MB", filter: ProjectFilter(sprint: "sprint_2")))
+        // a post alone, as agents write it (MB-1250): the same as …/message/146274
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://post/146274")!), .post(146274))
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://post/post_146274")!), .post(146274))
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://message/146274")!), .post(146274))
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://post/latest")!))
+        XCTAssertEqual(RefKind(URL(string: "pointman://post/146274")!), .post)
         // the old addresses went, with no alias
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://node/mac-m4")!))
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://machine/")!))

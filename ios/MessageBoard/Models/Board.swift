@@ -767,7 +767,7 @@ enum RecordTarget: Equatable {
             if AppModel.terminalID(in: url) != nil { return "Opens the terminal" }
             switch url.scheme == "https" ? "https" : url.host {
             case "https": return "Opens the page"
-            case "message": return "Opens the post"
+            case "message", "post": return "Opens the post"
             case "channel": return url.query?.contains("post=") == true || url.query?.contains("thread=") == true ? "Opens the post" : "Opens the channel"
             case "member": return "Opens @\(url.lastPathComponent)'s profile"
             case "machine": return "Opens the machine"
