@@ -2221,6 +2221,8 @@ final class AppModel {
             default: break
             }
         }
+        // pointman://post/146274 (or post_146274): the form agents write for a post alone (MB-1250), as …/message/146274
+        if url.host == "post" { return Int(one.hasPrefix("post_") ? String(one.dropFirst(5)) : one).map(Route.post) }
         guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
