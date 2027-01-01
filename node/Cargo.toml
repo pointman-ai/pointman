@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.11"    # Workspace uploads over 16 MiB go up (MB-1248)
+version = "0.6.12"    # Finishes workspace uploads at {upload}:complete (MB-1248)
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.91"
