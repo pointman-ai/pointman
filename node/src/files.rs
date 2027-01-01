@@ -346,13 +346,14 @@ impl Files {
                     }
                 }
                 if failed == 0 {
-                    let (status, out) = self.call("POST", &format!("{base}/{id}/complete"), Some(&json!({}))).await?;
+                    let (status, out) = self.call("POST", &format!("{base}/{id}:complete"), Some(&json!({}))).await?;
                     if status < 300 {
                         return Ok(sha);
                     }
                     if status != 409 && status != 404 {
                         bail!("completing the upload of {name} -> {status}: {}", cut(&out.to_string(), 300));
                     }
+                    warn!("completing the upload of {name} -> {status}: {}", cut(&out.to_string(), 200));
                 }
             } else {
                 // through core: its bytes from what it has, over HTTPS with the node's token; the last one finishes it
@@ -385,11 +386,11 @@ impl Files {
                     offset = number(&out["received"]).context("core didn't say how much it has")?;
                 }
                 if offset >= size {
-                    let (status, out) = self.call("POST", &format!("{base}/{id}/complete"), Some(&json!({}))).await?;
+                    let (status, out) = self.call("POST", &format!("{base}/{id}:complete"), Some(&json!({}))).await?;
                     if status < 300 {
                         return Ok(sha);
                     }
-                    debug!("{name}: completing -> {status}: {}", cut(&out.to_string(), 200));
+                    warn!("completing the upload of {name} -> {status}: {}", cut(&out.to_string(), 200));
                 }
             }
             sleep(self.limits.retry).await;
@@ -1084,9 +1085,13 @@ mod tests {
         let bucket = http(Duration::ZERO, |_| (200, String::new())).await;
         let url = bucket.url.clone();
         // /v1's CreateUploadResponse as core's JSON has it: camelCase names, an int64 as a string
+        // as core routes it: CompleteUpload is `{upload}:complete`, and anything else under it isn't there
         let calls = fake_core(&stream, move |_, path, _| {
-            if path.ends_with("/complete") {
+            if path.ends_with("/upl_1:complete") {
                 return (200, json!({}));
+            }
+            if path.ends_with("/complete") {
+                return (404, json!({"detail": "Not Found"}));
             }
             let parts: Vec<Value> = (1..=3).map(|n| json!({"number": n, "url": format!("{url}/p/{n}")})).collect();
             let up = json!({"id": "upl_1", "via": "VIA_BUCKET", "partSize": "8388608", "parts": parts});
@@ -1097,10 +1102,32 @@ mod tests {
         let got = files.upload_to_workspace("ws_1", &path, Some("application/gzip")).await.unwrap();
 
         assert_eq!(got, sha(&data));
-        assert_eq!(calls.lock().unwrap().last().unwrap().1, "/v1/workspaces/ws_1/uploads/upl_1/complete");
+        assert_eq!(calls.lock().unwrap().last().unwrap().1, "/v1/workspaces/ws_1/uploads/upl_1:complete");
         let mut puts = bucket.seen.lock().unwrap().clone();
         puts.sort_by(|a, b| a.target.cmp(&b.target));
         assert!(puts.into_iter().flat_map(|r| r.body).eq(data));
+    }
+
+    #[tokio::test]
+    async fn a_workspace_upload_core_has_every_byte_of_is_completed() {
+        let dir = Scratch::new("ws-whole");
+        let data = bytes(900);
+        let path = dir.file("run-1.log.gz", &data);
+        let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
+        // the bytes went up before, but the upload was never finished
+        let calls = fake_core(&stream, |_, path, _| match path {
+            "/v1/workspaces/ws_1/uploads" => {
+                (200, json!({"upload": {"id": "upl_1", "via": "VIA_CORE", "received": "900"}}))
+            }
+            "/v1/workspaces/ws_1/uploads/upl_1:complete" => (200, json!({})),
+            _ => (404, json!({"detail": "Not Found"})),
+        });
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(3));
+
+        let got = files.upload_to_workspace("ws_1", &path, Some("application/gzip")).await.unwrap();
+
+        assert_eq!(got, sha(&data));
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
