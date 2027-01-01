@@ -3509,7 +3509,7 @@ dependencies = [
 
 [[package]]
 name = "pointman-node"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
