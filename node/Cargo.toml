@@ -85,6 +85,10 @@ buffa-types = { version = "0.9.2", features = ["json", "reflect"] }
 core-foundation = "0.10"
 security-framework = "3"
 
+# MB-1248: on musl's malloc the Linux node's memory kept growing; the Mac node, same version, stays flat
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1"
+
 # compat.rs (MB-359, Windows nodes): whether a process is running, ending one, a volume's free space; stream.rs's
 # clock that goes on while the machine sleeps
 [target.'cfg(windows)'.dependencies]
