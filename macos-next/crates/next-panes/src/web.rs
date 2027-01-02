@@ -8,7 +8,8 @@
 //!   - where GPUI draws over it (a menu: next-terminal's covers) it's hidden while that's there;
 //!   - while it has the keys, a local event monitor sends the browser's ⌘-keys to it (⌘R reload, ⌘[ back, ⌘]
 //!     forward), leaves it the editing ones (⌘C ⌘V ⌘X ⌘A ⌘Z), and gives every other ⌘-key and Esc to GPUI first
-//!     (⌘W closes the panel, ⌘K the bar…), as Swift's page panel does through the responder chain;
+//!     (⌘W closes the panel, ⌘K the bar…), as Swift's page panel does through the responder chain; an extension's page
+//!     can ask for Esc alone while it has somewhere to go back to (EXT-284, page_pane.rs's `esc_of`);
 //!   - a click in it says so (`take_clicked`), so its panel takes GPUI's focus; a click anywhere else of the window's
 //!     takes the keys back to GPUI.
 //!
@@ -35,10 +36,11 @@ pub enum KeyGoes {
 /// AppKit's key code for Esc
 pub const ESC: u16 = 53;
 
-/// What a key does while the page has the keys: `chars` as AppKit gives them ignoring modifiers.
-pub fn key_goes(chars: &str, key_code: u16, cmd: bool, ctrl: bool, opt: bool) -> KeyGoes {
+/// What a key does while the page has the keys: `chars` as AppKit gives them ignoring modifiers; `page_esc`, the page
+/// asked for Esc (with ⌘, ⌃ or ⌥ it's still the app's, so there's always a key out).
+pub fn key_goes(chars: &str, key_code: u16, cmd: bool, ctrl: bool, opt: bool, page_esc: bool) -> KeyGoes {
     if key_code == ESC {
-        return KeyGoes::App;
+        return if page_esc && !(cmd || ctrl || opt) { KeyGoes::Page } else { KeyGoes::App };
     }
     if !cmd {
         return KeyGoes::Page;
@@ -500,6 +502,7 @@ mod mac {
                     // and the white would show at its first 100×100 frame till then (EXT-221)
                     if let Some(b) = &p.sandbox {
                         b.loaded.set(false);
+                        b.esc.set(false);
                         let _: () = unsafe { msg_send![web, setValue: &*NSNumber::new_bool(false), forKey: &*NSString::from_str("drawsBackground")] };
                     }
                 }
@@ -649,7 +652,10 @@ mod mac {
                 }
                 let body = unsafe { message.body() };
                 if let Some(v) = body.downcast_ref::<NSString>().and_then(|j| serde_json::from_str::<Value>(&j.to_string()).ok()) {
-                    b.posted.borrow_mut().push(v);
+                    match page_pane::esc_of(&v) {
+                        Some(on) => b.esc.set(on),
+                        None => b.posted.borrow_mut().push(v),
+                    }
                 }
             }
         }
@@ -687,6 +693,8 @@ mod mac {
         messages: RefCell<Messages>,
         /// its document has loaded: messages go to it at once
         loaded: Cell<bool>,
+        /// it asked for Esc (page_pane.rs's `esc_of`), till it says otherwise or another document loads
+        esc: Cell<bool>,
     }
 
     /// The page whose view `web` is.
@@ -907,6 +915,7 @@ mod mac {
                 posted: RefCell::new(vec![]),
                 messages: RefCell::new(Messages::default()),
                 loaded: Cell::new(false),
+                esc: Cell::new(false),
             };
             Page::made(&page_pane::start_url(pane, path), false, Some(sandbox))
         }
@@ -1612,6 +1621,7 @@ mod mac {
                         m.contains(NSEventModifierFlags::Command),
                         m.contains(NSEventModifierFlags::Control),
                         m.contains(NSEventModifierFlags::Option),
+                        p.sandbox.as_ref().is_some_and(|b| b.esc.get()),
                     );
                     match goes {
                         KeyGoes::Reload => p.reload(),
@@ -1723,22 +1733,27 @@ mod tests {
 
     #[test]
     fn the_browsers_keys_go_to_the_page_the_apps_to_the_app() {
-        assert_eq!(key_goes("r", 15, true, false, false), KeyGoes::Reload);
-        assert_eq!(key_goes("[", 33, true, false, false), KeyGoes::Back);
-        assert_eq!(key_goes("]", 30, true, false, false), KeyGoes::Forward);
-        assert_eq!(key_goes("R", 15, true, false, false), KeyGoes::Reload, "⇧⌘R too");
+        assert_eq!(key_goes("r", 15, true, false, false, false), KeyGoes::Reload);
+        assert_eq!(key_goes("[", 33, true, false, false, false), KeyGoes::Back);
+        assert_eq!(key_goes("]", 30, true, false, false, false), KeyGoes::Forward);
+        assert_eq!(key_goes("R", 15, true, false, false, false), KeyGoes::Reload, "⇧⌘R too");
         for k in ["c", "v", "x", "a", "z", "Z"] {
-            assert_eq!(key_goes(k, 0, true, false, false), KeyGoes::Page, "⌘{k}: the page's field");
+            assert_eq!(key_goes(k, 0, true, false, false, false), KeyGoes::Page, "⌘{k}: the page's field");
         }
-        assert_eq!(key_goes("\u{F702}", 123, true, false, false), KeyGoes::Page, "⌘←: a field's line start");
+        assert_eq!(key_goes("\u{F702}", 123, true, false, false, false), KeyGoes::Page, "⌘←: a field's line start");
         for k in ["w", "k", "1", "t", "f", "=", "-", "0", "o"] {
-            assert_eq!(key_goes(k, 0, true, false, false), KeyGoes::App, "⌘{k}: the app's");
+            assert_eq!(key_goes(k, 0, true, false, false, false), KeyGoes::App, "⌘{k}: the app's");
         }
-        assert_eq!(key_goes("r", 15, true, true, false), KeyGoes::App, "⌃⌘R isn't reload");
-        assert_eq!(key_goes("[", 33, true, false, true), KeyGoes::App, "⌥⌘[ isn't back");
-        assert_eq!(key_goes("\u{1b}", ESC, false, false, false), KeyGoes::App, "Esc leaves the page");
-        assert_eq!(key_goes("j", 38, false, false, false), KeyGoes::Page, "typing");
-        assert_eq!(key_goes("r", 15, false, false, false), KeyGoes::Page, "r alone is typing");
+        assert_eq!(key_goes("r", 15, true, true, false, false), KeyGoes::App, "⌃⌘R isn't reload");
+        assert_eq!(key_goes("[", 33, true, false, true, false), KeyGoes::App, "⌥⌘[ isn't back");
+        assert_eq!(key_goes("\u{1b}", ESC, false, false, false, false), KeyGoes::App, "Esc leaves the page");
+        assert_eq!(key_goes("\u{1b}", ESC, false, false, false, true), KeyGoes::Page, "unless the page asked for it");
+        for (cmd, ctrl, opt) in [(true, false, false), (false, true, false), (false, false, true)] {
+            assert_eq!(key_goes("\u{1b}", ESC, cmd, ctrl, opt, true), KeyGoes::App, "Esc alone: a key always leaves");
+        }
+        assert_eq!(key_goes("w", 13, true, false, false, true), KeyGoes::App, "the app's keys stay its own");
+        assert_eq!(key_goes("j", 38, false, false, false, false), KeyGoes::Page, "typing");
+        assert_eq!(key_goes("r", 15, false, false, false, false), KeyGoes::Page, "r alone is typing");
     }
 
     #[test]
