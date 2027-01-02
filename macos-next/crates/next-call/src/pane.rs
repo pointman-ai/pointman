@@ -17,6 +17,7 @@
 //!
 //! Node ids 300_000 to 309_999.
 
+use next_actions::hints::Hints;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -846,6 +847,36 @@ impl CallView {
             Outcome::Hold => cx.stop_propagation(),
             Outcome::Pass => {}
         }
+    }
+}
+
+impl CallView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys) -> Hints<'k> {
+        let h = Hints::new("Call", keys);
+        if self.asking.is_some() {
+            return h.key_said(&["enter"], "Force invite").key(&["escape"], "Cancel");
+        }
+        if self.explaining.is_some() {
+            return h.key(&["enter"], "Continue").key(&["escape"], "Cancel");
+        }
+        if self.inviting || self.share_menu {
+            return h.key(&["escape"], "Close");
+        }
+        let look = self.look();
+        if !look.live() {
+            return h;
+        }
+        let (muted, hand) = look.feed.as_ref().map(|f| (f.muted, f.hand)).unwrap_or_default();
+        let (faces, sharing) = (look.faces(), !look.store.my_shares().is_empty());
+        h.act(&["call.mute"], if muted { "Unmute" } else { "Mute" })
+            .act(&["call.hand"], if hand { "Lower hand" } else { "Raise hand" })
+            .when(sharing, |h| h.act(&["call.stop_sharing"], "Stop sharing"))
+            .when(!sharing, |h| h.act(&["call.share_screen"], "Share screen"))
+            .act(&["call.invite"], "Invite")
+            .when(force_target(&faces, self.picked.as_deref()).is_ok(), |h| h.act_said(&["call.force_invite"], "Force invite"))
+            .when(faces.len() > 1, |h| h.act(&["call.next_face", "call.previous_face"], "Face"))
+            .act_said(&["call.end"], "End for everyone")
     }
 }
 

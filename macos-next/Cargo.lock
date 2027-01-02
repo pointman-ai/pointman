@@ -5096,6 +5096,7 @@ dependencies = [
  "buffa-types",
  "gpui",
  "jiff",
+ "next-actions",
  "next-board",
  "next-theme",
  "next-ui",

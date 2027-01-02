@@ -33,6 +33,7 @@ pub mod tiles;
 pub mod traces;
 pub mod video;
 
+use next_actions::hints::Hints;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -2020,6 +2021,51 @@ impl PanesView {
             cx.stop_propagation();
             cx.notify();
         }
+    }
+}
+
+impl PanesView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys, window: &Window, cx: &App) -> Hints<'k> {
+        if let Some(c) = &self.call {
+            return c.read(cx).key_hints(keys);
+        }
+        if let Some(h) = self.held_hints(keys, window, cx) {
+            return h.key(&["escape"], "Back to the pane");
+        }
+        let h = Hints::new(self.title(), keys);
+        if self.focused_whole(cx).is_some() {
+            return h.key(&["enter"], "Into the trace");
+        }
+        let tile = self.tiles.focused;
+        if self.board_pane(tile).is_some() {
+            return self.board_hints(h, tile, window, cx);
+        }
+        if self.typing(window, cx) {
+            return h.key(&["enter"], "Done").key(&["tab"], "Next").key(&["escape"], "Stop typing");
+        }
+        let any = self.seen.get(&tile).is_some_and(|s| s.borrow().iter().any(|s| !s.disabled && s.control.is_some()));
+        let screen = self.videos.borrow().values().any(|v| v.read(cx).switch_state().is_some_and(|(_, _, can)| can));
+        let h = h.when(screen, |h| h.act(&["screen.control"], "Control the screen"));
+        let on = self.at.as_ref().filter(|(t, _)| *t == tile).map(|(_, c)| c);
+        match on {
+            None => h,
+            Some(Control::Check { .. }) => h
+                .key(&["down", "up"], "Move")
+                .key(&["space"], "Tick")
+                .key(&["enter"], "Edit")
+                .key(&["opt+cmd+down", "opt+cmd+up"], "Reorder")
+                .key_said(&["cmd+delete"], "Delete"),
+            Some(Control::Menu { .. }) => h.picker("Choose"),
+            Some(Control::Field { .. }) => h.key(&["right", "left"], "Change"),
+            Some(Control::Row { .. }) => h.key(&["enter"], "Open"),
+            Some(Control::Tab { .. }) => h.key(&["enter"], "Show"),
+            Some(Control::Confirm { yes, .. }) => if *yes { h.key_said(&["enter"], "Go ahead") } else { h.key(&["enter"], "Cancel") },
+            Some(Control::Submit { .. }) => h.key_said(&["enter"], "Send"),
+            Some(Control::Button { .. } | Control::Credential { .. } | Control::Add { .. } | Control::Edit { .. } | Control::More { .. }) => h.key_said(&["enter"], "Press"),
+        }
+        .when(any, |h| h.key(&["tab"], "Next control"))
+        .when(on.is_some(), |h| h.key(&["escape"], "Let go"))
     }
 }
 

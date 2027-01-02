@@ -739,6 +739,24 @@ impl Root {
     }
 
     /// A list panel's rows now, and where its picked one is among them.
+    /// What the focused Inbox or Needs you panel's picked row is, for the hints bar (MB-1254). None: another panel.
+    pub(super) fn list_panel_rows(&self) -> Option<super::hints::Rows> {
+        use super::hints::Rows;
+        let key = self.panels.focused_key()?;
+        let which = match self.panels.held.get(&key)? {
+            super::panels::Panel::Inbox => Which::Inbox,
+            super::panels::Panel::NeedsYou => Which::NeedsYou,
+            _ => return None,
+        };
+        let (rows, at) = self.panel_picked(&key, which);
+        let row = at.and_then(|i| rows.get(i));
+        if let Some(card) = row.and_then(|r| r.approval_id()).and_then(|a| self.board.borrow().approval(a)) {
+            return Some(Rows::Approval { open: card.is_open(super::approval_cards::now()) });
+        }
+        let picked = row.is_some();
+        Some(if which == Which::Inbox { Rows::Inbox { picked } } else { Rows::NeedsYou { picked } })
+    }
+
     fn panel_picked(&self, key: &str, which: Which) -> (Vec<super::list_panels::PanelRow>, Option<usize>) {
         let rows = self.panel_rows(which);
         let picked = self.list_panels.get(key).and_then(|s| s.picked.clone());

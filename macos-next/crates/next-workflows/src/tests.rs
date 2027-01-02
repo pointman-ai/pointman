@@ -1303,6 +1303,10 @@ fn from_two_columns_to_one_and_back_keeps_whats_open(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_is_cut_at_the_panels_sides(cx: &mut TestAppContext) {
     let (v, cx) = open(cx);
+    // the list's own line of keys is there only without the window's hints bar (MB-1254)
+    wide(cx, 460.);
+    assert!(at(&v, cx, A_FOOT).is_none(), "not twice");
+    v.update(cx, |v, _| v.board.borrow_mut().set_config(vec![(next_board::HINTS_KEY.into(), false.into())]).unwrap());
     for width in [150., 250., 330., 460., 900.] {
         wide(cx, width);
         for id in [A_MAKE, A_SEARCH, A_FOOT, A_ROW, A_SWITCH] {

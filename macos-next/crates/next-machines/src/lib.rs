@@ -18,6 +18,7 @@
 
 pub mod model;
 
+use next_actions::hints::Hints;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
@@ -539,6 +540,29 @@ impl MachinesView {
         let max = self.scroll.max_offset().height;
         off.y = off.y.min(px(0.)).max(-max);
         self.scroll.set_offset(point(off.x, off.y));
+    }
+}
+
+impl MachinesView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys) -> Hints<'k> {
+        let h = Hints::new("Machines", keys);
+        if self.menu.is_some() {
+            return h.key(&["escape"], "Close");
+        }
+        let h = h.key(&["down", "up"], "Move");
+        let Some(at) = &self.at else { return h };
+        match at {
+            Stop::Fold(m, f) if self.is_open(m, *f) => h.key(&["left"], "Fold"),
+            Stop::Fold(..) => h.key(&["right"], "Unfold"),
+            Stop::Problem(_) | Stop::Agent(_) => h.key(&["enter"], "Open"),
+            Stop::Machine(_) => h.key(&["enter"], "Keep-awake settings"),
+            Stop::ShowAll(m) => h.key(&["enter"], if self.all_usage.contains(m) { "Show less" } else { "Show all" }),
+            Stop::Terminal(_) => h.key(&["enter"], "Open a terminal"),
+            Stop::FixAll => h.key_said(&["enter"], "Fix all"),
+            Stop::Fix(_) => h.key_said(&["enter"], "Fix"),
+            Stop::CheckNow => h.key(&["enter"], "Check now"),
+        }
     }
 }
 

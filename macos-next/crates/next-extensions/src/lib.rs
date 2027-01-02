@@ -20,6 +20,7 @@ mod draw;
 pub mod page;
 mod sharp;
 
+use next_actions::hints::Hints;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -976,6 +977,38 @@ impl ManagerView {
             }
             None if self.shown.loading => (None, LOADING.into(), String::new()),
             None => (Some("puzzlepiece.extension"), EMPTY_TITLE.into(), EMPTY_NOTE.into()),
+        }
+    }
+}
+
+impl ManagerView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys, window: &Window, cx: &App) -> Hints<'k> {
+        let h = Hints::new("Extensions", keys);
+        if self.field.focus_handle(cx).is_focused(window) {
+            return h.key(&["enter"], "Results").key(&["escape"], "Clear");
+        }
+        if self.question() {
+            return h.key_said(&["enter"], "Yes").key(&["escape"], "No");
+        }
+        let e = self.picked(cx).filter(|e| !next_board::mcp_writes::is_server(e));
+        let can = |f: &dyn Fn(&Extension) -> bool| self.shown.edits && e.as_ref().is_some_and(|e| !self.working(&e.id) && f(e));
+        let install = can(&|e| mk::is_path(&e.id) || page::add(e, &self.shown.online, self.target.as_deref()).is_some());
+        let (update, remove) = (can(&|e| page::update(e).is_some()), can(&|e| page::remove(e).is_some()));
+        let h = h.act(&["extensions.next", "extensions.previous"], "Move");
+        let change = |h: Hints<'k>| {
+            h.when(install, |h| h.act_said(&["extensions.install"], "Install"))
+                .when(update, |h| h.act_said(&["extensions.update"], "Update"))
+                .when(remove, |h| h.act_said(&["extensions.remove"], "Remove"))
+        };
+        match self.zone {
+            Zone::Page => change(h.when(!self.buttons(cx).is_empty(), |h| h.act_said(&["extensions.open"], "Press")).act(&["extensions.back"], "Back")),
+            Zone::Filters => h.act(&["extensions.open"], "To the extensions").act(&["extensions.search"], "Search"),
+            Zone::Grid => change(h.act(&["extensions.open"], "Open"))
+                .act(&["extensions.search"], "Search")
+                .act(&["extensions.kind"], "Next kind")
+                .act(&["extensions.machine"], "Machines")
+                .when(!self.in_market(), |h| h.act(&["extensions.browse"], "Marketplace")),
         }
     }
 }

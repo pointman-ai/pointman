@@ -23,6 +23,7 @@ pub mod project_settings;
 // dd-tasks: the Roadmap, every open project's plan on one chart (VEL-104)
 pub mod roadmap;
 
+use next_actions::hints::Hints;
 use std::collections::HashMap;
 
 use gpui::{
@@ -1715,6 +1716,46 @@ impl ProjectsView {
             )
             .child(chart)
             .into_any_element()
+    }
+
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys) -> Hints<'k> {
+        let name = if self.key.is_empty() { "Projects".to_string() } else { self.key.clone() };
+        let h = Hints::new(name, keys);
+        if self.waiting() {
+            return h;
+        }
+        if self.pick.is_some() {
+            return h.picker("Choose");
+        }
+        if self.settings_open {
+            return h.key(&["space"], "Auto mode").key(&["enter"], "Done");
+        }
+        if self.choosing() {
+            return h.key(&["down", "up"], "Move").key(&["enter"], "Open").key(&["escape"], if self.query.is_empty() { "Back" } else { "Clear" });
+        }
+        if self.card_menu.is_some() {
+            return h.key(&["escape"], "Close");
+        }
+        let task = |h: Hints<'k>| {
+            h.key_said(&["cmd+right"], "Next column")
+                .act_said(&["task.close_done"], "Close as done")
+                .act(&["task.references"], "References")
+                .act(&["task.move_project"], "Move to project")
+        };
+        let moves = |h: Hints<'k>, open: bool| h.key(&["down", "up"], "Move").when(open, |h| h.key(&["enter"], "Open"));
+        match &self.page {
+            Page::List => moves(h, !self.projects.is_empty()),
+            Page::Project => match self.tab {
+                Tab::Board => moves(h, self.card.is_some()).when(self.card.is_some(), task),
+                Tab::Channels => moves(h, true),
+                Tab::Timeline | Tab::Schedule => h,
+            }
+            .act(&["project.settings"], "Settings")
+            .key(&["escape"], "Projects"),
+            Page::Task(_) => task(h).when(!self.card_only, |h| h.key(&["escape"], "Back to the board")),
+            Page::Roadmap => h.key(&["escape"], "Projects"),
+        }
     }
 
     // MARK: keys

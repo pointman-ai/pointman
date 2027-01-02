@@ -13,6 +13,7 @@
 //! VEL-104), and dragging one onto another's row puts it there (menu.rs). Not here yet: an extension's section (a pane
 //! its node draws: VEL-44), and keeping the page on disk for an offline launch.
 
+use next_actions::hints::Hints;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -584,6 +585,39 @@ impl TodayView {
             cx.stop_propagation();
             cx.notify();
         }
+    }
+}
+
+impl TodayView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys, window: &Window, cx: &App) -> Hints<'k> {
+        let h = Hints::new(if self.only_todos { "Todos" } else { "Today" }, keys);
+        if self.menu.is_some() {
+            return h.key(&["escape"], "Close");
+        }
+        if self.add.focus_handle(cx).is_focused(window) {
+            return h.key(&["enter"], "Add").key(&["escape"], "Stop typing");
+        }
+        if self.edit.focus_handle(cx).is_focused(window) {
+            return h.key(&["enter"], "Save").key(&["escape"], "Cancel");
+        }
+        if self.history.is_some() {
+            return h.key(&["down", "up"], "Day").key(&["escape"], "Close history");
+        }
+        let row = match &self.at {
+            Some(At::Row(id)) => self.todos().into_iter().find(|i| &i.id == id),
+            _ => None,
+        };
+        h.key(&["down", "up"], "Move")
+            .when(row.is_some(), |h| {
+                h.key(&["space"], if row.is_some_and(|i| i.done) { "Not done" } else { "Done" })
+                    .key(&["enter"], "Edit")
+                    .key(&["opt+cmd+down", "opt+cmd+up"], "Reorder")
+                    .key_said(&["cmd+delete"], "Delete")
+            })
+            .when(self.at == Some(At::Add), |h| h.key(&["enter"], "Type a todo"))
+            .act(&["today.add_todo"], "New todo")
+            .act(&["today.history"], "History")
     }
 }
 

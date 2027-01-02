@@ -19,6 +19,7 @@ pub mod file;
 pub mod graph;
 pub mod words;
 
+use next_actions::hints::Hints;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
@@ -869,6 +870,67 @@ impl WorkflowsView {
         }
     }
 
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys) -> Hints<'k> {
+        let h = Hints::new("Workflows", keys);
+        if let Some(e) = &self.editor {
+            let h = Hints::new("Workflow editor", keys);
+            if e.summary.is_some() {
+                return h.key(&["enter"], "Save").key(&["escape"], "Back");
+            }
+            if e.picker.is_some() {
+                return h.picker("Choose");
+            }
+            let make = e.page == editor::Page::Make;
+            return h
+                .act(&["workflows.save"], "Save")
+                .when(make, |h| h.key(&["tab"], "Next field").act(&["workflows.add_step"], "Add a step").act(&["workflows.trigger"], "Trigger"))
+                .act(&["workflows.run_test"], "Run a test")
+                .act(&["workflows.next_page"], "Next page")
+                .when(make, |h| h.act(&["workflows.as_text"], if e.file.is_some() { "As fields" } else { "As text" }))
+                .key(&["escape"], "Close");
+        }
+        if self.ask.is_some() {
+            return h.key_said(&["enter"], "Yes").key(&["escape"], "Cancel");
+        }
+        match self.area {
+            Area::Search => h.key(&["down"], "Results").key(&["escape"], if self.searched.is_empty() { "Back" } else { "Clear" }),
+            Area::List if self.failed().is_some() => h.act(&["workflows.open"], "Try again"),
+            Area::List => h
+                .act(&["workflows.next", "workflows.previous"], "Move")
+                .when(self.selected().is_some(), |h| {
+                    h.act(&["workflows.open"], "Open")
+                        .act(&["workflows.toggle"], "On or off")
+                        .act(&["workflows.test"], "Test")
+                        .act(&["workflows.log"], "Runs")
+                })
+                .act(&["workflows.new"], "New")
+                .act(&["workflows.search"], "Search")
+                .when(self.selected().is_some(), |h| h.act_said(&["workflows.delete"], "Delete")),
+            Area::Detail => {
+                let Some(o) = &self.open else { return h.key(&["escape"], "Back") };
+                let h = match o.page {
+                    Page::Steps if o.graph.is_some() && !o.cards => Hints::new("Workflow graph", keys)
+                        .act(&["graph.next", "graph.previous"], "Move")
+                        .act(&["graph.details"], "Details")
+                        .act(&["graph.fit"], "Fit")
+                        .act(&["graph.all_values"], "All values")
+                        .act(&["graph.data_wires"], "Data wires")
+                        .act(&["graph.order_wires"], "Order wires"),
+                    Page::Steps => Hints::new("Workflow steps", keys),
+                    Page::Runs => Hints::new("Workflow runs", keys)
+                        .act(&["workflows.next", "workflows.previous"], "Move")
+                        .when(!o.runs.is_empty(), |h| h.act(&["workflows.open"], "Unfold or fold"))
+                        .when(o.graph.is_some(), |h| h.act(&["graph.next", "graph.previous"], "Node")),
+                    Page::Events => Hints::new("Workflow events", keys)
+                        .act(&["workflows.next", "workflows.previous"], "Move")
+                        .when(!o.events.is_empty(), |h| h.act(&["workflows.open"], "Unfold or fold").act(&["workflows.log"], "Its run")),
+                };
+                h.act(&["workflows.next_page"], "Next page").key(&["escape"], "Back to the list")
+            }
+        }
+    }
+
     /// Does one of keys.toml's actions here. False: nothing to do (or not built yet, which the status line says).
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let in_detail = self.area == Area::Detail;
@@ -1242,6 +1304,8 @@ impl WorkflowsView {
         let p = palette(cx).clone();
         let tight = self.tight;
         let me = cx.entity();
+        // the window's hints bar says the list's keys while it shows (MB-1254)
+        let bar = self.board.borrow().look_config().hints;
         // WorkflowsList.swift:274-278's line, a bare letter as typed ("j", "d d"): r opens what Next calls Runs (Swift's Log)
         let hints = {
             let k = |id: &str| {
@@ -1374,7 +1438,7 @@ impl WorkflowsView {
                 d.child(div().p(pt(Space::L)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("None found"))
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(
+            .children((!bar).then(|| 
                 div()
                     .relative()
                     .flex_none()
@@ -1387,8 +1451,8 @@ impl WorkflowsView {
                     .font_weight(FontWeight::NORMAL)
                     .text_color(p.dim)
                     .child(track(&self.rects, A_FOOT))
-                    .child(hints),
-            )
+                    .child(hints)
+            ))
     }
 
     /// Why there's nothing to list: the load that failed, when none is here from before.

@@ -1317,6 +1317,29 @@ impl PanesView {
 
     /// The keys on a board tile (lib.rs's `key_down` asks first): false if the focused tile isn't a board or the key
     /// isn't one of the board's.
+    /// The keys a board pane takes now, as `board_key` does (MB-1254).
+    pub(crate) fn board_hints<'k>(&self, h: next_actions::hints::Hints<'k>, tile: TileId, window: &Window, cx: &App) -> next_actions::hints::Hints<'k> {
+        if self.board_typing(window, cx) {
+            return h.key(&["enter"], "Save").key(&["escape"], "Cancel");
+        }
+        let Some((key, pane)) = self.board_pane(tile) else { return h };
+        let live = !content::is_still(&pane);
+        let at = self.boards.at.as_ref().filter(|(t, _)| *t == tile).map(|(_, s)| s);
+        let opened = self.boards.by.get(&key).is_some_and(|s| s.opened.is_some());
+        if opened && at.is_some_and(Spot::in_card) {
+            return h
+                .key(&["tab"], "Next field")
+                .key_said(&["enter"], "Press")
+                .when(live, |h| h.key(&["t"], "Title").key(&["b"], "Description").key(&["m"], "Comment"))
+                .key(&["escape"], "Close");
+        }
+        let card = matches!(at, Some(Spot::Card(_)));
+        h.key(&["down", "up"], "Move")
+            .key(&["right", "left"], "Column")
+            .when(card, |h| h.key(&["enter"], "Open").when(live, |h| h.key_said(&["shift+right", "shift+left"], "Move the card")))
+            .when(live, |h| h.key(&["n"], "New card"))
+    }
+
     pub(crate) fn board_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let tile = self.tiles.focused;
         let Some((key, pane)) = self.board_pane(tile) else { return false };

@@ -3,6 +3,7 @@
 //! with nothing in it, so the window builds and tests there too.
 
 use gpui::{AnyElement, AnyView, App, EntityId, FocusHandle, Window, WindowId};
+use next_actions::hints::Hints;
 use next_actions::Keys;
 use next_board::{DriverMode, Member, Post, SharedBoard, pb};
 use next_theme::settings::Settings;
@@ -113,6 +114,16 @@ mod mac {
         /// whether a terminal has the keyboard
         pub fn focused(window: &Window, cx: &App) -> bool {
             next_terminal::focused(window, cx).is_some()
+        }
+
+        /// the keys that act on the terminal with the keyboard, for the hints bar (MB-1254)
+        pub fn key_hints<'k>(keys: &'k Keys, window: &Window, cx: &App) -> Option<Hints<'k>> {
+            next_terminal::focused(window, cx).map(|t| t.read(cx).key_hints(keys))
+        }
+
+        /// a terminal panel's: its terminal's, or Open a terminal's
+        pub fn panel_hints<'k>(v: &Entity<TerminalPanelView>, keys: &'k Keys, cx: &App) -> Hints<'k> {
+            v.read(cx).key_hints(keys, cx)
         }
 
         /// An action of the window's while a terminal has the keyboard: zoom is its text's (keys.toml). None: not
@@ -401,6 +412,12 @@ mod elsewhere {
         pub fn set_terminal_config(_: &next_board::TerminalConfig, _: &mut App) {}
         pub fn focused(_: &Window, _: &App) -> bool {
             false
+        }
+        pub fn key_hints<'k>(_: &'k Keys, _: &Window, _: &App) -> Option<Hints<'k>> {
+            None
+        }
+        pub fn panel_hints<'k>(_: &Entity<TerminalPanel>, keys: &'k Keys, _: &App) -> Hints<'k> {
+            Hints::new("Terminal", keys)
         }
         pub fn run_focused(_: &str, _: &mut Window, _: &mut App) -> Option<bool> {
             None

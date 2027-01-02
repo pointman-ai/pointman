@@ -48,7 +48,7 @@ const INSET_CARD: f32 = 20. - Space::S;
 pub const DEVICE: &str = "device:";
 
 /// Now, unix seconds with its fraction.
-fn now() -> f64 {
+pub(super) fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.)
 }
 
