@@ -62,7 +62,7 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
         it("Control the Screen", "screen.control"),
         it("Show or Hide Sidebar", "view.sidebar"),
     ];
-    let mut go = vec![it("Jump To…", "go.jump"), None, it("Inbox", "go.inbox"), it("Extensions", "go.extensions"), it("Workflows", "go.workflows"), it("Open the Call", "go.call")];
+    let mut go = vec![it("Jump To…", "go.jump"), None, it("Inbox", "go.inbox"), it("Extensions", "go.extensions"), it("Workflows", "go.workflows"), it("Todos", "go.todos"), it("Open the Call", "go.call")];
     for (i, name) in channels.iter().take(9).enumerate() {
         go.push(Some((name.clone(), format!("go.channel_{}", i + 1))));
     }

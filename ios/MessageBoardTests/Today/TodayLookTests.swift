@@ -234,4 +234,15 @@ final class TodayLookTests: XCTestCase {
             try write(try image(TodayContent(page: page, order: TodayPage.defaultOrder, loaded: true), look, model), "todos-\(look.name)")
         }
     }
+
+    /// The Todos pane (MB-1252), with todos and with none: drawn for the channel.
+    func testTheTodosPane() throws {
+        let model = try model()
+        let todos = [TodayFake.todo(1, "Record the decision doc demo"), TodayFake.todo(2, "Reply to Patchbay about the GitHub pane"),
+                     TodayFake.todo(3, "Book the dentist"), TodayFake.todo(4, "Read today.md", done: true)]
+        for (name, list) in [("todos-pane", todos), ("todos-pane-none", [])] {
+            let page = TodayFake.page(try busy(), todos: list)
+            for look in looks { try write(try image(TodosContent(page: page, loaded: true), look, model), "\(name)-\(look.name)") }
+        }
+    }
 }

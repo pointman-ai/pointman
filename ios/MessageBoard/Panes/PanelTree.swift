@@ -65,7 +65,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
 
 /// What an Inbox panel lists (James, channel 5179 [12954]): the inbox, Needs you, the machines or Telemetry, the four
 /// in the one panel kind there was, your pins (MB-624) and the workflows, their list and editor (FLOW-6: "workflows
-/// should exist as a panel type", 21252 [21273]); its layout entry's `list` (none: the inbox). One that isn't one of them
+/// should exist as a panel type", 21252 [21273]), and your todos alone (MB-1252); its layout entry's `list` (none: the inbox). One that isn't one of them
 /// reads as the inbox.
 enum PanelList: String, Codable, CaseIterable {
     case inbox
@@ -74,6 +74,7 @@ enum PanelList: String, Codable, CaseIterable {
     case usage
     case pinned
     case workflows
+    case todos
 
     init(from decoder: Decoder) throws {
         self = PanelList(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .inbox
@@ -87,6 +88,7 @@ enum PanelList: String, Codable, CaseIterable {
         case .usage: "Telemetry"
         case .pinned: "Pinned"
         case .workflows: "Workflows"
+        case .todos: "Todos"
         }
     }
 
@@ -98,6 +100,7 @@ enum PanelList: String, Codable, CaseIterable {
         case .usage: "chart.bar.xaxis"
         case .pinned: "pin"
         case .workflows: "arrow.triangle.branch"
+        case .todos: "checklist"
         }
     }
 }

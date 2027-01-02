@@ -144,6 +144,12 @@ item}`, `{kind: "add", text, after?}`, `{kind: "edit", item, text}`, `{kind: "mo
 The app shows each input's effect at once and keeps it unless core refuses (then puts it back and says why).
 Opening a link is the app's alone and never goes to core.
 
+### The Todos pane (MB-1252)
+
+Your todos alone, beside anything else: the `inbox` pane with `list: "todos"` (panes.md). It's Today's own `todos` section
+with its inputs, so what's done in one shows in the other. ⇧⌘K opens it on the Mac, or goes to the one open; What goes
+here? has it on both apps. With `todos` not in your order, core sends none and the pane says where to turn them on.
+
 ## Blocks added (panes.md, "Blocks, version 2")
 
 Any extension's pane can use these too.

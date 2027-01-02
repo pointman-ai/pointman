@@ -24,6 +24,7 @@ class PaneList(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PANE_LIST_PINNED: _ClassVar[PaneList]
     PANE_LIST_WORKFLOWS: _ClassVar[PaneList]
     PANE_LIST_TRACES: _ClassVar[PaneList]
+    PANE_LIST_TODOS: _ClassVar[PaneList]
 PANE_LIST_UNSPECIFIED: PaneList
 PANE_LIST_INBOX: PaneList
 PANE_LIST_NEEDS_YOU: PaneList
@@ -32,6 +33,7 @@ PANE_LIST_USAGE: PaneList
 PANE_LIST_PINNED: PaneList
 PANE_LIST_WORKFLOWS: PaneList
 PANE_LIST_TRACES: PaneList
+PANE_LIST_TODOS: PaneList
 
 class CreatePaneRequest(_message.Message):
     __slots__ = ("workspace", "extension", "open", "target", "machine", "context", "sealed_key", "open_id", "signed", "call")

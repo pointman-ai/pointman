@@ -174,8 +174,6 @@ struct TodayView: View {
     /// moves to put the typing in the todos' add field (New Todo), once they're drawn
     @State private var addTodo = 0
     @State private var addPending = false
-    /// the day shown (its midnight): a new day reads it whole
-    @State private var day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
 
     private var store: TodayStore { model.todayStore }
     private var order: [String] { (model.config ?? AppConfig()).todaySections }
@@ -224,21 +222,7 @@ struct TodayView: View {
             follow(url)
             return .handled
         })
-        .refreshable { await store.load(model) }
-        .onAppear {
-            store.showKept(model)
-            store.appeared(model)
-        }
-        .onDisappear { store.disappeared() }
-        .task { await store.load(model) }
-        .task(id: day) {
-            let next = Calendar.current.date(byAdding: .day, value: 1, to: Date(timeIntervalSince1970: day)) ?? .now
-            try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 1)))
-            guard !Task.isCancelled else { return }
-            day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-            await store.load(model)
-        }
-        .onChange(of: model.gaps) { _, _ in Task { await store.load(model) } }
+        .modifier(ReadsToday())
         .onChange(of: order) { _, now in store.follow(order: now, model) }
         // the Mac's Today menu and its keys (MacActions): New Todo, Edit Today, Todo History
         .onChange(of: store.asked, initial: true) { _, ask in
@@ -301,6 +285,89 @@ struct TodayView: View {
         working = WorkingNowSheet.oneEach(model.liveRunsAll.filter(\.isActive))
         showWorking = true
         Task { if let runs = try? await model.api?.activeRuns() { working = WorkingNowSheet.oneEach(runs) } }
+    }
+}
+
+/// Today's page kept read while a view of it is on screen: at once from this device, then from core; again on a pull,
+/// once back online and when a new day starts.
+private struct ReadsToday: ViewModifier {
+    @Environment(AppModel.self) private var model
+    /// the day shown (its midnight): a new day reads it whole
+    @State private var day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+
+    private var store: TodayStore { model.todayStore }
+
+    func body(content: Content) -> some View {
+        content
+            .refreshable { await store.load(model) }
+            .onAppear {
+                store.showKept(model)
+                store.appeared(model)
+            }
+            .onDisappear { store.disappeared() }
+            .task { await store.load(model) }
+            .task(id: day) {
+                let next = Calendar.current.date(byAdding: .day, value: 1, to: Date(timeIntervalSince1970: day)) ?? .now
+                try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 1)))
+                guard !Task.isCancelled else { return }
+                day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+                await store.load(model)
+            }
+            .onChange(of: model.gaps) { _, _ in Task { await store.load(model) } }
+    }
+}
+
+/// Your todos alone in a pane (MB-1252; James: "another pane that shows solely my TODOs"): Today's own, from the same
+/// page (TodayStore), so what's done in one shows in the other.
+struct TodosPane: View {
+    @Environment(AppModel.self) private var model
+
+    private var store: TodayStore { model.todayStore }
+
+    var body: some View {
+        ScrollView {
+            if let error = model.boardError {
+                StaleBanner(failure: error) { await model.refreshBoard(); await store.load(model) }
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, Space.l).padding(.top, Space.s)
+            }
+            TodosContent(page: store.shown, loaded: store.loaded, offline: model.boardError != nil, refusal: store.refusal,
+                         send: { store.send("todos", $0, model) })
+        }
+        .background { TodayBackdrop() }
+        .lookSky()
+        .modifier(ReadsToday())
+    }
+}
+
+/// The Todos pane without its scrolling (so renders can draw it).
+struct TodosContent: View {
+    let page: TodayPage?
+    let loaded: Bool
+    var offline = false
+    var refusal: TodayRefusal? = nil
+    var send: (PaneInput) -> Void = { _ in }
+
+    /// What it says under the list, or in its place; nil with todos to show.
+    static func words(_ blocks: [PaneBlock]?, loaded: Bool, offline: Bool) -> String? {
+        guard let blocks else { return loaded ? "Todos are turned off in Today. Turn them on in Settings › General › Today's sections." : offline ? nil : "Reading your todos…" }
+        return TodayContent.isEmpty(blocks) ? "Nothing to do. Add a todo and it shows in Today too." : nil
+    }
+
+    var body: some View {
+        let todos = page.flatMap { TodayContent.decoded($0, order: ["todos"]).first }
+        VStack(alignment: .leading, spacing: Space.l) {
+            ForEach(todos?.blocks ?? []) { PaneBlockView(block: $0) }
+                .environment(\.paneSend, send)
+                .environment(\.paneRefused, refusal.flatMap { $0.section == "todos" ? PaneRefusal(block: $0.block, reason: $0.reason, n: $0.n) : nil })
+            if let words = Self.words(todos?.blocks, loaded: loaded, offline: offline) {
+                Text(words).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("todos-pane")
     }
 }
 

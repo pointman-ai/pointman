@@ -38,6 +38,8 @@ pub enum SidePanel {
     Today,
     /// your pinned posts and side threads (MB-624)
     Pinned,
+    /// MB-1252: your todos alone
+    Todos,
     /// your machines, red while something's wrong with one
     Machines,
     /// the extensions manager

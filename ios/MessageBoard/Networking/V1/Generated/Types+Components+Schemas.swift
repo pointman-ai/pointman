@@ -25762,7 +25762,7 @@ extension Components {
                 case tabs
             }
         }
-        /// Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS, PANE_LIST_TRACES
+        /// Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS, PANE_LIST_TRACES, PANE_LIST_TODOS
         ///
         /// - Remark: Generated from `#/components/schemas/PaneList`.
         internal typealias PaneList = Swift.String

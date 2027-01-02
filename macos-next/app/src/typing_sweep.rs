@@ -97,6 +97,7 @@ fn kind(p: &Panel) -> &'static str {
         Panel::Project(_) => "project",
         Panel::Workflows(_) => "workflows",
         Panel::Today(_) => "today",
+        Panel::Todos(_) => "todos",
         Panel::Traces(_) => "traces",
         Panel::Trace(..) => "trace",
         Panel::Extensions(_) => "extensions",

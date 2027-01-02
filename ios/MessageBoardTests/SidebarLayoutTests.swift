@@ -281,7 +281,7 @@ final class TouchSidebarTests: XCTestCase {
     /// channel 5179 [12954]; MB-624; FLOW-6), not Telemetry, which is the Mac's.
     func testThePickersOfferTheLists() {
         let lists = TileChooser.contents.compactMap(\.shownList)
-        XCTAssertEqual(lists, [.inbox, .needsYou, .machines, .pinned, .workflows], "after one another, where the Inbox was")
+        XCTAssertEqual(lists, [.inbox, .needsYou, .todos, .machines, .pinned, .workflows], "after one another, where the Inbox was")
         XCTAssertEqual(Set(TileChooser.contents.map(TileChooser.id)).count, TileChooser.contents.count, "each its own row")
         XCTAssertEqual(TileChooser.contents.map(\.label), ["Channel", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Workflows",
                                                          "Terminal", PanelKind.accounts.title, "Extensions"])

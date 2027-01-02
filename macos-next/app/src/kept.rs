@@ -148,6 +148,8 @@ pub enum What {
     Today,
     /// your pinned posts and side threads (an Inbox panel on its Pinned list)
     Pinned,
+    /// MB-1252: your todos alone (an Inbox panel on its Todos list)
+    Todos,
     /// your machines (an Inbox panel on its Machines list)
     Machines,
     /// VEL-103: the telemetry board (an Inbox panel on its Telemetry list, Swift's `usage`)
@@ -215,6 +217,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
         "project" => What::Roadmap,
         "inbox" if s("list") == Some("workflows") => What::Workflows,
         "inbox" if s("list") == Some("pinned") => What::Pinned,
+        "inbox" if s("list") == Some("todos") => What::Todos,
         "inbox" if s("list") == Some("machines") => What::Machines,
         "inbox" if s("list") == Some("needs_you") => What::NeedsYou,
         "inbox" if s("list") == Some("usage") => What::Telemetry,
@@ -264,6 +267,7 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Roadmap => json!({"kind": "project", "roadmap": true}),
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
         What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
+        What::Todos => json!({"kind": "inbox", "list": "todos"}),
         What::Machines => json!({"kind": "inbox", "list": "machines"}),
         What::Telemetry => json!({"kind": "inbox", "list": "usage"}),
         What::Rota(Some(src)) => json!({"kind": "accounts", "source": src}),
@@ -634,7 +638,7 @@ mod tests {
         assert_eq!(what(json!({"kind": "inbox", "list": "needs_you"}).as_object()), What::NeedsYou);
         assert_eq!(s(What::Extensions(None)), json!({"kind": "extensions"}));
         assert_eq!(what(s(What::Extensions(Some("pointman-ai/cam".into()))).as_object()), What::Extensions(Some("pointman-ai/cam".into())));
-        for w in [What::Thread(Some("ch_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Telemetry, What::Extensions(None), What::Traces, What::Today, What::Trace("ch_7".into())] {
+        for w in [What::Thread(Some("ch_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Telemetry, What::Extensions(None), What::Traces, What::Today, What::Todos, What::Trace("ch_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");

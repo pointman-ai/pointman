@@ -425,3 +425,39 @@ fn a_todo_dropped_on_another_takes_its_place(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(sent(&fb), ["todos/todos move todo_3 before todo_1", "todos/todos move todo_3 after todo_2"]);
 }
+
+/// MB-1252: the Todos panel's view: the todos alone, under no date and no title, with Today's keys; what's done in it
+/// shows in Today once Today reads the board again. With none it says so; with Todos not one of Today's sections, where
+/// to turn them on.
+#[gpui::test]
+fn the_todos_alone_are_todays_own(cx: &mut TestAppContext) {
+    let (today, fb, cx) = shown(cx, |_| {});
+    let board: SharedBoard = fb.clone();
+    let (host, cx) = cx.add_window_view(|_, cx| Host(todos_view(board, cx)));
+    cx.run_until_parked();
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    v.read_with(cx, |v, cx| {
+        assert_eq!(v.drawn_page().0.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [TODOS]);
+        let f = v.fragment(cx);
+        let has = |id: u64| f.nodes.iter().any(|(n, _)| n.0 == id);
+        assert!(has(A_ROW0) && has(A_ADD) && !has(A_HEADER) && !has(A_QUIET));
+    });
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    cx.simulate_keystrokes("space");
+    assert_eq!(sent(&fb), ["todos/todos check todo_1"]);
+    today.update(cx, |t, cx| t.reload(cx));
+    assert_eq!(texts(&today, cx), texts(&v, cx), "one list");
+
+    for _ in 0..texts(&v, cx).len() {
+        v.update(cx, |v, cx| {
+            let first = v.todos()[0].id.clone();
+            v.delete(&first, cx);
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(node(&v, cx, A_QUIET).and_then(|n| n.label().map(str::to_string)).as_deref(), Some(NO_TODOS));
+    fb.borrow_mut().today_sections = vec!["rings".into()];
+    v.update(cx, |v, cx| v.reload(cx));
+    cx.run_until_parked();
+    assert_eq!(node(&v, cx, A_QUIET).and_then(|n| n.label().map(str::to_string)).as_deref(), Some(HIDDEN));
+}

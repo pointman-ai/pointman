@@ -60,6 +60,7 @@ struct TileContent: View {
             case .needsYou: NeedsYouView()
             case .machines: MachinesView()
             case .pinned: PinnedView()
+            case .todos: TodosPane()
             case .workflows: WorkflowsPage(inTile: true)       // its list, and the editor it opens (FLOW-6)
             case .usage:
                 ContentUnavailableView("Telemetry is on the Mac", systemImage: PanelList.usage.symbol,
@@ -255,10 +256,10 @@ struct TileChooser: View {
     static let kinds: [PanelKind] = [.channel, .project, .inbox, .terminal, .accounts, .extensions]
 
     /// What a new panel can hold, as "What goes here?", Show Here and the + menu list it: the kinds, with the Inbox
-    /// panel's Needs you, Machines, Pinned and Workflows after the Inbox (James, channel 5179 [12954]; FLOW-6; Telemetry
+    /// panel's Needs you, Todos, Machines, Pinned and Workflows after the Inbox (James, channel 5179 [12954]; FLOW-6; Telemetry
     /// is the Mac's). The ring (TileRing, 8 slices) keeps to the kinds.
     static let contents: [PanelContent] = kinds.flatMap { kind in
-        kind == .inbox ? [PanelList.inbox, .needsYou, .machines, .pinned, .workflows].map(PanelContent.list) : [PanelContent(kind: kind)]
+        kind == .inbox ? [PanelList.inbox, .needsYou, .todos, .machines, .pinned, .workflows].map(PanelContent.list) : [PanelContent(kind: kind)]
     }
 
     /// its name in those lists: on a phone a channel pane with none yet is your channels (ChannelsPane)

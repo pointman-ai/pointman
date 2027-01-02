@@ -843,6 +843,7 @@ impl Root {
         for p in self.panels.held.values() {
             match p {
                 panels::Panel::Pinned(v) => v.update(cx, |v, cx| v.reload(cx)),
+                panels::Panel::Todos(v) => v.update(cx, |v, cx| v.reload(cx)),
                 panels::Panel::Machines(v) => v.update(cx, |v, cx| v.reload(cx)),
                 panels::Panel::Extensions(v) => v.update(cx, |v, cx| v.reload(cx)),
                 panels::Panel::Settings(v) => v.update(cx, |v, cx| v.reload(cx)),
@@ -1610,6 +1611,13 @@ impl Root {
         if self.today_shown() && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
         }
+        // MB-1252: and the Todos panel's, the same
+        if let Some(panels::Panel::Todos(v)) = self.panels.focused_panel()
+            && v.read(cx).has_keys(window, cx)
+            && next_today::owns(ks, v.read(cx), window, cx)
+        {
+            return false;
+        }
         // VEL-103: an extension's pane has the keys on a checklist's row: ⌘⌫ and ⌥⌘↑↓ are its own (Swift's PaneChecklist),
         // not the window's (⌥⌘↑ selects a post)
         if let Some(panels::Panel::Pane(v, _)) = self.panels.focused_panel()
@@ -1837,8 +1845,14 @@ impl Root {
             }
             // New Todo (⌃⌘N) and Todo History (⇧⌘Y): to Today, then its add field or its history
             "today.add_todo" | "today.history" => {
-                self.go_today(window, cx);
-                let today = self.today.clone();
+                // MB-1252: in the Todos panel, there
+                let today = match self.panels.focused_panel() {
+                    Some(panels::Panel::Todos(v)) => v.clone(),
+                    _ => {
+                        self.go_today(window, cx);
+                        self.today.clone()
+                    }
+                };
                 today.update(cx, |t, cx| t.run(id, window, cx));
                 true
             }
@@ -1880,6 +1894,11 @@ impl Root {
                     self.cursor = ix;
                 }
                 self.open_side_panel(sidebar::SidePanel::Workflows, window, cx);
+                true
+            }
+            // ⇧⌘K: to the Todos panel if one is open, else one opened beside what's there, with the keys either way
+            "go.todos" => {
+                self.open_side_panel(sidebar::SidePanel::Todos, window, cx);
                 true
             }
             "go.next_channel" | "go.previous_channel" => {

@@ -67,6 +67,11 @@ const A_END: u64 = 210_000;
 /// under the page when every one of core's sections (bar the rings) has nothing in it (Today.swift:372)
 pub const QUIET: &str = "Nothing's waiting on you.";
 
+/// the Todos panel's words (MB-1252): with none yet, while they're read, and with Todos not one of Today's sections
+pub const NO_TODOS: &str = "Nothing to do. Add a todo and it shows in Today too.";
+pub const READING: &str = "Reading your todos…";
+pub const HIDDEN: &str = "Todos are turned off in Today. Turn them on in Settings › General › Today's sections.";
+
 /// the todos' section and block (core's names)
 pub const TODOS: &str = "todos";
 const ROWS: usize = 200;
@@ -144,11 +149,18 @@ pub struct TodayView {
     pub menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     /// its Edit pressed from the tree: the next render starts it (it needs the window)
     edit_wanted: Option<String>,
+    /// MB-1252: the Todos panel's: the todos' section alone, with no date or title over it (the panel has its own)
+    only_todos: bool,
 }
 
 /// The screen, on the board's Today.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<TodayView> {
     cx.new(|cx| TodayView::new(board, cx))
+}
+
+/// MB-1252: your todos alone, the Todos panel's: Today's own checklist, with its keys, menu and history.
+pub fn todos_view(board: SharedBoard, cx: &mut App) -> Entity<TodayView> {
+    cx.new(|cx| TodayView { only_todos: true, ..TodayView::new(board, cx) })
 }
 
 impl EventEmitter<TodayEvent> for TodayView {}
@@ -206,6 +218,7 @@ impl TodayView {
             keys_back: false,
             menu: None,
             edit_wanted: None,
+            only_todos: false,
         }
     }
 }
@@ -247,8 +260,20 @@ impl TodayView {
             Some(p) => (p, true),
             None => (loading_page(), false),
         };
-        page.sections.retain(drawn);
+        page.sections.retain(|s| if self.only_todos { s.id == TODOS } else { drawn(s) });
         (page, loaded)
+    }
+
+    /// What the page says when it has nothing to show, once core has answered: Today's, or the Todos panel's.
+    fn empty_words(&self, page: &Today, loaded: bool) -> Option<&'static str> {
+        if !loaded {
+            return self.only_todos.then_some(READING).filter(|_| self.board.borrow().today_load() == ListLoad::Loading);
+        }
+        match self.only_todos {
+            true if page.sections.is_empty() => Some(HIDDEN),
+            true => is_empty(&page.sections[0].blocks).then_some(NO_TODOS),
+            false => quiet(page).then_some(QUIET),
+        }
     }
 
     /// Your todos as shown, open first.
@@ -1147,14 +1172,16 @@ impl Render for TodayView {
         // Today's column, as TodayContent lays it out (Today.swift:356): the date in the label style, then the sections
         // Space.xl apart, Space.l in from the sides, at most 640 wide. Its title is the window's, not the page's.
         let mut col = div().flex().flex_col().gap(pt(Space::XL)).w_full().max_w(pt(640.)).px(pt(Space::L)).py(pt(Space::M));
-        col = col.child(
-            div()
-                .relative()
-                .typed(TypeStyle::Label, &p)
-                .text_color(p.dim)
-                .child(track(&self.rects, A_HEADER))
-                .child(tokens::label(&long_day(&day, None))),
-        );
+        if !self.only_todos {
+            col = col.child(
+                div()
+                    .relative()
+                    .typed(TypeStyle::Label, &p)
+                    .text_color(p.dim)
+                    .child(track(&self.rects, A_HEADER))
+                    .child(tokens::label(&long_day(&day, None))),
+            );
+        }
         let empty_state = PaneState::default();
         let seen = RefCell::new(vec![]);
         let act: Rc<dyn Fn(next_panes::inputs::Control, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
@@ -1178,7 +1205,7 @@ impl Render for TodayView {
             // Waiting on you's cards sit Space.m apart, Done today's lines Space.s, each below its headline the same
             let gap = if in_lines(s) { Space::S } else { Space::M };
             let mut sec = div().relative().flex().flex_col().gap(pt(gap)).child(track(&self.rects, A_SECTION0 + si as u64));
-            if let Some(t) = s.title.as_deref() {
+            if let Some(t) = s.title.as_deref().filter(|_| !self.only_todos) {
                 sec = sec.child(headline(&p, t, limited_len(s)));
             }
             if s.id == TODOS
@@ -1203,8 +1230,8 @@ impl Render for TodayView {
             }
             col = col.child(sec);
         }
-        if loaded && quiet(&page) {
-            col = col.child(div().relative().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(track(&self.rects, A_QUIET)).child(QUIET));
+        if let Some(words) = self.empty_words(&page, loaded) {
+            col = col.child(div().relative().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(track(&self.rects, A_QUIET)).child(words));
         }
         let history = self.history.as_ref().map(|h| self.history_el(h, &day, cx));
         // offline, its zeros would read as a quiet day: the banner in the page, over it, Space.l in and Space.s down
@@ -1360,9 +1387,9 @@ impl Screen for TodayView {
             g.set_children(sk);
             kids.extend(put(&mut nodes, A_SECTION0 + si as u64, g));
         }
-        if loaded && quiet(&page) {
+        if let Some(words) = self.empty_words(&page, loaded) {
             let mut q = Node::new(Role::Label);
-            q.set_label(QUIET);
+            q.set_label(words);
             kids.extend(put(&mut nodes, A_QUIET, q));
         }
         if let Some(hist) = &self.history {
@@ -1399,7 +1426,7 @@ impl Screen for TodayView {
         // dd-tasks: a todo's menu, its first item with the focus (menu.rs)
         let focus = self.menu_nodes(&mut nodes, &mut kids);
         let mut root = Node::new(Role::Group);
-        root.set_label("Today");
+        root.set_label(if self.only_todos { "Todos" } else { "Today" });
         root.set_children(kids);
         if let Some(b) = rects.get(&A_ROOT) {
             root.set_bounds(arect(*b));

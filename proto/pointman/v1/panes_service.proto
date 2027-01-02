@@ -260,6 +260,7 @@ enum PaneList {
   PANE_LIST_PINNED = 5;
   PANE_LIST_WORKFLOWS = 6;
   PANE_LIST_TRACES = 7;
+  PANE_LIST_TODOS = 8;
 }
 
 // A shell to open on their screen, on OpenPaneRequest's machine: their app starts it, and you may type in it.
