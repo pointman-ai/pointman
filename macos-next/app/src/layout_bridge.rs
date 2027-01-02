@@ -426,7 +426,7 @@ mod tests {
         let pane = m(json!({"extension": "linear", "open": "board", "target": {}, "id": "pane_2"}));
         let whats = [
             What::Thread(Some("ch_40".into())), What::Side("ch_40".into(), "post_7".into()), What::Project(Some("VEL".into())), What::Project(None),
-            What::Roadmap, What::Workflows, What::Today, What::Pinned, What::Machines, What::Telemetry, What::Rota(None), What::Inbox,
+            What::Roadmap, What::Workflows, What::Today, What::Todos, What::Pinned, What::Machines, What::Telemetry, What::Rota(None), What::Inbox,
             What::NeedsYou, What::Extensions(None), What::Traces, What::Trace("ch_40".into()), What::Terminal(None),
             What::Page(m(json!({"kind": "page", "url": "https://a.test/"}))), What::Pane(pane, Some(40)), What::Settings("ambient".into()),
         ];

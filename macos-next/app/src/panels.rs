@@ -132,6 +132,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Project(_)) => "rectangle.split.3x1",
         Some(Panel::Workflows(_)) => "arrow.triangle.branch",
         Some(Panel::Today(_)) => "sun.horizon",
+        Some(Panel::Todos(_)) => "checklist",
         // the trace extension's panes, as an extension's pane is
         Some(Panel::Traces(_) | Panel::Trace(..)) => "square.on.square",
         Some(Panel::Extensions(_)) => "puzzlepiece.extension",
@@ -185,6 +186,7 @@ fn row_symbol(kind: Kind) -> &'static str {
         Kind::Pinned => "pin",
         Kind::Workflows => "arrow.triangle.branch",
         Kind::Today => "sun.horizon",
+        Kind::Todos => "checklist",
         Kind::Extensions => "puzzlepiece.extension",
         Kind::Traces | Kind::Pane(_) => "square.on.square",
         Kind::PaneOn(..) => "desktopcomputer",
@@ -526,6 +528,8 @@ pub enum Kind {
     Traces,
     /// VEL-208: Today (next-today), the window's one
     Today,
+    /// MB-1252: your todos alone, as Today has them
+    Todos,
     /// one of the panes the running extensions declare to be picked by hand, by its place in that list
     /// (`next_board::extensions::menu_panes`), in a panel of its own (VEL-89, VEL-203; PanelChooser's menu panes, after its
     /// kinds)
@@ -581,7 +585,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 /// What goes here?'s rows (VEL-212, James's order): the nine he picks most, numbered 1–9, then the kinds you find by
 /// typing; the extensions' panes follow the kinds. Needs you isn't one: it's inside Today. Extensions is the extensions
 /// manager, as the Mac app's (VEL-189).
-pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
+pub const ROWS: [(Kind, &str, Option<&str>); 15] = [
     (Kind::Thread, "Channel", None),
     (Kind::Today, "Today", None),
     (Kind::Extensions, "Extensions", None),
@@ -592,6 +596,7 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Usage, "Telemetry", None),
     (Kind::Machines, "Machines", None),
     (Kind::Terminal, "Terminal", None),
+    (Kind::Todos, "Todos", None),
     (Kind::Inbox, "Inbox", None),
     (Kind::Rota, "Rota", None),
     (Kind::File, "File", Some("from a post's file")),
@@ -622,6 +627,8 @@ pub enum Panel {
     Workflows(Entity<next_workflows::WorkflowsView>),
     /// VEL-208: the window's one Today (`Root::today`), in a panel: one panel at most shows it
     Today(Entity<next_today::TodayView>),
+    /// MB-1252: your todos alone, a view of its own on the same todos
+    Todos(Entity<next_today::TodayView>),
     Traces(Entity<next_trace::NavigatorView>),
     /// one thread's trace, popped out of a navigator (⌥↩), and its thread
     Trace(Entity<next_trace::TraceView>, String),
@@ -825,7 +832,7 @@ impl Panels {
         match self.focused_panel()? {
             Panel::Project(v) => Some(v.focus_handle(cx)),
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
-            Panel::Today(v) => Some(v.focus_handle(cx)),
+            Panel::Today(v) | Panel::Todos(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Extensions(v) => Some(v.focus_handle(cx)),
@@ -1095,7 +1102,7 @@ impl Root {
             // EXT-182: an extension's Settings page, on its row (else its first)
             Some(Panel::Settings(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             // VEL-208: Today's keys on its todos (its first, else its add field)
-            Some(Panel::Today(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            Some(Panel::Today(v) | Panel::Todos(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             _ => {}
         }
         if let Some(handle) = self.panels.focused_view(cx) {
@@ -1233,6 +1240,12 @@ impl Root {
             }
             // VEL-208: the window's Today, which keeps its page and keys wherever it's shown
             Kind::Today => Panel::Today(self.today.clone()),
+            Kind::Todos => {
+                let v = next_today::todos_view(board, cx);
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                cx.subscribe_in(&v, window, |r: &mut Root, _, e: &next_today::TodayEvent, window, cx| r.today_event(e, window, cx)).detach();
+                Panel::Todos(v)
+            }
             // VEL-212: the one Traces pane opens on Live
             Kind::Traces => self.navigator_panel(true, window, cx),
             Kind::Extensions => {
@@ -2278,6 +2291,7 @@ impl Root {
             Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
             Some(Panel::Today(v)) => ("Today".into(), v.clone().into_any_element()),
+            Some(Panel::Todos(v)) => ("Todos".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Extensions(v)) => ("Extensions".into(), v.clone().into_any_element()),
@@ -3207,6 +3221,11 @@ impl Root {
                 Panel::Card(c) => c.screen(),
                 // a side thread's views are in the tree in its own scope (side_screens)
                 Panel::Side(_) => continue,
+                // beside Today, whose ids it has, in its panel's scope (`scope_thread_panels`)
+                Panel::Todos(v) => {
+                    out.push(v.entity_id());
+                    continue;
+                }
                 // each pane panel, as each terminal panel, in its panel's scope (`scope_thread_panels`)
                 Panel::Pane(v, _) => {
                     out.push(v.entity_id());
@@ -3260,6 +3279,10 @@ impl Root {
                 next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), self.scope_of(t.id));
                 continue;
             }
+            if let Some(Panel::Todos(v)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
+                next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), self.scope_of(t.id));
+                continue;
+            }
             if let Some(Panel::Settings(v)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
                 next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), self.scope_of(t.id));
                 continue;
@@ -3304,6 +3327,7 @@ impl Root {
                 Some(Panel::Project(v)) => self.project_title(v, cx),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
                 Some(Panel::Today(_)) => "Today".into(),
+                Some(Panel::Todos(_)) => "Todos".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Extensions(_)) => "Extensions".into(),
@@ -3582,6 +3606,7 @@ impl Root {
             SidePanel::Extensions => matches!(p, Some(Panel::Extensions(_))),
             SidePanel::Workflows => matches!(p, Some(Panel::Workflows(_))),
             SidePanel::Today => matches!(p, Some(Panel::Today(_))),
+            SidePanel::Todos => matches!(p, Some(Panel::Todos(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
@@ -3601,6 +3626,7 @@ impl Root {
                     SidePanel::Extensions => Kind::Extensions,
                     SidePanel::Workflows => Kind::Workflows,
                     SidePanel::Today => Kind::Today,
+                    SidePanel::Todos => Kind::Todos,
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
@@ -4520,6 +4546,7 @@ impl Root {
             Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
             Panel::Workflows(_) => What::Workflows,
             Panel::Today(_) => What::Today,
+            Panel::Todos(_) => What::Todos,
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Extensions(v) => What::Extensions(v.read(cx).listing()),
@@ -4891,6 +4918,7 @@ impl Root {
                     // VEL-208: one Today: a second kept one comes back empty
                     What::Today if self.today_tile().is_some() => None,
                     What::Today => self.make_panel(Kind::Today, window, cx),
+                    What::Todos => self.make_panel(Kind::Todos, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
                     What::Settings(e) => Some(self.settings_panel(e, cx)),
@@ -7332,6 +7360,45 @@ mod tests {
             assert_eq!(held.iter().filter(|p| matches!(p, Panel::NeedsYou)).count(), 1, "Needs you, back");
         });
         assert_eq!(kept(cx), swift);
+    }
+
+    /// MB-1252: ⇧⌘K opens your todos alone beside what's there, with the keys on the first, and goes to that panel the next
+    /// time; New Todo in it types there; ticked in it, Today open beside it shows it done, each with its own nodes; kept as
+    /// the Mac app keeps a list.
+    #[gpui::test]
+    fn the_todos_panel_opens_by_its_key_and_shares_todays_todos(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(sidebar::SidePanel::Today, window, cx)));
+        let key = |k: &str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+            draw(cx);
+        };
+        key("cmd-shift-k", cx);
+        let v = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Todos(v)) => v.clone(),
+            _ => panic!("no Todos panel: {}", r.status),
+        });
+        assert!(cx.update(|window, cx| v.read(cx).has_keys(window, cx)), "the keys on it");
+        let panels = root.read_with(cx, |r, _| r.panels.count());
+        key("cmd-shift-k", cx);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), panels, "the one open");
+
+        let first = v.read_with(cx, |v, _| v.todos()[0].id.clone());
+        v.update(cx, |v, cx| v.tick(&first, cx));
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let done = |v: &Entity<next_today::TodayView>, cx: &mut VisualTestContext| v.read_with(cx, |v, _| v.todos().iter().any(|i| i.id == first && i.done));
+        let today = root.read_with(cx, |r, _| r.today.clone());
+        assert!(done(&v, cx) && done(&today, cx), "one list");
+
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let boxes = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().filter(|(_, n)| n.author_id() == Some(&format!("pane-check-todos-{first}"))).count());
+        assert_eq!(boxes, 2, "its row in both panels, in the window's tree");
+
+        act(&root, cx, "today.add_todo");
+        assert!(cx.update(|window, cx| v.read(cx).typing(window, cx)), "New Todo types here, not in Today");
+        let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
+        assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "todos"})));
     }
 
     /// The sidebar's Pinned and Machines rows (the Mac app's panel rows): clicked in the accessibility tree, the panel

@@ -249,4 +249,18 @@ final class TodayStoreTests: XCTestCase {
         let drawn = TodayContent.decoded(page, order: ["done", "rings", "gone", "todos"]).filter(TodayContent.drawn).map(\.section.id)
         XCTAssertEqual(drawn, ["rings", "todos"], "done has nothing today; a section core doesn't have isn't drawn; the todos' field is")
     }
+
+    /// MB-1252: what the Todos pane says with nothing to show: still reading, none, or turned off in Today's order; offline
+    /// with nothing kept, only the banner's words.
+    func testTheTodosPanesWords() throws {
+        func blocks(_ todos: [Todo]) throws -> [PaneBlock] {
+            let page = TodayFake.page(TodayStateBefore(machinesOnline: 2, machines: 2), todos: todos)
+            return try XCTUnwrap(TodayContent.decoded(page, order: ["todos"]).first?.blocks)
+        }
+        XCTAssertEqual(TodosContent.words(nil, loaded: false, offline: false), "Reading your todos…")
+        XCTAssertNil(TodosContent.words(nil, loaded: false, offline: true))
+        XCTAssertEqual(TodosContent.words(nil, loaded: true, offline: false), "Todos are turned off in Today. Turn them on in Settings › General › Today's sections.")
+        XCTAssertEqual(TodosContent.words(try blocks([]), loaded: true, offline: false), "Nothing to do. Add a todo and it shows in Today too.")
+        XCTAssertNil(TodosContent.words(try blocks([TodayFake.todo(1, "Ship it")]), loaded: true, offline: false))
+    }
 }

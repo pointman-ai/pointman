@@ -25,7 +25,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 254)
+        XCTAssertEqual(keys.actions.count, 255)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -115,6 +115,8 @@ final class KeysTests: XCTestCase {
             "thread.reply": ["opt+cmd+r"], "go.inbox": ["shift+cmd+i"],
             // the extensions manager from anywhere, Extensions in the sidebar or not (channel 9921 [12920])
             "go.extensions": ["shift+cmd+x"],
+            // your todos alone, in a panel (MB-1252)
+            "go.todos": ["shift+cmd+k"],
             // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (channel 10562)
             "list.deny": ["delete"],
             // replies and threads (docs/dev/replies.md): ↩ replies in the thread, ⇧↩ or Q quotes in the channel, F follows;

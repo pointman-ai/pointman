@@ -123,6 +123,7 @@ impl Root {
         (reply.focus_handle(cx).contains_focused(window, cx) && !reply.text(cx).is_empty())
             || (bar.focus_handle(cx).is_focused(window) && !bar.value().is_empty())
             || self.today.read(cx).typing(window, cx)
+            || matches!(self.panels.focused_panel(), Some(super::panels::Panel::Todos(v)) if v.read(cx).typing(window, cx))
             || self.panels.naming.as_ref().is_some_and(|f| f.focus_handle(cx).is_focused(window))
     }
 

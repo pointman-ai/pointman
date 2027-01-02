@@ -190,7 +190,7 @@ def test_an_agent_opens_one_of_the_apps_lists(woken):
     assert all(panes[a]["opened_by"].startswith("@scene (") for a in ("w1:t1:p2", "w1:t1:p3")), text
     version, _ = saved(woken)
     text, err = call(c, scene, "open_pane", list="settings")
-    assert err and all(w in text for w in ("inbox", "needs_you", "machines", "usage", "pinned", "workflows")), text
+    assert err and all(w in text for w in ("inbox", "needs_you", "machines", "usage", "pinned", "workflows", "todos")), text
     assert saved(woken)[0] == version
 
 

@@ -115,8 +115,8 @@ NATIVE = ("channel", "project", "terminal", "inbox", "asset", "page", "extension
 # `listing` names one (thread 9921); traces: core's traces list (ListTraces), trace: a channel's waterfall (GetTrace),
 # once the Trace extension's (MB-1007)
 # an inbox pane's `list`: what it shows, the inbox or Needs you, Machines or Telemetry (James, 5179 [12954]), or your
-# pinned posts (MB-624), or the workspace's workflows, their list and editor (FLOW-6)
-LISTS = ("inbox", "needs_you", "machines", "usage", "pinned", "workflows")
+# pinned posts (MB-624), or the workspace's workflows, their list and editor (FLOW-6), or your todos, as Today has them (MB-1252)
+LISTS = ("inbox", "needs_you", "machines", "usage", "pinned", "workflows", "todos")
 
 
 class Refused(Exception):
