@@ -345,6 +345,23 @@ pub(crate) struct Mic {
     pub captured_ms: u64,
 }
 
+impl Mic {
+    /// One channel, whatever the mic has: AVAudioConverter takes no more than two, and keeps only the first of those.
+    /// With echo cancelling on (`voice`) macOS gives its own channel first and others after it (a MacBook's mic comes as
+    /// 5); without, a voice may be on any, so they're averaged (VOICE-69).
+    pub(crate) fn mono(mut self, voice: bool) -> Mic {
+        let (n, frames) = (self.channels as usize, self.frames);
+        if n > 1 {
+            let (next, step) = if self.interleaved { (1, n) } else { (frames, 1) };
+            let of = if voice { 1 } else { n };
+            self.samples = (0..frames).map(|i| (0..of).map(|c| self.samples[i * step + c * next]).sum::<f32>() / of as f32).collect();
+            self.channels = 1;
+            self.interleaved = false;
+        }
+        self
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) mod mac {
     use std::cell::Cell;
@@ -630,10 +647,10 @@ pub(crate) mod mac {
         }
     }
 
-    fn tap_block(mic: Sender<Mic>) -> TapBlock {
+    fn tap_block(mic: Sender<Mic>, voice: bool) -> TapBlock {
         RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, when: NonNull<AVAudioTime>| {
             if let Some(m) = unsafe { copied(buffer.as_ref(), when.as_ref()) } {
-                let _ = mic.send(m);
+                let _ = mic.send(m.mono(voice));
             }
         })
     }
@@ -660,7 +677,7 @@ pub(crate) mod mac {
                 if f.sampleRate() <= 0. {
                     return Err(Failed { step: "the microphone", code: 0 });
                 }
-                let tap = tap_block(ctx.mic.clone());
+                let tap = tap_block(ctx.mic.clone(), voice);
                 input.installTapOnBus_bufferSize_format_block(0, (f.sampleRate() / 50.) as AVAudioFrameCount, Some(&*f), RcBlock::as_ptr(&tap));
                 Some(tap)
             } else {
@@ -766,7 +783,7 @@ pub(crate) mod mac {
             if work.as_ref().is_none_or(|(f, _)| *f != format) {
                 work = OpusEncoder::new(m.rate, m.channels, m.interleaved, &up).map(|e| (format, e));
                 if work.is_none() {
-                    (ends.said)(Some(format!("The call's sound couldn't start: the microphone's sound can't be made into Opus at {} Hz.", up.rate)));
+                    (ends.said)(Some(format!("The call can't use this microphone's sound ({} Hz). Try another microphone.", m.rate)));
                 }
             }
             let Some((_, encoder)) = work.as_mut() else { continue };
@@ -1001,6 +1018,37 @@ mod tests {
             assert!(first.is_some_and(|n| n > 0 && n <= 960), "the doc's packet decodes: {first:?}");
             assert_eq!(decoder.decode(&[0xfc, 0xff, 0xfe]).map(|s| s.len()), Some(960), "a 20 ms frame");
             assert_eq!(decoder.decode(&[]), None, "nothing isn't a packet");
+        }
+
+        /// Every mic, whatever its rate and channels (VOICE-69): the echo cancelled first channel goes up, and without
+        /// echo cancelling a voice on any one channel does
+        #[test]
+        fn every_mic_goes_up() {
+            for rate in [8000., 11025., 16000., 22050., 24000., 32000., 44100., 48000., 96000., 192000.] {
+                for channels in [1, 2, 3, 4, 5, 6, 9, 16] {
+                    for (voice, on, interleaved) in [(true, 0, false), (false, 0, false), (false, channels - 1, false), (false, channels - 1, true)] {
+                        let what = format!("{rate} Hz, channel {on} of {channels}, echo cancelling {voice}, interleaved {interleaved}");
+                        let frames = rate as usize / 10;
+                        let mut encoder = None;
+                        let mut packets = vec![];
+                        for chunk in 0..5 {
+                            let mut samples = vec![0.; frames * channels];
+                            for i in 0..frames {
+                                let at = if interleaved { i * channels + on } else { on * frames + i };
+                                samples[at] = ((chunk * frames + i) as f32 * std::f32::consts::TAU * 440. / rate as f32).sin() * 0.5;
+                            }
+                            let m = Mic { rate, channels: channels as u32, interleaved, frames, samples, captured_ms: 0 }.mono(voice);
+                            let e = encoder.get_or_insert_with(|| OpusEncoder::new(m.rate, m.channels, m.interleaved, &opus(16000)).unwrap_or_else(|| panic!("{what}: an encoder")));
+                            packets.extend(e.encode(&m));
+                        }
+                        assert!((20..=25).contains(&packets.len()), "{what}: half a second, {} packets", packets.len());
+                        let mut decoder = OpusDecoder::new(16000, 1).unwrap();
+                        let decoded: Vec<Vec<f32>> = packets.iter().filter_map(|p| decoder.decode(p)).collect();
+                        let least = if voice { 0.3 } else { 0.3 / channels as f32 };
+                        assert!(loudest(&decoded) > least, "{what}: heard at {}", loudest(&decoded));
+                    }
+                }
+            }
         }
 
         /// A stereo mic, interleaved, mixed down to the call's mono
