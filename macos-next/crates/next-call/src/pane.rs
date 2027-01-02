@@ -855,7 +855,7 @@ impl CallView {
     pub fn key_hints<'k>(&self, keys: &'k Keys) -> Hints<'k> {
         let h = Hints::new("Call", keys);
         if self.asking.is_some() {
-            return h.key(&["enter"], "Force invite").key(&["escape"], "Cancel");
+            return h.key_said(&["enter"], "Force invite").key(&["escape"], "Cancel");
         }
         if self.explaining.is_some() {
             return h.key(&["enter"], "Continue").key(&["escape"], "Cancel");
@@ -874,9 +874,9 @@ impl CallView {
             .when(sharing, |h| h.act(&["call.stop_sharing"], "Stop sharing"))
             .when(!sharing, |h| h.act(&["call.share_screen"], "Share screen"))
             .act(&["call.invite"], "Invite")
-            .when(force_target(&faces, self.picked.as_deref()).is_ok(), |h| h.act(&["call.force_invite"], "Force invite"))
+            .when(force_target(&faces, self.picked.as_deref()).is_ok(), |h| h.act_said(&["call.force_invite"], "Force invite"))
             .when(faces.len() > 1, |h| h.act(&["call.next_face", "call.previous_face"], "Face"))
-            .act(&["call.end"], "End for everyone")
+            .act_said(&["call.end"], "End for everyone")
     }
 }
 

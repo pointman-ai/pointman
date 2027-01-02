@@ -2055,14 +2055,14 @@ impl PanesView {
                 .key(&["space"], "Tick")
                 .key(&["enter"], "Edit")
                 .key(&["opt+cmd+down", "opt+cmd+up"], "Reorder")
-                .key(&["cmd+delete"], "Delete"),
+                .key_said(&["cmd+delete"], "Delete"),
             Some(Control::Menu { .. }) => h.picker("Choose"),
             Some(Control::Field { .. }) => h.key(&["right", "left"], "Change"),
             Some(Control::Row { .. }) => h.key(&["enter"], "Open"),
             Some(Control::Tab { .. }) => h.key(&["enter"], "Show"),
-            Some(Control::Confirm { yes, .. }) => h.key(&["enter"], if *yes { "Go ahead" } else { "Cancel" }),
-            Some(Control::Submit { .. }) => h.key(&["enter"], "Send"),
-            Some(Control::Button { .. } | Control::Credential { .. } | Control::Add { .. } | Control::Edit { .. } | Control::More { .. }) => h.key(&["enter"], "Press"),
+            Some(Control::Confirm { yes, .. }) => if *yes { h.key_said(&["enter"], "Go ahead") } else { h.key(&["enter"], "Cancel") },
+            Some(Control::Submit { .. }) => h.key_said(&["enter"], "Send"),
+            Some(Control::Button { .. } | Control::Credential { .. } | Control::Add { .. } | Control::Edit { .. } | Control::More { .. }) => h.key_said(&["enter"], "Press"),
         }
         .when(any, |h| h.key(&["tab"], "Next control"))
         .when(on.is_some(), |h| h.key(&["escape"], "Let go"))

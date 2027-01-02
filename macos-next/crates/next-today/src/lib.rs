@@ -613,7 +613,7 @@ impl TodayView {
                 h.key(&["space"], if row.is_some_and(|i| i.done) { "Not done" } else { "Done" })
                     .key(&["enter"], "Edit")
                     .key(&["opt+cmd+down", "opt+cmd+up"], "Reorder")
-                    .key(&["cmd+delete"], "Delete")
+                    .key_said(&["cmd+delete"], "Delete")
             })
             .when(self.at == Some(At::Add), |h| h.key(&["enter"], "Type a todo"))
             .act(&["today.add_todo"], "New todo")

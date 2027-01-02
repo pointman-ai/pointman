@@ -891,7 +891,7 @@ impl WorkflowsView {
                 .key(&["escape"], "Close");
         }
         if self.ask.is_some() {
-            return h.key(&["enter"], "Yes").key(&["escape"], "Cancel");
+            return h.key_said(&["enter"], "Yes").key(&["escape"], "Cancel");
         }
         match self.area {
             Area::Search => h.key(&["down"], "Results").key(&["escape"], if self.searched.is_empty() { "Back" } else { "Clear" }),
@@ -906,7 +906,7 @@ impl WorkflowsView {
                 })
                 .act(&["workflows.new"], "New")
                 .act(&["workflows.search"], "Search")
-                .when(self.selected().is_some(), |h| h.act(&["workflows.delete"], "Delete")),
+                .when(self.selected().is_some(), |h| h.act_said(&["workflows.delete"], "Delete")),
             Area::Detail => {
                 let Some(o) = &self.open else { return h.key(&["escape"], "Back") };
                 let h = match o.page {

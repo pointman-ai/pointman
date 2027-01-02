@@ -989,7 +989,7 @@ impl ManagerView {
             return h.key(&["enter"], "Results").key(&["escape"], "Clear");
         }
         if self.question() {
-            return h.key(&["enter"], "Yes").key(&["escape"], "No");
+            return h.key_said(&["enter"], "Yes").key(&["escape"], "No");
         }
         let e = self.picked(cx).filter(|e| !next_board::mcp_writes::is_server(e));
         let can = |f: &dyn Fn(&Extension) -> bool| self.shown.edits && e.as_ref().is_some_and(|e| !self.working(&e.id) && f(e));
@@ -997,12 +997,12 @@ impl ManagerView {
         let (update, remove) = (can(&|e| page::update(e).is_some()), can(&|e| page::remove(e).is_some()));
         let h = h.act(&["extensions.next", "extensions.previous"], "Move");
         let change = |h: Hints<'k>| {
-            h.when(install, |h| h.act(&["extensions.install"], "Install"))
-                .when(update, |h| h.act(&["extensions.update"], "Update"))
-                .when(remove, |h| h.act(&["extensions.remove"], "Remove"))
+            h.when(install, |h| h.act_said(&["extensions.install"], "Install"))
+                .when(update, |h| h.act_said(&["extensions.update"], "Update"))
+                .when(remove, |h| h.act_said(&["extensions.remove"], "Remove"))
         };
         match self.zone {
-            Zone::Page => change(h.when(!self.buttons(cx).is_empty(), |h| h.act(&["extensions.open"], "Press")).act(&["extensions.back"], "Back")),
+            Zone::Page => change(h.when(!self.buttons(cx).is_empty(), |h| h.act_said(&["extensions.open"], "Press")).act(&["extensions.back"], "Back")),
             Zone::Filters => h.act(&["extensions.open"], "To the extensions").act(&["extensions.search"], "Search"),
             Zone::Grid => change(h.act(&["extensions.open"], "Open"))
                 .act(&["extensions.search"], "Search")

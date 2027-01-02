@@ -85,12 +85,12 @@ pub fn anywhere(all: &str, several: bool, keys: &Keys) -> Vec<Hint> {
 pub fn hints<'k>(spot: &Spot, keys: &'k Keys) -> (Hints<'k>, Option<&'static str>) {
     let place = |name: &str| Hints::new(name, keys);
     let here = match *spot {
-        Spot::Message(Picked { decision: true, option: true, .. }) => place("Decision").key(&["enter"], "Send").say("1–9", "Pick another").key(&["escape"], "Let go"),
+        Spot::Message(Picked { decision: true, option: true, .. }) => place("Decision").key_said(&["enter"], "Send").say("1–9", "Pick another").key(&["escape"], "Let go"),
         Spot::Message(Picked { ringed: true, .. }) => {
             place("In the message").key(&["enter"], "Open").act(&["post.item_next", "post.item_previous"], "Next item").key(&["escape"], "Back to the message")
         }
         Spot::Message(Picked { mine, permission, side, decision, items, secret, .. }) => place("Message")
-            .when(permission, |h| h.key(&["a"], "Approve").key(&["n"], "Not now"))
+            .when(permission, |h| h.key_said(&["a"], "Approve").key_said(&["n"], "Not now"))
             .when(decision, |h| h.say("1–9", "Pick"))
             .act(&["post.next", "post.previous"], "Move")
             .when(!side, |h| h.act(&["post.open_side"], "Open thread"))
@@ -122,21 +122,21 @@ pub fn hints<'k>(spot: &Spot, keys: &'k Keys) -> (Hints<'k>, Option<&'static str
             .when(!heading, |h| h.act(&["sidebar.move_to"], "Move to group"))
             .act(&["sidebar.new_group"], "New group"),
         Spot::List(Rows::Approval { open }) => place("Approval")
-            .when(open, |h| h.act(&["list.reply"], "Approve").act(&["list.deny"], "Deny"))
-            .when(!open, |h| h.act(&["list.done"], "Dismiss"))
+            .when(open, |h| h.act_said(&["list.reply"], "Approve").act_said(&["list.deny"], "Deny"))
+            .when(!open, |h| h.act_said(&["list.done"], "Dismiss"))
             .act(&["list.next", "list.previous"], "Move"),
         Spot::List(Rows::Inbox { picked }) => place("Inbox")
             .act(&["list.next", "list.previous"], "Move")
-            .when(picked, |h| h.act(&["list.reply"], "Open").act(&["list.done"], "Done").act(&["list.mark_read"], "Mark read"))
-            .act(&["list.done_all"], "All done")
+            .when(picked, |h| h.act(&["list.reply"], "Open").act_said(&["list.done"], "Done").act(&["list.mark_read"], "Mark read"))
+            .act_said(&["list.done_all"], "All done")
             .act(&["list.pinned"], "Pinned"),
         Spot::List(Rows::NeedsYou { picked }) => place("Needs you")
             .act(&["list.next", "list.previous"], "Move")
-            .when(picked, |h| h.act(&["list.reply"], "Open").act(&["needs.complete"], "Mark complete").act(&["needs.dismiss"], "Dismiss")),
+            .when(picked, |h| h.act(&["list.reply"], "Open").act_said(&["needs.complete"], "Mark complete").act_said(&["needs.dismiss"], "Dismiss")),
         Spot::List(Rows::Column) => place("List")
             .act(&["list.next", "list.previous"], "Move")
             .act(&["list.reply"], "Reply")
-            .act(&["list.done"], "Done")
+            .act_said(&["list.done"], "Done")
             .act(&["list.select_post"], "Messages")
             .act(&["list.search"], "Search")
             .act(&["list.pinned"], "Pinned"),
@@ -296,7 +296,7 @@ impl Root {
         };
         // a workflow's instructions over the panel: its keys first (`instructions_key`)
         if all.is_some() && self.area == Area::Thread && !self.shows_view() && self.shown_instructions(self.panels.tiles.focused, cx).is_some() {
-            let mine = Hints::new("", &self.keys).act(&["instructions.done"], "Instructions done").here;
+            let mine = Hints::new("", &self.keys).act_said(&["instructions.done"], "Instructions done").here;
             h.here.splice(0..0, mine);
         }
         (h.place, h.here, all.map(|a| anywhere(a, several, &self.keys)).unwrap_or_default())
@@ -408,6 +408,20 @@ mod tests {
         l.iter().map(|h| format!("{} {}", h.caps.join(" "), h.what)).collect()
     }
 
+    /// What acts at once and can't be taken back with the same key: said in the bar, never pressed by a click.
+    const AT_ONCE: [&str; 20] = [
+        "Delete", "All done", "Done", "Deny", "Approve", "Not now", "Dismiss", "Mark complete", "Close as done", "End for everyone", "Install", "Update",
+        "Remove", "Force invite", "Instructions done", "Yes", "Go ahead", "Post", "Move the card", "Next column",
+    ];
+
+    fn none_at_once(l: &[Hint], place: &str) {
+        // Todos' Done is a tick, that Space takes off again; a box's or a sheet's Done only closes it
+        let plain = |h: &Hint| h.what == "Done" && place != "Inbox" && place != "List";
+        for h in l.iter().filter(|h| AT_ONCE.contains(&h.what.as_str()) && !plain(h)) {
+            assert!(h.press.is_empty(), "{place}: a click would do {} at once", h.what);
+        }
+    }
+
     const POST: Spot = Spot::Message(Picked { mine: false, permission: false, side: false, decision: false, option: false, items: false, ringed: false, secret: false });
 
     fn here(spot: Spot, k: &Keys) -> Vec<String> {
@@ -436,6 +450,14 @@ mod tests {
         assert_eq!(msg(Picked { decision: true, option: true, ringed: true, ..Default::default() }), ["↩ Send", "1–9 Pick another", "esc Let go"]);
         assert_eq!(msg(Picked { ringed: true, ..Default::default() })[0], "↩ Open");
         assert!(msg(Picked { secret: true, ..Default::default() }).contains(&"V Show secret".to_string()));
+        let all = Picked { mine: true, permission: true, decision: true, items: true, secret: true, ..Default::default() };
+        let lists = [Rows::Column, Rows::Inbox { picked: true }, Rows::NeedsYou { picked: true }, Rows::Approval { open: true }, Rows::Approval { open: false }];
+        for s in [Spot::Message(all)].into_iter().chain(lists.map(Spot::List)) {
+            let h = hints(&s, &k).0;
+            none_at_once(&h.here, &h.place);
+        }
+        let send = hints(&Spot::Message(Picked { decision: true, option: true, ..Default::default() }), &k).0;
+        assert!(send.here[0].press.is_empty(), "a click never sends a decision");
         assert_eq!(first(Spot::Reply { picking: false, editing: false, vim: false }).as_deref(), Some("↩ Send"));
         assert_eq!(first(Spot::Reply { picking: false, editing: true, vim: false }).as_deref(), Some("↩ Save"));
         assert_eq!(first(Spot::React).as_deref(), Some("1 👍"));
@@ -476,6 +498,7 @@ mod tests {
             // telemetry has no keys of its own; File and Artifact only say where they come from
             let quiet = matches!(kind, Kind::Usage | Kind::File | Kind::Artifact | Kind::Thread | Kind::Rota);
             assert!(quiet || (!place.is_empty() && !here.is_empty()), "{title} has no hints:\n{}", seen.join("\n"));
+            none_at_once(&here, &place);
             assert!(any.iter().any(|h| h.what == "All keys"), "{title}");
             cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.close", window, cx)));
             draw(cx);

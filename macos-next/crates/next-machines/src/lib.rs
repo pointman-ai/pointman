@@ -559,8 +559,8 @@ impl MachinesView {
             Stop::Machine(_) => h.key(&["enter"], "Keep-awake settings"),
             Stop::ShowAll(m) => h.key(&["enter"], if self.all_usage.contains(m) { "Show less" } else { "Show all" }),
             Stop::Terminal(_) => h.key(&["enter"], "Open a terminal"),
-            Stop::FixAll => h.key(&["enter"], "Fix all"),
-            Stop::Fix(_) => h.key(&["enter"], "Fix"),
+            Stop::FixAll => h.key_said(&["enter"], "Fix all"),
+            Stop::Fix(_) => h.key_said(&["enter"], "Fix"),
             Stop::CheckNow => h.key(&["enter"], "Check now"),
         }
     }
