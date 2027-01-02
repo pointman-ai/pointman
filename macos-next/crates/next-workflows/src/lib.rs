@@ -1304,6 +1304,8 @@ impl WorkflowsView {
         let p = palette(cx).clone();
         let tight = self.tight;
         let me = cx.entity();
+        // the window's hints bar says the list's keys while it shows (MB-1254)
+        let bar = self.board.borrow().look_config().hints;
         // WorkflowsList.swift:274-278's line, a bare letter as typed ("j", "d d"): r opens what Next calls Runs (Swift's Log)
         let hints = {
             let k = |id: &str| {
@@ -1436,7 +1438,7 @@ impl WorkflowsView {
                 d.child(div().p(pt(Space::L)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("None found"))
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(
+            .children((!bar).then(|| 
                 div()
                     .relative()
                     .flex_none()
@@ -1449,8 +1451,8 @@ impl WorkflowsView {
                     .font_weight(FontWeight::NORMAL)
                     .text_color(p.dim)
                     .child(track(&self.rects, A_FOOT))
-                    .child(hints),
-            )
+                    .child(hints)
+            ))
     }
 
     /// Why there's nothing to list: the load that failed, when none is here from before.
