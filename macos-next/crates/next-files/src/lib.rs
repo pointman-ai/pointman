@@ -2291,10 +2291,10 @@ impl FilesView {
     pub fn key_hints<'k>(&self, keys: &'k Keys, window: &Window, cx: &App) -> Hints<'k> {
         let h = Hints::new(if self.file_only { "File" } else { "Files" }, keys);
         if self.asking_delete.is_some() {
-            return h.key(&["enter"], "Delete").key(&["escape"], "Cancel");
+            return h.key_said(&["enter"], "Delete").key(&["escape"], "Cancel");
         }
         if self.sharing.is_some() {
-            return h.key(&["enter"], "Post").key(&["escape"], "Cancel");
+            return h.key_said(&["enter"], "Post").key(&["escape"], "Cancel");
         }
         if self.composer.focus_handle(cx).is_focused(window) {
             return h.key(&["enter"], "Add note").key(&["escape"], "Stop typing");

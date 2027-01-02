@@ -48,6 +48,24 @@ impl<'k> Hints<'k> {
         self
     }
 
+    /// As `act`, for what acts at once and can't be taken back by the same key (deletes, approves, answers, clears, ends):
+    /// said, never pressed by a click, as the bar moves under the pointer when what's selected does.
+    pub fn act_said(self, ids: &[&str], what: &str) -> Self {
+        let n = self.here.len();
+        self.act(ids, what).said_from(n)
+    }
+
+    /// As `key`, only said: see `act_said`.
+    pub fn key_said(self, keys: &[&str], what: &str) -> Self {
+        let n = self.here.len();
+        self.key(keys, what).said_from(n)
+    }
+
+    fn said_from(mut self, n: usize) -> Self {
+        self.here[n..].iter_mut().for_each(|h| h.press.clear());
+        self
+    }
+
     /// A character that's typed, as gpui spells it: `@`.
     pub fn typed(mut self, c: &str, what: &str) -> Self {
         self.here.push(Hint { caps: vec![c.into()], what: what.into(), press: vec![c.into()] });
@@ -100,6 +118,9 @@ mod tests {
         let h = Hints::new("Pinned", &k).act(&["pinned.next", "pinned.previous"], "Move").key(&["cmd+delete"], "Delete").key(&["escape"], "Close").say("1–9", "Pick");
         let got: Vec<_> = h.here.iter().map(|h| (h.caps.join(" "), h.press.join(" "))).collect();
         assert_eq!(got, [("J K".into(), "j".into()), ("⌘⌫".into(), "cmd-backspace".into()), ("esc".into(), "escape".into()), ("1–9".into(), String::new())]);
+        let d = Hints::new("", &k).key(&["enter"], "Open").key_said(&["cmd+delete"], "Delete").act_said(&["list.deny"], "Deny").act_said(&["no.such"], "None");
+        let got: Vec<_> = d.here.iter().map(|h| (h.caps.join(" "), h.press.len())).collect();
+        assert_eq!(got, [("↩".into(), 1), ("⌘⌫".into(), 0), ("⌫".into(), 0)], "said with their keys, and a click does nothing");
         let w = Hints::new("", &k).worded(&[("Return", "turn on or off"), ("1–4", "mode")]);
         assert_eq!((w.here[0].what.as_str(), w.here[0].press.clone(), w.here[1].press.len()), ("Turn on or off", vec!["enter".to_string()], 0));
     }

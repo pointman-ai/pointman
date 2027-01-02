@@ -1738,8 +1738,8 @@ impl ProjectsView {
             return h.key(&["escape"], "Close");
         }
         let task = |h: Hints<'k>| {
-            h.key(&["cmd+right"], "Next column")
-                .act(&["task.close_done"], "Close as done")
+            h.key_said(&["cmd+right"], "Next column")
+                .act_said(&["task.close_done"], "Close as done")
                 .act(&["task.references"], "References")
                 .act(&["task.move_project"], "Move to project")
         };

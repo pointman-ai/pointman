@@ -1329,14 +1329,14 @@ impl PanesView {
         if opened && at.is_some_and(Spot::in_card) {
             return h
                 .key(&["tab"], "Next field")
-                .key(&["enter"], "Press")
+                .key_said(&["enter"], "Press")
                 .when(live, |h| h.key(&["t"], "Title").key(&["b"], "Description").key(&["m"], "Comment"))
                 .key(&["escape"], "Close");
         }
         let card = matches!(at, Some(Spot::Card(_)));
         h.key(&["down", "up"], "Move")
             .key(&["right", "left"], "Column")
-            .when(card, |h| h.key(&["enter"], "Open").when(live, |h| h.key(&["shift+right", "shift+left"], "Move the card")))
+            .when(card, |h| h.key(&["enter"], "Open").when(live, |h| h.key_said(&["shift+right", "shift+left"], "Move the card")))
             .when(live, |h| h.key(&["n"], "New card"))
     }
 
