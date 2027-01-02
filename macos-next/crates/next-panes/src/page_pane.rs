@@ -71,6 +71,12 @@ pub const BRIDGE: &str = r#"(function () {
   window.addEventListener('message', function (e) { if (e.source === window && e.data && e.data.kind) post(e.data); });
 })();"#;
 
+/// What a page asks about Esc (EXT-284): `{kind: "esc", on: true}`, it goes to the page while it has the keys (it has
+/// a step back of its own); `on: false`, to the app again, as before it asked. None: some other post.
+pub fn esc_of(posted: &Value) -> Option<bool> {
+    (posted["kind"] == "esc").then(|| posted["on"] == true)
+}
+
 /// The name the bridge posts to.
 pub const HANDLER: &str = "pointman";
 
@@ -220,6 +226,14 @@ mod tests {
         assert_eq!(link_goes("file:///etc/passwd", pane, false, true), LinkGoes::Nowhere);
         assert_eq!(link_goes("mailto:a@b.c", pane, false, true), LinkGoes::Nowhere);
         assert_eq!(link_goes("javascript:alert(1)", pane, false, true), LinkGoes::Nowhere);
+    }
+
+    #[test]
+    fn a_page_asks_for_esc_and_gives_it_back() {
+        assert_eq!(esc_of(&json!({"kind": "esc", "on": true})), Some(true));
+        assert_eq!(esc_of(&json!({"kind": "esc", "on": false})), Some(false));
+        assert_eq!(esc_of(&json!({"kind": "esc"})), Some(false), "on is said, never guessed");
+        assert_eq!(esc_of(&json!({"kind": "tap", "block": "esc", "on": true})), None, "the pane's input");
     }
 
     #[test]
