@@ -157,6 +157,10 @@ The rest of this file writes a frame as the relays check it, `{"t": "pane", "op"
   each to the page as `window.dispatchEvent(new CustomEvent("pointman", {detail: data}))`; ones that come while the
   page loads wait, in order (at most 64, the oldest going), and go once it has. The page's way back is unchanged:
   `postMessage` → `input`.
+- **Esc in a page** (EXT-284, the Mac app): Esc leaves the page for the app. A page with a step back of its own says so
+  with `window.postMessage({kind: "esc", on: true})`: Esc then goes to the page, until it says `on: false` or loads
+  another document. Esc with ⌘, ⌃ or ⌥ still leaves it. The app keeps this post: it's not an `input`, and an app that
+  doesn't know it drops it.
 - **`refused`:** the input with that `seq` didn't apply, and why. The app undoes what it showed early
   (a card snaps back) and shows the reason. An input that worked needs no answer: its edit is the
   answer.
