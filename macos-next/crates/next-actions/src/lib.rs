@@ -3,6 +3,8 @@
 //! (ios/MessageBoard/Support/Keys.swift): a key is modifiers+key ("opt+cmd+up"), a sequence joins keys with ">"
 //! ("ctrl+w>h"), the next key comes within a second, a key does one thing.
 
+pub mod hints;
+
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 

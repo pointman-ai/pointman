@@ -449,6 +449,14 @@ impl PanesView {
         self.held.borrow().values().any(|h| h.view.handle(cx).contains_focused(window, cx))
     }
 
+    /// The keys of the trace or navigator that has them (MB-1254).
+    pub(crate) fn held_hints<'k>(&self, keys: &'k next_actions::Keys, window: &Window, cx: &App) -> Option<next_actions::hints::Hints<'k>> {
+        self.held.borrow().values().find(|h| h.view.handle(cx).contains_focused(window, cx)).map(|h| match &h.view {
+            HeldView::Trace(v) => v.read(cx).key_hints(keys, window, cx),
+            HeldView::Nav(v) => v.read(cx).key_hints(keys, window, cx),
+        })
+    }
+
     /// A held view's focus (a pane that's one trace or the navigator: ↩ on its tile gives it the keys).
     pub(crate) fn held_handle(&self, key: &str, name: &str, cx: &App) -> Option<FocusHandle> {
         self.held.borrow().get(&(key.to_string(), name.to_string())).map(|h| h.view.handle(cx))

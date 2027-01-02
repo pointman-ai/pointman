@@ -41,6 +41,11 @@ impl ThreadView {
         (p == post.id).then_some((p, n))
     }
 
+    /// Whether the selected post has a decision 1–9 pick from (the hints bar's, MB-1254).
+    pub fn decides(&self) -> bool {
+        self.selected.and_then(|i| self.posts.get(i)).is_some_and(|p| open_choices(self, p).is_some())
+    }
+
     /// A key on the selected post (`key` as gpui names it, with no modifiers): its decision's, or None. A digit from 1
     /// to the card's last option picks it; ↩ sends the pick; Esc lets go of it. ↩ and Esc with nothing picked, and a
     /// digit past the card's options, are the posts' own.

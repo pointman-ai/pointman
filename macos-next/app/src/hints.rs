@@ -1,4 +1,4 @@
-//! Keyboard hints (MB-1242): the bar at the window's foot with the keys that work now, most used first, in two halves:
+//! Keyboard hints (MB-1242, MB-1254): the bar at the window's foot with the keys that work now, most used first, in two halves:
 //! where the keys are (a message, the reply box, the sidebar…) and what works anywhere. A click on one presses it.
 //! `app.keyboard_hints` = false takes the bar away.
 //!
@@ -6,130 +6,163 @@
 
 use gpui::{AnyElement, App, Context, Focusable as _, FontWeight, Window, div, prelude::*, px};
 use next_actions::Keys;
+use next_actions::hints::{Hint, Hints};
 use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Node, NodeId, Role};
 use next_ui::track;
 
-use super::{Area, Root, panels::Panel};
+use next_board::secrets;
+
+use super::panels::{Panel, task_panels::Card};
+use super::{Area, Place, Root};
+use crate::{sidebar, terminals::Terminals};
 
 /// the bar's node, among the keymap sheet's ids
 pub const A_HINTS: u64 = 62_900;
 
-/// Where the keys are, as the bar sees it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where the keys are in the window's own places, as the bar sees it. A screen's are its own (`Root::screen_hints`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
-    /// the posts: whether the selected one is yours, waits on you for a permission, and is in a side thread
-    Message { mine: bool, permission: bool, side: bool },
+    Message(Picked),
     /// a reply box: a list of names or commands is up, it's changing a post, its Esc goes to vim's normal mode
     Reply { picking: bool, editing: bool, vim: bool },
-    Sidebar,
-    List,
+    /// the sidebar: whether the row the keys are on is a heading, that folds
+    Sidebar { heading: bool },
+    List(Rows),
     /// r waits for its number
     React,
+    /// a row's menu, moved through by the keys
+    Menu,
     /// a menu, a sheet or a picker is over the window
     Over,
-    /// another screen, a terminal or a field: its own keys, so only what works anywhere
+    /// an empty panel: What goes here?
+    Picker { typed: bool },
+    /// the search bar, or its results in the list's place
+    Search { field: bool, typed: bool },
+    /// a place with no keys of its own, so only what works anywhere
     Other,
     /// a screen pane's Mac has every key but the one that gives them back
     Remote,
 }
 
-/// One hint: its keycaps, what they do, and the keys a click on it presses (as gpui spells them).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hint {
-    pub caps: Vec<String>,
-    pub what: String,
-    pub press: Vec<String>,
+/// The selected post: whether it's yours, waits on you for a permission, is in a side thread; has a decision to pick from
+/// (and one's picked), items `l` goes through (and one's ringed), a secret to look at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Picked {
+    pub mine: bool,
+    pub permission: bool,
+    pub side: bool,
+    pub decision: bool,
+    pub option: bool,
+    pub items: bool,
+    pub ringed: bool,
+    pub secret: bool,
 }
 
-/// A key as its cap says it: `?` rather than ⇧/, and esc in letters.
-fn cap(symbol: &str) -> String {
-    if symbol == "⇧/" { "?".into() } else { symbol.replace('⎋', "esc") }
+/// What a list's selected row is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    /// a channel's or a project's list, in the middle column
+    Column,
+    Inbox { picked: bool },
+    NeedsYou { picked: bool },
+    /// Needs you's approval: open, or answered elsewhere
+    Approval { open: bool },
 }
 
-/// A key that isn't keys.toml's: the reply box's, a card's.
-fn fixed(cap: &str, press: &str, what: &str) -> Hint {
-    Hint { caps: vec![cap.into()], what: what.into(), press: vec![press.into()] }
+/// The ones that work anywhere: `all` is the place's key for the list of every key; `several`: there's another panel.
+pub fn anywhere(all: &str, several: bool, keys: &Keys) -> Vec<Hint> {
+    Hints::new("", keys)
+        .act(&["go.jump"], "Jump to")
+        .when(several, |h| h.act(&["panels.focus_next", "panels.focus_previous"], "Panel"))
+        .act(&["view.sidebar"], "Sidebar")
+        .act(&[all], "All keys")
+        .here
 }
 
-/// The spot's name, its hints, and the ones that work anywhere; keys.toml's by the keys they have now (none: left out).
-pub fn hints(spot: Spot, keys: &Keys) -> (&'static str, Vec<Hint>, Vec<Hint>) {
-    let act = |ids: &[&str], what: &str| -> Option<Hint> {
-        let first: Vec<_> = ids.iter().filter_map(|id| keys.keys(id).into_iter().next()).collect();
-        let press = first.first()?.steps.iter().map(|s| s.gpui()).collect();
-        Some(Hint { caps: first.iter().map(|t| cap(&t.symbol())).collect(), what: what.into(), press })
-    };
-    let anywhere = |all: &str| [act(&["go.jump"], "Jump to"), act(&["view.sidebar"], "Sidebar"), act(&[all], "All keys")].into_iter().flatten().collect();
-    let some = |l: Vec<Option<Hint>>| l.into_iter().flatten().collect::<Vec<_>>();
-    match spot {
-        Spot::Message { mine, permission, side } => (
-            "Message",
-            some(vec![
-                permission.then(|| fixed("A", "a", "Approve")),
-                permission.then(|| fixed("N", "n", "Not now")),
-                act(&["post.next", "post.previous"], "Move"),
-                if side { None } else { act(&["post.open_side"], "Open thread") },
-                if side { act(&["post.to_reply"], "Reply") } else { act(&["post.reply"], "Reply") },
-                act(&["post.react"], "React"),
-                act(&["post.copy_text"], "Copy text"),
-                act(&["post.quote"], "Quote"),
-                act(&["post.follow"], "Follow"),
-                if side { Some(fixed("esc", "escape", "Back")) } else { act(&["post.to_reply"], "Type") },
-                if mine { act(&["post.edit"], "Edit") } else { None },
-            ]),
-            anywhere("post.shortcuts"),
-        ),
-        Spot::Reply { picking: true, .. } => (
-            "Reply box",
-            vec![Hint { caps: vec!["↑".into(), "↓".into()], what: "Move".into(), press: vec!["down".into()] }, fixed("↩", "enter", "Choose"), fixed("esc", "escape", "Close")],
-            anywhere("view.shortcuts"),
-        ),
-        Spot::Reply { editing, vim, .. } => (
-            "Reply box",
-            some(vec![
-                Some(fixed("↩", "enter", if editing { "Save" } else { "Send" })),
-                Some(fixed("⇧↩", "shift-enter", "New line")),
-                Some(fixed("esc", "escape", if vim { "Normal mode" } else if editing { "Cancel" } else { "Messages" })),
-                (!editing).then(|| fixed("/", "/", "Commands")),
-                Some(fixed("@", "@", "Mention")),
-                act(&["thread.attach"], "Attach"),
-            ]),
-            anywhere("view.shortcuts"),
-        ),
-        Spot::Sidebar => (
-            "Sidebar",
-            some(vec![
-                act(&["sidebar.next", "sidebar.previous"], "Move"),
-                act(&["sidebar.open"], "Open"),
-                act(&["sidebar.search"], "Search"),
-                act(&["sidebar.mention"], "Next mention"),
-                act(&["sidebar.fold"], "Fold"),
-                act(&["sidebar.new_group"], "New group"),
-            ]),
-            anywhere("view.shortcuts"),
-        ),
-        Spot::List => (
-            "List",
-            some(vec![
-                act(&["list.next", "list.previous"], "Move"),
-                act(&["list.reply"], "Reply"),
-                act(&["list.done"], "Done"),
-                act(&["list.select_post"], "Messages"),
-                act(&["list.search"], "Search"),
-                act(&["list.pinned"], "Pinned"),
-            ]),
-            anywhere("list.shortcuts"),
-        ),
-        Spot::React => {
-            let mut l: Vec<Hint> = super::post_menu::REACTIONS.iter().enumerate().map(|(i, e)| fixed(&(i + 1).to_string(), &(i + 1).to_string(), e)).collect();
-            l.push(fixed("esc", "escape", "Cancel"));
-            ("React", l, vec![])
+/// The spot's hints, and the key that lists every key there (none: nothing works anywhere while it has the keys).
+pub fn hints<'k>(spot: &Spot, keys: &'k Keys) -> (Hints<'k>, Option<&'static str>) {
+    let place = |name: &str| Hints::new(name, keys);
+    let here = match *spot {
+        Spot::Message(Picked { decision: true, option: true, .. }) => place("Decision").key(&["enter"], "Send").say("1–9", "Pick another").key(&["escape"], "Let go"),
+        Spot::Message(Picked { ringed: true, .. }) => {
+            place("In the message").key(&["enter"], "Open").act(&["post.item_next", "post.item_previous"], "Next item").key(&["escape"], "Back to the message")
         }
-        Spot::Over => ("", vec![fixed("esc", "escape", "Close")], vec![]),
-        Spot::Other => ("", vec![], anywhere("view.shortcuts")),
-        Spot::Remote => ("Screen", some(vec![act(&["screen.control"], "Stop controlling")]), vec![]),
-    }
+        Spot::Message(Picked { mine, permission, side, decision, items, secret, .. }) => place("Message")
+            .when(permission, |h| h.key(&["a"], "Approve").key(&["n"], "Not now"))
+            .when(decision, |h| h.say("1–9", "Pick"))
+            .act(&["post.next", "post.previous"], "Move")
+            .when(!side, |h| h.act(&["post.open_side"], "Open thread"))
+            .act(&[if side { "post.to_reply" } else { "post.reply" }], "Reply")
+            .when(secret, |h| h.key(&["v"], "Show secret").key(&["c"], "Copy secret"))
+            .act(&["post.react"], "React")
+            .act(&["post.copy_text"], "Copy text")
+            .act(&["post.quote"], "Quote")
+            .act(&["post.follow"], "Follow")
+            .when(side, |h| h.key(&["escape"], "Back"))
+            .when(!side, |h| h.act(&["post.to_reply"], "Type"))
+            .when(items, |h| h.act(&["post.item_next"], "Into it"))
+            .when(mine, |h| h.act(&["post.edit"], "Edit")),
+        Spot::Reply { picking: true, .. } => place("Reply box").picker("Choose"),
+        Spot::Reply { editing, vim, .. } => place("Reply box")
+            .key(&["enter"], if editing { "Save" } else { "Send" })
+            .key(&["shift+enter"], "New line")
+            .key(&["escape"], if vim { "Normal mode" } else if editing { "Cancel" } else { "Messages" })
+            .when(!editing, |h| h.key(&["/"], "Commands"))
+            .typed("@", "Mention")
+            .act(&["thread.attach"], "Attach"),
+        Spot::Sidebar { heading } => place("Sidebar")
+            .act(&["sidebar.next", "sidebar.previous"], "Move")
+            .when(heading, |h| h.act(&["sidebar.fold"], "Fold or unfold"))
+            .when(!heading, |h| h.act(&["sidebar.open"], "Open"))
+            .act(&["sidebar.search"], "Search")
+            .act(&["sidebar.mention"], "Next mention")
+            .act(&["sidebar.rename"], "Rename")
+            .when(!heading, |h| h.act(&["sidebar.move_to"], "Move to group"))
+            .act(&["sidebar.new_group"], "New group"),
+        Spot::List(Rows::Approval { open }) => place("Approval")
+            .when(open, |h| h.act(&["list.reply"], "Approve").act(&["list.deny"], "Deny"))
+            .when(!open, |h| h.act(&["list.done"], "Dismiss"))
+            .act(&["list.next", "list.previous"], "Move"),
+        Spot::List(Rows::Inbox { picked }) => place("Inbox")
+            .act(&["list.next", "list.previous"], "Move")
+            .when(picked, |h| h.act(&["list.reply"], "Open").act(&["list.done"], "Done").act(&["list.mark_read"], "Mark read"))
+            .act(&["list.done_all"], "All done")
+            .act(&["list.pinned"], "Pinned"),
+        Spot::List(Rows::NeedsYou { picked }) => place("Needs you")
+            .act(&["list.next", "list.previous"], "Move")
+            .when(picked, |h| h.act(&["list.reply"], "Open").act(&["needs.complete"], "Mark complete").act(&["needs.dismiss"], "Dismiss")),
+        Spot::List(Rows::Column) => place("List")
+            .act(&["list.next", "list.previous"], "Move")
+            .act(&["list.reply"], "Reply")
+            .act(&["list.done"], "Done")
+            .act(&["list.select_post"], "Messages")
+            .act(&["list.search"], "Search")
+            .act(&["list.pinned"], "Pinned"),
+        Spot::React => {
+            let h = super::post_menu::REACTIONS.iter().enumerate().fold(place("React"), |h, (i, e)| h.key(&[&(i + 1).to_string()], e));
+            h.key(&["escape"], "Cancel")
+        }
+        Spot::Menu => place("Menu").picker("Choose"),
+        Spot::Over => place("").key(&["escape"], "Close"),
+        Spot::Picker { typed } => place("What goes here?")
+            .key(&["down", "up"], "Move")
+            .key(&["enter"], "Open")
+            .when(!typed, |h| h.say("1–9", "Open by number").say("a–z", "Find"))
+            .key(&["escape"], if typed { "Clear" } else { "Close the panel" }),
+        Spot::Search { field: true, typed } => place("Search").key(&["down"], "Results").key(&["enter"], "Open").key(&["escape"], if typed { "Clear" } else { "Close" }),
+        Spot::Search { field: false, .. } => place("Results").key(&["down", "up"], "Move").key(&["enter"], "Open").key(&["escape"], "Back to the search"),
+        Spot::Other => place(""),
+        Spot::Remote => place("Screen").act(&["screen.control"], "Stop controlling"),
+    };
+    let all = match spot {
+        Spot::React | Spot::Over | Spot::Menu | Spot::Remote => None,
+        Spot::Message(_) => Some("post.shortcuts"),
+        Spot::List(_) => Some("list.shortcuts"),
+        _ => Some("view.shortcuts"),
+    };
+    (here, all)
 }
 
 impl Root {
@@ -141,7 +174,6 @@ impl Root {
         let over = self.updater.prompting
             || self.thread_menu
             || self.post_menu.is_some()
-            || self.lists.menu.is_some()
             || self.post_keys.link.is_some()
             || self.call_start.is_some()
             || self.panels.layout_menu.is_some()
@@ -151,6 +183,9 @@ impl Root {
             || self.refs.is_some();
         if over {
             return Spot::Over;
+        }
+        if self.lists.menu.is_some() {
+            return Spot::Menu;
         }
         if self.post_keys.reacting.is_some() {
             return Spot::React;
@@ -166,6 +201,9 @@ impl Root {
                 };
             }
         }
+        if self.search.field.focus_handle(cx).is_focused(window) {
+            return Spot::Search { field: true, typed: self.searching() };
+        }
         // the window's own handle has the keys, or a side thread's posts do; else a field, a terminal or a panel's screen
         // (asked by handle: the first frame has no focus path to read yet)
         let ours = self.focus.is_focused(window) || window.focused(cx).is_none();
@@ -173,24 +211,95 @@ impl Root {
             return Spot::Other;
         }
         match self.area {
-            Area::Sidebar => Spot::Sidebar,
+            Area::Sidebar => Spot::Sidebar { heading: matches!(self.rows.get(self.cursor), Some(sidebar::Row::Heading { .. })) },
+            Area::List if self.search_shown() => Spot::Search { field: false, typed: true },
             _ if self.shows_view() => Spot::Other,
-            Area::List => Spot::List,
+            Area::List => Spot::List(Rows::Column),
             Area::Thread => {
-                if matches!(self.panels.focused_panel(), Some(Panel::Inbox | Panel::NeedsYou)) {
-                    return Spot::List;
+                if self.panels.picking() {
+                    let typed = self.panels.pickers.get(&self.panels.tiles.focused).is_some_and(|p| !p.query.is_empty());
+                    return Spot::Picker { typed };
+                }
+                if let Some(rows) = self.list_panel_rows() {
+                    return Spot::List(rows);
                 }
                 if side.is_none() && !self.keys_in_posts(window) {
                     return Spot::Other;
                 }
                 let post = self.keyed_post(cx).map(|(_, p)| p);
-                Spot::Message {
+                let view = self.keyed_view();
+                let view = view.as_ref().map(|v| v.read(cx));
+                Spot::Message(Picked {
                     mine: post.as_ref().is_some_and(|p| self.board.borrow().is_mine(p)),
                     permission: post.as_ref().is_some_and(|p| next_board::posts::open_permission(p).is_some()),
                     side: side.is_some(),
-                }
+                    decision: view.is_some_and(|v| v.decides()),
+                    option: view.is_some_and(|v| v.picked().is_some()),
+                    items: view.is_some_and(|v| !v.ring_items().is_empty()),
+                    ringed: view.is_some_and(|v| v.ringed().is_some()),
+                    secret: post.as_ref().is_some_and(|p| !secrets::names(&next_board::post_text(p)).is_empty()),
+                })
             }
         }
+    }
+
+    /// The screen that has the keys, in its own words: the window's place, or the focused panel's. Every kind of panel
+    /// answers here, with no `_`, so a new one doesn't build until it says its keys.
+    fn screen_hints(&self, window: &Window, cx: &App) -> Option<Hints<'_>> {
+        let keys = &self.keys;
+        if let Some(h) = Terminals::key_hints(keys, window, cx) {
+            return Some(h);
+        }
+        let has = |h: gpui::FocusHandle| h.contains_focused(window, cx);
+        if self.shows_view() {
+            return match self.place {
+                Place::Traces => self.traces.as_ref().filter(|v| has(v.focus_handle(cx))).map(|v| v.read(cx).key_hints(keys, window, cx)),
+                Place::Telemetry => self.telemetry.as_ref().filter(|v| has(v.focus_handle(cx))).map(|_| Hints::new("Telemetry", keys)),
+                Place::Projects => self.projects.as_ref().filter(|v| has(v.focus_handle(cx))).map(|v| v.read(cx).key_hints(keys)),
+                Place::Files => self.files.as_ref().filter(|v| has(v.focus_handle(cx))).map(|v| v.read(cx).key_hints(keys, window, cx)),
+                _ => None,
+            };
+        }
+        let panel = self.panels.focused_panel()?;
+        if !self.panels.focused_view(cx).is_some_and(has) {
+            return None;
+        }
+        match panel {
+            Panel::Project(v) | Panel::Card(Card::Item(v, _)) => Some(v.read(cx).key_hints(keys)),
+            Panel::Workflows(v) => Some(v.read(cx).key_hints(keys)),
+            Panel::Today(v) | Panel::Todos(v) => Some(v.read(cx).key_hints(keys, window, cx)),
+            Panel::Traces(v) => Some(v.read(cx).key_hints(keys, window, cx)),
+            Panel::Trace(v, _) => Some(v.read(cx).key_hints(keys, window, cx)),
+            Panel::Extensions(v) => Some(v.read(cx).key_hints(keys, window, cx)),
+            Panel::Pane(v, _) => Some(v.read(cx).key_hints(keys, window, cx)),
+            Panel::Settings(v) => Some(v.read(cx).key_hints(keys, cx)),
+            Panel::Terminal(v, _) => Some(Terminals::panel_hints(v, keys, cx)),
+            Panel::Pinned(v) => Some(v.read(cx).key_hints(keys)),
+            Panel::Machines(v) => Some(v.read(cx).key_hints(keys)),
+            Panel::Telemetry(_) => Some(Hints::new("Telemetry", keys)),
+            Panel::Page(_) => Some(Hints::new("Page", keys).act(&["view.refresh"], "Reload")),
+            Panel::Card(Card::File(v, _)) => Some(v.read(cx).key_hints(keys, window, cx)),
+            Panel::Card(Card::Profile(_)) => Some(Hints::new("Profile", keys)),
+            Panel::Card(Card::Form(v)) => Some(Hints::new("Form", keys).worded(&v.read(cx).hints(window, cx))),
+            // theirs are the window's own spots (hints_spot), or a kept panel has none
+            Panel::Thread(_) | Panel::Side(_) | Panel::Inbox | Panel::NeedsYou | Panel::Kept(_) => None,
+        }
+    }
+
+    /// What the bar says now: the place's name and its hints, and those that work anywhere.
+    pub(super) fn hints_now(&self, window: &Window, cx: &App) -> (String, Vec<Hint>, Vec<Hint>) {
+        let spot = self.hints_spot(window, cx);
+        let several = self.panels.count() > 1 && !self.shows_view();
+        let (mut h, all) = match self.screen_hints(window, cx).filter(|_| spot == Spot::Other) {
+            Some(h) => (h, Some("view.shortcuts")),
+            None => hints(&spot, &self.keys),
+        };
+        // a workflow's instructions over the panel: its keys first (`instructions_key`)
+        if all.is_some() && self.area == Area::Thread && !self.shows_view() && self.shown_instructions(self.panels.tiles.focused, cx).is_some() {
+            let mine = Hints::new("", &self.keys).act(&["instructions.done"], "Instructions done").here;
+            h.here.splice(0..0, mine);
+        }
+        (h.place, h.here, all.map(|a| anywhere(a, several, &self.keys)).unwrap_or_default())
     }
 
     /// The bar, unless your settings hide it or there's no workspace yet. What doesn't fit goes from the end of its half.
@@ -199,7 +308,7 @@ impl Root {
             return None;
         }
         let p = palette(cx).clone();
-        let (place, here, anywhere) = hints(self.hints_spot(window, cx), &self.keys);
+        let (place, here, anywhere) = self.hints_now(window, cx);
         let key = |half: &'static str, i: usize, h: Hint| {
             let press = h.press;
             div()
@@ -212,8 +321,7 @@ impl Root {
                 .h(pt(24.))
                 .px(pt(6.))
                 .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
-                .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)).text_color(p.text))
+                .when(!press.is_empty(), |d| d.cursor_pointer().hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)).text_color(p.text)))
                 // the keys stay where they are, so the key pressed is the one this says
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, window, cx| {
@@ -239,9 +347,9 @@ impl Root {
                 }))
                 .child(h.what)
         };
-        let name = |s: &'static str| div().flex_none().pr(pt(Space::XS)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(s);
+        let name = |s: String| div().flex_none().pr(pt(Space::XS)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(s);
         // a row that wraps, one row tall: a hint with no room is on the next row, out of sight
-        let half = |first: &'static str, id: &'static str, l: Vec<Hint>| {
+        let half = |first: String, id: &'static str, l: Vec<Hint>| {
             div()
                 .flex()
                 .flex_wrap()
@@ -252,7 +360,7 @@ impl Root {
                 .when(!first.is_empty(), |d| d.child(name(first).h(pt(24.)).flex().items_center()))
                 .children(l.into_iter().enumerate().map(|(i, h)| key(id, i, h)))
         };
-        let right = if anywhere.is_empty() { "" } else { "Anywhere" };
+        let right = if anywhere.is_empty() { String::new() } else { "Anywhere".into() };
         Some(
             div()
                 .relative()
@@ -300,29 +408,42 @@ mod tests {
         l.iter().map(|h| format!("{} {}", h.caps.join(" "), h.what)).collect()
     }
 
-    const POST: Spot = Spot::Message { mine: false, permission: false, side: false };
+    const POST: Spot = Spot::Message(Picked { mine: false, permission: false, side: false, decision: false, option: false, items: false, ringed: false, secret: false });
 
-    #[test]
-    fn a_messages_keys_most_used_first_and_the_ones_that_work_anywhere() {
-        let (place, here, any) = hints(POST, &Keys::builtin());
-        assert_eq!(place, "Message");
-        assert_eq!(said(&here), ["J K Move", "↩ Open thread", "O Reply", "R React", "Y Copy text", "⇧↩ Quote", "F Follow", "I Type"]);
-        assert_eq!(said(&any), ["⌘K Jump to", "⌘B Sidebar", "? All keys"]);
-        let (_, mine, _) = hints(Spot::Message { mine: true, permission: false, side: false }, &Keys::builtin());
-        assert_eq!((said(&mine[..8]), said(&mine[8..])), (said(&here), vec!["E Edit".to_string()]), "yours: Edit at the end, the rest where they were");
+    fn here(spot: Spot, k: &Keys) -> Vec<String> {
+        said(&hints(&spot, k).0.here)
     }
 
     #[test]
-    fn they_change_with_where_the_keys_are() {
+    fn a_messages_keys_most_used_first_and_the_ones_that_work_anywhere() {
         let k = Keys::builtin();
-        let first = |s: Spot| said(&hints(s, &k).1).into_iter().next();
-        assert_eq!(first(Spot::Message { mine: false, permission: true, side: false }).as_deref(), Some("A Approve"));
+        let (h, all) = hints(&POST, &k);
+        assert_eq!(h.place, "Message");
+        assert_eq!(said(&h.here), ["J K Move", "↩ Open thread", "O Reply", "R React", "Y Copy text", "⇧↩ Quote", "F Follow", "I Type"]);
+        assert_eq!(said(&anywhere(all.unwrap(), false, &k)), ["⌘K Jump to", "⌘B Sidebar", "? All keys"]);
+        assert_eq!(said(&anywhere("view.shortcuts", true, &k))[1], "⌘] ⌘[ Panel", "with another panel to go to");
+        let mine = here(Spot::Message(Picked { mine: true, ..Default::default() }), &k);
+        assert_eq!((&mine[..8], &mine[8..]), (&said(&h.here)[..], &["E Edit".to_string()][..]), "yours: Edit at the end, the rest where they were");
+    }
+
+    #[test]
+    fn they_change_with_where_the_keys_are_and_what_is_picked() {
+        let k = Keys::builtin();
+        let first = |s: Spot| here(s, &k).into_iter().next();
+        let msg = |p: Picked| here(Spot::Message(p), &k);
+        assert_eq!(msg(Picked { permission: true, ..Default::default() })[0], "A Approve");
+        assert_eq!(msg(Picked { decision: true, ..Default::default() })[0], "1–9 Pick");
+        assert_eq!(msg(Picked { decision: true, option: true, ringed: true, ..Default::default() }), ["↩ Send", "1–9 Pick another", "esc Let go"]);
+        assert_eq!(msg(Picked { ringed: true, ..Default::default() })[0], "↩ Open");
+        assert!(msg(Picked { secret: true, ..Default::default() }).contains(&"V Show secret".to_string()));
         assert_eq!(first(Spot::Reply { picking: false, editing: false, vim: false }).as_deref(), Some("↩ Send"));
         assert_eq!(first(Spot::Reply { picking: false, editing: true, vim: false }).as_deref(), Some("↩ Save"));
         assert_eq!(first(Spot::React).as_deref(), Some("1 👍"));
-        assert_eq!(first(Spot::Other), None, "a screen's own keys aren't guessed at");
-        assert!(said(&hints(Spot::Reply { picking: false, editing: false, vim: true }, &k).1).contains(&"esc Normal mode".to_string()));
-        let side = said(&hints(Spot::Message { mine: false, permission: false, side: true }, &k).1);
+        assert_eq!(first(Spot::Other), None, "a place's keys aren't guessed at");
+        assert_eq!(first(Spot::List(Rows::Approval { open: true })).as_deref(), Some("↩ Approve"));
+        assert!(here(Spot::Sidebar { heading: true }, &k).contains(&"F Fold or unfold".to_string()));
+        assert!(here(Spot::Reply { picking: false, editing: false, vim: true }, &k).contains(&"esc Normal mode".to_string()));
+        let side = msg(Picked { side: true, ..Default::default() });
         assert!(side.contains(&"esc Back".to_string()) && !side.iter().any(|s| s.contains("Open thread")), "{side:?}");
     }
 
@@ -330,10 +451,51 @@ mod tests {
     fn your_own_keys_and_none_for_one_you_took_away() {
         let mut k = Keys::builtin();
         k.adopt(&[("post.react".to_string(), vec!["x".to_string()]), ("post.follow".to_string(), vec![])].into());
-        let (_, here, _) = hints(POST, &k);
-        let react = here.iter().find(|h| h.what == "React").unwrap();
+        let (h, _) = hints(&POST, &k);
+        let react = h.here.iter().find(|h| h.what == "React").unwrap();
         assert_eq!((react.caps.clone(), react.press.clone()), (vec!["X".to_string()], vec!["x".to_string()]));
-        assert!(!here.iter().any(|h| h.what == "Follow"));
+        assert!(!h.here.iter().any(|h| h.what == "Follow"));
+    }
+
+    /// MB-1254: every kind the picker opens says its keys once it has them, and what's selected changes them.
+    #[gpui::test]
+    fn every_pane_says_its_own_keys(cx: &mut gpui::TestAppContext) {
+        use crate::root::panels::{Kind, ROWS};
+        use crate::root::post_writes::tests::{draw, window};
+        let (root, cx, _, _, _) = window(cx);
+        let now = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| root.read(cx).hints_now(window, cx));
+        let mut seen = vec![];
+        for (kind, title, _) in ROWS {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.new", window, cx)));
+            draw(cx);
+            assert_eq!(now(cx).0, "What goes here?");
+            cx.update(|window, cx| root.update(cx, |r, cx| r.pick(kind, window, cx)));
+            draw(cx);
+            let (place, here, any) = now(cx);
+            seen.push(format!("{title}: {place}: {}", said(&here).join(", ")));
+            // telemetry has no keys of its own; File and Artifact only say where they come from
+            let quiet = matches!(kind, Kind::Usage | Kind::File | Kind::Artifact | Kind::Thread | Kind::Rota);
+            assert!(quiet || (!place.is_empty() && !here.is_empty()), "{title} has no hints:\n{}", seen.join("\n"));
+            assert!(any.iter().any(|h| h.what == "All keys"), "{title}");
+            cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.close", window, cx)));
+            draw(cx);
+        }
+        println!("{}", seen.join("\n"));
+    }
+
+    /// In Todos the keys follow the row: on a todo, its own; on the add field, typing; in it, what ↩ and esc do.
+    #[gpui::test]
+    fn the_todos_panes_hints_follow_the_row(cx: &mut gpui::TestAppContext) {
+        use crate::root::post_writes::tests::{draw, window};
+        let (root, cx, _, _, _) = window(cx);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("go.todos", window, cx)));
+        draw(cx);
+        let here = |cx: &mut gpui::VisualTestContext| said(&cx.update(|window, cx| root.read(cx).hints_now(window, cx)).1);
+        let on_row = here(cx);
+        assert_eq!(on_row[..3], ["↓ ↑ Move", "Space Done", "↩ Edit"], "{on_row:?}");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("today.add_todo", window, cx)));
+        draw(cx);
+        assert_eq!(here(cx), ["↩ Add", "esc Stop typing"]);
     }
 
     /// A click on a hint does what its key does, and the keys stay where they were; the settings key takes the bar away.

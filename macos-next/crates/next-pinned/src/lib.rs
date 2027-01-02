@@ -14,6 +14,7 @@
 //!
 //! dd-tasks (VEL-104): a row's right-click menu, Open Post (or Open Side Thread) and Unpin (menu.rs).
 
+use next_actions::hints::Hints;
 use std::time::Instant;
 
 use gpui::{
@@ -237,6 +238,19 @@ impl PinnedView {
 
     fn now(&self) -> i64 {
         self.now.unwrap_or_else(next_posts::fmt::now)
+    }
+}
+
+impl PinnedView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys) -> Hints<'k> {
+        let h = Hints::new("Pinned", keys);
+        if self.menu.is_some() {
+            return h.key(&["escape"], "Close");
+        }
+        h.act(&["pinned.next", "pinned.previous"], "Move")
+            .when(self.selected.is_some(), |h| h.act(&["pinned.open"], "Open").act(&["pinned.unpin"], "Unpin"))
+            .act(&["pinned.first"], "Newest")
     }
 }
 

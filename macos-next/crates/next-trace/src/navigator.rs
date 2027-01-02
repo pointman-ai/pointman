@@ -14,6 +14,7 @@
 //! the extension says there are more, "Older traces" asks for those that ended before the oldest listed
 //! (`NavigatorEvent::More`), once for each (TraceNavigator.swift's older()).
 
+use next_actions::hints::Hints;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -444,6 +445,23 @@ impl NavigatorView {
             _ => return false,
         }
         true
+    }
+
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys, window: &Window, cx: &App) -> Hints<'k> {
+        let trace = self.trace.read(cx);
+        if trace.focus_handle().contains_focused(window, cx) {
+            return trace.key_hints(keys, window, cx).act(&["trace.pop_out"], "Own panel");
+        }
+        let h = Hints::new("Traces", keys);
+        if self.search.focus_handle(cx).is_focused(window) {
+            return h.key(&["enter"], "Results").key(&["escape"], if self.query.is_empty() { "Back" } else { "Clear" });
+        }
+        let filtered = !self.query.is_empty() || self.agent.is_some() || self.machine.is_some() || self.choosing.is_some();
+        h.act(&["trace.next", "trace.previous"], "Move")
+            .when(self.selected.is_some(), |h| h.act(&["trace.card"], "Open").act(&["trace.pop_out"], "Own panel"))
+            .act(&["trace.filter"], "Search")
+            .when(self.opened.is_some() || filtered, |h| h.act(&["trace.close"], if self.opened.is_some() { "Close trace" } else { "Clear filters" }))
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

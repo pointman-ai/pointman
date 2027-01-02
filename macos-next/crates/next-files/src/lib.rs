@@ -39,6 +39,7 @@ pub mod zoom;
 // dd-files
 pub mod asset_link;
 
+use next_actions::hints::Hints;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -2284,6 +2285,35 @@ impl FilesView {
             cx.notify();
         }
         done
+    }
+
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys, window: &Window, cx: &App) -> Hints<'k> {
+        let h = Hints::new(if self.file_only { "File" } else { "Files" }, keys);
+        if self.asking_delete.is_some() {
+            return h.key(&["enter"], "Delete").key(&["escape"], "Cancel");
+        }
+        if self.sharing.is_some() {
+            return h.key(&["enter"], "Post").key(&["escape"], "Cancel");
+        }
+        if self.composer.focus_handle(cx).is_focused(window) {
+            return h.key(&["enter"], "Add note").key(&["escape"], "Stop typing");
+        }
+        if self.more_open {
+            return h.key(&["escape"], "Close");
+        }
+        if self.comparing.is_some() {
+            return h.key(&["escape"], "Done comparing");
+        }
+        let h = h.worded(&self.hints(window));
+        if self.player_focus.is_focused(window) {
+            return h;
+        }
+        let file = self.file.is_some();
+        h.act(&["files.next", "files.previous"], "Next file")
+            .when(file && self.is_image(), |h| h.act(&["files.toggle_pins"], "Pins"))
+            .when(file && self.file_only, |h| h.act(&["post.menu"], "Menu"))
+            .when(self.here.is_some(), |h| h.act(&["files.show_in_finder"], "Show in Finder"))
     }
 
     /// The keys its Mac view adds to the panel's hints (the line under the panels): Space and Return while the screen

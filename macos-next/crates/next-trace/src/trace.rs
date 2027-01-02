@@ -19,6 +19,7 @@
 //! which the pane sends as `open {block, span}`); it says "Loading…" for 5 s while none has come (PaneTraceView.swift's
 //! showCard).
 
+use next_actions::hints::Hints;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -737,6 +738,25 @@ impl TraceView {
             _ => return false,
         }
         true
+    }
+
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k Keys, window: &Window, cx: &App) -> Hints<'k> {
+        let h = Hints::new("Trace", keys);
+        if self.filter.focus_handle(cx).is_focused(window) {
+            return h.key(&["down", "up"], "Move").key(&["enter"], "To the rows").key(&["escape"], if self.filter_text.is_empty() { "Back" } else { "Clear" });
+        }
+        let row = self.rows.get(self.at());
+        let (foldable, open) = row.map(|r| (r.foldable, r.open)).unwrap_or_default();
+        let span = row.is_some_and(|r| matches!(r.item, Item::Span(_)));
+        h.act(&["trace.next", "trace.previous"], "Move")
+            .when(foldable && !open, |h| h.act(&["trace.unfold"], "Unfold"))
+            .when(foldable && open, |h| h.act(&["trace.fold"], "Fold"))
+            .when(span, |h| h.act(&["trace.card"], if self.card.as_ref() == row.map(|r| &r.id) { "Close card" } else { "Open card" }))
+            .act(&["trace.filter"], "Filter")
+            .act(&["trace.fit"], "Fit time")
+            .act(&["trace.fold_all"], "Fold all")
+            .act(&["trace.close"], "Back")
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

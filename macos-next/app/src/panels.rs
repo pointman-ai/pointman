@@ -1967,13 +1967,14 @@ impl Root {
             })
         };
         let mut hints = div().flex().flex_none().items_center().gap(pt(Space::S)).whitespace_nowrap();
-        if self.shown_instructions(self.panels.tiles.focused, cx).is_some() {
+        // the hints bar says these while it shows (MB-1254)
+        if !self.look.hints && self.shown_instructions(self.panels.tiles.focused, cx).is_some() {
             hints = hints
                 .children(key(self.key_symbol("instructions.done"), "done"))
                 .children(key(self.key_symbol("instructions.hide"), "hide instructions"));
         }
         // VEL-147: a file panel's keys for its Mac view (a video's Space and Return, and Esc once the player has them)
-        for (k, what) in self.panels.view_hints.clone() {
+        for (k, what) in self.panels.view_hints.clone().into_iter().filter(|_| !self.look.hints) {
             hints = hints.children(key(Some(k.to_string()), what));
         }
         if edited && let Some(l) = self.panels.current.and_then(|c| self.panels.layouts.get(c)) {

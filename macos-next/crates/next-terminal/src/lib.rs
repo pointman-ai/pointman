@@ -357,6 +357,15 @@ pub fn focused(window: &Window, cx: &App) -> Option<Entity<TerminalPane>> {
     cx.try_global::<Panes>()?.0.values().find(|p| p.read(cx).focus.is_focused(window)).cloned()
 }
 
+impl TerminalPane {
+    /// The ⌘ keys that act on a terminal while it has the keys; the rest are the shell's (MB-1254).
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys) -> next_actions::hints::Hints<'k> {
+        let h = next_actions::hints::Hints::new("Terminal", keys);
+        let h = if self.driver().is_some() { h.act(&["terminal.take_back"], "Take back") } else { h.act(&["terminal.let_agent"], "Let an agent in") };
+        h.act(&["view.zoom_in", "view.zoom_out"], "Text size")
+    }
+}
+
 /// Your terminal settings (font, size, ⌥ key), for every pane's look.
 #[derive(Default)]
 struct TermSettings(Settings);

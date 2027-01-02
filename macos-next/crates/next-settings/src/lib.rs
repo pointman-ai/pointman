@@ -1958,6 +1958,12 @@ impl SettingsView {
         col.into_any_element()
     }
 
+    /// The keys that work here now, for the window's hints bar (MB-1254): a pane takes only its rows' (`pane_key`).
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys, cx: &App) -> next_actions::hints::Hints<'k> {
+        let mine: Vec<_> = self.hints(cx).into_iter().filter(|(k, _)| matches!(*k, "↑↓" | "←→" | "Return" | "Space")).collect();
+        next_actions::hints::Hints::new("Settings", keys).worded(&mine)
+    }
+
     fn hints(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
         if self.recording.is_some() {
             return vec![("a key", "record it"), ("a second", "a sequence"), ("Esc", "stop recording")];

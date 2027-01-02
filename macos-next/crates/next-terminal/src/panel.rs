@@ -18,6 +18,7 @@
 //!
 //! Its accessibility nodes are 142000–142999; the pane it shows is a screen of its own (140000s).
 
+use next_actions::hints::Hints;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Subscription, Window,
     WindowId, div, prelude::*, rems,
@@ -796,6 +797,21 @@ impl TerminalPanelView {
         if self.key(&e.keystroke, window, cx) {
             cx.stop_propagation();
         }
+    }
+}
+
+impl TerminalPanelView {
+    /// The keys that work here now, for the window's hints bar (MB-1254).
+    /// Every key without ⌘ is the shell's while it shows a terminal, so those aren't said.
+    pub fn key_hints<'k>(&self, keys: &'k next_actions::Keys, cx: &App) -> Hints<'k> {
+        let Some(p) = &self.pane else {
+            return Hints::new("Open a terminal", keys)
+                .key(&["down", "up"], "Move")
+                .key(&["enter"], "Open")
+                .when(self.query.is_empty(), |h| h.say("1–9", "Open by number"))
+                .key(&["escape"], if self.query.is_empty() { "Back" } else { "Clear" });
+        };
+        p.read(cx).key_hints(keys)
     }
 }
 
